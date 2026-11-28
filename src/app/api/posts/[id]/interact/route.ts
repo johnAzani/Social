@@ -9,21 +9,19 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const { id } = await context.params;
   const body = await req.json();
   const action = String(body.action || "");
-  const db = getDb();
+  const db = await getDb();
 
-  const post = db.prepare("SELECT id, author_id FROM posts WHERE id = ?").get(id) as
-    | { id: string; author_id: string }
-    | undefined;
+  const post = await db.get<{ id: string; author_id: string }>("SELECT id, author_id FROM posts WHERE id = ?", id);
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
   if (action === "like") {
-    const exists = db.prepare("SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?").get(user.id, id);
+    const exists = await db.get("SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?", user.id, id);
     if (exists) {
-      db.prepare("DELETE FROM likes WHERE user_id = ? AND post_id = ?").run(user.id, id);
+      await db.run("DELETE FROM likes WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    db.prepare("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)").run(user.id, id, Date.now());
-    createNotification({
+    await db.run("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
+    await createNotification({
       userId: post.author_id,
       actorId: user.id,
       type: "like",
@@ -34,13 +32,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   }
 
   if (action === "repost") {
-    const exists = db.prepare("SELECT 1 FROM reposts WHERE user_id = ? AND post_id = ?").get(user.id, id);
+    const exists = await db.get("SELECT 1 FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
     if (exists) {
-      db.prepare("DELETE FROM reposts WHERE user_id = ? AND post_id = ?").run(user.id, id);
+      await db.run("DELETE FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    db.prepare("INSERT INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)").run(user.id, id, Date.now());
-    createNotification({
+    await db.run("INSERT INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
+    await createNotification({
       userId: post.author_id,
       actorId: user.id,
       type: "repost",
@@ -51,27 +49,31 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   }
 
   if (action === "bookmark") {
-    const exists = db.prepare("SELECT 1 FROM bookmarks WHERE user_id = ? AND post_id = ?").get(user.id, id);
+    const exists = await db.get("SELECT 1 FROM bookmarks WHERE user_id = ? AND post_id = ?", user.id, id);
     if (exists) {
-      db.prepare("DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?").run(user.id, id);
+      await db.run("DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    db.prepare("INSERT INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)").run(user.id, id, Date.now());
+    await db.run("INSERT INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
     return NextResponse.json({ active: true });
   }
 
   if (action === "vote") {
     const optionId = String(body.optionId || "");
-    const poll = db.prepare("SELECT id FROM polls WHERE post_id = ?").get(id) as { id: string } | undefined;
+    const poll = await db.get<{ id: string }>("SELECT id FROM polls WHERE post_id = ?", id);
     if (!poll) return NextResponse.json({ error: "Poll not found" }, { status: 404 });
-    const opt = db.prepare("SELECT id FROM poll_options WHERE id = ? AND poll_id = ?").get(optionId, poll.id);
+    const opt = await db.get("SELECT id FROM poll_options WHERE id = ? AND poll_id = ?", optionId, poll.id);
     if (!opt) return NextResponse.json({ error: "Invalid poll option" }, { status: 400 });
 
-    db.prepare(
+    await db.run(
       `INSERT INTO poll_votes (poll_id, option_id, user_id, created_at)
        VALUES (?, ?, ?, ?)
-       ON CONFLICT(poll_id, user_id) DO UPDATE SET option_id = excluded.option_id`
-    ).run(poll.id, optionId, user.id, Date.now());
+       ON CONFLICT(poll_id, user_id) DO UPDATE SET option_id = excluded.option_id`,
+      poll.id,
+      optionId,
+      user.id,
+      Date.now()
+    );
     return NextResponse.json({ voted: optionId });
   }
 

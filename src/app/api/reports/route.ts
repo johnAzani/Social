@@ -16,14 +16,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Target and reason are required" }, { status: 400 });
   }
 
-  const db = getDb();
+  const db = await getDb();
   const id = newId("rpt");
-  db.prepare(
+  await db.run(
     `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(id, user.id, targetType, targetId, reason, Date.now());
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    id,
+    user.id,
+    targetType,
+    targetId,
+    reason,
+    Date.now()
+  );
 
-  logAudit(user.id, "report.create", targetType, targetId, reason);
+  await logAudit(user.id, "report.create", targetType, targetId, reason);
   void sendTelegramArchive("alert", `[Kora Report] ${targetType}:${targetId} reported by @${user.username}: ${reason}`);
 
   return NextResponse.json({ id }, { status: 201 });

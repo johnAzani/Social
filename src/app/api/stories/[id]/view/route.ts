@@ -7,10 +7,13 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
   if (!user) return NextResponse.json({ ok: true });
 
   const { id } = await context.params;
-  const db = getDb();
-  db.prepare(
-    `INSERT OR IGNORE INTO story_views (story_id, viewer_id, viewed_at) VALUES (?, ?, ?)`
-  ).run(id, user.id, Date.now());
+  const db = await getDb();
+  await db.run(
+    `INSERT OR IGNORE INTO story_views (story_id, viewer_id, viewed_at) VALUES (?, ?, ?)`,
+    id,
+    user.id,
+    Date.now()
+  );
 
   return NextResponse.json({ ok: true });
 }

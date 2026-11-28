@@ -28,16 +28,22 @@ export function hashToken(token: string): string {
 }
 
 export async function createSession(userId: string, userAgent = ""): Promise<string> {
-  const db = getDb();
+  const db = await getDb();
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashToken(rawToken);
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
 
-  db.prepare(
+  await db.run(
     `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(newId("ses"), userId, tokenHash, userAgent.slice(0, 200), expiresAt, now);
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    newId("ses"),
+    userId,
+    tokenHash,
+    userAgent.slice(0, 200),
+    expiresAt,
+    now
+  );
 
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, rawToken, {
@@ -55,8 +61,8 @@ export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE)?.value;
   if (rawToken) {
-    const db = getDb();
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(rawToken));
+    const db = await getDb();
+    await db.run("DELETE FROM sessions WHERE token_hash = ?", hashToken(rawToken));
   }
   cookieStore.delete(SESSION_COOKIE);
 }
@@ -66,24 +72,23 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const rawToken = cookieStore.get(SESSION_COOKIE)?.value;
   if (!rawToken) return null;
 
-  const db = getDb();
+  const db = await getDb();
   const now = Date.now();
-  const row = db
-    .prepare(
-      `SELECT u.id, u.username, u.email, u.display_name, u.bio, u.location, u.website,
-              u.avatar_url, u.cover_url, u.role, u.is_verified, u.is_private, u.is_suspended,
-              u.data_saver, u.created_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ?`
-    )
-    .get(hashToken(rawToken), now) as AuthUser | undefined;
+  const row = await db.get<AuthUser>(
+    `SELECT u.id, u.username, u.email, u.display_name, u.bio, u.location, u.website,
+            u.avatar_url, u.cover_url, u.role, u.is_verified, u.is_private, u.is_suspended,
+            u.data_saver, u.created_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ?`,
+    hashToken(rawToken),
+    now
+  );
 
   if (!row || row.is_suspended) return null;
   return row;
 }
 
-// Simple in-memory sliding-window rate limiter
 const rateBuckets = new Map<string, number[]>();
 
 export function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
@@ -98,7 +103,7 @@ export function checkRateLimit(key: string, maxRequests: number, windowMs: numbe
   return true;
 }
 
-export function createNotification(params: {
+export async function createNotification(params: {
   userId: string;
   actorId?: string;
   type: string;
@@ -106,11 +111,10 @@ export function createNotification(params: {
   message: string;
 }) {
   if (params.actorId && params.userId === params.actorId) return;
-  const db = getDb();
-  db.prepare(
+  const db = await getDb();
+  await db.run(
     `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     newId("ntf"),
     params.userId,
     params.actorId || null,
@@ -121,10 +125,17 @@ export function createNotification(params: {
   );
 }
 
-export function logAudit(actorId: string | null, action: string, targetType = "", targetId = "", details = "") {
-  const db = getDb();
-  db.prepare(
+export async function logAudit(actorId: string | null, action: string, targetType = "", targetId = "", details = "") {
+  const db = await getDb();
+  await db.run(
     `INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(newId("aud"), actorId, action, targetType, targetId, details, Date.now());
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    newId("aud"),
+    actorId,
+    action,
+    targetType,
+    targetId,
+    details,
+    Date.now()
+  );
 }

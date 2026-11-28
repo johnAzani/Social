@@ -1,27 +1,26 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getDb, SqlParam } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const tab = url.searchParams.get("tab") || "foryou"; // foryou | following | trending | shorts | bookmarks
+  const tab = url.searchParams.get("tab") || "foryou";
   const authorUsername = url.searchParams.get("username") || "";
   const communityId = url.searchParams.get("communityId") || "";
   const hashtag = url.searchParams.get("hashtag") || "";
   const limit = Math.min(50, Math.max(5, Number(url.searchParams.get("limit") || 25)));
 
   const me = await getCurrentUser();
-  const db = getDb();
+  const db = await getDb();
 
   let where = "u.is_suspended = 0";
-  const params: (string | number)[] = [];
+  const params: SqlParam[] = [];
 
   if (me) {
     where += " AND p.author_id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)";
     params.push(me.id);
   }
-
   if (authorUsername) {
     where += " AND u.username = ?";
     params.push(authorUsername.toLowerCase());
@@ -52,22 +51,22 @@ export async function GET(req: Request) {
     params.push(me.id);
   }
 
-  const rows = db
-    .prepare(
-      `SELECT p.*, u.username as author_username, u.display_name as author_name,
-              u.avatar_url as author_avatar, u.is_verified as author_verified,
-              c.name as community_name, c.slug as community_slug,
-              (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
-              (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
-              (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
-       FROM posts p
-       JOIN users u ON u.id = p.author_id
-       LEFT JOIN communities c ON c.id = p.community_id
-       WHERE ${where}
-       ORDER BY p.created_at DESC
-       LIMIT ?`
-    )
-    .all(...params, limit * 2) as Array<Record<string, unknown>>;
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT p.*, u.username as author_username, u.display_name as author_name,
+            u.avatar_url as author_avatar, u.is_verified as author_verified,
+            c.name as community_name, c.slug as community_slug,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
+            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
+            (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
+     FROM posts p
+     JOIN users u ON u.id = p.author_id
+     LEFT JOIN communities c ON c.id = p.community_id
+     WHERE ${where}
+     ORDER BY p.created_at DESC
+     LIMIT ?`,
+    ...params,
+    limit * 2
+  );
 
   const followingSet = new Set<string>();
   const likedSet = new Set<string>();
@@ -75,74 +74,74 @@ export async function GET(req: Request) {
   const bookmarkedSet = new Set<string>();
 
   if (me) {
-    for (const r of db.prepare("SELECT following_id FROM follows WHERE follower_id = ?").all(me.id) as { following_id: string }[]) {
+    for (const r of await db.all<{ following_id: string }>("SELECT following_id FROM follows WHERE follower_id = ?", me.id)) {
       followingSet.add(r.following_id);
     }
-    for (const r of db.prepare("SELECT post_id FROM likes WHERE user_id = ?").all(me.id) as { post_id: string }[]) {
+    for (const r of await db.all<{ post_id: string }>("SELECT post_id FROM likes WHERE user_id = ?", me.id)) {
       likedSet.add(r.post_id);
     }
-    for (const r of db.prepare("SELECT post_id FROM reposts WHERE user_id = ?").all(me.id) as { post_id: string }[]) {
+    for (const r of await db.all<{ post_id: string }>("SELECT post_id FROM reposts WHERE user_id = ?", me.id)) {
       repostedSet.add(r.post_id);
     }
-    for (const r of db.prepare("SELECT post_id FROM bookmarks WHERE user_id = ?").all(me.id) as { post_id: string }[]) {
+    for (const r of await db.all<{ post_id: string }>("SELECT post_id FROM bookmarks WHERE user_id = ?", me.id)) {
       bookmarkedSet.add(r.post_id);
     }
   }
 
-  // Enrich with polls & user interaction state
-  const enriched = rows.map((row) => {
-    const postId = String(row.id);
-    const authorId = String(row.author_id);
-    let poll = null;
+  const enriched = await Promise.all(
+    rows.map(async (row) => {
+      const postId = String(row.id);
+      const authorId = String(row.author_id);
+      let poll = null;
 
-    if (row.post_type === "poll") {
-      const pRow = db.prepare("SELECT * FROM polls WHERE post_id = ?").get(postId) as
-        | { id: string; question: string; expires_at: number }
-        | undefined;
-      if (pRow) {
-        const opts = db
-          .prepare(
+      if (row.post_type === "poll") {
+        const pRow = await db.get<{ id: string; question: string; expires_at: number }>(
+          "SELECT * FROM polls WHERE post_id = ?",
+          postId
+        );
+        if (pRow) {
+          const opts = await db.all<{ id: string; label: string; position: number; votes: number }>(
             `SELECT po.id, po.label, po.position,
                     (SELECT COUNT(*) FROM poll_votes pv WHERE pv.option_id = po.id) as votes
-             FROM poll_options po WHERE po.poll_id = ? ORDER BY po.position ASC`
-          )
-          .all(pRow.id) as Array<{ id: string; label: string; position: number; votes: number }>;
-        const myVote = me
-          ? (db.prepare("SELECT option_id FROM poll_votes WHERE poll_id = ? AND user_id = ?").get(pRow.id, me.id) as
-              | { option_id: string }
-              | undefined)?.option_id || null
-          : null;
-        poll = {
-          id: pRow.id,
-          question: pRow.question,
-          expires_at: pRow.expires_at,
-          options: opts,
-          my_vote: myVote,
-          total_votes: opts.reduce((acc, o) => acc + Number(o.votes), 0),
-        };
+             FROM poll_options po WHERE po.poll_id = ? ORDER BY po.position ASC`,
+            pRow.id
+          );
+          const myVote = me
+            ? (await db.get<{ option_id: string }>("SELECT option_id FROM poll_votes WHERE poll_id = ? AND user_id = ?", pRow.id, me.id))
+                ?.option_id || null
+            : null;
+          poll = {
+            id: pRow.id,
+            question: pRow.question,
+            expires_at: pRow.expires_at,
+            options: opts,
+            my_vote: myVote,
+            total_votes: opts.reduce((acc, o) => acc + Number(o.votes), 0),
+          };
+        }
       }
-    }
 
-    const isFollowingAuthor = followingSet.has(authorId) ? 1 : 0;
-    const score = computeFeedScore({
-      created_at: Number(row.created_at),
-      like_count: Number(row.like_count),
-      comment_count: Number(row.comment_count),
-      repost_count: Number(row.repost_count),
-      is_following_author: isFollowingAuthor,
-      post_type: String(row.post_type),
-    });
+      const isFollowingAuthor = followingSet.has(authorId) ? 1 : 0;
+      const score = computeFeedScore({
+        created_at: Number(row.created_at),
+        like_count: Number(row.like_count),
+        comment_count: Number(row.comment_count),
+        repost_count: Number(row.repost_count),
+        is_following_author: isFollowingAuthor,
+        post_type: String(row.post_type),
+      });
 
-    return {
-      ...row,
-      liked: likedSet.has(postId),
-      reposted: repostedSet.has(postId),
-      bookmarked: bookmarkedSet.has(postId),
-      is_following_author: Boolean(isFollowingAuthor),
-      poll,
-      _score: score,
-    };
-  });
+      return {
+        ...row,
+        liked: likedSet.has(postId),
+        reposted: repostedSet.has(postId),
+        bookmarked: bookmarkedSet.has(postId),
+        is_following_author: Boolean(isFollowingAuthor),
+        poll,
+        _score: score,
+      };
+    })
+  );
 
   if (tab === "foryou") {
     enriched.sort((a, b) => b._score - a._score);

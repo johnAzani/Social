@@ -17,29 +17,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Username/email and password are required." }, { status: 400 });
     }
 
-    const db = getDb();
-    const row = db
-      .prepare("SELECT * FROM users WHERE username = ? OR email = ?")
-      .get(identifier, identifier) as
-      | {
-          id: string;
-          username: string;
-          email: string;
-          password_hash: string;
-          display_name: string;
-          bio: string;
-          location: string;
-          website: string;
-          avatar_url: string;
-          cover_url: string;
-          role: string;
-          is_verified: number;
-          is_private: number;
-          is_suspended: number;
-          data_saver: number;
-          created_at: number;
-        }
-      | undefined;
+    const db = await getDb();
+    const row = await db.get<{
+      id: string;
+      username: string;
+      email: string;
+      password_hash: string;
+      display_name: string;
+      bio: string;
+      location: string;
+      website: string;
+      avatar_url: string;
+      cover_url: string;
+      role: string;
+      is_verified: number;
+      is_private: number;
+      is_suspended: number;
+      data_saver: number;
+      created_at: number;
+    }>("SELECT * FROM users WHERE username = ? OR email = ?", identifier, identifier);
 
     if (!row || !verifyPasswordSync(password, row.password_hash)) {
       return NextResponse.json({ error: "Invalid credentials." }, { status: 401 });
@@ -49,7 +45,7 @@ export async function POST(req: Request) {
     }
 
     await createSession(row.id, req.headers.get("user-agent") || "");
-    logAudit(row.id, "user.login", "user", row.id);
+    await logAudit(row.id, "user.login", "user", row.id);
 
     const { password_hash: _, ...safeUser } = row;
     return NextResponse.json({ user: safeUser });
