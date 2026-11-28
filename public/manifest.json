@@ -1,0 +1,10 @@
+{
+  "name": "Kora — Social Media Platform",
+  "short_name": "Kora",
+  "description": "Your voice, your circle, zero noise. Fast, data-efficient social media for everyone.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait-primary"
+}

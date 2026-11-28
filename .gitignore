@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# Local DB & uploads (runtime data)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db

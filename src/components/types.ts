@@ -1,0 +1,136 @@
+export interface User {
+  id: string;
+  username: string;
+  email?: string;
+  display_name: string;
+  bio: string;
+  location: string;
+  website: string;
+  avatar_url: string;
+  cover_url: string;
+  role: "user" | "moderator" | "admin";
+  is_verified: number;
+  is_private: number;
+  data_saver: number;
+  created_at: number;
+}
+
+export interface Profile extends User {
+  followers_count: number;
+  following_count: number;
+  posts_count: number;
+  is_following: boolean;
+  is_blocked: boolean;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  position: number;
+  votes: number;
+}
+
+export interface Poll {
+  id: string;
+  question: string;
+  expires_at: number;
+  options: PollOption[];
+  my_vote: string | null;
+  total_votes: number;
+}
+
+export interface Post {
+  id: string;
+  author_id: string;
+  author_username: string;
+  author_name: string;
+  author_avatar: string;
+  author_verified: number;
+  community_id: string | null;
+  community_name: string | null;
+  community_slug: string | null;
+  content: string;
+  post_type: string;
+  media_url: string;
+  media_mime: string;
+  media_alt: string;
+  created_at: number;
+  like_count: number;
+  comment_count: number;
+  repost_count: number;
+  liked: boolean;
+  reposted: boolean;
+  bookmarked: boolean;
+  is_following_author: boolean;
+  poll: Poll | null;
+}
+
+export interface Comment {
+  id: string;
+  post_id: string;
+  author_id: string;
+  author_username: string;
+  author_name: string;
+  author_avatar: string;
+  author_verified: number;
+  content: string;
+  created_at: number;
+}
+
+export interface Story {
+  id: string;
+  author_id: string;
+  author_username: string;
+  author_name: string;
+  author_avatar: string;
+  content: string;
+  media_url: string;
+  media_mime: string;
+  bg_color: string;
+  view_count: number;
+  expires_at: number;
+  created_at: number;
+}
+
+export interface Community {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  rules: string;
+  owner_id: string;
+  member_count: number;
+  post_count: number;
+  is_member: boolean;
+}
+
+export interface Conversation {
+  id: string;
+  peer_id: string;
+  peer_username: string;
+  peer_name: string;
+  peer_avatar: string;
+  last_message: string | null;
+  last_message_at: number | null;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  sender_username: string;
+  sender_name: string;
+  content: string;
+  media_url: string;
+  created_at: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: string;
+  entity_id: string;
+  message: string;
+  is_read: number;
+  created_at: number;
+}

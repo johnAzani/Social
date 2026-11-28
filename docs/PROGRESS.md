@@ -1,0 +1,41 @@
+# Kora — Project Progress & TODO Tracker
+
+## Phase 1 & 2: Product Intelligence & Architecture
+- [x] Evaluate specification & identify architectural risks
+- [x] Research & document zero-cost infrastructure (Cloudflare Workers/Pages + D1 + R2 + optional Telegram archive)
+- [x] Design relational SQLite/D1 schema & indexes
+- [x] Design REST API & security model
+- [x] Document competitive advantage & growth strategy (`docs/ARCHITECTURE.md`)
+
+## Phase 3: Foundation
+- [x] Initialize Next.js 15 (App Router) + TypeScript + Tailwind CSS + PWA manifest
+- [x] Build SQLite database layer (`src/lib/db.ts`) with full schema, indexes & seed data
+- [x] Build Auth system (`scrypt` hashing, `HttpOnly` cookie sessions, rate limiting)
+- [x] Build Auth UI (Login, Register)
+- [x] Build Responsive Mobile + Desktop App Shell (Dark/Light mode, Data-Saver toggle)
+- [x] Build User Profiles (view, edit, follow, block, message)
+
+## Phase 4: Core Social Features
+- [x] Post creation (text, images, video, voice audio, polls, hashtags)
+- [x] Media upload pipeline with magic-byte validation & safe serving (`/api/media/upload`, `/api/media/[id]`)
+- [x] Home Feed (For You ranking algorithm, Following, Trending, Bookmarks)
+- [x] Interactions (Like, Comment, Repost, Bookmark, Poll Vote, Share)
+- [x] Follow / Unfollow / Block
+- [x] Search (Users, Posts, Hashtags, Communities)
+
+## Phase 5: Advanced Features
+- [x] Stories (create, view, 24h backend expiration, viewer tracking)
+- [x] Shorts / Video Feed (data-saver aware)
+- [x] Private Messaging (conversations, messages, smart polling)
+- [x] Notifications (in-app feed, unread badge, mark all read)
+- [x] Communities / Circles (create, join/leave, community feed)
+
+## Phase 6: Administration, Moderation & Backup
+- [x] Report system (posts, users, comments)
+- [x] Admin Dashboard (platform stats, reports queue, suspend/unsuspend users, audit logs)
+- [x] Telegram optional backup & alerting service (`src/lib/telegram.ts`)
+
+## Phase 7 & 8: Testing, Optimization & Launch Audit
+- [x] Automated end-to-end API workflow test suite (`tests/api-e2e.mjs` — 13/13 passed)
+- [x] Production build & TypeScript check (`npm run build` — 0 errors, 119 kB First Load JS)
+- [x] Live preview server running and verified
