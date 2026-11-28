@@ -1,8 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { getDb, newId } from "./db";
-
-const UPLOAD_DIR = process.env.KORA_UPLOAD_DIR || path.join(process.cwd(), "data", "uploads");
+import { getCloudflareBindings, getDb, newId } from "./db";
 
 const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" }> = {
   "image/jpeg": { ext: ".jpg", maxBytes: 5 * 1024 * 1024, kind: "image" },
@@ -47,20 +43,40 @@ export async function saveUploadedMedia(uploaderId: string, file: File) {
     throw new Error("File content does not match declared file type");
   }
 
-  if (!fs.existsSync(UPLOAD_DIR)) {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-  }
-
   const id = newId("med");
   const filename = `${id}${spec.ext}`;
-  const fullPath = path.join(UPLOAD_DIR, filename);
-  fs.writeFileSync(fullPath, buffer);
+  const { MEDIA_BUCKET } = await getCloudflareBindings();
 
-  const db = getDb();
-  db.prepare(
+  let storagePath: string;
+  if (MEDIA_BUCKET) {
+    // Store natively in Cloudflare R2
+    await MEDIA_BUCKET.put(filename, new Uint8Array(arrayBuffer), {
+      httpMetadata: { contentType: file.type },
+    });
+    storagePath = `r2://${filename}`;
+  } else {
+    // Local disk fallback
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const uploadDir = process.env.KORA_UPLOAD_DIR || path.join(process.cwd(), "data", "uploads");
+    if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+    const fullPath = path.join(uploadDir, filename);
+    fs.writeFileSync(fullPath, buffer);
+    storagePath = fullPath;
+  }
+
+  const db = await getDb();
+  await db.run(
     `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, uploaderId, filename, file.type, buffer.length, fullPath, Date.now());
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    uploaderId,
+    filename,
+    file.type,
+    buffer.length,
+    storagePath,
+    Date.now()
+  );
 
   return {
     id,

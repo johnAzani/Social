@@ -7,28 +7,21 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await context.params;
-  const db = getDb();
-  const isMember = db
-    .prepare("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?")
-    .get(id, user.id);
+  const db = await getDb();
+  const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  db.prepare("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?").run(
-    Date.now(),
-    id,
-    user.id
-  );
+  await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
 
-  const messages = db
-    .prepare(
-      `SELECT m.*, u.username as sender_username, u.display_name as sender_name
-       FROM messages m
-       JOIN users u ON u.id = m.sender_id
-       WHERE m.conversation_id = ?
-       ORDER BY m.created_at ASC
-       LIMIT 100`
-    )
-    .all(id);
+  const messages = await db.all(
+    `SELECT m.*, u.username as sender_username, u.display_name as sender_name
+     FROM messages m
+     JOIN users u ON u.id = m.sender_id
+     WHERE m.conversation_id = ?
+     ORDER BY m.created_at ASC
+     LIMIT 100`,
+    id
+  );
 
   return NextResponse.json({ messages });
 }
@@ -38,10 +31,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await context.params;
-  const db = getDb();
-  const isMember = db
-    .prepare("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?")
-    .get(id, user.id);
+  const db = await getDb();
+  const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const body = await req.json();
@@ -53,19 +44,28 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   const mid = newId("msg");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(mid, id, user.id, content, mediaUrl, mediaMime, now);
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    mid,
+    id,
+    user.id,
+    content,
+    mediaUrl,
+    mediaMime,
+    now
+  );
 
-  db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(now, id);
+  await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, id);
 
-  const peer = db
-    .prepare("SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ? LIMIT 1")
-    .get(id, user.id) as { user_id: string } | undefined;
+  const peer = await db.get<{ user_id: string }>(
+    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ? LIMIT 1",
+    id,
+    user.id
+  );
 
   if (peer) {
-    createNotification({
+    await createNotification({
       userId: peer.user_id,
       actorId: user.id,
       type: "message",
@@ -74,12 +74,11 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     });
   }
 
-  const msg = db
-    .prepare(
-      `SELECT m.*, u.username as sender_username, u.display_name as sender_name
-       FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`
-    )
-    .get(mid);
+  const msg = await db.get(
+    `SELECT m.*, u.username as sender_username, u.display_name as sender_name
+     FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`,
+    mid
+  );
 
   return NextResponse.json({ message: msg }, { status: 201 });
 }

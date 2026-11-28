@@ -25,10 +25,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE username = ? OR email = ?")
-      .get(username, email);
+    const db = await getDb();
+    const existing = await db.get("SELECT id FROM users WHERE username = ? OR email = ?", username, email);
     if (existing) {
       return NextResponse.json({ error: "Username or email is already taken." }, { status: 409 });
     }
@@ -37,21 +35,27 @@ export async function POST(req: Request) {
     const now = Date.now();
     const passwordHash = hashPasswordSync(password);
 
-    db.prepare(
+    await db.run(
       `INSERT INTO users (id, username, email, password_hash, display_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, username, email, passwordHash, displayName.slice(0, 50), now, now);
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      username,
+      email,
+      passwordHash,
+      displayName.slice(0, 50),
+      now,
+      now
+    );
 
     await createSession(id, req.headers.get("user-agent") || "");
-    logAudit(id, "user.register", "user", id, username);
+    await logAudit(id, "user.register", "user", id, username);
 
-    const user = db
-      .prepare(
-        `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
-                role, is_verified, is_private, data_saver, created_at
-         FROM users WHERE id = ?`
-      )
-      .get(id);
+    const user = await db.get(
+      `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+              role, is_verified, is_private, data_saver, created_at
+       FROM users WHERE id = ?`,
+      id
+    );
 
     return NextResponse.json({ user }, { status: 201 });
   } catch (err: unknown) {

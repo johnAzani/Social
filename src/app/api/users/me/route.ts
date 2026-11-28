@@ -16,21 +16,30 @@ export async function PATCH(req: Request) {
   const isPrivate = body.is_private !== undefined ? (body.is_private ? 1 : 0) : user.is_private;
   const dataSaver = body.data_saver !== undefined ? (body.data_saver ? 1 : 0) : user.data_saver;
 
-  const db = getDb();
-  db.prepare(
+  const db = await getDb();
+  await db.run(
     `UPDATE users
      SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
          is_private = ?, data_saver = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(displayName || user.username, bio, location, website, avatarUrl, coverUrl, isPrivate, dataSaver, Date.now(), user.id);
+     WHERE id = ?`,
+    displayName || user.username,
+    bio,
+    location,
+    website,
+    avatarUrl,
+    coverUrl,
+    isPrivate,
+    dataSaver,
+    Date.now(),
+    user.id
+  );
 
-  const updated = db
-    .prepare(
-      `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
-              role, is_verified, is_private, data_saver, created_at
-       FROM users WHERE id = ?`
-    )
-    .get(user.id);
+  const updated = await db.get(
+    `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+            role, is_verified, is_private, data_saver, created_at
+     FROM users WHERE id = ?`,
+    user.id
+  );
 
   return NextResponse.json({ user: updated });
 }
@@ -39,9 +48,9 @@ export async function DELETE() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const db = getDb();
-  logAudit(user.id, "user.delete_account", "user", user.id, user.username);
-  db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
+  const db = await getDb();
+  await logAudit(user.id, "user.delete_account", "user", user.id, user.username);
+  await db.run("DELETE FROM users WHERE id = ?", user.id);
   await destroySession();
   return NextResponse.json({ ok: true });
 }

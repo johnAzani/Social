@@ -19,22 +19,23 @@ export function isTelegramConfigured(): boolean {
   return Boolean(process.env.TELEGRAM_BOT_TOKEN);
 }
 
-/**
- * Sends a non-blocking archive/ops message to a private Telegram channel.
- * Gracefully degrades to a local audit record if Telegram is not configured.
- * Never used for passwords, sessions, or private user DMs.
- */
 export async function sendTelegramArchive(kind: TelegramChannelKind, text: string): Promise<{ ok: boolean; status: string; messageId?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = getChannelId(kind);
-  const db = getDb();
+  const db = await getDb();
   const now = Date.now();
 
   if (!token || !chatId) {
-    db.prepare(
+    await db.run(
       `INSERT INTO backup_records (id, channel, status, telegram_message_id, summary, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(newId("bkp"), kind, "skipped_unconfigured", "", text.slice(0, 200), now);
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      newId("bkp"),
+      kind,
+      "skipped_unconfigured",
+      "",
+      text.slice(0, 200),
+      now
+    );
     return { ok: true, status: "skipped_unconfigured" };
   }
 
@@ -52,17 +53,29 @@ export async function sendTelegramArchive(kind: TelegramChannelKind, text: strin
     const messageId = data.result?.message_id ? String(data.result.message_id) : "";
     const status = data.ok ? "sent" : "failed";
 
-    db.prepare(
+    await db.run(
       `INSERT INTO backup_records (id, channel, status, telegram_message_id, summary, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(newId("bkp"), kind, status, messageId, text.slice(0, 200), now);
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      newId("bkp"),
+      kind,
+      status,
+      messageId,
+      text.slice(0, 200),
+      now
+    );
 
     return { ok: Boolean(data.ok), status, messageId };
   } catch {
-    db.prepare(
+    await db.run(
       `INSERT INTO backup_records (id, channel, status, telegram_message_id, summary, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(newId("bkp"), kind, "error", "", text.slice(0, 200), now);
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      newId("bkp"),
+      kind,
+      "error",
+      "",
+      text.slice(0, 200),
+      now
+    );
     return { ok: false, status: "error" };
   }
 }

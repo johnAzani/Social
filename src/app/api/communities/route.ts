@@ -4,20 +4,18 @@ import { getCurrentUser } from "@/lib/auth";
 
 export async function GET() {
   const me = await getCurrentUser();
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT c.*,
-              (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
-              (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id) as post_count
-       FROM communities c
-       ORDER BY member_count DESC, c.created_at DESC`
-    )
-    .all() as Array<Record<string, unknown>>;
+  const db = await getDb();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT c.*,
+            (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
+            (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id) as post_count
+     FROM communities c
+     ORDER BY member_count DESC, c.created_at DESC`
+  );
 
   const joinedSet = new Set<string>();
   if (me) {
-    for (const r of db.prepare("SELECT community_id FROM community_members WHERE user_id = ?").all(me.id) as { community_id: string }[]) {
+    for (const r of await db.all<{ community_id: string }>("SELECT community_id FROM community_members WHERE user_id = ?", me.id)) {
       joinedSet.add(r.community_id);
     }
   }
@@ -46,19 +44,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Community name must be at least 3 characters." }, { status: 400 });
   }
 
-  const db = getDb();
-  const exists = db.prepare("SELECT id FROM communities WHERE slug = ?").get(slug);
+  const db = await getDb();
+  const exists = await db.get("SELECT id FROM communities WHERE slug = ?", slug);
   if (exists) return NextResponse.json({ error: "A Circle with that name already exists." }, { status: 409 });
 
   const id = newId("cir");
   const now = Date.now();
-  db.prepare(
+  await db.run(
     `INSERT INTO communities (id, slug, name, description, category, rules, owner_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, slug, name, description, category, rules, user.id, now);
-  db.prepare(
-    `INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)`
-  ).run(id, user.id, now);
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    slug,
+    name,
+    description,
+    category,
+    rules,
+    user.id,
+    now
+  );
+  await db.run(
+    `INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)`,
+    id,
+    user.id,
+    now
+  );
 
   return NextResponse.json({ id, slug }, { status: 201 });
 }
