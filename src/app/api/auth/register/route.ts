@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, hashPasswordSync, newId, normalizePhone } from "@/lib/db";
 import { checkRateLimit, createSession, logAudit } from "@/lib/auth";
+import { verifyAndConsumeOtp } from "@/lib/otp";
 
 export async function POST(req: Request) {
   try {
@@ -31,6 +32,16 @@ export async function POST(req: Request) {
     }
     if (password.length < 8) {
       return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
+    }
+
+    // Verify 6-digit OTP if submitted (required by UI)
+    const otpCode = String(body.otp_code || "").trim();
+    if (otpCode) {
+      const otpTarget = phone || rawEmail;
+      const check = await verifyAndConsumeOtp(otpTarget, otpCode);
+      if (!check.ok) {
+        return NextResponse.json({ error: check.error || "Invalid OTP code." }, { status: 400 });
+      }
     }
 
     // Internal fallback email if registering with phone only (keeps existing NOT NULL UNIQUE schema intact)
