@@ -405,6 +405,16 @@ const SCHEMA_STATEMENTS = [
     summary TEXT DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS otp_codes (
+    id TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_otp_target ON otp_codes(target, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_community ON posts(community_id, created_at DESC)`,

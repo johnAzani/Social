@@ -1730,10 +1730,40 @@ function AuthModal({
   const [signupMethod, setSignupMethod] = useState<"phone" | "email">("phone");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSentInfo, setOtpSentInfo] = useState("");
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const sendOtp = async () => {
+    setError("");
+    setOtpSentInfo("");
+    const target = signupMethod === "phone" ? phone : email;
+    if (!target.trim()) {
+      setError(`Enter your ${signupMethod} first.`);
+      return;
+    }
+    setSendingOtp(true);
+    const res = await fetch("/api/auth/otp/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: signupMethod, target }),
+    });
+    const data = await res.json();
+    setSendingOtp(false);
+    if (!res.ok) {
+      setError(data.error || "Could not send OTP");
+      return;
+    }
+    if (data.dev_code) {
+      setOtpSentInfo(`OTP sent! (Demo mode — code: ${data.dev_code})`);
+    } else {
+      setOtpSentInfo(`6-digit OTP sent to ${data.target} via ${data.provider}!`);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1747,6 +1777,7 @@ function AuthModal({
             username,
             email: signupMethod === "email" ? email : "",
             phone: signupMethod === "phone" ? phone : "",
+            otp_code: otpCode,
             display_name: displayName || username,
             password,
           };
@@ -1823,24 +1854,55 @@ function AuthModal({
               className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
             />
             {signupMethod === "phone" ? (
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone (e.g. 08012345678 or +234...)"
-                required
-                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Phone (e.g. 08012345678)"
+                  required
+                  className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={sendOtp}
+                  disabled={sendingOtp}
+                  className="px-3 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 text-xs font-semibold shrink-0"
+                >
+                  {sendingOtp ? "..." : "Send OTP"}
+                </button>
+              </div>
             ) : (
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email address"
-                required
-                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email address"
+                  required
+                  className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={sendOtp}
+                  disabled={sendingOtp}
+                  className="px-3 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 text-xs font-semibold shrink-0"
+                >
+                  {sendingOtp ? "..." : "Send OTP"}
+                </button>
+              </div>
             )}
+            {otpSentInfo && (
+              <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs">{otpSentInfo}</div>
+            )}
+            <input
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value)}
+              placeholder="Enter 6-digit OTP code"
+              required
+              maxLength={6}
+              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm tracking-widest"
+            />
           </>
         )}
 
