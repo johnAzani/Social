@@ -1808,6 +1808,22 @@ function AuthModal({
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
         </div>
 
+        <a
+          href="/api/auth/google"
+          className={`w-full py-2.5 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 transition ${
+            dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
+          }`}
+        >
+          <span className="font-black text-base bg-gradient-to-r from-blue-500 via-red-500 to-yellow-500 bg-clip-text text-transparent">G</span>
+          Continue with Google
+        </a>
+
+        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+          <div className="flex-1 h-px bg-zinc-800" />
+          <span>or</span>
+          <div className="flex-1 h-px bg-zinc-800" />
+        </div>
+
         {error && <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs">{error}</div>}
 
         {mode === "login" ? (
