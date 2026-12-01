@@ -44,6 +44,7 @@ import type {
   Message,
   NotificationItem,
 } from "./types";
+import { compressImageFile } from "@/lib/compress";
 
 type NavView =
   | "home"
@@ -134,6 +135,9 @@ export default function KoraApp() {
   const [showPollBuilder, setShowPollBuilder] = useState(false);
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Admin state
@@ -246,6 +250,9 @@ export default function KoraApp() {
     void loadStories();
     void loadCommunities();
     void loadSearch("");
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
   }, [loadMe, loadStories, loadCommunities, loadSearch]);
 
   useEffect(() => {
@@ -294,12 +301,13 @@ export default function KoraApp() {
   };
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
     if (!me) {
       setAuthModal("login");
       return;
     }
+    const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
     const fd = new FormData();
     fd.append("file", file);
     const res = await fetch("/api/media/upload", { method: "POST", body: fd });
@@ -309,7 +317,49 @@ export default function KoraApp() {
       return;
     }
     setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: data.asset.kind });
-    showToast("Media uploaded!");
+    const savedKb = Math.max(0, Math.round((rawFile.size - file.size) / 1024));
+    showToast(savedKb > 20 ? `Uploaded! Compressed & saved ${savedKb}KB` : "Media uploaded!");
+  };
+
+  const toggleVoiceRecord = async () => {
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (res.ok) {
+          setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: "audio" });
+          showToast("Voice note recorded!");
+        } else {
+          showToast(data.error || "Voice upload failed");
+        }
+      };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      setRecording(true);
+      showToast("Recording voice note... tap mic again to stop");
+    } catch {
+      showToast("Microphone permission denied or unavailable");
+    }
   };
 
   const handleCreatePost = async (e: React.FormEvent) => {
@@ -966,6 +1016,14 @@ export default function KoraApp() {
                       className={`p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400`}
                     >
                       <Film className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleVoiceRecord}
+                      title={recording ? "Stop recording" : "Record voice note"}
+                      className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-indigo-500/15 text-indigo-400"}`}
+                    >
+                      <Mic className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
@@ -1904,6 +1962,9 @@ function EditProfileModal({
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
   const [website, setWebsite] = useState(user.website);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1915,15 +1976,32 @@ function EditProfileModal({
     if (res.ok) onSaved();
   };
 
+  const changePassword = async () => {
+    setStatusMsg("");
+    const res = await fetch("/api/users/me/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setCurrentPassword("");
+      setNewPassword("");
+      setStatusMsg("Password updated!");
+    } else {
+      setStatusMsg(d.error || "Could not update password");
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto" onClick={onClose}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
-          <h3 className="font-bold">Edit Profile</h3>
+          <h3 className="font-bold">Edit Profile & Settings</h3>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
         </div>
         <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
@@ -1931,8 +2009,54 @@ function EditProfileModal({
         <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
         <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="Website URL" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
         <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">
-          Save Changes
+          Save Profile
         </button>
+
+        <div className="pt-3 border-t border-zinc-800 space-y-2">
+          <div className="text-xs font-bold text-indigo-400">Security & Data</div>
+          <input
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Current password"
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-xs"
+          />
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="New password (min 8 chars)"
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            onClick={changePassword}
+            className="w-full py-2 rounded-xl border border-indigo-500/40 text-indigo-400 text-xs font-semibold"
+          >
+            Update Password
+          </button>
+          {statusMsg && <div className="text-xs text-emerald-400">{statusMsg}</div>}
+
+          <div className="flex gap-2 pt-2">
+            <a
+              href="/api/users/me/export"
+              className="flex-1 text-center py-2 rounded-xl border border-zinc-700 text-xs font-semibold"
+            >
+              Export Data
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm("Permanently delete your account and all posts?")) return;
+                const res = await fetch("/api/users/me", { method: "DELETE" });
+                if (res.ok) window.location.reload();
+              }}
+              className="flex-1 py-2 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold"
+            >
+              Delete Account
+            </button>
+          </div>
+        </div>
       </form>
     </div>
   );
