@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb, verifyPasswordSync } from "@/lib/db";
+import { getDb, normalizePhone, verifyPasswordSync } from "@/lib/db";
 import { checkRateLimit, createSession, logAudit } from "@/lib/auth";
 
 export async function POST(req: Request) {
@@ -10,11 +10,13 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const identifier = String(body.identifier || body.email || body.username || "").trim().toLowerCase();
+    const rawId = String(body.identifier || body.email || body.phone || body.username || "").trim();
+    const identifier = rawId.toLowerCase();
+    const normalizedPhone = normalizePhone(rawId);
     const password = String(body.password || "");
 
     if (!identifier || !password) {
-      return NextResponse.json({ error: "Username/email and password are required." }, { status: 400 });
+      return NextResponse.json({ error: "Username/email/phone and password are required." }, { status: 400 });
     }
 
     const db = await getDb();
@@ -22,6 +24,7 @@ export async function POST(req: Request) {
       id: string;
       username: string;
       email: string;
+      phone: string | null;
       password_hash: string;
       display_name: string;
       bio: string;
@@ -35,7 +38,12 @@ export async function POST(req: Request) {
       is_suspended: number;
       data_saver: number;
       created_at: number;
-    }>("SELECT * FROM users WHERE username = ? OR email = ?", identifier, identifier);
+    }>(
+      "SELECT * FROM users WHERE username = ? OR email = ? OR (phone IS NOT NULL AND phone = ?)",
+      identifier,
+      identifier,
+      normalizedPhone || "__none__"
+    );
 
     if (!row || !verifyPasswordSync(password, row.password_hash)) {
       return NextResponse.json({ error: "Invalid credentials." }, { status: 401 });

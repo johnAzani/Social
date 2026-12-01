@@ -1727,7 +1727,9 @@ function AuthModal({
 }) {
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
+  const [signupMethod, setSignupMethod] = useState<"phone" | "email">("phone");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -1741,7 +1743,13 @@ function AuthModal({
     const payload =
       mode === "login"
         ? { identifier, password }
-        : { username, email, display_name: displayName || username, password };
+        : {
+            username,
+            email: signupMethod === "email" ? email : "",
+            phone: signupMethod === "phone" ? phone : "",
+            display_name: displayName || username,
+            password,
+          };
 
     const res = await fetch(endpoint, {
       method: "POST",
@@ -1775,12 +1783,32 @@ function AuthModal({
           <input
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="Username or email"
+            placeholder="Username, email, or phone number"
             required
             className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
           />
         ) : (
           <>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-zinc-800/40">
+              <button
+                type="button"
+                onClick={() => setSignupMethod("phone")}
+                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                  signupMethod === "phone" ? "bg-indigo-600 text-white" : "text-zinc-400"
+                }`}
+              >
+                Phone Number
+              </button>
+              <button
+                type="button"
+                onClick={() => setSignupMethod("email")}
+                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                  signupMethod === "email" ? "bg-indigo-600 text-white" : "text-zinc-400"
+                }`}
+              >
+                Email
+              </button>
+            </div>
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -1794,14 +1822,25 @@ function AuthModal({
               placeholder="Display name"
               className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
             />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
-              required
-              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-            />
+            {signupMethod === "phone" ? (
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Phone (e.g. 08012345678 or +234...)"
+                required
+                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+              />
+            ) : (
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email address"
+                required
+                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+              />
+            )}
           </>
         )}
 

@@ -37,6 +37,23 @@ export function newId(prefix = ""): string {
   return prefix ? `${prefix}_${raw}` : raw;
 }
 
+/**
+ * Normalizes phone numbers to E.164-like format.
+ * Supports Nigerian local numbers (e.g. 08012345678 -> +2348012345678)
+ * and international numbers (+...). Returns "" if invalid.
+ */
+export function normalizePhone(input: string): string {
+  const cleaned = input.replace(/[\s\-().]/g, "");
+  if (!cleaned) return "";
+  if (/^0[789][01]\d{8}$/.test(cleaned)) {
+    return `+234${cleaned.slice(1)}`;
+  }
+  if (/^\+?\d{7,15}$/.test(cleaned)) {
+    return cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
+  }
+  return "";
+}
+
 export function hashPasswordSync(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");

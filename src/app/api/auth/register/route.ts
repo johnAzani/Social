@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb, hashPasswordSync, newId } from "@/lib/db";
+import { getDb, hashPasswordSync, newId, normalizePhone } from "@/lib/db";
 import { checkRateLimit, createSession, logAudit } from "@/lib/auth";
 
 export async function POST(req: Request) {
@@ -11,24 +11,37 @@ export async function POST(req: Request) {
 
     const body = await req.json();
     const username = String(body.username || "").trim().toLowerCase();
-    const email = String(body.email || "").trim().toLowerCase();
+    const rawEmail = String(body.email || "").trim().toLowerCase();
+    const rawPhone = String(body.phone || "").trim();
+    const phone = rawPhone ? normalizePhone(rawPhone) : "";
     const password = String(body.password || "");
     const displayName = String(body.display_name || username).trim();
 
     if (!/^[a-z0-9_]{3,24}$/.test(username)) {
       return NextResponse.json({ error: "Username must be 3-24 characters (letters, numbers, underscores)." }, { status: 400 });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!rawEmail && !rawPhone) {
+      return NextResponse.json({ error: "Please provide either an email address or a phone number." }, { status: 400 });
+    }
+    if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
       return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
+    }
+    if (rawPhone && !phone) {
+      return NextResponse.json({ error: "Please enter a valid phone number (e.g. 08012345678 or +2348012345678)." }, { status: 400 });
     }
     if (password.length < 8) {
       return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
     }
 
+    // Internal fallback email if registering with phone only (keeps existing NOT NULL UNIQUE schema intact)
+    const email = rawEmail || `${phone.replace("+", "")}@phone.kora.local`;
+
     const db = await getDb();
-    const existing = await db.get("SELECT id FROM users WHERE username = ? OR email = ?", username, email);
+    const existing = phone
+      ? await db.get("SELECT id FROM users WHERE username = ? OR email = ? OR phone = ?", username, email, phone)
+      : await db.get("SELECT id FROM users WHERE username = ? OR email = ?", username, email);
     if (existing) {
-      return NextResponse.json({ error: "Username or email is already taken." }, { status: 409 });
+      return NextResponse.json({ error: "Username, email, or phone number is already registered." }, { status: 409 });
     }
 
     const id = newId("usr");
@@ -36,11 +49,12 @@ export async function POST(req: Request) {
     const passwordHash = hashPasswordSync(password);
 
     await db.run(
-      `INSERT INTO users (id, username, email, password_hash, display_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (id, username, email, phone, password_hash, display_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       username,
       email,
+      phone || null,
       passwordHash,
       displayName.slice(0, 50),
       now,
@@ -51,7 +65,7 @@ export async function POST(req: Request) {
     await logAudit(id, "user.register", "user", id, username);
 
     const user = await db.get(
-      `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+      `SELECT id, username, email, phone, display_name, bio, location, website, avatar_url, cover_url,
               role, is_verified, is_private, data_saver, created_at
        FROM users WHERE id = ?`,
       id
