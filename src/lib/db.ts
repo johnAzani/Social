@@ -429,6 +429,22 @@ async function initSchema(db: DbClient) {
   for (const stmt of SCHEMA_STATEMENTS) {
     await db.run(stmt);
   }
+  const additiveMigrations = [
+    "ALTER TABLE users ADD COLUMN phone TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL",
+    "ALTER TABLE conversations ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversations ADD COLUMN title TEXT DEFAULT ''",
+    "ALTER TABLE messages ADD COLUMN reply_to_id TEXT",
+    "ALTER TABLE messages ADD COLUMN reactions TEXT DEFAULT '{}'",
+    "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
+  ];
+  for (const sql of additiveMigrations) {
+    try {
+      await db.run(sql);
+    } catch {
+      // Already applied
+    }
+  }
 }
 
 async function seedIfEmpty(db: DbClient) {

@@ -107,11 +107,16 @@ export interface Community {
 
 export interface Conversation {
   id: string;
+  is_group?: number;
+  title?: string;
+  member_count?: number;
+  unread_count?: number;
   peer_id: string;
   peer_username: string;
   peer_name: string;
   peer_avatar: string;
   last_message: string | null;
+  last_message_mime?: string | null;
   last_message_at: number | null;
 }
 
@@ -123,6 +128,12 @@ export interface Message {
   sender_name: string;
   content: string;
   media_url: string;
+  media_mime?: string;
+  reply_to_id?: string | null;
+  reply_to_content?: string | null;
+  reply_to_sender?: string | null;
+  reactions?: string;
+  is_deleted?: number;
   created_at: number;
 }
 
