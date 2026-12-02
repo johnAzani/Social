@@ -4,7 +4,7 @@
   "description": "Your voice, your circle, zero noise. Fast, data-efficient social media for everyone.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#09090b",
-  "theme_color": "#4f46e5",
+  "background_color": "#0b141a",
+  "theme_color": "#00a884",
   "orientation": "portrait-primary"
 }

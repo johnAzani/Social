@@ -74,7 +74,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
   const initials = (name || "K").slice(0, 2).toUpperCase();
   return (
     <div
-      className={`${sz} rounded-full bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 text-white font-bold flex items-center justify-center shrink-0`}
+      className={`${sz} rounded-full bg-gradient-to-br from-emerald-500 via-violet-500 to-teal-500 text-white font-bold flex items-center justify-center shrink-0`}
     >
       {initials}
     </div>
@@ -627,7 +627,7 @@ export default function KoraApp() {
     }
   };
 
-  const bgMain = dark ? "bg-zinc-950 text-zinc-100" : "bg-zinc-50 text-zinc-900";
+  const bgMain = dark ? "bg-[#0b141a] text-[#e9edef]" : "bg-zinc-50 text-zinc-900";
   const cardBg = dark ? "bg-zinc-900/90 border-zinc-800" : "bg-white border-zinc-200";
   const subtleText = dark ? "text-zinc-400" : "text-zinc-500";
   const inputBg = dark
@@ -645,12 +645,12 @@ export default function KoraApp() {
           <div>
             <div className="flex items-center gap-1.5 font-semibold text-sm group-hover:underline">
               <span>{post.author_name}</span>
-              {post.author_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" /> : null}
+              {post.author_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : null}
             </div>
             <div className={`text-xs ${subtleText}`}>
               @{post.author_username} · {timeAgo(post.created_at)}
               {post.community_name && (
-                <span className="ml-1.5 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 font-medium">
+                <span className="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
                   {post.community_name}
                 </span>
               )}
@@ -687,7 +687,7 @@ export default function KoraApp() {
                   setActiveHashtag(part.slice(1));
                   setView("home");
                 }}
-                className="text-indigo-400 hover:underline font-medium"
+                className="text-emerald-400 hover:underline font-medium"
               >
                 {part}
               </button>
@@ -719,8 +719,8 @@ export default function KoraApp() {
             />
           )}
           {post.media_mime.startsWith("audio/") && (
-            <div className="p-3 bg-indigo-500/10 flex items-center gap-3">
-              <Mic className="w-5 h-5 text-indigo-400 shrink-0" />
+            <div className="p-3 bg-emerald-500/10 flex items-center gap-3">
+              <Mic className="w-5 h-5 text-emerald-400 shrink-0" />
               <audio src={post.media_url} controls className="w-full h-9" />
             </div>
           )}
@@ -738,11 +738,11 @@ export default function KoraApp() {
                 key={opt.id}
                 onClick={() => handleInteract(post.id, "vote", opt.id)}
                 className={`w-full relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
-                  selected ? "border-indigo-500 bg-indigo-500/10" : dark ? "border-zinc-800 hover:border-zinc-700" : "border-zinc-200 hover:border-zinc-300"
+                  selected ? "border-emerald-500 bg-emerald-500/10" : dark ? "border-zinc-800 hover:border-zinc-700" : "border-zinc-200 hover:border-zinc-300"
                 }`}
               >
                 <div
-                  className="absolute inset-y-0 left-0 bg-indigo-500/20 transition-all"
+                  className="absolute inset-y-0 left-0 bg-emerald-500/20 transition-all"
                   style={{ width: `${pct}%` }}
                 />
                 <div className="relative flex justify-between items-center">
@@ -789,10 +789,10 @@ export default function KoraApp() {
         <button
           onClick={() => handleInteract(post.id, "bookmark")}
           className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
-            post.bookmarked ? "text-indigo-400 bg-indigo-500/10" : "hover:bg-zinc-800/40"
+            post.bookmarked ? "text-emerald-400 bg-emerald-500/10" : "hover:bg-zinc-800/40"
           }`}
         >
-          <Bookmark className={`w-4 h-4 ${post.bookmarked ? "fill-indigo-400" : ""}`} />
+          <Bookmark className={`w-4 h-4 ${post.bookmarked ? "fill-emerald-400" : ""}`} />
         </button>
 
         {me && me.id === post.author_id ? (
@@ -850,11 +850,11 @@ export default function KoraApp() {
               onChange={(e) => setCommentInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && submitComment(post.id)}
               placeholder="Write a reply..."
-              className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none focus:border-indigo-500 ${inputBg}`}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none focus:border-emerald-500 ${inputBg}`}
             />
             <button
               onClick={() => submitComment(post.id)}
-              className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
             >
               Reply
             </button>
@@ -877,7 +877,7 @@ export default function KoraApp() {
             }}
             className="flex items-center gap-2 font-black text-lg tracking-tight"
           >
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center text-white text-sm">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-sm">
               K
             </span>
             <span>Kora</span>
@@ -887,7 +887,7 @@ export default function KoraApp() {
             <button
               onClick={() => setView("notifications")}
               title="Notifications"
-              className={`md:hidden relative p-2 rounded-xl border ${view === "notifications" ? "border-indigo-500 text-indigo-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
+              className={`md:hidden relative p-2 rounded-xl border ${view === "notifications" ? "border-emerald-500 text-emerald-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -923,7 +923,7 @@ export default function KoraApp() {
             {me ? (
               <button
                 onClick={() => openProfile(me.username)}
-                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-xs font-semibold whitespace-nowrap"
+                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-xs font-semibold whitespace-nowrap"
               >
                 <Avatar name={me.display_name} url={me.avatar_url} size="sm" />
                 <span className="hidden sm:inline">@{me.username}</span>
@@ -931,7 +931,7 @@ export default function KoraApp() {
             ) : (
               <button
                 onClick={() => setAuthModal("login")}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap shrink-0"
               >
                 Sign in
               </button>
@@ -968,7 +968,7 @@ export default function KoraApp() {
                 }}
                 className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                   active
-                    ? "bg-indigo-600 text-white shadow-sm"
+                    ? "bg-emerald-600 text-white shadow-sm"
                     : dark
                     ? "text-zinc-300 hover:bg-zinc-900"
                     : "text-zinc-700 hover:bg-zinc-200/70"
@@ -990,7 +990,7 @@ export default function KoraApp() {
               onClick={() => openProfile(me.username)}
               className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                 view === "profile" && profileUsername === me.username
-                  ? "bg-indigo-600 text-white"
+                  ? "bg-emerald-600 text-white"
                   : dark
                   ? "text-zinc-300 hover:bg-zinc-900"
                   : "text-zinc-700 hover:bg-zinc-200/70"
@@ -1053,7 +1053,7 @@ export default function KoraApp() {
                     onClick={() => (me ? setStoryModalOpen(true) : setAuthModal("login"))}
                     className="flex flex-col items-center gap-1 shrink-0"
                   >
-                    <div className="w-14 h-14 rounded-full border-2 border-dashed border-indigo-500 flex items-center justify-center bg-indigo-500/10 text-indigo-400">
+                    <div className="w-14 h-14 rounded-full border-2 border-dashed border-emerald-500 flex items-center justify-center bg-emerald-500/10 text-emerald-400">
                       <Plus className="w-5 h-5" />
                     </div>
                     <span className="text-[11px] font-medium">Add Story</span>
@@ -1068,7 +1068,7 @@ export default function KoraApp() {
                       }}
                       className="flex flex-col items-center gap-1 shrink-0"
                     >
-                      <div className="p-0.5 rounded-full bg-gradient-to-tr from-indigo-500 via-fuchsia-500 to-amber-400">
+                      <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
                         <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
                           <Avatar name={st.author_name} url={st.author_avatar} size="md" />
                         </div>
@@ -1081,8 +1081,8 @@ export default function KoraApp() {
 
               {/* Active Filter Banner */}
               {(activeCommunityId || activeHashtag) && (
-                <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-sm">
-                  <span className="font-semibold text-indigo-300">
+                <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm">
+                  <span className="font-semibold text-emerald-300">
                     {activeHashtag ? `Filtering by #${activeHashtag}` : "Filtering by Circle"}
                   </span>
                   <button
@@ -1104,7 +1104,7 @@ export default function KoraApp() {
                     key={t}
                     onClick={() => setFeedTab(t)}
                     className={`flex-1 py-2 rounded-lg text-xs font-semibold capitalize transition ${
-                      feedTab === t ? "bg-indigo-600 text-white" : subtleText
+                      feedTab === t ? "bg-emerald-600 text-white" : subtleText
                     }`}
                   >
                     {t === "foryou" ? "For You" : t}
@@ -1160,13 +1160,13 @@ export default function KoraApp() {
                     void loadSearch(e.target.value);
                   }}
                   placeholder="Search people, posts, #hashtags, or Circles..."
-                  className={`w-full rounded-2xl border pl-10 pr-4 py-3 text-sm outline-none focus:border-indigo-500 ${inputBg}`}
+                  className={`w-full rounded-2xl border pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-500 ${inputBg}`}
                 />
               </div>
 
               {searchRes.users.length > 0 && (
                 <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">People</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">People</h3>
                   {searchRes.users.map((u) => (
                     <div key={u.id} className="flex items-center justify-between">
                       <button onClick={() => openProfile(u.username)} className="flex items-center gap-3 text-left">
@@ -1178,7 +1178,7 @@ export default function KoraApp() {
                       </button>
                       <button
                         onClick={() => openProfile(u.username)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/15 text-indigo-400"
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-400"
                       >
                         View
                       </button>
@@ -1189,7 +1189,7 @@ export default function KoraApp() {
 
               {searchRes.posts.length > 0 && (
                 <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">Matching Posts</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Matching Posts</h3>
                   {searchRes.posts.map((p) => (
                     <div key={p.id} className={`p-3 rounded-xl ${dark ? "bg-zinc-800/50" : "bg-zinc-100"}`}>
                       <div className="text-xs font-semibold">
@@ -1202,7 +1202,7 @@ export default function KoraApp() {
               )}
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">Trending Hashtags</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending Hashtags</h3>
                 <div className="flex flex-wrap gap-2">
                   {searchRes.hashtags.map((h) => (
                     <button
@@ -1211,7 +1211,7 @@ export default function KoraApp() {
                         setActiveHashtag(h.tag);
                         setView("home");
                       }}
-                      className="px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25"
+                      className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
                     >
                       #{h.tag} ({h.post_count})
                     </button>
@@ -1231,7 +1231,7 @@ export default function KoraApp() {
                 </div>
                 <button
                   onClick={() => (me ? setCreateCircleOpen(true) : setAuthModal("login"))}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" /> New Circle
                 </button>
@@ -1242,7 +1242,7 @@ export default function KoraApp() {
                   <div key={c.id} className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 font-semibold">
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
                           {c.category}
                         </span>
                         <h3 className="font-bold text-base mt-1">{c.name}</h3>
@@ -1257,7 +1257,7 @@ export default function KoraApp() {
                         className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 ${
                           c.is_member
                             ? "border border-zinc-700 text-zinc-300"
-                            : "bg-indigo-600 text-white"
+                            : "bg-emerald-600 text-white"
                         }`}
                       >
                         {c.is_member ? "Joined" : "Join"}
@@ -1270,7 +1270,7 @@ export default function KoraApp() {
                           setActiveCommunityId(c.id);
                           setView("home");
                         }}
-                        className="text-indigo-400 font-semibold hover:underline"
+                        className="text-emerald-400 font-semibold hover:underline"
                       >
                         View Feed →
                       </button>
@@ -1309,7 +1309,7 @@ export default function KoraApp() {
                       await fetch("/api/notifications", { method: "PATCH" });
                       void loadNotifications();
                     }}
-                    className="text-xs text-indigo-400 hover:underline"
+                    className="text-xs text-emerald-400 hover:underline"
                   >
                     Mark all read
                   </button>
@@ -1323,7 +1323,7 @@ export default function KoraApp() {
                     <div
                       key={n.id}
                       className={`p-3 rounded-xl text-xs flex justify-between items-center ${
-                        n.is_read ? (dark ? "bg-zinc-900" : "bg-zinc-50") : "bg-indigo-500/15 border border-indigo-500/30"
+                        n.is_read ? (dark ? "bg-zinc-900" : "bg-zinc-50") : "bg-emerald-500/15 border border-emerald-500/30"
                       }`}
                     >
                       <span>{n.message}</span>
@@ -1339,7 +1339,7 @@ export default function KoraApp() {
           {view === "profile" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-                <div className="h-28 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600" />
+                <div className="h-28 bg-gradient-to-r from-emerald-600 via-violet-600 to-teal-600" />
                 <div className="p-4 -mt-10">
                   <div className="flex items-end justify-between">
                     <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
@@ -1360,7 +1360,7 @@ export default function KoraApp() {
                               void loadProfile(profileData.username);
                             }}
                             className={`px-4 py-1.5 rounded-xl text-xs font-semibold ${
-                              profileData.is_following ? "border border-zinc-700" : "bg-indigo-600 text-white"
+                              profileData.is_following ? "border border-zinc-700" : "bg-emerald-600 text-white"
                             }`}
                           >
                             {profileData.is_following ? "Following" : "Follow"}
@@ -1389,14 +1389,14 @@ export default function KoraApp() {
                   <div className="mt-3">
                     <div className="flex items-center gap-1.5 font-bold text-lg">
                       {profileData.display_name}
-                      {profileData.is_verified ? <CheckCircle2 className="w-4 h-4 text-indigo-400" /> : null}
+                      {profileData.is_verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : null}
                     </div>
                     <div className={`text-xs ${subtleText}`}>@{profileData.username}</div>
                     {profileData.bio && <p className="mt-2 text-sm">{profileData.bio}</p>}
                     <div className={`mt-2 flex flex-wrap gap-3 text-xs ${subtleText}`}>
                       {profileData.location && <span>📍 {profileData.location}</span>}
                       {profileData.website && (
-                        <a href={profileData.website} target="_blank" rel="noreferrer" className="text-indigo-400 hover:underline">
+                        <a href={profileData.website} target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline">
                           🔗 {profileData.website}
                         </a>
                       )}
@@ -1434,7 +1434,7 @@ export default function KoraApp() {
                     showToast(`Backup status: ${d.result?.status || "done"}`);
                     void loadAdmin();
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Database className="w-3.5 h-3.5" /> Archive Snapshot
                 </button>
@@ -1486,7 +1486,7 @@ export default function KoraApp() {
               </div>
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                <h3 className="text-xs font-bold uppercase text-indigo-400">Users Management</h3>
+                <h3 className="text-xs font-bold uppercase text-emerald-400">Users Management</h3>
                 {adminData.users.map((u) => (
                   <div key={String(u.id)} className="flex items-center justify-between text-xs py-1.5 border-b border-zinc-800/50 last:border-0">
                     <div>
@@ -1518,7 +1518,7 @@ export default function KoraApp() {
         {/* Right Discovery Sidebar (Desktop) */}
         <aside className="hidden md:block md:col-span-3 space-y-4 sticky top-20 h-fit">
           <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">Trending on Kora</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending on Kora</h3>
             <div className="flex flex-wrap gap-1.5">
               {searchRes.hashtags.slice(0, 8).map((h) => (
                 <button
@@ -1527,7 +1527,7 @@ export default function KoraApp() {
                     setActiveHashtag(h.tag);
                     setView("home");
                   }}
-                  className="px-2.5 py-1 rounded-full text-xs bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20"
+                  className="px-2.5 py-1 rounded-full text-xs bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
                 >
                   #{h.tag}
                 </button>
@@ -1543,7 +1543,7 @@ export default function KoraApp() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md ${dark ? "bg-zinc-950/95 border-zinc-800" : "bg-white/95 border-zinc-200"}`}>
+      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md ${dark ? "bg-[#111b21]/95 border-[#222e35]" : "bg-white/95 border-zinc-200"}`}>
         <div className="grid grid-cols-5 h-15 items-center">
           {[
             { id: "home", icon: Home, label: "Home" },
@@ -1556,7 +1556,7 @@ export default function KoraApp() {
                 key={item.id}
                 onClick={() => setView(item.id as NavView)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
-                  active ? "text-indigo-400 font-semibold" : subtleText
+                  active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -1569,7 +1569,7 @@ export default function KoraApp() {
             <button
               onClick={() => (me ? setComposerModalOpen(true) : setAuthModal("login"))}
               aria-label="Create post"
-              className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
+              className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#00a884] to-[#128c7e] text-white flex items-center justify-center shadow-lg active:scale-95 transition"
             >
               <Plus className="w-6 h-6" />
             </button>
@@ -1586,7 +1586,7 @@ export default function KoraApp() {
                 key={item.id}
                 onClick={() => setView(item.id as NavView)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
-                  active ? "text-indigo-400 font-semibold" : subtleText
+                  active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -1603,7 +1603,7 @@ export default function KoraApp() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreatePost}
-            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Create Post</h3>
@@ -1618,11 +1618,11 @@ export default function KoraApp() {
               placeholder={`What's on your mind, ${me?.display_name || "friend"}? Use #hashtags...`}
               rows={4}
               autoFocus
-              className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-indigo-500 resize-none ${inputBg}`}
+              className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-emerald-500 resize-none ${inputBg}`}
             />
 
             {composerMedia && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/10 text-xs">
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 text-xs">
                 <span>Attached {composerMedia.kind} ({composerMedia.mime})</span>
                 <button type="button" onClick={() => setComposerMedia(null)} className="text-rose-400">
                   Remove
@@ -1631,8 +1631,8 @@ export default function KoraApp() {
             )}
 
             {showPollBuilder && (
-              <div className="space-y-2 p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5">
-                <div className="text-xs font-semibold text-indigo-400">Poll Options</div>
+              <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
+                <div className="text-xs font-semibold text-emerald-400">Poll Options</div>
                 {pollOptions.map((opt, idx) => (
                   <input
                     key={idx}
@@ -1650,7 +1650,7 @@ export default function KoraApp() {
                   <button
                     type="button"
                     onClick={() => setPollOptions([...pollOptions, ""])}
-                    className="text-xs text-indigo-400 hover:underline"
+                    className="text-xs text-emerald-400 hover:underline"
                   >
                     + Add option
                   </button>
@@ -1671,7 +1671,7 @@ export default function KoraApp() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   title="Upload image, video, or voice"
-                  className="p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400"
+                  className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
                 >
                   <ImageIcon className="w-5 h-5" />
                 </button>
@@ -1679,7 +1679,7 @@ export default function KoraApp() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   title="Upload short video"
-                  className="p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400"
+                  className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
                 >
                   <Film className="w-5 h-5" />
                 </button>
@@ -1687,7 +1687,7 @@ export default function KoraApp() {
                   type="button"
                   onClick={toggleVoiceRecord}
                   title={recording ? "Stop recording" : "Record voice note"}
-                  className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-indigo-500/15 text-indigo-400"}`}
+                  className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-emerald-500/15 text-emerald-400"}`}
                 >
                   <Mic className="w-5 h-5" />
                 </button>
@@ -1695,7 +1695,7 @@ export default function KoraApp() {
                   type="button"
                   onClick={() => setShowPollBuilder((s) => !s)}
                   title="Create poll"
-                  className={`p-2 rounded-xl ${showPollBuilder ? "bg-indigo-500/20 text-indigo-300" : "hover:bg-indigo-500/15 text-indigo-400"}`}
+                  className={`p-2 rounded-xl ${showPollBuilder ? "bg-emerald-500/20 text-emerald-300" : "hover:bg-emerald-500/15 text-emerald-400"}`}
                 >
                   <BarChart3 className="w-5 h-5" />
                 </button>
@@ -1704,7 +1704,7 @@ export default function KoraApp() {
               <button
                 type="submit"
                 disabled={posting}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {posting ? "Posting..." : "Post"}
@@ -1850,7 +1850,7 @@ export default function KoraApp() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold shadow-lg">
+        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-lg">
           {toast}
         </div>
       )}
@@ -1873,11 +1873,11 @@ function AuthModal({
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+        className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-black text-lg">
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center text-white text-xs">
+            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
               K
             </span>
             <span>Kora</span>
@@ -1930,7 +1930,7 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Create 24h Story</h3>
@@ -1955,7 +1955,7 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
             />
           ))}
         </div>
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">
+        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Publish Story
         </button>
       </form>
@@ -1983,7 +1983,7 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Create a Circle</h3>
@@ -2009,7 +2009,7 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
           placeholder="Category"
           className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
         />
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">
+        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Create Circle
         </button>
       </form>
@@ -2068,7 +2068,7 @@ function EditProfileModal({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Edit Profile & Settings</h3>
@@ -2078,12 +2078,12 @@ function EditProfileModal({
         <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Bio" rows={3} className="w-full rounded-xl border border-zinc-700 bg-transparent p-3 text-sm" />
         <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
         <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="Website URL" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold">
+        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Save Profile
         </button>
 
         <div className="pt-3 border-t border-zinc-800 space-y-2">
-          <div className="text-xs font-bold text-indigo-400">Security & Data</div>
+          <div className="text-xs font-bold text-emerald-400">Security & Data</div>
           <input
             type="password"
             value={currentPassword}
@@ -2101,7 +2101,7 @@ function EditProfileModal({
           <button
             type="button"
             onClick={changePassword}
-            className="w-full py-2 rounded-xl border border-indigo-500/40 text-indigo-400 text-xs font-semibold"
+            className="w-full py-2 rounded-xl border border-emerald-500/40 text-emerald-400 text-xs font-semibold"
           >
             Update Password
           </button>
