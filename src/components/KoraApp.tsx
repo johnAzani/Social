@@ -109,6 +109,7 @@ export default function KoraApp() {
   const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
   const [tipAmount, setTipAmount] = useState(500);
   const [paying, setPaying] = useState(false);
+  const [errorDialog, setErrorDialog] = useState<string | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -1835,6 +1836,45 @@ export default function KoraApp() {
       )}
 
       {/* Auth Modal */}
+      {errorDialog && (
+        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-rose-400">Error Details</h3>
+              <button onClick={() => setErrorDialog(null)} className="p-1.5 rounded-lg hover:bg-zinc-800/50">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <pre className="w-full rounded-xl bg-black/40 border border-rose-500/30 p-3 text-xs text-rose-200 whitespace-pre-wrap break-all select-all max-h-48 overflow-y-auto">
+              {errorDialog}
+            </pre>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(errorDialog);
+                    showToast("Error copied to clipboard!");
+                  } catch {
+                    showToast("Select the text above to copy");
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                Copy Error
+              </button>
+              <button
+                type="button"
+                onClick={() => setErrorDialog(null)}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-semibold ${dark ? "border-[#222e35]" : "border-zinc-300"}`}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {tipModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>

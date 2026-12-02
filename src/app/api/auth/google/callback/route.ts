@@ -38,9 +38,16 @@ export async function GET(req: Request) {
       }),
     });
 
-    const tokenData = (await tokenRes.json()) as { access_token?: string };
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    };
     if (!tokenData.access_token) {
-      return NextResponse.redirect(`${origin}/?auth_error=token_failed`);
+      const reason = tokenData.error_description || tokenData.error || `HTTP ${tokenRes.status}`;
+      return NextResponse.redirect(
+        `${origin}/?auth_error=${encodeURIComponent(`token_failed: ${reason}`.slice(0, 200))}`
+      );
     }
 
     const profileRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
