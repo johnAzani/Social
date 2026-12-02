@@ -6,6 +6,10 @@ import { computeFeedScore } from "@/lib/ranking";
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const tab = url.searchParams.get("tab") || "foryou";
+  const range = url.searchParams.get("range") || "week"; // today | week | month | all
+  const countryParam = (url.searchParams.get("country") || "auto").toUpperCase();
+  const detectedCountry = (req.headers.get("cf-ipcountry") || "NG").toUpperCase();
+  const activeCountry = countryParam === "AUTO" ? detectedCountry : countryParam;
   const authorUsername = url.searchParams.get("username") || "";
   const communityId = url.searchParams.get("communityId") || "";
   const hashtag = url.searchParams.get("hashtag") || "";
@@ -50,10 +54,22 @@ export async function GET(req: Request) {
     where += " AND p.id IN (SELECT post_id FROM bookmarks WHERE user_id = ?)";
     params.push(me.id);
   }
+  if (tab === "trending" && range !== "all") {
+    const now = Date.now();
+    const cutoff =
+      range === "today"
+        ? now - 24 * 60 * 60 * 1000
+        : range === "week"
+        ? now - 7 * 24 * 60 * 60 * 1000
+        : now - 30 * 24 * 60 * 60 * 1000;
+    where += " AND p.created_at >= ?";
+    params.push(cutoff);
+  }
 
   const rows = await db.all<Record<string, unknown>>(
     `SELECT p.*, u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, u.is_verified as author_verified,
+            u.location as author_location,
             c.name as community_name, c.slug as community_slug,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
             (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
@@ -146,15 +162,32 @@ export async function GET(req: Request) {
   if (tab === "foryou") {
     enriched.sort((a, b) => b._score - a._score);
   } else if (tab === "trending") {
-    enriched.sort((a, b) => {
-      const aRec = a as Record<string, unknown>;
-      const bRec = b as Record<string, unknown>;
-      return (
-        Number(bRec.like_count) + Number(bRec.comment_count) * 2 + Number(bRec.repost_count) * 2 -
-        (Number(aRec.like_count) + Number(aRec.comment_count) * 2 + Number(aRec.repost_count) * 2)
-      );
-    });
+    const COUNTRY_KEYWORDS: Record<string, string[]> = {
+      NG: ["nigeria", "lagos", "abuja", "kano", "ibadan", "naija", "port harcourt"],
+      GH: ["ghana", "accra", "kumasi"],
+      KE: ["kenya", "nairobi", "mombasa"],
+      ZA: ["south africa", "johannesburg", "cape town"],
+      GB: ["uk", "london", "united kingdom", "manchester"],
+      US: ["usa", "united states", "new york", "california", "texas"],
+    };
+    const keywords = activeCountry !== "GLOBAL" ? COUNTRY_KEYWORDS[activeCountry] || [] : [];
+    const now = Date.now();
+    const trendScore = (rec: Record<string, unknown>) => {
+      const base =
+        Number(rec.like_count || 0) * 1.5 +
+        Number(rec.comment_count || 0) * 2.5 +
+        Number(rec.repost_count || 0) * 3 +
+        (Number(rec.boosted_until || 0) > now ? 50 : 0) +
+        1;
+      const hay = `${String(rec.author_location || "")} ${String(rec.content || "")}`.toLowerCase();
+      const localBoost = keywords.length > 0 && keywords.some((k) => hay.includes(k)) ? 3 : 1;
+      return base * localBoost;
+    };
+    enriched.sort((a, b) => trendScore(b as Record<string, unknown>) - trendScore(a as Record<string, unknown>));
   }
 
-  return NextResponse.json({ posts: enriched.slice(0, limit) });
+  return NextResponse.json({
+    posts: enriched.slice(0, limit),
+    meta: { detectedCountry, activeCountry, range },
+  });
 }
