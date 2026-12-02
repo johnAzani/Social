@@ -45,6 +45,7 @@ import type {
   NotificationItem,
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
+import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
 import WhatsAppChat from "./WhatsAppChat";
 
 type NavView =
@@ -83,6 +84,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
 export default function KoraApp() {
   const [dark, setDark] = useState(true);
   const [dataSaver, setDataSaver] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
   const [me, setMe] = useState<User | null>(null);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -167,26 +169,53 @@ export default function KoraApp() {
   }, []);
 
   const loadFeed = useCallback(async () => {
-    setLoadingPosts(true);
-    const params = new URLSearchParams();
-    if (view === "shorts") {
-      params.set("tab", "shorts");
+    const cacheKey = `feed_${view}_${feedTab}_${activeHashtag || "all"}`;
+    const cached = cacheGet<Post[]>(cacheKey, []);
+    if (cached.length > 0) {
+      setPosts(cached);
+      setLoadingPosts(false);
     } else {
-      params.set("tab", feedTab);
+      setLoadingPosts(true);
     }
-    if (activeCommunityId) params.set("communityId", activeCommunityId);
-    if (activeHashtag) params.set("hashtag", activeHashtag);
 
-    const res = await fetch(`/api/feed?${params.toString()}`);
-    const data = await res.json();
-    setPosts(data.posts || []);
-    setLoadingPosts(false);
+    try {
+      const params = new URLSearchParams();
+      if (view === "shorts") {
+        params.set("tab", "shorts");
+      } else {
+        params.set("tab", feedTab);
+      }
+      if (activeCommunityId) params.set("communityId", activeCommunityId);
+      if (activeHashtag) params.set("hashtag", activeHashtag);
+
+      const res = await fetch(`/api/feed?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const fresh = data.posts || [];
+        setPosts(fresh);
+        cacheSet(cacheKey, fresh);
+      }
+    } catch {
+      // Offline: keep cached posts
+    } finally {
+      setLoadingPosts(false);
+    }
   }, [view, feedTab, activeCommunityId, activeHashtag]);
 
   const loadStories = useCallback(async () => {
-    const res = await fetch("/api/stories");
-    const data = await res.json();
-    setStories(data.stories || []);
+    const cached = cacheGet<Story[]>("stories", []);
+    if (cached.length > 0) setStories(cached);
+    try {
+      const res = await fetch("/api/stories");
+      if (res.ok) {
+        const data = await res.json();
+        const fresh = data.stories || [];
+        setStories(fresh);
+        cacheSet("stories", fresh);
+      }
+    } catch {
+      // Offline: keep cached stories
+    }
   }, []);
 
   const loadCommunities = useCallback(async () => {
@@ -210,18 +239,34 @@ export default function KoraApp() {
 
   const loadConversations = useCallback(async () => {
     if (!me) return;
-    const res = await fetch("/api/conversations");
-    if (res.ok) {
-      const data = await res.json();
-      setConversations(data.conversations || []);
+    const cached = cacheGet<Conversation[]>("conversations", []);
+    if (cached.length > 0) setConversations(cached);
+    try {
+      const res = await fetch("/api/conversations");
+      if (res.ok) {
+        const data = await res.json();
+        const fresh = data.conversations || [];
+        setConversations(fresh);
+        cacheSet("conversations", fresh);
+      }
+    } catch {
+      // Offline: keep cached conversations
     }
   }, [me]);
 
   const loadMessages = useCallback(async (convId: string) => {
-    const res = await fetch(`/api/conversations/${convId}/messages`);
-    if (res.ok) {
-      const data = await res.json();
-      setMessages(data.messages || []);
+    const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
+    if (cached.length > 0) setMessages(cached);
+    try {
+      const res = await fetch(`/api/conversations/${convId}/messages`);
+      if (res.ok) {
+        const data = await res.json();
+        const fresh = data.messages || [];
+        setMessages(fresh);
+        cacheSet(`msgs_${convId}`, fresh);
+      }
+    } catch {
+      // Offline: keep cached messages
     }
   }, []);
 
@@ -252,10 +297,28 @@ export default function KoraApp() {
     void loadStories();
     void loadCommunities();
     void loadSearch("");
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if (typeof window !== "undefined") {
+      setIsOffline(!navigator.onLine);
+      const onOnline = async () => {
+        setIsOffline(false);
+        const sent = await flushOfflineOutbox();
+        if (sent > 0) {
+          showToast(`Back online! Sent ${sent} queued message${sent > 1 ? "s" : ""}.`);
+          void loadConversations();
+        }
+      };
+      const onOffline = () => setIsOffline(true);
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
+      return () => {
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      };
     }
-  }, [loadMe, loadStories, loadCommunities, loadSearch]);
+  }, [loadMe, loadStories, loadCommunities, loadSearch, loadConversations, showToast]);
 
   useEffect(() => {
     if (view === "home" || view === "shorts") {
@@ -753,15 +816,7 @@ export default function KoraApp() {
             <span>Kora</span>
           </button>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              onClick={() => setView("messages")}
-              title="Messages"
-              className={`md:hidden p-2 rounded-xl border ${view === "messages" ? "border-indigo-500 text-indigo-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
-            >
-              <MessageCircle className="w-4 h-4" />
-            </button>
-
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => setView("notifications")}
               title="Notifications"
@@ -778,7 +833,7 @@ export default function KoraApp() {
             <button
               onClick={toggleDataSaver}
               title="Toggle Data Saver Mode"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition ${
+              className={`flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-xl text-xs font-medium border transition whitespace-nowrap ${
                 dataSaver
                   ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
                   : dark
@@ -786,7 +841,7 @@ export default function KoraApp() {
                   : "border-zinc-200 text-zinc-600 hover:text-zinc-900"
               }`}
             >
-              <Wifi className="w-3.5 h-3.5" />
+              <Wifi className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden sm:inline">{dataSaver ? "Data Saver ON" : "Data Saver"}</span>
             </button>
 
@@ -801,29 +856,26 @@ export default function KoraApp() {
             {me ? (
               <button
                 onClick={() => openProfile(me.username)}
-                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-xs font-semibold"
+                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-xs font-semibold whitespace-nowrap"
               >
                 <Avatar name={me.display_name} url={me.avatar_url} size="sm" />
                 <span className="hidden sm:inline">@{me.username}</span>
               </button>
             ) : (
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => setAuthModal("login")}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-zinc-800/40"
-                >
-                  Log in
-                </button>
-                <button
-                  onClick={() => setAuthModal("register")}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
-                >
-                  Join Free
-                </button>
-              </div>
+              <button
+                onClick={() => setAuthModal("login")}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white whitespace-nowrap shrink-0"
+              >
+                Sign in
+              </button>
             )}
           </div>
         </div>
+        {isOffline && (
+          <div className="bg-amber-500/20 border-t border-amber-500/30 text-amber-300 text-[11px] font-semibold text-center py-1 px-3">
+            Offline mode — viewing cached feed &amp; chats. New messages will sync automatically.
+          </div>
+        )}
       </header>
 
       {/* Main 3-Column Layout */}
