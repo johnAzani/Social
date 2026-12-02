@@ -1716,8 +1716,6 @@ function AuthModal({
   mode,
   dark,
   onClose,
-  onSwitch,
-  onSuccess,
 }: {
   mode: "login" | "register";
   dark: boolean;
@@ -1725,136 +1723,43 @@ function AuthModal({
   onSwitch: (m: "login" | "register") => void;
   onSuccess: () => void;
 }) {
-  const [identifier, setIdentifier] = useState("");
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
-    const payload =
-      mode === "login"
-        ? { identifier, password }
-        : {
-            username,
-            email,
-            display_name: displayName || username,
-            password,
-          };
-
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    setBusy(false);
-    if (!res.ok) {
-      setError(data.error || "Authentication failed");
-      return;
-    }
-    onSuccess();
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
-      <form
+      <div
         onClick={(e) => e.stopPropagation()}
-        onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-6 space-y-4 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+        className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">{mode === "login" ? "Sign in to Kora" : "Create your Kora account"}</h2>
+          <div className="flex items-center gap-2 font-black text-lg">
+            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center text-white text-xs">
+              K
+            </span>
+            <span>Kora</span>
+          </div>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
+        </div>
+
+        <div className="space-y-1">
+          <h2 className="text-xl font-bold">
+            {mode === "login" ? "Welcome back" : "Join Kora Free"}
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Your voice, your circle, zero noise. Sign in in one tap.
+          </p>
         </div>
 
         <a
           href="/api/auth/google"
-          className="w-full py-3 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition"
+          className="w-full py-3.5 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition"
         >
           <span className="font-black text-base bg-gradient-to-r from-blue-600 via-red-500 to-yellow-500 bg-clip-text text-transparent">G</span>
           Continue with Google
         </a>
 
-        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-          <div className="flex-1 h-px bg-zinc-800" />
-          <span>or with email</span>
-          <div className="flex-1 h-px bg-zinc-800" />
-        </div>
-
-        {error && <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs">{error}</div>}
-
-        {mode === "login" ? (
-          <input
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="Username or email"
-            required
-            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-          />
-        ) : (
-          <>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username (e.g. chidi_ng)"
-              required
-              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-            />
-            <input
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Display name"
-              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-            />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email address"
-              required
-              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-            />
-          </>
-        )}
-
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password (min 8 chars)"
-          required
-          className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-        />
-
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
-        >
-          {busy ? "Please wait..." : mode === "login" ? "Log in" : "Create Account"}
-        </button>
-
-        {mode === "login" && (
-          <div className="text-[11px] text-zinc-400 bg-zinc-800/40 p-2.5 rounded-xl">
-            Demo accounts: <strong>amara_dev</strong> or admin <strong>kora</strong> · Password: <code>KoraDemo123!</code>
-          </div>
-        )}
-
-        <div className="text-center text-xs text-zinc-400">
-          {mode === "login" ? (
-            <>New to Kora? <button type="button" onClick={() => onSwitch("register")} className="text-indigo-400 font-semibold">Join free</button></>
-          ) : (
-            <>Already have an account? <button type="button" onClick={() => onSwitch("login")} className="text-indigo-400 font-semibold">Log in</button></>
-          )}
-        </div>
-      </form>
+        <p className="text-[11px] text-zinc-500">
+          Fast, secure &amp; free. No password to remember.
+        </p>
+      </div>
     </div>
   );
 }
