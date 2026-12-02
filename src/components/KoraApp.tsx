@@ -1108,7 +1108,7 @@ export default function KoraApp() {
 
               {/* Feed Tabs */}
               <div className={`flex rounded-xl border p-1 ${cardBg}`}>
-                {(["foryou", "following", "trending", "bookmarks"] as const).map((t) => (
+                {(["foryou", "trending", "bookmarks"] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => setFeedTab(t)}
