@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb, hashPasswordSync, newId } from "@/lib/db";
-import { createSession, logAudit } from "@/lib/auth";
+import { createSession, logAudit, SESSION_COOKIE } from "@/lib/auth";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -100,8 +100,17 @@ export async function GET(req: Request) {
       await logAudit(user.id, "user.login_google", "user", user.id);
     }
 
-    await createSession(user.id, req.headers.get("user-agent") || "");
-    return NextResponse.redirect(`${origin}/`);
+    const rawToken = await createSession(user.id, req.headers.get("user-agent") || "");
+    const res = NextResponse.redirect(`${origin}/`);
+    res.cookies.delete("kora_oauth_state");
+    res.cookies.set(SESSION_COOKIE, rawToken, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 14,
+      secure: origin.startsWith("https://"),
+    });
+    return res;
   } catch {
     return NextResponse.redirect(`${origin}/?auth_error=google_error`);
   }

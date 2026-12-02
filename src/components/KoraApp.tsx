@@ -301,7 +301,13 @@ export default function KoraApp() {
     void loadCommunities();
     void loadSearch("");
     if (typeof window !== "undefined") {
-      const pStatus = new URLSearchParams(window.location.search).get("payment");
+      const sp = new URLSearchParams(window.location.search);
+      const pStatus = sp.get("payment");
+      const authErr = sp.get("auth_error");
+      if (authErr) {
+        showToast(`Sign-in error: ${authErr.replace(/_/g, " ")}`);
+        window.history.replaceState({}, "", "/");
+      }
       if (pStatus === "success") {
         showToast("Payment successful! Thank you for supporting Kora.");
         window.history.replaceState({}, "", "/");
