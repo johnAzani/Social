@@ -7,5 +7,12 @@
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kora-db",
+      "database_id": "bc59a9cd-905a-45af-81e2-6d02522f8fe9"
+    }
+  ]
 }
