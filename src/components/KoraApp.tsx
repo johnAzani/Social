@@ -103,6 +103,9 @@ export default function KoraApp() {
 
   const [communities, setCommunities] = useState<Community[]>([]);
   const [createCircleOpen, setCreateCircleOpen] = useState(false);
+  const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
+  const [tipAmount, setTipAmount] = useState(500);
+  const [paying, setPaying] = useState(false);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -298,6 +301,14 @@ export default function KoraApp() {
     void loadCommunities();
     void loadSearch("");
     if (typeof window !== "undefined") {
+      const pStatus = new URLSearchParams(window.location.search).get("payment");
+      if (pStatus === "success") {
+        showToast("Payment successful! Thank you for supporting Kora.");
+        window.history.replaceState({}, "", "/");
+      } else if (pStatus === "cancelled") {
+        showToast("Payment cancelled.");
+        window.history.replaceState({}, "", "/");
+      }
       setIsOffline(!navigator.onLine);
       const onOnline = async () => {
         setIsOffline(false);
@@ -351,6 +362,36 @@ export default function KoraApp() {
     }, 3500);
     return () => clearInterval(timer);
   }, [view, activeConvId, loadMessages]);
+
+  const startFlutterwaveCheckout = async (payload: {
+    type: "pro_subscription" | "tip" | "boost";
+    amount?: number;
+    recipientId?: string;
+    postId?: string;
+  }) => {
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    setPaying(true);
+    try {
+      const res = await fetch("/api/payments/flutterwave/init", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.link) {
+        showToast(data.error || "Could not start Flutterwave checkout");
+      } else {
+        window.location.href = data.link;
+      }
+    } catch {
+      showToast("Network error starting Flutterwave checkout");
+    } finally {
+      setPaying(false);
+    }
+  };
 
   const toggleDataSaver = async () => {
     const next = !dataSaver;
@@ -748,6 +789,26 @@ export default function KoraApp() {
           <Bookmark className={`w-4 h-4 ${post.bookmarked ? "fill-indigo-400" : ""}`} />
         </button>
 
+        {me && me.id === post.author_id ? (
+          <button
+            onClick={() => startFlutterwaveCheckout({ type: "boost", postId: post.id })}
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition"
+          >
+            Boost ₦1.5k
+          </button>
+        ) : (
+          <button
+            onClick={() =>
+              me
+                ? setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id })
+                : setAuthModal("login")
+            }
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition"
+          >
+            Tip ₦
+          </button>
+        )}
+
         <button
           onClick={() => {
             navigator.clipboard?.writeText(`${window.location.origin}/?post=${post.id}`);
@@ -931,6 +992,17 @@ export default function KoraApp() {
             >
               <UserIcon className="w-4 h-4" />
               Profile
+            </button>
+          )}
+
+          {me && !me.is_verified && (
+            <button
+              onClick={() => startFlutterwaveCheckout({ type: "pro_subscription" })}
+              disabled={paying}
+              className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Get Verified (₦2,500)
             </button>
           )}
 
@@ -1706,6 +1778,55 @@ export default function KoraApp() {
       )}
 
       {/* Auth Modal */}
+      {tipModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">Tip @{tipModal.username}</h3>
+                <p className={`text-[11px] ${subtleText}`}>90% goes to the creator · Powered by Flutterwave</p>
+              </div>
+              <button onClick={() => setTipModal(null)} className="p-1.5 rounded-lg hover:bg-zinc-800/50">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[500, 1000, 2500, 5000].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setTipAmount(amt)}
+                  className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                    tipAmount === amt
+                      ? "bg-emerald-600 border-emerald-500 text-white"
+                      : dark
+                      ? "border-zinc-800 hover:bg-zinc-800"
+                      : "border-zinc-200 hover:bg-zinc-100"
+                  }`}
+                >
+                  ₦{amt.toLocaleString()}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={paying}
+              onClick={() =>
+                startFlutterwaveCheckout({
+                  type: "tip",
+                  amount: tipAmount,
+                  recipientId: tipModal.recipientId,
+                  postId: tipModal.postId,
+                })
+              }
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
+            >
+              {paying ? "Opening Flutterwave..." : `Pay ₦${tipAmount.toLocaleString()} with Flutterwave`}
+            </button>
+          </div>
+        </div>
+      )}
+
       {authModal && (
         <AuthModal
           mode={authModal}

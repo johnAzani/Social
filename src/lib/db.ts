@@ -437,6 +437,24 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN reply_to_id TEXT",
     "ALTER TABLE messages ADD COLUMN reactions TEXT DEFAULT '{}'",
     "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN boosted_until INTEGER NOT NULL DEFAULT 0",
+    `CREATE TABLE IF NOT EXISTS transactions (
+      id TEXT PRIMARY KEY,
+      tx_ref TEXT UNIQUE NOT NULL,
+      user_id TEXT NOT NULL,
+      recipient_id TEXT,
+      post_id TEXT,
+      type TEXT NOT NULL,
+      amount_ngn INTEGER NOT NULL,
+      platform_fee_ngn INTEGER NOT NULL DEFAULT 0,
+      creator_earning_ngn INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'NGN',
+      status TEXT NOT NULL DEFAULT 'pending',
+      flw_tx_id TEXT,
+      created_at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_tx_recipient ON transactions(recipient_id, status)",
   ];
   for (const sql of additiveMigrations) {
     try {
