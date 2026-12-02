@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb, hashPasswordSync, newId } from "@/lib/db";
-import { createSession, logAudit, SESSION_COOKIE } from "@/lib/auth";
+import { hashToken, logAudit, SESSION_COOKIE } from "@/lib/auth";
+
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -18,7 +20,6 @@ export async function GET(req: Request) {
 
   const cookieStore = await cookies();
   const expectedState = cookieStore.get("kora_oauth_state")?.value;
-  cookieStore.delete("kora_oauth_state");
 
   if (!expectedState || expectedState !== state) {
     return NextResponse.redirect(`${origin}/?auth_error=invalid_state`);
@@ -66,12 +67,14 @@ export async function GET(req: Request) {
       return NextResponse.redirect(`${origin}/?auth_error=suspended`);
     }
 
+    const now = Date.now();
     if (!user) {
-      const baseUsername = email
-        .split("@")[0]
-        .toLowerCase()
-        .replace(/[^a-z0-9_]/g, "")
-        .slice(0, 16) || "user";
+      const baseUsername =
+        email
+          .split("@")[0]
+          .toLowerCase()
+          .replace(/[^a-z0-9_]/g, "")
+          .slice(0, 16) || "user";
       let username = baseUsername;
       const taken = await db.get("SELECT id FROM users WHERE username = ?", username);
       if (taken) {
@@ -79,7 +82,6 @@ export async function GET(req: Request) {
       }
 
       const id = newId("usr");
-      const now = Date.now();
       const randomPassHash = hashPasswordSync(crypto.randomBytes(24).toString("hex"));
 
       await db.run(
@@ -100,18 +102,33 @@ export async function GET(req: Request) {
       await logAudit(user.id, "user.login_google", "user", user.id);
     }
 
-    const rawToken = await createSession(user.id, req.headers.get("user-agent") || "");
+    // Create session directly in DB and set cookie on redirect response
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const tokenHash = hashToken(rawToken);
+    const userAgent = (req.headers.get("user-agent") || "").slice(0, 200);
+    await db.run(
+      `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      newId("ses"),
+      user.id,
+      tokenHash,
+      userAgent,
+      now + SESSION_TTL_MS,
+      now
+    );
+
     const res = NextResponse.redirect(`${origin}/`);
     res.cookies.delete("kora_oauth_state");
     res.cookies.set(SESSION_COOKIE, rawToken, {
       httpOnly: true,
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 24 * 14,
+      maxAge: Math.floor(SESSION_TTL_MS / 1000),
       secure: origin.startsWith("https://"),
     });
     return res;
-  } catch {
-    return NextResponse.redirect(`${origin}/?auth_error=google_error`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "google_error";
+    return NextResponse.redirect(`${origin}/?auth_error=${encodeURIComponent(msg.slice(0, 80))}`);
   }
 }
