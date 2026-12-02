@@ -1,0 +1,532 @@
+"use client";
+
+import React, { useState, useRef, useEffect } from "react";
+import {
+  ArrowLeft,
+  Send,
+  Paperclip,
+  Mic,
+  Users,
+  UserPlus,
+  Search,
+  Reply,
+  Trash2,
+  X,
+  CheckCheck,
+  Lock,
+} from "lucide-react";
+import type { Conversation, Message, User } from "./types";
+import { compressImageFile } from "@/lib/compress";
+
+const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
+
+function fmtTime(ts: number): string {
+  const d = new Date(ts);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export default function WhatsAppChat({
+  me,
+  dark,
+  dataSaver,
+  conversations,
+  activeConvId,
+  setActiveConvId,
+  messages,
+  onReloadConversations,
+  onReloadMessages,
+  onRequireLogin,
+  showToast,
+}: {
+  me: User | null;
+  dark: boolean;
+  dataSaver: boolean;
+  conversations: Conversation[];
+  activeConvId: string | null;
+  setActiveConvId: (id: string | null) => void;
+  messages: Message[];
+  onReloadConversations: () => void;
+  onReloadMessages: (convId: string) => void;
+  onRequireLogin: () => void;
+  showToast: (msg: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [msgText, setMsgText] = useState("");
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [newChatModal, setNewChatModal] = useState<"dm" | "group" | null>(null);
+  const [targetUsername, setTargetUsername] = useState("");
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupMembers, setGroupMembers] = useState("");
+
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const mrRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, activeConvId]);
+
+  if (!me) {
+    return (
+      <div className={`rounded-2xl border p-8 text-center space-y-3 ${dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"}`}>
+        <Lock className="w-8 h-8 mx-auto text-emerald-400" />
+        <h3 className="font-bold text-base">Kora Chat</h3>
+        <p className="text-xs text-zinc-400">Sign in with Google to message friends, share photos &amp; voice notes, and create group chats.</p>
+        <button onClick={onRequireLogin} className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+          Sign in to Chat
+        </button>
+      </div>
+    );
+  }
+
+  const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
+    if (!activeConvId) return;
+    const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, reply_to_id: replyTo?.id || null }),
+    });
+    if (res.ok) {
+      setMsgText("");
+      setReplyTo(null);
+      onReloadMessages(activeConvId);
+      onReloadConversations();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to send");
+    }
+  };
+
+  const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.files?.[0];
+    if (!raw || !activeConvId) return;
+    const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Upload failed");
+      return;
+    }
+    await sendMessage({ media_url: data.asset.url, media_mime: data.asset.mimeType, content: msgText });
+  };
+
+  const toggleVoice = async () => {
+    if (!activeConvId) return;
+    if (recording && mrRef.current) {
+      mrRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      chunksRef.current = [];
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (res.ok) {
+          await sendMessage({ media_url: data.asset.url, media_mime: data.asset.mimeType });
+        } else {
+          showToast(data.error || "Voice upload failed");
+        }
+      };
+      mr.start();
+      mrRef.current = mr;
+      setRecording(true);
+      showToast("Recording voice note... tap mic to send");
+    } catch {
+      showToast("Microphone permission denied");
+    }
+  };
+
+  const reactOrDelete = async (messageId: string, action: "react" | "delete", emoji?: string) => {
+    if (!activeConvId) return;
+    const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message_id: messageId, action, emoji }),
+    });
+    if (res.ok) {
+      setSelectedMsgId(null);
+      onReloadMessages(activeConvId);
+      onReloadConversations();
+    }
+  };
+
+  const createConversation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload =
+      newChatModal === "group"
+        ? {
+            is_group: true,
+            title: groupTitle,
+            usernames: groupMembers.split(/[,\s]+/).filter(Boolean),
+          }
+        : { username: targetUsername };
+
+    const res = await fetch("/api/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Could not create chat");
+      return;
+    }
+    setNewChatModal(null);
+    setTargetUsername("");
+    setGroupTitle("");
+    setGroupMembers("");
+    onReloadConversations();
+    setActiveConvId(data.id);
+  };
+
+  const filteredConvs = conversations.filter((c) =>
+    `${c.peer_name} ${c.peer_username} ${c.title || ""}`.toLowerCase().includes(filter.toLowerCase())
+  );
+
+  const cardBg = dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200";
+  const subtle = dark ? "text-zinc-400" : "text-zinc-500";
+
+  return (
+    <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
+      <div className="grid grid-cols-1 sm:grid-cols-12 min-h-[540px]">
+        {/* Conversation List (hidden on mobile when a chat is open) */}
+        <div
+          className={`${activeConvId ? "hidden sm:flex" : "flex"} sm:col-span-5 flex-col border-r ${
+            dark ? "border-zinc-800" : "border-zinc-200"
+          }`}
+        >
+          <div className={`p-3 border-b ${dark ? "border-zinc-800" : "border-zinc-200"} space-y-2.5`}>
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base">Chats</h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setNewChatModal("dm")}
+                  title="New Chat"
+                  className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setNewChatModal("group")}
+                  title="New Group"
+                  className="p-2 rounded-xl bg-indigo-600/15 text-indigo-400 hover:bg-indigo-600/25"
+                >
+                  <Users className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="relative">
+              <Search className={`w-3.5 h-3.5 absolute left-3 top-2.5 ${subtle}`} />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Search chats..."
+                className={`w-full rounded-xl pl-8 pr-3 py-1.5 text-xs outline-none ${
+                  dark ? "bg-zinc-800/80 text-zinc-100" : "bg-zinc-100 text-zinc-900"
+                }`}
+              />
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/40">
+            {filteredConvs.length === 0 ? (
+              <div className={`p-6 text-center text-xs ${subtle} space-y-2`}>
+                <p>No conversations yet.</p>
+                <p>Tap the green icon above to start a chat or create a group!</p>
+              </div>
+            ) : (
+              filteredConvs.map((c) => {
+                const preview = c.last_message
+                  ? c.last_message
+                  : c.last_message_mime?.startsWith("image/")
+                  ? "📷 Photo"
+                  : c.last_message_mime?.startsWith("video/")
+                  ? "🎬 Video"
+                  : c.last_message_mime?.startsWith("audio/")
+                  ? "🎤 Voice note"
+                  : "Tap to start chatting";
+
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setActiveConvId(c.id)}
+                    className={`w-full flex items-center gap-3 p-3 text-left transition ${
+                      activeConvId === c.id ? "bg-emerald-600/15" : "hover:bg-zinc-800/30"
+                    }`}
+                  >
+                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                      {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold truncate">{c.peer_name}</span>
+                        {c.last_message_at && (
+                          <span className={`text-[10px] shrink-0 ${subtle}`}>{fmtTime(c.last_message_at)}</span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <span className={`text-xs truncate ${subtle}`}>{preview}</span>
+                        {Number(c.unread_count || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">
+                            {c.unread_count}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Active Chat Thread */}
+        <div className={`${activeConvId ? "flex" : "hidden sm:flex"} sm:col-span-7 flex-col`}>
+          {!activeConv ? (
+            <div className={`flex-1 flex flex-col items-center justify-center p-6 text-center text-xs ${subtle} gap-2`}>
+              <Users className="w-8 h-8 opacity-40" />
+              <p>Select a chat or start a new DM / Group Chat.</p>
+            </div>
+          ) : (
+            <>
+              {/* Chat Header */}
+              <div className={`p-3 border-b ${dark ? "border-zinc-800" : "border-zinc-200"} flex items-center gap-3`}>
+                <button onClick={() => setActiveConvId(null)} className="sm:hidden p-1.5 rounded-lg hover:bg-zinc-800/50">
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                  {activeConv.is_group ? <Users className="w-4 h-4" /> : activeConv.peer_name.slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">{activeConv.peer_name}</div>
+                  <div className={`text-[11px] ${subtle}`}>
+                    {activeConv.is_group ? `${activeConv.member_count || 2} members` : `@${activeConv.peer_username}`}
+                  </div>
+                </div>
+              </div>
+
+              {/* Messages List */}
+              <div className={`flex-1 p-3 space-y-2.5 overflow-y-auto max-h-[400px] ${dark ? "bg-zinc-950/60" : "bg-zinc-50"}`}>
+                {messages.map((m) => {
+                  const mine = m.sender_id === me.id;
+                  let reactions: Record<string, string[]> = {};
+                  try {
+                    reactions = JSON.parse(m.reactions || "{}");
+                  } catch {
+                    reactions = {};
+                  }
+
+                  return (
+                    <div key={m.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
+                      <div
+                        onClick={() => !m.is_deleted && setSelectedMsgId(selectedMsgId === m.id ? null : m.id)}
+                        className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs cursor-pointer relative ${
+                          mine
+                            ? "bg-emerald-600 text-white rounded-br-sm"
+                            : dark
+                            ? "bg-zinc-800 text-zinc-100 rounded-bl-sm"
+                            : "bg-white border border-zinc-200 text-zinc-900 rounded-bl-sm"
+                        }`}
+                      >
+                        {activeConv.is_group && !mine && (
+                          <div className="text-[10px] font-bold text-emerald-400 mb-0.5">{m.sender_name}</div>
+                        )}
+
+                        {m.reply_to_content && !m.is_deleted && (
+                          <div className="mb-1.5 px-2 py-1 rounded-lg bg-black/20 border-l-2 border-emerald-300 text-[11px] opacity-90">
+                            <div className="font-semibold">{m.reply_to_sender}</div>
+                            <div className="truncate">{m.reply_to_content}</div>
+                          </div>
+                        )}
+
+                        {m.is_deleted ? (
+                          <span className="italic opacity-70">🚫 This message was deleted</span>
+                        ) : (
+                          <>
+                            {m.media_url && m.media_mime?.startsWith("image/") && (
+                              <img src={m.media_url} alt="attachment" className="rounded-xl max-h-56 mb-1.5 object-cover" />
+                            )}
+                            {m.media_url && m.media_mime?.startsWith("video/") && (
+                              <video src={m.media_url} controls playsInline className="rounded-xl max-h-56 mb-1.5" />
+                            )}
+                            {m.media_url && m.media_mime?.startsWith("audio/") && (
+                              <audio src={m.media_url} controls className="w-52 h-8 mb-1" />
+                            )}
+                            {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
+                          </>
+                        )}
+
+                        <div className="flex items-center justify-end gap-1 text-[10px] opacity-75 mt-1">
+                          <span>{fmtTime(m.created_at)}</span>
+                          {mine && <CheckCheck className="w-3.5 h-3.5" />}
+                        </div>
+                      </div>
+
+                      {/* Reactions row */}
+                      {Object.keys(reactions).length > 0 && (
+                        <div className="flex gap-1 mt-0.5 px-1">
+                          {Object.entries(reactions).map(([em, users]) => (
+                            <button
+                              key={em}
+                              onClick={() => reactOrDelete(m.id, "react", em)}
+                              className="px-1.5 py-0.5 rounded-full text-[11px] bg-zinc-800 border border-zinc-700"
+                            >
+                              {em} {users.length}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Quick Action Popover (React / Reply / Delete) */}
+                      {selectedMsgId === m.id && !m.is_deleted && (
+                        <div className={`mt-1 flex items-center gap-1 px-2 py-1 rounded-full border shadow-lg ${cardBg}`}>
+                          {QUICK_EMOJIS.map((em) => (
+                            <button
+                              key={em}
+                              onClick={() => reactOrDelete(m.id, "react", em)}
+                              className="hover:scale-125 transition text-sm px-0.5"
+                            >
+                              {em}
+                            </button>
+                          ))}
+                          <button
+                            onClick={() => {
+                              setReplyTo(m);
+                              setSelectedMsgId(null);
+                            }}
+                            title="Reply"
+                            className="p-1 text-indigo-400"
+                          >
+                            <Reply className="w-3.5 h-3.5" />
+                          </button>
+                          {mine && (
+                            <button
+                              onClick={() => reactOrDelete(m.id, "delete")}
+                              title="Delete"
+                              className="p-1 text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                <div ref={bottomRef} />
+              </div>
+
+              {/* Reply Preview */}
+              {replyTo && (
+                <div className={`px-3 py-1.5 border-t flex items-center justify-between text-xs ${dark ? "bg-zinc-900 border-zinc-800" : "bg-zinc-100 border-zinc-200"}`}>
+                  <div className="truncate">
+                    <span className="font-bold text-emerald-400">Replying to {replyTo.sender_name}: </span>
+                    <span className={subtle}>{replyTo.content || "Media"}</span>
+                  </div>
+                  <button onClick={() => setReplyTo(null)}><X className="w-4 h-4" /></button>
+                </div>
+              )}
+
+              {/* Input Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (msgText.trim()) void sendMessage({ content: msgText });
+                }}
+                className={`p-2.5 border-t ${dark ? "border-zinc-800" : "border-zinc-200"} flex items-center gap-1.5`}
+              >
+                <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" onChange={handleAttach} className="hidden" />
+                <button type="button" onClick={() => fileRef.current?.click()} className={`p-2 rounded-xl hover:bg-zinc-800/50 ${subtle}`}>
+                  <Paperclip className="w-4 h-4" />
+                </button>
+                <input
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="Message"
+                  className={`flex-1 rounded-full px-3.5 py-2 text-xs outline-none ${
+                    dark ? "bg-zinc-800 text-zinc-100" : "bg-zinc-100 text-zinc-900"
+                  }`}
+                />
+                {msgText.trim() ? (
+                  <button type="submit" className="p-2.5 rounded-full bg-emerald-600 text-white">
+                    <Send className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={toggleVoice}
+                    className={`p-2.5 rounded-full ${recording ? "bg-rose-500 text-white animate-pulse" : "bg-emerald-600 text-white"}`}
+                  >
+                    <Mic className="w-4 h-4" />
+                  </button>
+                )}
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* New DM / Group Modal */}
+      {newChatModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setNewChatModal(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={createConversation}
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">{newChatModal === "group" ? "New Group Chat" : "New Chat"}</h3>
+              <button type="button" onClick={() => setNewChatModal(null)}><X className="w-4 h-4" /></button>
+            </div>
+            {newChatModal === "dm" ? (
+              <input
+                value={targetUsername}
+                onChange={(e) => setTargetUsername(e.target.value)}
+                placeholder="Enter username (e.g. amara_dev)"
+                required
+                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+              />
+            ) : (
+              <>
+                <input
+                  value={groupTitle}
+                  onChange={(e) => setGroupTitle(e.target.value)}
+                  placeholder="Group name (e.g. Lagos Squad)"
+                  required
+                  className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+                />
+                <input
+                  value={groupMembers}
+                  onChange={(e) => setGroupMembers(e.target.value)}
+                  placeholder="Member usernames (comma separated, e.g. amara_dev, zara_ai)"
+                  className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+                />
+              </>
+            )}
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold">
+              {newChatModal === "group" ? "Create Group" : "Start Chat"}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

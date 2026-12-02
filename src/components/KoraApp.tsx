@@ -45,6 +45,7 @@ import type {
   NotificationItem,
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
+import WhatsAppChat from "./WhatsAppChat";
 
 type NavView =
   | "home"
@@ -833,8 +834,7 @@ export default function KoraApp() {
             { id: "home", label: "Home Feed", icon: Home },
             { id: "discover", label: "Discover & Search", icon: Compass },
             { id: "shorts", label: "Shorts & Video", icon: PlaySquare },
-            { id: "communities", label: "Circles", icon: Users },
-            { id: "messages", label: "Messages", icon: MessageCircle },
+            { id: "messages", label: "Chat", icon: MessageCircle },
             { id: "notifications", label: "Notifications", icon: Bell, badge: unreadCount },
           ].map((item) => {
             const Icon = item.icon;
@@ -885,13 +885,6 @@ export default function KoraApp() {
           {me?.role === "admin" && (
             <button
               onClick={() => setView("admin")}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
-                view === "admin"
-                  ? "bg-amber-600 text-white"
-                  : "text-amber-400 hover:bg-amber-500/10"
-              }`}
-            >
-              <Shield classNamck={() => setView("admin")}
               className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                 view === "admin"
                   ? "bg-amber-600 text-white"
@@ -1158,88 +1151,21 @@ export default function KoraApp() {
             </div>
           )}
 
-          {/* MESSAGES VIEW */}
+          {/* MESSAGES (WHATSAPP-STYLE CHAT) VIEW */}
           {view === "messages" && (
-            <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-              {!me ? (
-                <div className="p-8 text-center space-y-3">
-                  <Lock className="w-8 h-8 mx-auto text-indigo-400" />
-                  <p className="text-sm font-semibold">Sign in to send private messages</p>
-                  <button
-                    onClick={() => setAuthModal("login")}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
-                  >
-                    Log in
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-12 min-h-[460px]">
-                  <div className={`sm:col-span-5 border-b sm:border-b-0 sm:border-r ${dark ? "border-zinc-800" : "border-zinc-200"} p-3 space-y-2`}>
-                    <div className="text-xs font-bold uppercase tracking-wider text-indigo-400 px-1">Conversations</div>
-                    {conversations.length === 0 ? (
-                      <p className={`text-xs p-2 ${subtleText}`}>
-                        No chats yet. Visit any user&apos;s profile and tap &quot;Message&quot; to start!
-                      </p>
-                    ) : (
-                      conversations.map((c) => (
-                        <button
-                          key={c.id}
-                          onClick={() => setActiveConvId(c.id)}
-                          className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl text-left transition ${
-                            activeConvId === c.id ? "bg-indigo-600/20 border border-indigo-500/40" : "hover:bg-zinc-800/40"
-                          }`}
-                        >
-                          <Avatar name={c.peer_name} url={c.peer_avatar} size="sm" />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold truncate">{c.peer_name}</div>
-                            <div className={`text-[11px] truncate ${subtleText}`}>{c.last_message || "Start chatting..."}</div>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-
-                  <div className="sm:col-span-7 flex flex-col">
-                    {!activeConvId ? (
-                      <div className={`flex-1 flex items-center justify-center p-6 text-xs ${subtleText}`}>
-                        Select a conversation to view messages. (Secured via HTTPS + server access control)
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex-1 p-3 space-y-2 overflow-y-auto max-h-[380px]">
-                          {messages.map((m) => {
-                            const mine = m.sender_id === me.id;
-                            return (
-                              <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                                <div
-                                  className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs ${
-                                    mine ? "bg-indigo-600 text-white" : dark ? "bg-zinc-800" : "bg-zinc-200"
-                                  }`}
-                                >
-                                  <p>{m.content}</p>
-                                  <div className="text-[10px] opacity-70 mt-1">{timeAgo(m.created_at)}</div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <form onSubmit={sendMessage} className={`p-2.5 border-t ${dark ? "border-zinc-800" : "border-zinc-200"} flex gap-2`}>
-                          <input
-                            value={msgText}
-                            onChange={(e) => setMsgText(e.target.value)}
-                            placeholder="Type a message..."
-                            className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none ${inputBg}`}
-                          />
-                          <button type="submit" className="p-2 rounded-xl bg-indigo-600 text-white">
-                            <Send className="w-4 h-4" />
-                          </button>
-                        </form>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            <WhatsAppChat
+              me={me}
+              dark={dark}
+              dataSaver={dataSaver}
+              conversations={conversations}
+              activeConvId={activeConvId}
+              setActiveConvId={setActiveConvId}
+              messages={messages}
+              onReloadConversations={loadConversations}
+              onReloadMessages={loadMessages}
+              onRequireLogin={() => setAuthModal("login")}
+              showToast={showToast}
+            />
           )}
 
           {/* NOTIFICATIONS VIEW */}
@@ -1479,23 +1405,6 @@ export default function KoraApp() {
             </div>
           </div>
 
-          <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">Popular Circles</h3>
-            {communities.slice(0, 4).map((c) => (
-              <button
-                key={c.id}
-                onClick={() => {
-                  setActiveCommunityId(c.id);
-                  setView("home");
-                }}
-                className="w-full text-left group"
-              >
-                <div className="text-xs font-semibold group-hover:text-indigo-400">{c.name}</div>
-                <div className={`text-[11px] ${subtleText}`}>{c.member_count} members</div>
-              </button>
-            ))}
-          </div>
-
           <div className={`rounded-2xl border p-4 text-[11px] space-y-1 ${cardBg} ${subtleText}`}>
             <div className="font-semibold text-zinc-300">Zero-Cost Edge Stack</div>
             <p>SQLite/D1 · R2 Media Ready · PWA Installable · Data-Saver Native</p>
@@ -1538,7 +1447,7 @@ export default function KoraApp() {
 
           {[
             { id: "shorts", icon: PlaySquare, label: "Shorts" },
-            { id: "communities", icon: Users, label: "Circles" },
+            { id: "messages", icon: MessageCircle, label: "Chat" },
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
@@ -1660,19 +1569,6 @@ export default function KoraApp() {
                 >
                   <BarChart3 className="w-5 h-5" />
                 </button>
-
-                <select
-                  value={composerCommunity}
-                  onChange={(e) => setComposerCommunity(e.target.value)}
-                  className={`rounded-xl border px-2.5 py-1.5 text-xs ${inputBg}`}
-                >
-                  <option value="">Public Feed</option>
-                  {communities.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      Circle: {c.name}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <button

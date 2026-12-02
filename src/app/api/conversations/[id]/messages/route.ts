@@ -14,12 +14,15 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
 
   const messages = await db.all(
-    `SELECT m.*, u.username as sender_username, u.display_name as sender_name
+    `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
+            rm.content as reply_to_content, ru.display_name as reply_to_sender
      FROM messages m
      JOIN users u ON u.id = m.sender_id
+     LEFT JOIN messages rm ON rm.id = m.reply_to_id
+     LEFT JOIN users ru ON ru.id = rm.sender_id
      WHERE m.conversation_id = ?
      ORDER BY m.created_at ASC
-     LIMIT 100`,
+     LIMIT 150`,
     id
   );
 
@@ -39,46 +42,106 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const content = String(body.content || "").trim().slice(0, 2000);
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
+  const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
 
   if (!content && !mediaUrl) return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
 
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?)`,
     mid,
     id,
     user.id,
     content,
     mediaUrl,
     mediaMime,
+    replyToId,
     now
   );
 
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, id);
+  await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", now, id, user.id);
 
-  const peer = await db.get<{ user_id: string }>(
-    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ? LIMIT 1",
+  const peers = await db.all<{ user_id: string }>(
+    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?",
     id,
     user.id
   );
-
-  if (peer) {
+  for (const peer of peers) {
     await createNotification({
       userId: peer.user_id,
       actorId: user.id,
       type: "message",
       entityId: id,
-      message: `${user.display_name} sent you a message`,
+      message: `${user.display_name} sent a message`,
     });
   }
 
   const msg = await db.get(
-    `SELECT m.*, u.username as sender_username, u.display_name as sender_name
-     FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`,
+    `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
+            rm.content as reply_to_content, ru.display_name as reply_to_sender
+     FROM messages m
+     JOIN users u ON u.id = m.sender_id
+     LEFT JOIN messages rm ON rm.id = m.reply_to_id
+     LEFT JOIN users ru ON ru.id = rm.sender_id
+     WHERE m.id = ?`,
     mid
   );
 
   return NextResponse.json({ message: msg }, { status: 201 });
+}
+
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+  const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
+  if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const body = await req.json();
+  const messageId = String(body.message_id || "");
+  const action = String(body.action || "");
+
+  const msg = await db.get<{ id: string; sender_id: string; reactions: string }>(
+    "SELECT id, sender_id, COALESCE(reactions, '{}') as reactions FROM messages WHERE id = ? AND conversation_id = ?",
+    messageId,
+    id
+  );
+  if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
+
+  if (action === "delete") {
+    if (msg.sender_id !== user.id && user.role !== "admin") {
+      return NextResponse.json({ error: "You can only delete your own messages" }, { status: 403 });
+    }
+    await db.run(
+      "UPDATE messages SET content = '', media_url = '', media_mime = '', is_deleted = 1 WHERE id = ?",
+      messageId
+    );
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === "react") {
+    const emoji = String(body.emoji || "").slice(0, 8);
+    if (!emoji) return NextResponse.json({ error: "Missing emoji" }, { status: 400 });
+    let map: Record<string, string[]> = {};
+    try {
+      map = JSON.parse(msg.reactions || "{}") as Record<string, string[]>;
+    } catch {
+      map = {};
+    }
+    const list = new Set(map[emoji] || []);
+    if (list.has(user.id)) list.delete(user.id);
+    else list.add(user.id);
+    if (list.size === 0) delete map[emoji];
+    else map[emoji] = Array.from(list);
+
+    await db.run("UPDATE messages SET reactions = ? WHERE id = ?", JSON.stringify(map), messageId);
+    return NextResponse.json({ reactions: map });
+  }
+
+  return NextResponse.json({ error: "Unknown action" }, { status: 400 });
 }

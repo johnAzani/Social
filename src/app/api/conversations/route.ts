@@ -7,22 +7,63 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const db = await getDb();
-  const rows = await db.all(
-    `SELECT c.id, c.updated_at,
-            other.id as peer_id, other.username as peer_username,
-            other.display_name as peer_name, other.avatar_url as peer_avatar,
-            (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
-            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at
+  const convs = await db.all<{
+    id: string;
+    is_group: number;
+    title: string;
+    updated_at: number;
+    last_read_at: number;
+    member_count: number;
+    last_message: string | null;
+    last_message_mime: string | null;
+    last_message_at: number | null;
+    unread_count: number;
+  }>(
+    `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
+            c.updated_at, cm_me.last_read_at,
+            (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) as member_count,
+            (SELECT CASE WHEN m.is_deleted = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
+            (SELECT m.media_mime FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_mime,
+            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at,
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at) as unread_count
      FROM conversations c
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
-     JOIN conversation_members cm_other ON cm_other.conversation_id = c.id AND cm_other.user_id != ?
-     JOIN users other ON other.id = cm_other.user_id
      ORDER BY c.updated_at DESC`,
     user.id,
     user.id
   );
 
-  return NextResponse.json({ conversations: rows });
+  const enriched = await Promise.all(
+    convs.map(async (c) => {
+      if (c.is_group) {
+        return {
+          ...c,
+          peer_id: "",
+          peer_username: "",
+          peer_name: c.title || "Group Chat",
+          peer_avatar: "",
+        };
+      }
+      const peer = await db.get<{ id: string; username: string; display_name: string; avatar_url: string }>(
+        `SELECT u.id, u.username, u.display_name, u.avatar_url
+         FROM conversation_members cm
+         JOIN users u ON u.id = cm.user_id
+         WHERE cm.conversation_id = ? AND cm.user_id != ?
+         LIMIT 1`,
+        c.id,
+        user.id
+      );
+      return {
+        ...c,
+        peer_id: peer?.id || "",
+        peer_username: peer?.username || "",
+        peer_name: peer?.display_name || "Chat",
+        peer_avatar: peer?.avatar_url || "",
+      };
+    })
+  );
+
+  return NextResponse.json({ conversations: enriched });
 }
 
 export async function POST(req: Request) {
@@ -30,9 +71,47 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json();
-  const targetUsername = String(body.username || "").trim().toLowerCase();
   const db = await getDb();
 
+  // Create Group Chat
+  if (body.is_group) {
+    const title = String(body.title || "").trim().slice(0, 60);
+    const usernames: string[] = Array.isArray(body.usernames)
+      ? body.usernames.map((u: unknown) => String(u || "").trim().toLowerCase().replace(/^@/, "")).filter(Boolean)
+      : [];
+
+    if (title.length < 2) {
+      return NextResponse.json({ error: "Group name must be at least 2 characters" }, { status: 400 });
+    }
+
+    const memberIds = new Set<string>([user.id]);
+    for (const uname of usernames) {
+      const u = await db.get<{ id: string }>("SELECT id FROM users WHERE username = ? AND is_suspended = 0", uname);
+      if (u) memberIds.add(u.id);
+    }
+
+    const cid = newId("grp");
+    const now = Date.now();
+    await db.run(
+      "INSERT INTO conversations (id, is_group, title, created_at, updated_at) VALUES (?, 1, ?, ?, ?)",
+      cid,
+      title,
+      now,
+      now
+    );
+    for (const mid of memberIds) {
+      await db.run(
+        "INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)",
+        cid,
+        mid,
+        mid === user.id ? now : 0
+      );
+    }
+    return NextResponse.json({ id: cid }, { status: 201 });
+  }
+
+  // Create or fetch 1-on-1 DM
+  const targetUsername = String(body.username || "").trim().toLowerCase().replace(/^@/, "");
   const target = await db.get<{ id: string }>("SELECT id FROM users WHERE username = ? AND is_suspended = 0", targetUsername);
   if (!target) return NextResponse.json({ error: "User not found" }, { status: 404 });
   if (target.id === user.id) return NextResponse.json({ error: "Cannot message yourself" }, { status: 400 });
@@ -50,7 +129,8 @@ export async function POST(req: Request) {
     `SELECT cm1.conversation_id as id
      FROM conversation_members cm1
      JOIN conversation_members cm2 ON cm1.conversation_id = cm2.conversation_id
-     WHERE cm1.user_id = ? AND cm2.user_id = ?
+     JOIN conversations c ON c.id = cm1.conversation_id
+     WHERE COALESCE(c.is_group, 0) = 0 AND cm1.user_id = ? AND cm2.user_id = ?
      LIMIT 1`,
     user.id,
     target.id
@@ -62,7 +142,7 @@ export async function POST(req: Request) {
 
   const cid = newId("cnv");
   const now = Date.now();
-  await db.run("INSERT INTO conversations (id, created_at, updated_at) VALUES (?, ?, ?)", cid, now, now);
+  await db.run("INSERT INTO conversations (id, is_group, title, created_at, updated_at) VALUES (?, 0, '', ?, ?)", cid, now, now);
   await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)", cid, user.id, now);
   await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)", cid, target.id, 0);
 
