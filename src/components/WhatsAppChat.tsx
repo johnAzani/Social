@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
+import { queueOfflineMessage } from "@/lib/offlineCache";
 
 const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
 
@@ -86,19 +87,47 @@ export default function WhatsAppChat({
 
   const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
     if (!activeConvId) return;
-    const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, reply_to_id: replyTo?.id || null }),
-    });
-    if (res.ok) {
+    if (typeof navigator !== "undefined" && !navigator.onLine && payload.content) {
+      queueOfflineMessage({
+        id: `offline_${Date.now()}`,
+        conversationId: activeConvId,
+        content: payload.content,
+        replyToId: replyTo?.id || null,
+        createdAt: Date.now(),
+      });
       setMsgText("");
       setReplyTo(null);
-      onReloadMessages(activeConvId);
-      onReloadConversations();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      showToast(d.error || "Failed to send");
+      showToast("Saved offline — will send automatically when back online");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, reply_to_id: replyTo?.id || null }),
+      });
+      if (res.ok) {
+        setMsgText("");
+        setReplyTo(null);
+        onReloadMessages(activeConvId);
+        onReloadConversations();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || "Failed to send");
+      }
+    } catch {
+      if (payload.content) {
+        queueOfflineMessage({
+          id: `offline_${Date.now()}`,
+          conversationId: activeConvId,
+          content: payload.content,
+          replyToId: replyTo?.id || null,
+          createdAt: Date.now(),
+        });
+        setMsgText("");
+        setReplyTo(null);
+        showToast("Network unavailable — queued to send when online");
+      }
     }
   };
 
