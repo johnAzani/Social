@@ -15,6 +15,9 @@ Kora is a full-stack, zero-cost-to-launch social media platform engineered for s
 - **Data-Saver Mode & Dark/Light Theme**: Built-in Data Saver toggle in the header & user settings.
 - **Admin & Moderation Console**: Server-enforced admin role, platform stats, report queue, user suspend/unsuspend, audit logs, and optional Telegram backup archive.
 
+## Live Production
+- Deployed on **Cloudflare Workers + D1 SQLite**: `https://kora-social.tagme-int.workers.dev`
+
 ## Quick Start (₦0 Local / Self-Hosted)
 ```bash
 npm install
