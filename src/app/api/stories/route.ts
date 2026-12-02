@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   const content = String(body.content || "").trim().slice(0, 300);
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
-  const bgColor = String(body.bg_color || "#4f46e5").slice(0, 20);
+  const bgColor = String(body.bg_color || "#00a884").slice(0, 20);
 
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Story needs text or media" }, { status: 400 });

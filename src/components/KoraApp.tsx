@@ -1770,7 +1770,7 @@ export default function KoraApp() {
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setActiveStory(null)}>
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{ backgroundColor: activeStory.bg_color || "#4f46e5" }}
+            style={{ backgroundColor: activeStory.bg_color || "#00a884" }}
             className="w-full max-w-sm h-[520px] rounded-3xl p-5 flex flex-col justify-between text-white relative shadow-2xl"
           >
             <div className="flex items-center justify-between">
@@ -1963,8 +1963,8 @@ function AuthModal({
 
 function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose: () => void; onCreated: () => void }) {
   const [content, setContent] = useState("");
-  const [bgColor, setBgColor] = useState("#4f46e5");
-  const colors = ["#4f46e5", "#0d9488", "#db2777", "#ea580c", "#18181b"];
+  const [bgColor, setBgColor] = useState("#00a884");
+  const colors = ["#00a884", "#128c7e", "#075e54", "#202c33", "#111b21"];
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

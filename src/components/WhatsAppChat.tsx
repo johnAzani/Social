@@ -256,7 +256,7 @@ export default function WhatsAppChat({
                 <button
                   onClick={() => setNewChatModal("group")}
                   title="New Group"
-                  className="p-2 rounded-xl bg-indigo-600/15 text-indigo-400 hover:bg-indigo-600/25"
+                  className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
                 >
                   <Users className="w-4 h-4" />
                 </button>
@@ -442,7 +442,7 @@ export default function WhatsAppChat({
                               setSelectedMsgId(null);
                             }}
                             title="Reply"
-                            className="p-1 text-indigo-400"
+                            className="p-1 text-emerald-400"
                           >
                             <Reply className="w-3.5 h-3.5" />
                           </button>
