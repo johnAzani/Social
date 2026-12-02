@@ -463,9 +463,34 @@ async function initSchema(db: DbClient) {
       // Already applied
     }
   }
+  // Clean up legacy demo seed accounts in production (keeps all real users intact)
+  if (process.env.KORA_SEED_DEMO !== "1") {
+    try {
+      await db.run(
+        "DELETE FROM users WHERE id IN ('usr_admin', 'usr_amara', 'usr_tunde', 'usr_zara')"
+      );
+      await db.run(
+        "DELETE FROM communities WHERE id IN ('com_tech', 'com_creators', 'com_sports')"
+      );
+      const hasAdmin = await db.get<{ c: number }>(
+        "SELECT COUNT(*) as c FROM users WHERE role = 'admin'"
+      );
+      if (!hasAdmin || Number(hasAdmin.c) === 0) {
+        const firstReal = await db.get<{ id: string }>(
+          "SELECT id FROM users ORDER BY created_at ASC LIMIT 1"
+        );
+        if (firstReal?.id) {
+          await db.run("UPDATE users SET role = 'admin' WHERE id = ?", firstReal.id);
+        }
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 async function seedIfEmpty(db: DbClient) {
+  if (process.env.KORA_SEED_DEMO !== "1") return;
   const row = await db.get<{ c: number }>("SELECT COUNT(*) as c FROM users");
   if (row && Number(row.c) > 0) return;
 

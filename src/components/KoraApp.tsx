@@ -74,7 +74,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
   const initials = (name || "K").slice(0, 2).toUpperCase();
   return (
     <div
-      className={`${sz} rounded-full bg-gradient-to-br from-emerald-500 via-violet-500 to-teal-500 text-white font-bold flex items-center justify-center shrink-0`}
+      className={`${sz} rounded-full bg-gradient-to-br from-[#00a884] via-emerald-500 to-teal-600 text-white font-bold flex items-center justify-center shrink-0`}
     >
       {initials}
     </div>
@@ -1391,7 +1391,7 @@ export default function KoraApp() {
           {view === "profile" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-                <div className="h-28 bg-gradient-to-r from-emerald-600 via-violet-600 to-teal-600" />
+                <div className="h-28 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884]" />
                 <div className="p-4 -mt-10">
                   <div className="flex items-end justify-between">
                     <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
