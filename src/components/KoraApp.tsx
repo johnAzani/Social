@@ -91,6 +91,9 @@ export default function KoraApp() {
 
   const [view, setView] = useState<NavView>("home");
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
+  const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
+  const [trendCountry, setTrendCountry] = useState<string>("auto");
+  const [detectedCountry, setDetectedCountry] = useState<string>("NG");
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
 
@@ -172,7 +175,7 @@ export default function KoraApp() {
   }, []);
 
   const loadFeed = useCallback(async () => {
-    const cacheKey = `feed_${view}_${feedTab}_${activeHashtag || "all"}`;
+    const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
     const cached = cacheGet<Post[]>(cacheKey, []);
     if (cached.length > 0) {
       setPosts(cached);
@@ -188,6 +191,10 @@ export default function KoraApp() {
       } else {
         params.set("tab", feedTab);
       }
+      if (feedTab === "trending") {
+        params.set("range", trendRange);
+        params.set("country", trendCountry);
+      }
       if (activeCommunityId) params.set("communityId", activeCommunityId);
       if (activeHashtag) params.set("hashtag", activeHashtag);
 
@@ -195,6 +202,7 @@ export default function KoraApp() {
       if (res.ok) {
         const data = await res.json();
         const fresh = data.posts || [];
+        if (data.meta?.detectedCountry) setDetectedCountry(data.meta.detectedCountry);
         setPosts(fresh);
         cacheSet(cacheKey, fresh);
       }
@@ -203,7 +211,7 @@ export default function KoraApp() {
     } finally {
       setLoadingPosts(false);
     }
-  }, [view, feedTab, activeCommunityId, activeHashtag]);
+  }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag]);
 
   const loadStories = useCallback(async () => {
     const cached = cacheGet<Story[]>("stories", []);
@@ -1111,6 +1119,49 @@ export default function KoraApp() {
                   </button>
                 ))}
               </div>
+
+              {/* Trending Filters (Time Range + Country) */}
+              {feedTab === "trending" && (
+                <div className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${cardBg}`}>
+                  <div className="flex items-center gap-1 overflow-x-auto">
+                    {(
+                      [
+                        { id: "today", label: "Today" },
+                        { id: "week", label: "This Week" },
+                        { id: "month", label: "This Month" },
+                        { id: "all", label: "All Time" },
+                      ] as const
+                    ).map((r) => (
+                      <button
+                        key={r.id}
+                        onClick={() => setTrendRange(r.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
+                          trendRange === r.id
+                            ? "bg-emerald-600 text-white"
+                            : subtleText + " hover:text-emerald-400"
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={trendCountry}
+                    onChange={(e) => setTrendCountry(e.target.value)}
+                    aria-label="Trending country"
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none ${inputBg}`}
+                  >
+                    <option value="auto">📍 My Country ({detectedCountry})</option>
+                    <option value="GLOBAL">🌍 Global</option>
+                    <option value="NG">🇳🇬 Nigeria</option>
+                    <option value="GH">🇬🇭 Ghana</option>
+                    <option value="KE">🇰🇪 Kenya</option>
+                    <option value="ZA">🇿🇦 South Africa</option>
+                    <option value="GB">🇬🇧 United Kingdom</option>
+                    <option value="US">🇺🇸 United States</option>
+                  </select>
+                </div>
+              )}
 
               {/* Feed List */}
               {loadingPosts ? (
