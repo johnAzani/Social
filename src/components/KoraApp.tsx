@@ -129,6 +129,7 @@ export default function KoraApp() {
   const [commentInput, setCommentInput] = useState("");
 
   // Post composer
+  const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [composerCommunity, setComposerCommunity] = useState("");
   const [composerMedia, setComposerMedia] = useState<{ url: string; mime: string; kind: string } | null>(null);
@@ -751,7 +752,28 @@ export default function KoraApp() {
             <span>Kora</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              onClick={() => setView("messages")}
+              title="Messages"
+              className={`md:hidden p-2 rounded-xl border ${view === "messages" ? "border-indigo-500 text-indigo-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
+            >
+              <MessageCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={() => setView("notifications")}
+              title="Notifications"
+              className={`md:hidden relative p-2 rounded-xl border ${view === "notifications" ? "border-indigo-500 text-indigo-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </button>
+
             <button
               onClick={toggleDataSaver}
               title="Toggle Data Saver Mode"
@@ -869,6 +891,13 @@ export default function KoraApp() {
                   : "text-amber-400 hover:bg-amber-500/10"
               }`}
             >
+              <Shield classNamck={() => setView("admin")}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+                view === "admin"
+                  ? "bg-amber-600 text-white"
+                  : "text-amber-400 hover:bg-amber-500/10"
+              }`}
+            >
               <Shield className="w-4 h-4" />
               Admin Console
             </button>
@@ -944,120 +973,6 @@ export default function KoraApp() {
                   </button>
                 </div>
               )}
-
-              {/* Post Composer */}
-              <form onSubmit={handleCreatePost} className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-                <textarea
-                  value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
-                  placeholder={me ? `What's on your mind, ${me.display_name}? Use #hashtags...` : "Sign in to share posts, photos, voice notes, or polls..."}
-                  rows={3}
-                  className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-indigo-500 resize-none ${inputBg}`}
-                />
-
-                {composerMedia && (
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/10 text-xs">
-                    <span>Attached {composerMedia.kind} ({composerMedia.mime})</span>
-                    <button type="button" onClick={() => setComposerMedia(null)} className="text-rose-400">
-                      Remove
-                    </button>
-                  </div>
-                )}
-
-                {showPollBuilder && (
-                  <div className="space-y-2 p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5">
-                    <div className="text-xs font-semibold text-indigo-400">Poll Options</div>
-                    {pollOptions.map((opt, idx) => (
-                      <input
-                        key={idx}
-                        value={opt}
-                        onChange={(e) => {
-                          const next = [...pollOptions];
-                          next[idx] = e.target.value;
-                          setPollOptions(next);
-                        }}
-                        placeholder={`Option ${idx + 1}`}
-                        className={`w-full rounded-lg border px-3 py-1.5 text-xs ${inputBg}`}
-                      />
-                    ))}
-                    {pollOptions.length < 4 && (
-                      <button
-                        type="button"
-                        onClick={() => setPollOptions([...pollOptions, ""])}
-                        className="text-xs text-indigo-400 hover:underline"
-                      >
-                        + Add option
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*,video/mp4,video/webm,audio/*"
-                      onChange={handleUploadFile}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      title="Upload image, video, or voice"
-                      className={`p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400`}
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      title="Upload short video"
-                      className={`p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400`}
-                    >
-                      <Film className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleVoiceRecord}
-                      title={recording ? "Stop recording" : "Record voice note"}
-                      className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-indigo-500/15 text-indigo-400"}`}
-                    >
-                      <Mic className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowPollBuilder((s) => !s)}
-                      title="Create poll"
-                      className={`p-2 rounded-xl ${showPollBuilder ? "bg-indigo-500/20 text-indigo-300" : "hover:bg-indigo-500/15 text-indigo-400"}`}
-                    >
-                      <BarChart3 className="w-4 h-4" />
-                    </button>
-
-                    <select
-                      value={composerCommunity}
-                      onChange={(e) => setComposerCommunity(e.target.value)}
-                      className={`rounded-xl border px-2.5 py-1.5 text-xs ${inputBg}`}
-                    >
-                      <option value="">Public Feed</option>
-                      {communities.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          Circle: {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={posting}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {posting ? "Posting..." : "Post"}
-                  </button>
-                </div>
-              </form>
 
               {/* Feed Tabs */}
               <div className={`flex rounded-xl border p-1 ${cardBg}`}>
@@ -1590,14 +1505,40 @@ export default function KoraApp() {
 
       {/* Mobile Bottom Navigation */}
       <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md ${dark ? "bg-zinc-950/95 border-zinc-800" : "bg-white/95 border-zinc-200"}`}>
-        <div className="grid grid-cols-6 h-14">
+        <div className="grid grid-cols-5 h-15 items-center">
           {[
             { id: "home", icon: Home, label: "Home" },
             { id: "discover", icon: Compass, label: "Search" },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setView(item.id as NavView)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
+                  active ? "text-indigo-400 font-semibold" : subtleText
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="flex items-center justify-center">
+            <button
+              onClick={() => (me ? setComposerModalOpen(true) : setAuthModal("login"))}
+              aria-label="Create post"
+              className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
+            >
+              <Plus className="w-6 h-6" />
+            </button>
+          </div>
+
+          {[
             { id: "shorts", icon: PlaySquare, label: "Shorts" },
             { id: "communities", icon: Users, label: "Circles" },
-            { id: "messages", icon: MessageCircle, label: "Chat" },
-            { id: "notifications", icon: Bell, label: "Alerts" },
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
@@ -1616,6 +1557,136 @@ export default function KoraApp() {
           })}
         </div>
       </nav>
+
+      {/* Create Post Modal */}
+      {composerModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setComposerModalOpen(false)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreatePost}
+            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Create Post</h3>
+              <button type="button" onClick={() => setComposerModalOpen(false)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <textarea
+              value={composerText}
+              onChange={(e) => setComposerText(e.target.value)}
+              placeholder={`What's on your mind, ${me?.display_name || "friend"}? Use #hashtags...`}
+              rows={4}
+              autoFocus
+              className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-indigo-500 resize-none ${inputBg}`}
+            />
+
+            {composerMedia && (
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/10 text-xs">
+                <span>Attached {composerMedia.kind} ({composerMedia.mime})</span>
+                <button type="button" onClick={() => setComposerMedia(null)} className="text-rose-400">
+                  Remove
+                </button>
+              </div>
+            )}
+
+            {showPollBuilder && (
+              <div className="space-y-2 p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/5">
+                <div className="text-xs font-semibold text-indigo-400">Poll Options</div>
+                {pollOptions.map((opt, idx) => (
+                  <input
+                    key={idx}
+                    value={opt}
+                    onChange={(e) => {
+                      const next = [...pollOptions];
+                      next[idx] = e.target.value;
+                      setPollOptions(next);
+                    }}
+                    placeholder={`Option ${idx + 1}`}
+                    className={`w-full rounded-lg border px-3 py-1.5 text-xs ${inputBg}`}
+                  />
+                ))}
+                {pollOptions.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions([...pollOptions, ""])}
+                    className="text-xs text-indigo-400 hover:underline"
+                  >
+                    + Add option
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/mp4,video/webm,audio/*"
+                  onChange={handleUploadFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Upload image, video, or voice"
+                  className="p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400"
+                >
+                  <ImageIcon className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Upload short video"
+                  className="p-2 rounded-xl hover:bg-indigo-500/15 text-indigo-400"
+                >
+                  <Film className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleVoiceRecord}
+                  title={recording ? "Stop recording" : "Record voice note"}
+                  className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-indigo-500/15 text-indigo-400"}`}
+                >
+                  <Mic className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPollBuilder((s) => !s)}
+                  title="Create poll"
+                  className={`p-2 rounded-xl ${showPollBuilder ? "bg-indigo-500/20 text-indigo-300" : "hover:bg-indigo-500/15 text-indigo-400"}`}
+                >
+                  <BarChart3 className="w-5 h-5" />
+                </button>
+
+                <select
+                  value={composerCommunity}
+                  onChange={(e) => setComposerCommunity(e.target.value)}
+                  className={`rounded-xl border px-2.5 py-1.5 text-xs ${inputBg}`}
+                >
+                  <option value="">Public Feed</option>
+                  {communities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Circle: {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                disabled={posting}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {posting ? "Posting..." : "Post"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Story Viewer Modal */}
       {activeStory && (
