@@ -16,7 +16,7 @@ Kora is a full-stack, zero-cost-to-launch social media platform engineered for s
 - **Admin & Moderation Console**: Server-enforced admin role, platform stats, report queue, user suspend/unsuspend, audit logs, and optional Telegram backup archive.
 
 ## Live Production
-- Deployed on **Cloudflare Workers + D1 SQLite**: `https://kora-social.tagme-int.workers.dev`
+- Deployed on **Cloudflare Workers + D1 SQLite**: [https://kora-social.tagme-int.workers.dev](https://kora-social.tagme-int.workers.dev)
 
 ## Quick Start (₦0 Local / Self-Hosted)
 ```bash
