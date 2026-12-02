@@ -5,7 +5,7 @@
 Kora is a full-stack, zero-cost-to-launch social media platform engineered for speed, low mobile data usage (including 3G/Android devices), and sustainable scaling on free-tier edge infrastructure.
 
 ## Key Features Implemented
-- **Accounts & Security**: Register, login, logout, `scrypt` salted password hashing, SHA-256 `HttpOnly` sessions, sliding-window rate limiting, account deletion.
+- **Accounts & Security**: One-tap **Google Sign-In (OAuth 2.0)**, email/password register & login, `scrypt` salted password hashing, SHA-256 `HttpOnly` sessions, sliding-window rate limiting, password change, data export, and account deletion.
 - **Content & Media**: Text posts, image/video/voice uploads with magic-byte validation, interactive polls, `#hashtags`, and Circle-targeted posts.
 - **Transparent Multi-Tab Feed**: *For You* (zero-AI-cost weighted ranking algorithm), *Following*, *Trending*, *Shorts & Video*, and *Bookmarks*.
 - **24-Hour Stories**: Create and view temporary stories with automatic backend expiration cleanup and viewer tracking.
