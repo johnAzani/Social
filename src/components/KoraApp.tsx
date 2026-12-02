@@ -1727,43 +1727,11 @@ function AuthModal({
 }) {
   const [identifier, setIdentifier] = useState("");
   const [username, setUsername] = useState("");
-  const [signupMethod, setSignupMethod] = useState<"phone" | "email">("phone");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpSentInfo, setOtpSentInfo] = useState("");
-  const [sendingOtp, setSendingOtp] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const sendOtp = async () => {
-    setError("");
-    setOtpSentInfo("");
-    const target = signupMethod === "phone" ? phone : email;
-    if (!target.trim()) {
-      setError(`Enter your ${signupMethod} first.`);
-      return;
-    }
-    setSendingOtp(true);
-    const res = await fetch("/api/auth/otp/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ channel: signupMethod, target }),
-    });
-    const data = await res.json();
-    setSendingOtp(false);
-    if (!res.ok) {
-      setError(data.error || "Could not send OTP");
-      return;
-    }
-    if (data.dev_code) {
-      setOtpSentInfo(`OTP sent! (Demo mode — code: ${data.dev_code})`);
-    } else {
-      setOtpSentInfo(`6-digit OTP sent to ${data.target} via ${data.provider}!`);
-    }
-  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1775,9 +1743,7 @@ function AuthModal({
         ? { identifier, password }
         : {
             username,
-            email: signupMethod === "email" ? email : "",
-            phone: signupMethod === "phone" ? phone : "",
-            otp_code: otpCode,
+            email,
             display_name: displayName || username,
             password,
           };
@@ -1810,17 +1776,15 @@ function AuthModal({
 
         <a
           href="/api/auth/google"
-          className={`w-full py-2.5 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 transition ${
-            dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
-          }`}
+          className="w-full py-3 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition"
         >
-          <span className="font-black text-base bg-gradient-to-r from-blue-500 via-red-500 to-yellow-500 bg-clip-text text-transparent">G</span>
+          <span className="font-black text-base bg-gradient-to-r from-blue-600 via-red-500 to-yellow-500 bg-clip-text text-transparent">G</span>
           Continue with Google
         </a>
 
         <div className="flex items-center gap-2 text-[11px] text-zinc-500">
           <div className="flex-1 h-px bg-zinc-800" />
-          <span>or</span>
+          <span>or with email</span>
           <div className="flex-1 h-px bg-zinc-800" />
         </div>
 
@@ -1830,32 +1794,12 @@ function AuthModal({
           <input
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="Username, email, or phone number"
+            placeholder="Username or email"
             required
             className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
           />
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-zinc-800/40">
-              <button
-                type="button"
-                onClick={() => setSignupMethod("phone")}
-                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                  signupMethod === "phone" ? "bg-indigo-600 text-white" : "text-zinc-400"
-                }`}
-              >
-                Phone Number
-              </button>
-              <button
-                type="button"
-                onClick={() => setSignupMethod("email")}
-                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                  signupMethod === "email" ? "bg-indigo-600 text-white" : "text-zinc-400"
-                }`}
-              >
-                Email
-              </button>
-            </div>
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -1869,55 +1813,13 @@ function AuthModal({
               placeholder="Display name"
               className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
             />
-            {signupMethod === "phone" ? (
-              <div className="flex gap-2">
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Phone (e.g. 08012345678)"
-                  required
-                  className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={sendOtp}
-                  disabled={sendingOtp}
-                  className="px-3 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 text-xs font-semibold shrink-0"
-                >
-                  {sendingOtp ? "..." : "Send OTP"}
-                </button>
-              </div>
-            ) : (
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address"
-                  required
-                  className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={sendOtp}
-                  disabled={sendingOtp}
-                  className="px-3 py-2 rounded-xl bg-indigo-500/20 text-indigo-400 text-xs font-semibold shrink-0"
-                >
-                  {sendingOtp ? "..." : "Send OTP"}
-                </button>
-              </div>
-            )}
-            {otpSentInfo && (
-              <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs">{otpSentInfo}</div>
-            )}
             <input
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value)}
-              placeholder="Enter 6-digit OTP code"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email address"
               required
-              maxLength={6}
-              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm tracking-widest"
+              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
             />
           </>
         )}
