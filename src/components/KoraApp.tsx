@@ -119,6 +119,7 @@ export default function KoraApp() {
   const [fundAmount, setFundAmount] = useState<number>(2500);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
+  const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -1613,16 +1614,42 @@ export default function KoraApp() {
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
                 <div className="h-28 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884]" />
                 <div className="p-4 -mt-10">
-                  <div className="flex items-end justify-between">
-                    <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
-                    <div className="flex gap-2">
+                  <div className="flex items-end justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (profileData.avatar_url) {
+                          setAvatarLightbox({ url: profileData.avatar_url, name: profileData.display_name });
+                        }
+                      }}
+                      title={profileData.avatar_url ? "View full profile photo" : undefined}
+                      className="rounded-full ring-4 ring-[#111b21] cursor-pointer active:scale-95 transition"
+                    >
+                      <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
+                    </button>
+                    <div className="flex flex-wrap gap-2">
                       {me?.id === profileData.id ? (
-                        <button
-                          onClick={() => setEditProfileOpen(true)}
-                          className="px-3.5 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold"
-                        >
-                          Edit Profile
-                        </button>
+                        <>
+                          <button
+                            onClick={() => setEditProfileOpen(true)}
+                            className="px-3.5 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold"
+                          >
+                            Edit Profile
+                          </button>
+                          <button
+                            onClick={async () => {
+                              await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+                              cacheSet("me", null);
+                              cacheSet("wallet_bal", 0);
+                              setMe(null);
+                              setView("home");
+                              showToast("Signed out");
+                            }}
+                            className="px-3.5 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-400 text-xs font-semibold flex items-center gap-1"
+                          >
+                            <LogOut className="w-3.5 h-3.5" /> Log out
+                          </button>
+                        </>
                       ) : (
                         <>
                           <button
@@ -2324,6 +2351,30 @@ export default function KoraApp() {
       )}
 
       {/* Auth Modal */}
+      {avatarLightbox && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/95 flex flex-col items-center justify-center p-4"
+          onClick={() => setAvatarLightbox(null)}
+        >
+          <div className="w-full max-w-md flex items-center justify-between mb-3 text-white">
+            <span className="text-sm font-bold truncate">{avatarLightbox.name}</span>
+            <button
+              type="button"
+              onClick={() => setAvatarLightbox(null)}
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <img
+            src={avatarLightbox.url}
+            alt={avatarLightbox.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
+
       {errorDialog && (
         <div className="fixed inset-0 z-[60] bg-black/75  flex items-center justify-center p-4">
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
