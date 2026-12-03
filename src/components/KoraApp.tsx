@@ -2171,49 +2171,160 @@ function AuthModal({
 function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose: () => void; onCreated: () => void }) {
   const [content, setContent] = useState("");
   const [bgColor, setBgColor] = useState("#00a884");
-  const colors = ["#00a884", "#128c7e", "#075e54", "#202c33", "#111b21"];
+  const [fontStyle, setFontStyle] = useState<"sans" | "serif" | "mono" | "bold">("bold");
+  const [mediaUrl, setMediaUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
+
+  const colors = [
+    "#00a884", // WhatsApp Green
+    "#ea580c", // Sunset Orange
+    "#7c3aed", // Royal Purple
+    "#2563eb", // Ocean Blue
+    "#db2777", // Hot Pink
+    "#dc2626", // Crimson Red
+    "#d97706", // Gold Amber
+    "#111b21", // Midnight Black
+  ];
+  const stickers = ["🔥", "❤️", "😂", "🎉", "🙌", "💯", "🇳🇬", "✨"];
+
+  const uploadPhoto = async (file: File) => {
+    setUploading(true);
+    try {
+      const ready = await compressImageFile(file);
+      const fd = new FormData();
+      fd.append("file", ready);
+      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+      if (res.ok) {
+        const d = await res.json();
+        setMediaUrl(d.url || "");
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!content.trim() && !mediaUrl) return;
     const res = await fetch("/api/stories", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, bg_color: bgColor }),
+      body: JSON.stringify({ content, bg_color: bgColor, media_url: mediaUrl }),
     });
     if (res.ok) onCreated();
   };
 
+  const fontClass =
+    fontStyle === "serif"
+      ? "font-serif italic"
+      : fontStyle === "mono"
+      ? "font-mono"
+      : fontStyle === "bold"
+      ? "font-extrabold tracking-tight"
+      : "font-medium";
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-3xl border p-4 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
-          <h3 className="font-bold">Create 24h Story</h3>
-          <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
+          <h3 className="font-bold text-sm">Design 24h Story</h3>
+          <div className="flex items-center gap-2">
+            <label className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold cursor-pointer hover:bg-emerald-500/25">
+              {uploading ? "Uploading..." : "📷 Photo"}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadPhoto(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            <button type="button" onClick={onClose} className="p-1"><X className="w-4 h-4" /></button>
+          </div>
         </div>
-        <textarea
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          placeholder="Share a quick moment (auto-expires in 24h)..."
-          rows={4}
-          required
-          className="w-full rounded-xl border border-zinc-700 bg-transparent p-3 text-sm"
-        />
-        <div className="flex gap-2">
+
+        {/* Live Instagram-style Story Canvas */}
+        <div
+          style={{ backgroundColor: bgColor }}
+          className="relative w-full h-64 rounded-2xl overflow-hidden flex items-center justify-center p-4 shadow-inner transition-colors"
+        >
+          {mediaUrl && (
+            <>
+              <img src={mediaUrl} alt="Story background" className="absolute inset-0 w-full h-full object-cover" />
+              <div className="absolute inset-0 bg-black/35" />
+              <button
+                type="button"
+                onClick={() => setMediaUrl("")}
+                className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold"
+              >
+                Remove Photo
+              </button>
+            </>
+          )}
+          <textarea
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder="Tap to type your story..."
+            rows={4}
+            className={`relative z-10 w-full bg-transparent text-white placeholder-white/70 text-center text-lg leading-snug outline-none resize-none drop-shadow ${fontClass}`}
+          />
+        </div>
+
+        {/* Vibrant Color Palette */}
+        <div className="flex items-center justify-between gap-1.5">
           {colors.map((c) => (
             <button
               key={c}
               type="button"
               onClick={() => setBgColor(c)}
               style={{ backgroundColor: c }}
-              className={`w-7 h-7 rounded-full ${bgColor === c ? "ring-2 ring-white" : ""}`}
+              className={`w-7 h-7 rounded-full border border-white/25 transition ${bgColor === c ? "ring-2 ring-white scale-110" : ""}`}
             />
           ))}
         </div>
-        <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
+
+        {/* Font Style + Quick Stickers */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-1">
+            {(["bold", "sans", "serif", "mono"] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFontStyle(f)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase ${
+                  fontStyle === f ? "bg-emerald-600 text-white" : "bg-zinc-800/60 text-zinc-300"
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1 overflow-x-auto">
+            {stickers.map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => setContent((prev) => `${prev}${prev ? " " : ""}${em}`)}
+                className="text-base hover:scale-125 transition"
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={uploading || (!content.trim() && !mediaUrl)}
+          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
+        >
           Publish Story
         </button>
       </form>
