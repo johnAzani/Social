@@ -1188,38 +1188,40 @@ export default function KoraApp() {
           {/* HOME VIEW */}
           {view === "home" && (
             <>
-              {/* Stories Bar */}
-              <div className={`rounded-2xl border p-3 ${cardBg}`}>
-                <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
-                  <button
-                    onClick={() => (me ? setStoryModalOpen(true) : setAuthModal("login"))}
-                    className="flex flex-col items-center gap-1 shrink-0"
-                  >
-                    <div className="w-14 h-14 rounded-full border-2 border-dashed border-emerald-500 flex items-center justify-center bg-emerald-500/10 text-emerald-400">
-                      <Plus className="w-5 h-5" />
-                    </div>
-                    <span className="text-[11px] font-medium">Add Story</span>
-                  </button>
-
-                  {stories.map((st) => (
+              {/* Stories Bar (signed-in users only) */}
+              {me && (
+                <div className={`rounded-2xl border p-3 ${cardBg}`}>
+                  <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
                     <button
-                      key={st.id}
-                      onClick={() => {
-                        setActiveStory(st);
-                        void fetch(`/api/stories/${st.id}/view`, { method: "POST" });
-                      }}
+                      onClick={() => setStoryModalOpen(true)}
                       className="flex flex-col items-center gap-1 shrink-0"
                     >
-                      <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
-                        <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
-                          <Avatar name={st.author_name} url={st.author_avatar} size="md" />
-                        </div>
+                      <div className="w-14 h-14 rounded-full border-2 border-dashed border-emerald-500 flex items-center justify-center bg-emerald-500/10 text-emerald-400">
+                        <Plus className="w-5 h-5" />
                       </div>
-                      <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
+                      <span className="text-[11px] font-medium">Add Story</span>
                     </button>
-                  ))}
+
+                    {stories.map((st) => (
+                      <button
+                        key={st.id}
+                        onClick={() => {
+                          setActiveStory(st);
+                          void fetch(`/api/stories/${st.id}/view`, { method: "POST" });
+                        }}
+                        className="flex flex-col items-center gap-1 shrink-0"
+                      >
+                        <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
+                          <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
+                            <Avatar name={st.author_name} url={st.author_avatar} size="md" />
+                          </div>
+                        </div>
+                        <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Active Filter Banner */}
               {(activeCommunityId || activeHashtag) && (
