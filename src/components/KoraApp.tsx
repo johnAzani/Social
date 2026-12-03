@@ -100,6 +100,8 @@ export default function KoraApp() {
   // Core state
   const [posts, setPosts] = useState<Post[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  const feedReqIdRef = useRef(0);
+  const feedAbortRef = useRef<AbortController | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
   const [activeStory, setActiveStory] = useState<Story | null>(null);
   const [storyModalOpen, setStoryModalOpen] = useState(false);
@@ -176,13 +178,16 @@ export default function KoraApp() {
   }, []);
 
   const loadFeed = useCallback(async () => {
+    const reqId = ++feedReqIdRef.current;
+    feedAbortRef.current?.abort();
+    const controller = new AbortController();
+    feedAbortRef.current = controller;
+
     const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
     const cached = cacheGet<Post[]>(cacheKey, []);
     if (cached.length > 0) {
       setPosts(cached);
       setLoadingPosts(false);
-    } else {
-      setLoadingPosts(true);
     }
 
     try {
@@ -199,18 +204,23 @@ export default function KoraApp() {
       if (activeCommunityId) params.set("communityId", activeCommunityId);
       if (activeHashtag) params.set("hashtag", activeHashtag);
 
-      const res = await fetch(`/api/feed?${params.toString()}`);
+      const res = await fetch(`/api/feed?${params.toString()}`, { signal: controller.signal });
+      if (reqId !== feedReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
-        const fresh = data.posts || [];
+        if (reqId !== feedReqIdRef.current) return;
+        const fresh: Post[] = data.posts || [];
         if (data.meta?.detectedCountry) setDetectedCountry(data.meta.detectedCountry);
-        setPosts(fresh);
+        setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
         cacheSet(cacheKey, fresh);
       }
-    } catch {
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       // Offline: keep cached posts
     } finally {
-      setLoadingPosts(false);
+      if (reqId === feedReqIdRef.current) {
+        setLoadingPosts(false);
+      }
     }
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag]);
 
