@@ -214,6 +214,9 @@ export default function KoraApp() {
         if (reqId !== feedReqIdRef.current) return;
         const fresh: Post[] = data.posts || [];
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
+        if (trendCountry === "auto" && data.meta?.activeCountry) {
+          setTrendCountry(data.meta.activeCountry);
+        }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
         cacheSet(cacheKey, fresh);
