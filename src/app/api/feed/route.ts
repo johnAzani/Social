@@ -184,6 +184,30 @@ export async function GET(req: Request) {
       return base * localBoost;
     };
     enriched.sort((a, b) => trendScore(b as Record<string, unknown>) - trendScore(a as Record<string, unknown>));
+
+    // Compute trending hashtags/topics directly from the exact filtered trending posts
+    const topicMap = new Map<string, { tag: string; post_count: number; score: number }>();
+    for (const item of enriched) {
+      const rec = item as Record<string, unknown>;
+      const content = String(rec.content || "");
+      const tags = Array.from(new Set((content.match(/#[a-zA-Z0-9_]+/g) || []).map((t) => t.slice(1).toLowerCase())));
+      const s = trendScore(rec);
+      for (const tag of tags) {
+        const cur = topicMap.get(tag) || { tag, post_count: 0, score: 0 };
+        cur.post_count += 1;
+        cur.score += s;
+        topicMap.set(tag, cur);
+      }
+    }
+    const trendingTopics = Array.from(topicMap.values())
+      .sort((a, b) => b.score - a.score || b.post_count - a.post_count)
+      .slice(0, 10);
+
+    return NextResponse.json({
+      posts: enriched.slice(0, limit),
+      trendingTopics,
+      meta: { detectedCountry, activeCountry, range },
+    });
   }
 
   return NextResponse.json({

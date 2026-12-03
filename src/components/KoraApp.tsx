@@ -94,6 +94,7 @@ export default function KoraApp() {
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountry] = useState<string>("auto");
   const [detectedCountry, setDetectedCountry] = useState<string>("NG");
+  const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
 
@@ -211,6 +212,7 @@ export default function KoraApp() {
         if (reqId !== feedReqIdRef.current) return;
         const fresh: Post[] = data.posts || [];
         if (data.meta?.detectedCountry) setDetectedCountry(data.meta.detectedCountry);
+        if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
         cacheSet(cacheKey, fresh);
       }
@@ -1171,6 +1173,26 @@ export default function KoraApp() {
                     <option value="GB">🇬🇧 United Kingdom</option>
                     <option value="US">🇺🇸 United States</option>
                   </select>
+                  {trendingTopics.length > 0 && (
+                    <div className="w-full flex items-center gap-1.5 overflow-x-auto pt-1.5 border-t border-[#222e35]">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${subtleText}`}>
+                        Topics:
+                      </span>
+                      {trendingTopics.map((t) => (
+                        <button
+                          key={t.tag}
+                          onClick={() => setActiveHashtag(activeHashtag === t.tag ? null : t.tag)}
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition ${
+                            activeHashtag === t.tag
+                              ? "bg-emerald-600 text-white"
+                              : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                          }`}
+                        >
+                          #{t.tag} · {t.post_count}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
