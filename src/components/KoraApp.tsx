@@ -176,13 +176,26 @@ export default function KoraApp() {
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 3200);
   }, []);
 
-  // Load current user
+  // Load current user (offline-first: hydrate cached user immediately so 0MB SIM data never shows logged out)
   const loadMe = useCallback(async () => {
-    const res = await fetch("/api/auth/me");
-    const data = await res.json();
-    setMe(data.user || null);
-    if (data.user) {
-      setDataSaver(Boolean(data.user.data_saver));
+    const cachedMe = cacheGet<User | null>("me", null);
+    if (cachedMe) {
+      setMe((prev) => prev || cachedMe);
+      setDataSaver(Boolean(cachedMe.data_saver));
+    }
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
+      if (res.ok) {
+        const data = await res.json();
+        const serverUser: User | null = data.user || null;
+        setMe(serverUser);
+        cacheSet("me", serverUser);
+        if (serverUser) {
+          setDataSaver(Boolean(serverUser.data_saver));
+        }
+      }
+    } catch {
+      // Offline / no SIM data: keep cached signed-in user
     }
   }, []);
 
@@ -402,14 +415,18 @@ export default function KoraApp() {
   }, [view, activeConvId, loadMessages]);
 
   const loadWallet = useCallback(async () => {
+    const cachedBal = cacheGet<number>("wallet_bal", 0);
+    if (cachedBal > 0) setWalletBalance(cachedBal);
     try {
       const res = await fetch("/api/wallet", { cache: "no-store" });
       if (res.ok) {
         const d = await res.json();
-        setWalletBalance(Number(d.balance_ngn || 0));
+        const bal = Number(d.balance_ngn || 0);
+        setWalletBalance(bal);
+        cacheSet("wallet_bal", bal);
       }
     } catch {
-      // Offline
+      // Offline: keep cached balance
     }
   }, []);
 
