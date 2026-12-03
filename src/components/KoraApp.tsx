@@ -2280,6 +2280,7 @@ function EditProfileModal({
   onSaved: () => void;
 }) {
   const [username, setUsername] = useState(user.username);
+  const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
   const [displayName, setDisplayName] = useState(user.display_name);
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
@@ -2291,6 +2292,7 @@ function EditProfileModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg("");
+    setUsernameSuggestions([]);
     const res = await fetch("/api/users/me", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -2301,6 +2303,7 @@ function EditProfileModal({
       onSaved();
     } else {
       setStatusMsg(d.error || "Could not save profile");
+      if (Array.isArray(d.suggestions)) setUsernameSuggestions(d.suggestions);
     }
   };
 
