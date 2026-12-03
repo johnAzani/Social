@@ -623,6 +623,32 @@ export default function KoraApp() {
       setAuthModal("login");
       return;
     }
+    // Instant cross-view optimistic sync across Home Feed AND Profile Posts
+    const patchList = (list: Post[]) =>
+      list.map((p) => {
+        if (p.id !== postId) return p;
+        if (action === "like") {
+          const nextLiked = !p.liked;
+          const nextCount = Math.max(0, Number(p.like_count || 0) + (nextLiked ? 1 : -1));
+          const curLikers = (p.recent_likers || []).filter((n) => n !== me.display_name);
+          const nextLikers = nextLiked ? [me.display_name, ...curLikers].slice(0, 2) : curLikers;
+          return { ...p, liked: nextLiked, like_count: nextCount, recent_likers: nextLikers };
+        }
+        if (action === "repost") {
+          const nextRep = !p.reposted;
+          return { ...p, reposted: nextRep, repost_count: Math.max(0, Number(p.repost_count || 0) + (nextRep ? 1 : -1)) };
+        }
+        if (action === "bookmark") {
+          return { ...p, bookmarked: !p.bookmarked };
+        }
+        return p;
+      });
+
+    if (action !== "vote") {
+      setPosts(patchList);
+      setProfilePosts(patchList);
+    }
+
     const res = await fetch(`/api/posts/${postId}/interact`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -966,6 +992,31 @@ export default function KoraApp() {
           <Share2 className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Social Proof Like Summary ("Liked by Chi Chi, Oge and 2k others") */}
+      {Number(post.like_count || 0) > 0 && (() => {
+        const count = Number(post.like_count || 0);
+        const likers = post.recent_likers || [];
+        const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n));
+        let summary = `${fmt(count)} ${count === 1 ? "person" : "people"} liked this post`;
+        if (likers.length === 1 && count === 1) {
+          summary = `${likers[0]} liked this post`;
+        } else if (likers.length >= 2 && count === 2) {
+          summary = `${likers[0]} and ${likers[1]} liked this post`;
+        } else if (likers.length >= 2 && count > 2) {
+          const others = count - 2;
+          summary = `${likers[0]}, ${likers[1]} and ${fmt(others)} ${others === 1 ? "other" : "others"} liked this post`;
+        } else if (likers.length === 1 && count > 1) {
+          const others = count - 1;
+          summary = `${likers[0]} and ${fmt(others)} ${others === 1 ? "other" : "others"} liked this post`;
+        }
+        return (
+          <div className={`mt-2 text-[11px] flex items-center gap-1.5 ${subtleText}`}>
+            <Heart className="w-3 h-3 text-rose-400 fill-rose-400 shrink-0" />
+            <span className="truncate">{summary}</span>
+          </div>
+        );
+      })()}
 
       {/* Inline Comments Drawer */}
       {openCommentsPostId === post.id && (
