@@ -60,6 +60,17 @@ export default function WhatsAppChat({
   const [targetUsername, setTargetUsername] = useState("");
   const [groupTitle, setGroupTitle] = useState("");
   const [groupMembers, setGroupMembers] = useState("");
+  const [followingList, setFollowingList] = useState<Array<{ id: string; username: string; display_name: string; avatar_url: string; verified?: number }>>([]);
+  const [contactFilter, setContactFilter] = useState("");
+  const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!newChatModal) return;
+    fetch("/api/users/me/following")
+      .then((r) => (r.ok ? r.json() : { following: [] }))
+      .then((d) => setFollowingList(d.following || []))
+      .catch(() => {});
+  }, [newChatModal]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const mrRef = useRef<MediaRecorder | null>(null);
@@ -513,7 +524,7 @@ export default function WhatsAppChat({
         </div>
       </div>
 
-      {/* New DM / Group Modal */}
+      {/* New DM / Group Modal — People You Follow Picker */}
       {newChatModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setNewChatModal(null)}>
           <form
@@ -522,36 +533,94 @@ export default function WhatsAppChat({
             className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${cardBg}`}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">{newChatModal === "group" ? "New Group Chat" : "New Chat"}</h3>
+              <h3 className="font-bold text-base">
+                {newChatModal === "group" ? "New Group Chat" : "New Chat — People You Follow"}
+              </h3>
               <button type="button" onClick={() => setNewChatModal(null)}><X className="w-4 h-4" /></button>
             </div>
-            {newChatModal === "dm" ? (
+
+            {newChatModal === "group" && (
               <input
-                value={targetUsername}
-                onChange={(e) => setTargetUsername(e.target.value)}
-                placeholder="Enter username (e.g. amara_dev)"
+                value={groupTitle}
+                onChange={(e) => setGroupTitle(e.target.value)}
+                placeholder="Group name (e.g. Lagos Squad)"
                 required
-                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
+                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm outline-none"
               />
-            ) : (
-              <>
-                <input
-                  value={groupTitle}
-                  onChange={(e) => setGroupTitle(e.target.value)}
-                  placeholder="Group name (e.g. Lagos Squad)"
-                  required
-                  className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-                />
-                <input
-                  value={groupMembers}
-                  onChange={(e) => setGroupMembers(e.target.value)}
-                  placeholder="Member usernames (comma separated, e.g. amara_dev, zara_ai)"
-                  className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2.5 text-sm"
-                />
-              </>
             )}
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold">
-              {newChatModal === "group" ? "Create Group" : "Start Chat"}
+
+            <input
+              value={contactFilter}
+              onChange={(e) => setContactFilter(e.target.value)}
+              placeholder="Search people you follow..."
+              className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm outline-none"
+            />
+
+            <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+              {followingList
+                .filter((u) => {
+                  const q = contactFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  return u.display_name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q);
+                })
+                .map((u) => {
+                  const isPicked =
+                    newChatModal === "dm"
+                      ? targetUsername === u.username
+                      : selectedGroupUsers.includes(u.username);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => {
+                        if (newChatModal === "dm") {
+                          setTargetUsername(u.username);
+                        } else {
+                          setSelectedGroupUsers((prev) => {
+                            const next = prev.includes(u.username)
+                              ? prev.filter((x) => x !== u.username)
+                              : [...prev, u.username];
+                            setGroupMembers(next.join(", "));
+                            return next;
+                          });
+                        }
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition ${
+                        isPicked
+                          ? "border-emerald-500 bg-emerald-500/15"
+                          : "border-transparent hover:bg-white/5"
+                      }`}
+                    >
+                      <img
+                        src={u.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(u.username)}`}
+                        alt={u.display_name}
+                        className="w-9 h-9 rounded-full object-cover bg-zinc-800 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold truncate">{u.display_name}</div>
+                        <div className="text-xs text-zinc-400 truncate">@{u.username}</div>
+                      </div>
+                      {isPicked && <span className="text-xs font-bold text-emerald-400">✓</span>}
+                    </button>
+                  );
+                })}
+              {followingList.length === 0 && (
+                <div className="text-xs text-zinc-400 text-center py-6">
+                  You&apos;re not following anyone yet. Follow people from the feed or Discover to chat with them!
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={newChatModal === "dm" ? !targetUsername : !groupTitle.trim()}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-40"
+            >
+              {newChatModal === "group"
+                ? `Create Group${selectedGroupUsers.length ? ` (${selectedGroupUsers.length})` : ""}`
+                : targetUsername
+                ? `Start Chat with @${targetUsername}`
+                : "Select Someone to Chat"}
             </button>
           </form>
         </div>
