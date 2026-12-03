@@ -5,19 +5,12 @@
     margin: 0;
     padding: 0;
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: contain;
     text-rendering: optimizeSpeed;
   }
 
   button, a, select, input, textarea {
     touch-action: manipulation;
   }
-}
-
-/* Skips layout & paint for off-screen feed posts on mobile Android/iOS */
-.post-card-opt {
-  content-visibility: auto;
-  contain-intrinsic-size: 0 220px;
 }
 
 .no-scrollbar::-webkit-scrollbar {
