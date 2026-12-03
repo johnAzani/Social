@@ -136,6 +136,7 @@ export default function KoraApp() {
   // Search
   const [searchQuery, setSearchQuery] = useState("");
   const [searchTab, setSearchTab] = useState<"all" | "posts" | "people" | "topics">("all");
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [searchRes, setSearchRes] = useState<{
     users: User[];
     posts: Array<{ id: string; content: string; author_username: string; author_name: string; created_at: number }>;
@@ -1348,7 +1349,10 @@ export default function KoraApp() {
                   onChange={(e) => {
                     const val = e.target.value;
                     setSearchQuery(val);
-                    void loadSearch(val);
+                    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                    searchTimerRef.current = setTimeout(() => {
+                      void loadSearch(val);
+                    }, 250);
                   }}
                   placeholder="Search Kora: posts, people, @usernames, #hashtags..."
                   className={`w-full rounded-2xl border pl-10 pr-10 py-3 text-sm outline-none focus:border-emerald-500 ${inputBg}`}
