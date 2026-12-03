@@ -61,6 +61,7 @@ export interface Post {
   liked: boolean;
   reposted: boolean;
   bookmarked: boolean;
+  recent_likers?: string[];
   is_following_author: boolean;
   poll: Poll | null;
 }

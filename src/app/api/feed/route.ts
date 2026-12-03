@@ -180,11 +180,21 @@ export async function GET(req: Request) {
         post_type: String(row.post_type),
       });
 
+      const likerRows =
+        Number(row.like_count || 0) > 0
+          ? await db.all<{ display_name: string }>(
+              `SELECT u.display_name FROM likes l JOIN users u ON u.id = l.user_id
+               WHERE l.post_id = ? ORDER BY l.created_at DESC LIMIT 2`,
+              postId
+            )
+          : [];
+
       return {
         ...row,
         liked: likedSet.has(postId),
         reposted: repostedSet.has(postId),
         bookmarked: bookmarkedSet.has(postId),
+        recent_likers: likerRows.map((r) => r.display_name),
         is_following_author: Boolean(isFollowingAuthor),
         poll,
         _score: score,
