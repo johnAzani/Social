@@ -135,6 +135,7 @@ export default function KoraApp() {
 
   // Search
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchTab, setSearchTab] = useState<"all" | "posts" | "people" | "topics">("all");
   const [searchRes, setSearchRes] = useState<{
     users: User[];
     posts: Array<{ id: string; content: string; author_username: string; author_name: string; created_at: number }>;
@@ -1337,7 +1338,7 @@ export default function KoraApp() {
             </div>
           )}
 
-          {/* DISCOVER & SEARCH VIEW */}
+          {/* DISCOVER & SEARCH ENGINE VIEW */}
           {view === "discover" && (
             <div className="space-y-4">
               <div className="relative">
@@ -1345,29 +1346,75 @@ export default function KoraApp() {
                 <input
                   value={searchQuery}
                   onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    void loadSearch(e.target.value);
+                    const val = e.target.value;
+                    setSearchQuery(val);
+                    void loadSearch(val);
                   }}
-                  placeholder="Search people, posts, #hashtags, or Circles..."
-                  className={`w-full rounded-2xl border pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-500 ${inputBg}`}
+                  placeholder="Search Kora: posts, people, @usernames, #hashtags..."
+                  className={`w-full rounded-2xl border pl-10 pr-10 py-3 text-sm outline-none focus:border-emerald-500 ${inputBg}`}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      void loadSearch("");
+                    }}
+                    className={`absolute right-3 top-3 p-0.5 rounded-full hover:bg-zinc-700/50 ${subtleText}`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
-              {searchRes.users.length > 0 && (
+              {/* Search Engine Filter Tabs */}
+              <div className={`flex rounded-xl border p-1 ${cardBg}`}>
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "posts", label: `Posts (${searchRes.posts.length})` },
+                    { id: "people", label: `People (${searchRes.users.length})` },
+                    { id: "topics", label: `Topics (${searchRes.hashtags.length})` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setSearchTab(t.id)}
+                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                      searchTab === t.id ? "bg-emerald-600 text-white" : subtleText
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {searchQuery && searchRes.users.length === 0 && searchRes.posts.length === 0 && (
+                <div className={`rounded-2xl border p-6 text-center text-sm ${cardBg} ${subtleText}`}>
+                  No results found for &ldquo;{searchQuery}&rdquo;. Try another keyword or hashtag.
+                </div>
+              )}
+
+              {(searchTab === "all" || searchTab === "people") && searchRes.users.length > 0 && (
                 <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">People</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    {searchQuery ? "Matching People" : "People on Kora"}
+                  </h3>
                   {searchRes.users.map((u) => (
-                    <div key={u.id} className="flex items-center justify-between">
-                      <button onClick={() => openProfile(u.username)} className="flex items-center gap-3 text-left">
+                    <div key={u.id} className="flex items-center justify-between gap-2">
+                      <button onClick={() => openProfile(u.username)} className="flex items-center gap-3 text-left min-w-0">
                         <Avatar name={u.display_name} url={u.avatar_url} />
-                        <div>
-                          <div className="text-sm font-semibold">{u.display_name}</div>
-                          <div className={`text-xs ${subtleText}`}>@{u.username}</div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold truncate flex items-center gap-1">
+                            {u.display_name}
+                            {u.is_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : null}
+                          </div>
+                          <div className={`text-xs truncate ${subtleText}`}>@{u.username}</div>
                         </div>
                       </button>
                       <button
                         onClick={() => openProfile(u.username)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-400"
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-400 shrink-0"
                       >
                         View
                       </button>
@@ -1376,37 +1423,52 @@ export default function KoraApp() {
                 </div>
               )}
 
-              {searchRes.posts.length > 0 && (
+              {(searchTab === "all" || searchTab === "posts") && searchRes.posts.length > 0 && (
                 <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Matching Posts</h3>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    {searchQuery ? "Matching Posts" : "Latest Posts"}
+                  </h3>
                   {searchRes.posts.map((p) => (
-                    <div key={p.id} className={`p-3 rounded-xl ${dark ? "bg-zinc-800/50" : "bg-zinc-100"}`}>
-                      <div className="text-xs font-semibold">
-                        {p.author_name} <span className={subtleText}>@{p.author_username}</span>
+                    <button
+                      key={p.id}
+                      onClick={() => openProfile(p.author_username)}
+                      className={`w-full text-left p-3 rounded-xl block transition ${dark ? "bg-[#0b141a]/70 hover:bg-[#202c33]" : "bg-zinc-100 hover:bg-zinc-200"}`}
+                    >
+                      <div className="text-xs font-semibold flex items-center justify-between">
+                        <span>
+                          {p.author_name} <span className={subtleText}>@{p.author_username}</span>
+                        </span>
+                        <span className={`text-[10px] ${subtleText}`}>{timeAgo(p.created_at)}</span>
                       </div>
-                      <p className="text-sm mt-1">{p.content}</p>
-                    </div>
+                      <p className="text-sm mt-1 whitespace-pre-wrap break-words">{p.content}</p>
+                    </button>
                   ))}
                 </div>
               )}
 
-              <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending Hashtags</h3>
-                <div className="flex flex-wrap gap-2">
-                  {searchRes.hashtags.map((h) => (
-                    <button
-                      key={h.tag}
-                      onClick={() => {
-                        setActiveHashtag(h.tag);
-                        setView("home");
-                      }}
-                      className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                    >
-                      #{h.tag} ({h.post_count})
-                    </button>
-                  ))}
+              {(searchTab === "all" || searchTab === "topics") && (
+                <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending Topics</h3>
+                  {searchRes.hashtags.length === 0 ? (
+                    <p className={`text-xs ${subtleText}`}>No hashtags yet. Post with #hashtags to start a topic!</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {searchRes.hashtags.map((h) => (
+                        <button
+                          key={h.tag}
+                          onClick={() => {
+                            setActiveHashtag(h.tag);
+                            setView("home");
+                          }}
+                          className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                        >
+                          #{h.tag} ({h.post_count})
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
           )}
 
