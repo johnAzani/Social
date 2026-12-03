@@ -8,8 +8,7 @@ export async function GET(req: Request) {
   const tab = url.searchParams.get("tab") || "foryou";
   const range = url.searchParams.get("range") || "week"; // today | week | month | all
   const countryParam = (url.searchParams.get("country") || "auto").toUpperCase();
-  const detectedCountry = (req.headers.get("cf-ipcountry") || "NG").toUpperCase();
-  const activeCountry = countryParam === "AUTO" ? detectedCountry : countryParam;
+  const detectedCountry = (req.headers.get("cf-ipcountry") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const authorUsername = url.searchParams.get("username") || "";
   const communityId = url.searchParams.get("communityId") || "";
   const hashtag = url.searchParams.get("hashtag") || "";
@@ -64,6 +63,40 @@ export async function GET(req: Request) {
         : now - 30 * 24 * 60 * 60 * 1000;
     where += " AND p.created_at >= ?";
     params.push(cutoff);
+  }
+
+  // Backfill current signed-in user's real country if missing
+  if (me && detectedCountry) {
+    await db.run(
+      "UPDATE users SET country_code = ? WHERE id = ? AND (country_code = '' OR country_code IS NULL)",
+      detectedCountry,
+      me.id
+    );
+    await db.run(
+      "UPDATE posts SET country_code = ? WHERE author_id = ? AND (country_code = '' OR country_code IS NULL)",
+      detectedCountry,
+      me.id
+    );
+  }
+
+  // Dynamically discover ONLY countries that actually have real posts on Kora
+  let availableCountries: string[] = [];
+  let activeCountry = countryParam === "AUTO" ? detectedCountry || "GLOBAL" : countryParam;
+  if (tab === "trending") {
+    const cRows = await db.all<{ code: string }>(
+      `SELECT DISTINCT COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) as code
+       FROM posts p
+       JOIN users u ON u.id = p.author_id
+       WHERE u.is_suspended = 0 AND COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) IS NOT NULL`
+    );
+    availableCountries = cRows.map((r) => String(r.code).toUpperCase()).filter((c) => c.length === 2);
+    if (activeCountry !== "GLOBAL" && !availableCountries.includes(activeCountry)) {
+      activeCountry = "GLOBAL";
+    }
+    if (activeCountry !== "GLOBAL") {
+      where += " AND COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) = ?";
+      params.push(activeCountry);
+    }
   }
 
   const rows = await db.all<Record<string, unknown>>(
@@ -206,7 +239,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       posts: enriched.slice(0, limit),
       trendingTopics,
-      meta: { detectedCountry, activeCountry, range },
+      meta: { detectedCountry, activeCountry, availableCountries, range },
     });
   }
 
