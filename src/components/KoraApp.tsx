@@ -70,7 +70,7 @@ function timeAgo(ts: number): string {
 function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" | "lg" }) {
   const sz = size === "sm" ? "w-8 h-8 text-xs" : size === "lg" ? "w-16 h-16 text-xl" : "w-10 h-10 text-sm";
   if (url) {
-    return <img src={url} alt={name} className={`${sz} rounded-full object-cover shrink-0 border border-white/10`} />;
+    return <img src={url} alt={name} loading="lazy" decoding="async" className={`${sz} rounded-full object-cover shrink-0 border border-white/10`} />;
   }
   const initials = (name || "K").slice(0, 2).toUpperCase();
   return (
@@ -661,7 +661,7 @@ export default function KoraApp() {
     : "bg-zinc-100 border-zinc-300 text-zinc-900 placeholder-zinc-500";
 
   const renderPostCard = (post: Post) => (
-    <article key={post.id} className={`rounded-2xl border p-4 transition ${cardBg}`}>
+    <article key={post.id} className={`post-card-opt rounded-2xl border p-4 transition ${cardBg}`}>
       <div className="flex items-start justify-between gap-3">
         <button
           onClick={() => openProfile(post.author_username)}
@@ -933,7 +933,7 @@ export default function KoraApp() {
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
-      <header className={`sticky top-0 z-30 border-b backdrop-blur-md ${dark ? "bg-zinc-950/85 border-zinc-800" : "bg-white/85 border-zinc-200"}`}>
+      <header className={`sticky top-0 z-30 border-b  ${dark ? "bg-zinc-950/85 border-zinc-800" : "bg-white/85 border-zinc-200"}`}>
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <button
             onClick={() => {
@@ -1676,7 +1676,7 @@ export default function KoraApp() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md ${dark ? "bg-[#111b21]/95 border-[#222e35]" : "bg-white/95 border-zinc-200"}`}>
+      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t  ${dark ? "bg-[#111b21]/95 border-[#222e35]" : "bg-white/95 border-zinc-200"}`}>
         <div className="grid grid-cols-5 h-15 items-center">
           {[
             { id: "home", icon: Home, label: "Home" },
@@ -2004,7 +2004,7 @@ export default function KoraApp() {
 
       {/* Auth Modal */}
       {errorDialog && (
-        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/75  flex items-center justify-center p-4">
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-rose-400">Error Details</h3>
@@ -2043,7 +2043,7 @@ export default function KoraApp() {
       )}
 
       {tipModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/70  flex items-center justify-center p-4">
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
             <div className="flex items-center justify-between">
               <div>
@@ -2224,7 +2224,7 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
       : "font-medium";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/80  flex items-center justify-center p-4" onClick={onClose}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
