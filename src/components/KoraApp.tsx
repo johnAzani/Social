@@ -24,6 +24,7 @@ import {
   Image as ImageIcon,
   Film,
   Mic,
+  MoreHorizontal,
   BarChart3,
   CheckCircle2,
   LogOut,
@@ -113,6 +114,7 @@ export default function KoraApp() {
   const [tipAmount, setTipAmount] = useState(500);
   const [paying, setPaying] = useState(false);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
+  const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -678,23 +680,63 @@ export default function KoraApp() {
             </div>
           </div>
         </button>
-        <div className="flex items-center gap-1">
-          {(me?.id === post.author_id || me?.role === "admin") && (
-            <button
-              onClick={() => handleDeletePost(post.id)}
-              title="Delete post"
-              className={`p-1.5 rounded-lg hover:bg-red-500/15 hover:text-red-400 ${subtleText}`}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
+        <div className="relative">
           <button
-            onClick={() => handleReport("post", post.id)}
-            title="Report post"
-            className={`p-1.5 rounded-lg hover:bg-amber-500/15 hover:text-amber-400 ${subtleText}`}
+            onClick={() => setOpenPostMenuId((cur) => (cur === post.id ? null : post.id))}
+            title="Post options"
+            className={`p-1.5 rounded-lg hover:bg-zinc-800/50 ${subtleText}`}
           >
-            <Flag className="w-4 h-4" />
+            <MoreHorizontal className="w-4 h-4" />
           </button>
+          {openPostMenuId === post.id && (
+            <div
+              className={`absolute right-0 mt-1 w-44 rounded-xl border shadow-xl z-20 py-1 text-xs ${
+                dark ? "bg-[#202c33] border-[#2a3942] text-zinc-100" : "bg-white border-zinc-200 text-zinc-800"
+              }`}
+            >
+              <button
+                onClick={() => {
+                  setOpenPostMenuId(null);
+                  navigator.clipboard?.writeText(`${window.location.origin}/?post=${post.id}`);
+                  showToast("Post link copied!");
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-emerald-500/15 flex items-center gap-2"
+              >
+                <Share2 className="w-3.5 h-3.5" /> Copy link
+              </button>
+              <button
+                onClick={() => {
+                  setOpenPostMenuId(null);
+                  openProfile(post.author_username);
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-emerald-500/15 flex items-center gap-2"
+              >
+                <UserIcon className="w-3.5 h-3.5" /> View @{post.author_username}
+              </button>
+              {(me?.id === post.author_id || me?.role === "admin") && (
+                <button
+                  onClick={() => {
+                    setOpenPostMenuId(null);
+                    handleDeletePost(post.id);
+                  }}
+                  className="w-full px-3 py-2 text-left text-rose-400 hover:bg-rose-500/15 flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete post
+                </button>
+              )}
+              {me?.id !== post.author_id && (
+                <button
+                  onClick={() => {
+                    setOpenPostMenuId(null);
+                    handleReport("post", post.id);
+                  }}
+                  className="w-full px-3 py-2 text-left text-amber-400 hover:bg-amber-500/15 flex items-center gap-2"
+                >
+                  <Flag className="w-3.5 h-3.5" /> Report post
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -2237,6 +2279,7 @@ function EditProfileModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [username, setUsername] = useState(user.username);
   const [displayName, setDisplayName] = useState(user.display_name);
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
@@ -2247,12 +2290,18 @@ function EditProfileModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStatusMsg("");
     const res = await fetch("/api/users/me", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ display_name: displayName, bio, location, website }),
+      body: JSON.stringify({ username, display_name: displayName, bio, location, website }),
     });
-    if (res.ok) onSaved();
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      onSaved();
+    } else {
+      setStatusMsg(d.error || "Could not save profile");
+    }
   };
 
   const changePassword = async () => {
@@ -2282,6 +2331,21 @@ function EditProfileModal({
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Edit Profile & Settings</h3>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center rounded-xl border border-zinc-700 px-3 py-2">
+            <span className="text-emerald-400 text-sm font-bold mr-1">@</span>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
+              placeholder="username"
+              maxLength={20}
+              className="w-full bg-transparent text-sm outline-none"
+            />
+          </div>
+          <p className="text-[10px] text-zinc-400 px-1">
+            First change is instant; afterwards you can change @username once every 7 days.
+          </p>
         </div>
         <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
         <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Bio" rows={3} className="w-full rounded-xl border border-zinc-700 bg-transparent p-3 text-sm" />

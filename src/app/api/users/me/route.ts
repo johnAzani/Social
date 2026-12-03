@@ -17,22 +17,81 @@ export async function PATCH(req: Request) {
   const dataSaver = body.data_saver !== undefined ? (body.data_saver ? 1 : 0) : user.data_saver;
 
   const db = await getDb();
-  await db.run(
-    `UPDATE users
-     SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
-         is_private = ?, data_saver = ?, updated_at = ?
-     WHERE id = ?`,
-    displayName || user.username,
-    bio,
-    location,
-    website,
-    avatarUrl,
-    coverUrl,
-    isPrivate,
-    dataSaver,
-    Date.now(),
-    user.id
-  );
+  let newUsername = user.username;
+  let newUsernameUpdatedAt: number | null = null;
+
+  if (body.username !== undefined) {
+    const candidate = String(body.username)
+      .trim()
+      .toLowerCase()
+      .replace(/^@/, "")
+      .replace(/[^a-z0-9_]/g, "");
+    if (candidate !== user.username) {
+      if (candidate.length < 3 || candidate.length > 20) {
+        return NextResponse.json(
+          { error: "Username must be 3–20 characters (letters, numbers, underscores only)." },
+          { status: 400 }
+        );
+      }
+      const meta = await db.get<{ username_updated_at?: number }>(
+        "SELECT username_updated_at FROM users WHERE id = ?",
+        user.id
+      );
+      const lastChanged = Number(meta?.username_updated_at || 0);
+      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+      if (lastChanged > 0 && Date.now() - lastChanged < SEVEN_DAYS_MS) {
+        const daysLeft = Math.ceil((SEVEN_DAYS_MS - (Date.now() - lastChanged)) / (24 * 60 * 60 * 1000));
+        return NextResponse.json(
+          { error: `You can change your @username again in ${daysLeft} day${daysLeft > 1 ? "s" : ""}.` },
+          { status: 429 }
+        );
+      }
+      const existing = await db.get("SELECT id FROM users WHERE username = ? AND id != ?", candidate, user.id);
+      if (existing) {
+        return NextResponse.json({ error: `Username @${candidate} is already taken.` }, { status: 409 });
+      }
+      newUsername = candidate;
+      newUsernameUpdatedAt = Date.now();
+    }
+  }
+
+  if (newUsernameUpdatedAt !== null) {
+    await db.run(
+      `UPDATE users
+       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
+           is_private = ?, data_saver = ?, updated_at = ?
+       WHERE id = ?`,
+      newUsername,
+      newUsernameUpdatedAt,
+      displayName || newUsername,
+      bio,
+      location,
+      website,
+      avatarUrl,
+      coverUrl,
+      isPrivate,
+      dataSaver,
+      Date.now(),
+      user.id
+    );
+  } else {
+    await db.run(
+      `UPDATE users
+       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
+           is_private = ?, data_saver = ?, updated_at = ?
+       WHERE id = ?`,
+      displayName || user.username,
+      bio,
+      location,
+      website,
+      avatarUrl,
+      coverUrl,
+      isPrivate,
+      dataSaver,
+      Date.now(),
+      user.id
+    );
+  }
 
   const updated = await db.get(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
