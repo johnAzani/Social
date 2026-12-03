@@ -1632,9 +1632,15 @@ export default function KoraApp() {
                         <>
                           <button
                             onClick={() => setEditProfileOpen(true)}
-                            className="px-3.5 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold"
+                            className="px-3 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold"
                           >
                             Edit Profile
+                          </button>
+                          <button
+                            onClick={() => setView("settings")}
+                            className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Settings className="w-3.5 h-3.5" /> Settings
                           </button>
                           <button
                             onClick={async () => {
