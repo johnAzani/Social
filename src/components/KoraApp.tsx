@@ -1696,14 +1696,100 @@ export default function KoraApp() {
               </button>
             </div>
 
-            <textarea
-              value={composerText}
-              onChange={(e) => setComposerText(e.target.value)}
-              placeholder={`What's on your mind, ${me?.display_name || "friend"}? Use #hashtags...`}
-              rows={4}
-              autoFocus
-              className={`w-full rounded-xl border p-3 text-sm outline-none focus:border-emerald-500 resize-none ${inputBg}`}
-            />
+            {/* Inline Live Hashtag-Highlighting Editor */}
+            <div className={`relative rounded-xl border focus-within:border-emerald-500 overflow-hidden ${inputBg}`}>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none p-3 text-sm leading-5 whitespace-pre-wrap break-words min-h-[104px]"
+              >
+                {composerText ? (
+                  composerText.split(/(#[a-zA-Z0-9_]+)/g).map((part, idx) =>
+                    part.startsWith("#") ? (
+                      <span key={idx} className="text-emerald-400 font-semibold">
+                        {part}
+                      </span>
+                    ) : (
+                      <span key={idx}>{part}</span>
+                    )
+                  )
+                ) : (
+                  <span className="opacity-50">
+                    {`What's on your mind, ${me?.display_name || "friend"}? Use #hashtags (no spaces, e.g. #NaijaNews)...`}
+                  </span>
+                )}
+                {"\n"}
+              </div>
+              <textarea
+                value={composerText}
+                onChange={(e) => setComposerText(e.target.value)}
+                rows={4}
+                autoFocus
+                spellCheck
+                className="absolute inset-0 w-full h-full p-3 text-sm leading-5 bg-transparent text-transparent caret-emerald-400 outline-none resize-none selection:bg-emerald-500/30"
+              />
+            </div>
+
+            {/* Live Hashtag Suggestions & Active Hashtags */}
+            {(() => {
+              const activeTags = Array.from(
+                new Set((composerText.match(/#[a-zA-Z0-9_]+/g) || []).map((t) => t.toLowerCase()))
+              );
+              const partialMatch = composerText.match(/#([a-zA-Z0-9_]*)$/);
+              const partialQuery = partialMatch ? partialMatch[1].toLowerCase() : "";
+              const pool = Array.from(
+                new Set([
+                  ...trendingTopics.map((t) => t.tag),
+                  ...searchRes.hashtags.map((h) => h.tag),
+                  "kora",
+                  "nigeria",
+                  "trending",
+                  "news",
+                ])
+              );
+              const suggestions = pool
+                .filter((tag) => !activeTags.includes(`#${tag.toLowerCase()}`))
+                .filter((tag) => (!partialQuery ? true : tag.toLowerCase().includes(partialQuery)))
+                .slice(0, 6);
+
+              const insertTag = (tag: string) => {
+                if (partialMatch) {
+                  setComposerText((prev) => prev.replace(/#[a-zA-Z0-9_]*$/, `#${tag} `));
+                } else {
+                  setComposerText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}#${tag} `);
+                }
+              };
+
+              return (
+                <div className="space-y-1.5">
+                  {activeTags.length > 0 && (
+                    <div className="flex items-center flex-wrap gap-1.5 text-[11px]">
+                      <span className={subtleText}>Hashtags:</span>
+                      {activeTags.map((t) => (
+                        <span key={t} className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">
+                          {t}
+                        </span>
+                      ))}
+                      <span className={`text-[10px] ${subtleText}`}>(join words with no spaces)</span>
+                    </div>
+                  )}
+                  {suggestions.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <span className={`text-[10px] font-semibold shrink-0 ${subtleText}`}>Suggest:</span>
+                      {suggestions.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => insertTag(tag)}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/25 whitespace-nowrap transition"
+                        >
+                          +#{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {composerMedia && (
               <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 text-xs">
