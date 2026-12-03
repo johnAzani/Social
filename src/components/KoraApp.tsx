@@ -1292,23 +1292,25 @@ export default function KoraApp() {
                 </div>
               )}
 
-              {/* Feed Tabs */}
-              <div className={`flex rounded-xl border p-1 ${cardBg}`}>
-                {(["foryou", "trending", "bookmarks"] as const).map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setFeedTab(t)}
-                    className={`flex-1 py-2 rounded-lg text-xs font-semibold capitalize transition ${
-                      feedTab === t ? "bg-emerald-600 text-white" : subtleText
-                    }`}
-                  >
-                    {t === "foryou" ? "For You" : t}
-                  </button>
-                ))}
-              </div>
+              {/* Feed Tabs (signed-in users only) */}
+              {me && (
+                <div className={`flex rounded-xl border p-1 ${cardBg}`}>
+                  {(["foryou", "trending", "bookmarks"] as const).map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => setFeedTab(t)}
+                      className={`flex-1 py-2 rounded-lg text-xs font-semibold capitalize transition ${
+                        feedTab === t ? "bg-emerald-600 text-white" : subtleText
+                      }`}
+                    >
+                      {t === "foryou" ? "For You" : t}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Trending Filters (Time Range + Country) */}
-              {feedTab === "trending" && (
+              {me && feedTab === "trending" && (
                 <div className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${cardBg}`}>
                   <div className="flex items-center gap-1 overflow-x-auto">
                     {(
