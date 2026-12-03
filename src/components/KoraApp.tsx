@@ -29,6 +29,7 @@ import {
   CheckCircle2,
   LogOut,
   Search,
+  Settings,
   X,
   Lock,
   Sparkles,
@@ -57,6 +58,7 @@ type NavView =
   | "messages"
   | "notifications"
   | "profile"
+  | "settings"
   | "admin";
 
 function timeAgo(ts: number): string {
@@ -1021,6 +1023,7 @@ export default function KoraApp() {
             { id: "shorts", label: "Shorts & Video", icon: PlaySquare },
             { id: "messages", label: "Chat", icon: MessageCircle },
             { id: "notifications", label: "Notifications", icon: Bell, badge: unreadCount },
+            ...(me ? [{ id: "settings", label: "Settings", icon: Settings }] : []),
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
@@ -1550,6 +1553,151 @@ export default function KoraApp() {
           )}
 
           {/* ADMIN DASHBOARD VIEW */}
+          {/* SETTINGS VIEW */}
+          {view === "settings" && me && (
+            <div className="space-y-4">
+              <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold flex items-center gap-2">
+                      <Settings className="w-5 h-5 text-emerald-400" />
+                      Settings
+                    </h2>
+                    <p className={`text-xs ${subtleText}`}>Account, privacy, data saver &amp; app preferences</p>
+                  </div>
+                  <button
+                    onClick={() => setEditProfileOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap"
+                  >
+                    Edit Profile &amp; @
+                  </button>
+                </div>
+
+                {/* Account Card */}
+                <div className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${dark ? "border-[#222e35] bg-[#0b141a]/60" : "border-zinc-200 bg-zinc-50"}`}>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Avatar name={me.display_name} url={me.avatar_url} />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                        {me.display_name}
+                        {me.is_verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : null}
+                      </div>
+                      <div className={`text-xs truncate ${subtleText}`}>@{me.username} · {me.email}</div>
+                    </div>
+                  </div>
+                  {!me.is_verified && (
+                    <button
+                      onClick={() => startFlutterwaveCheckout({ type: "pro_subscription" })}
+                      disabled={paying}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap"
+                    >
+                      Get Verified
+                    </button>
+                  )}
+                </div>
+
+                {/* App Preferences */}
+                <div className="space-y-2">
+                  <h3 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Preferences</h3>
+                  <div className={`rounded-xl border divide-y ${dark ? "border-[#222e35] divide-[#222e35]" : "border-zinc-200 divide-zinc-200"}`}>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold">Dark Mode</div>
+                        <div className={`text-xs ${subtleText}`}>WhatsApp dark theme for OLED battery savings</div>
+                      </div>
+                      <button
+                        onClick={() => setDark((d) => !d)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${dark ? "bg-emerald-600 text-white" : "bg-zinc-200 text-zinc-800"}`}
+                      >
+                        {dark ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold">Data Saver Mode</div>
+                        <div className={`text-xs ${subtleText}`}>Compress uploads and minimize mobile data usage</div>
+                      </div>
+                      <button
+                        onClick={toggleDataSaver}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${dataSaver ? "bg-emerald-600 text-white" : "bg-zinc-700 text-zinc-200"}`}
+                      >
+                        {dataSaver ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold">Private Account</div>
+                        <div className={`text-xs ${subtleText}`}>Restrict who can see your posts &amp; activity</div>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          const res = await fetch("/api/users/me", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ is_private: !me.is_private }),
+                          });
+                          if (res.ok) {
+                            await loadMe();
+                            showToast(me.is_private ? "Account set to Public" : "Account set to Private");
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${me.is_private ? "bg-emerald-600 text-white" : "bg-zinc-700 text-zinc-200"}`}
+                      >
+                        {me.is_private ? "Private" : "Public"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Data, Storage & Account */}
+                <div className="space-y-2">
+                  <h3 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Data &amp; Account</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      onClick={() => {
+                        if (typeof window !== "undefined") {
+                          Object.keys(localStorage)
+                            .filter((k) => k.startsWith("kora_cache_"))
+                            .forEach((k) => localStorage.removeItem(k));
+                          showToast("Offline cache cleared!");
+                          void loadFeed();
+                        }
+                      }}
+                      className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${dark ? "border-[#222e35] hover:bg-zinc-800/60" : "border-zinc-200 hover:bg-zinc-100"}`}
+                    >
+                      Clear Offline Cache
+                    </button>
+                    <a
+                      href="/api/users/me/export"
+                      className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${dark ? "border-[#222e35] hover:bg-zinc-800/60" : "border-zinc-200 hover:bg-zinc-100"}`}
+                    >
+                      Export My Data (JSON)
+                    </a>
+                    {me.role === "admin" && (
+                      <button
+                        onClick={() => setView("admin")}
+                        className="px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs font-bold text-left"
+                      >
+                        Open Admin Console
+                      </button>
+                    )}
+                    <button
+                      onClick={async () => {
+                        await fetch("/api/auth/logout", { method: "POST" });
+                        setMe(null);
+                        setView("home");
+                        showToast("Signed out");
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold text-left"
+                    >
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {view === "admin" && adminData && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
