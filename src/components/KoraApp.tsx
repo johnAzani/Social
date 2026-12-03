@@ -189,7 +189,7 @@ export default function KoraApp() {
       if (res.ok) {
         const data = await res.json();
         const serverUser: User | null = data.user || null;
-        setMe(serverUser);
+        setMe((prev) => (JSON.stringify(prev) === JSON.stringify(serverUser) ? prev : serverUser));
         cacheSet("me", serverUser);
         if (serverUser) {
           setDataSaver(Boolean(serverUser.data_saver));
@@ -344,7 +344,6 @@ export default function KoraApp() {
   useEffect(() => {
     void loadMe();
     void loadStories();
-    void loadCommunities();
     void loadSearch("");
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
@@ -381,7 +380,8 @@ export default function KoraApp() {
         window.removeEventListener("offline", onOffline);
       };
     }
-  }, [loadMe, loadStories, loadCommunities, loadSearch, loadConversations, showToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (view === "home" || view === "shorts") {
@@ -398,10 +398,10 @@ export default function KoraApp() {
   }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, profileUsername, loadAdmin]);
 
   useEffect(() => {
-    if (me) {
+    if (me?.id) {
       void loadNotifications();
     }
-  }, [me, loadNotifications]);
+  }, [me?.id, loadNotifications]);
 
   // Smart polling for active chat (every 3.5s when tab visible)
   useEffect(() => {
@@ -495,10 +495,10 @@ export default function KoraApp() {
   };
 
   useEffect(() => {
-    if (me) {
+    if (me?.id) {
       void loadWallet();
     }
-  }, [me, loadWallet]);
+  }, [me?.id, loadWallet]);
 
   const toggleDataSaver = async () => {
     const next = !dataSaver;
