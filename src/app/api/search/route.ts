@@ -6,7 +6,17 @@ export async function GET(req: Request) {
   const q = String(url.searchParams.get("q") || "").trim();
   const db = await getDb();
 
-  const trendingTags = await db.all("SELECT tag, post_count FROM hashtags ORDER BY post_count DESC LIMIT 10");
+  const trendingTags = await db.all(
+    `SELECT h.tag, COUNT(DISTINCT ph.post_id) as post_count
+     FROM hashtags h
+     JOIN post_hashtags ph ON ph.hashtag_id = h.id
+     JOIN posts p ON p.id = ph.post_id
+     JOIN users u ON u.id = p.author_id
+     WHERE u.is_suspended = 0
+     GROUP BY h.id, h.tag
+     ORDER BY post_count DESC
+     LIMIT 10`
+  );
 
   if (!q) {
     const suggestedUsers = await db.all(
