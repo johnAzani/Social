@@ -76,16 +76,20 @@ export async function GET(req: Request) {
 
     const now = Date.now();
     if (!user) {
+      // Derive @username from the user's real display name (not email!), keeping it unique
+      const nameSource = (profile.name || "").trim() || email.split("@")[0];
       const baseUsername =
-        email
-          .split("@")[0]
+        nameSource
           .toLowerCase()
+          .replace(/\s+/g, "_")
           .replace(/[^a-z0-9_]/g, "")
+          .replace(/_+/g, "_")
+          .replace(/^_|_$/g, "")
           .slice(0, 16) || "user";
       let username = baseUsername;
       const taken = await db.get("SELECT id FROM users WHERE username = ?", username);
       if (taken) {
-        username = `${baseUsername}_${crypto.randomBytes(2).toString("hex")}`;
+        username = `${baseUsername.slice(0, 12)}_${Math.floor(100 + Math.random() * 900)}`;
       }
 
       const id = newId("usr");
