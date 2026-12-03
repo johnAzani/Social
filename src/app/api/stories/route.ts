@@ -3,6 +3,9 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
 export async function GET() {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ stories: [] });
+
   const db = await getDb();
   const now = Date.now();
   await db.run("DELETE FROM stories WHERE expires_at <= ?", now);
@@ -13,8 +16,11 @@ export async function GET() {
      FROM stories s
      JOIN users u ON u.id = s.author_id
      WHERE s.expires_at > ? AND u.is_suspended = 0
+       AND (s.author_id = ? OR s.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
      ORDER BY s.created_at DESC`,
-    now
+    now,
+    me.id,
+    me.id
   );
 
   return NextResponse.json({ stories });
