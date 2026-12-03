@@ -117,6 +117,12 @@ export default function KoraApp() {
   const [paying, setPaying] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [fundAmount, setFundAmount] = useState<number>(2500);
+  const [showWithdraw, setShowWithdraw] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState<string>("1000");
+  const [withdrawBank, setWithdrawBank] = useState<string>("058|GTBank");
+  const [withdrawAcctNum, setWithdrawAcctNum] = useState<string>("");
+  const [withdrawAcctName, setWithdrawAcctName] = useState<string>("");
+  const [withdrawing, setWithdrawing] = useState(false);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
   const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
@@ -1849,14 +1855,106 @@ export default function KoraApp() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    disabled={paying}
-                    onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: fundAmount })}
-                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
-                  >
-                    {paying ? "Opening Flutterwave..." : `Fund Wallet ₦${fundAmount.toLocaleString()} via Flutterwave`}
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={paying}
+                      onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: fundAmount })}
+                      className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {paying ? "Opening..." : `Fund ₦${fundAmount.toLocaleString()}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowWithdraw((v) => !v)}
+                      className="px-4 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold"
+                    >
+                      {showWithdraw ? "Close" : "Withdraw"}
+                    </button>
+                  </div>
+
+                  {showWithdraw && (
+                    <div className={`mt-2 pt-3 border-t space-y-2.5 ${dark ? "border-[#222e35]" : "border-emerald-200"}`}>
+                      <div className="text-xs font-bold text-emerald-400">Withdraw Earnings to Bank (Min ₦1,000)</div>
+                      <input
+                        type="number"
+                        min={1000}
+                        value={withdrawAmount}
+                        onChange={(e) => setWithdrawAmount(e.target.value)}
+                        placeholder="Amount in ₦ (e.g. 2000)"
+                        className={`w-full rounded-xl px-3 py-2 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                      />
+                      <select
+                        value={withdrawBank}
+                        onChange={(e) => setWithdrawBank(e.target.value)}
+                        className={`w-full rounded-xl px-3 py-2 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                      >
+                        <option value="058|GTBank">GTBank</option>
+                        <option value="044|Access Bank">Access Bank</option>
+                        <option value="057|Zenith Bank">Zenith Bank</option>
+                        <option value="033|UBA">UBA</option>
+                        <option value="011|First Bank">First Bank</option>
+                        <option value="999992|OPay">OPay</option>
+                        <option value="999991|PalmPay">PalmPay</option>
+                        <option value="50211|Kuda Bank">Kuda Bank</option>
+                        <option value="50515|Moniepoint">Moniepoint</option>
+                      </select>
+                      <input
+                        type="text"
+                        maxLength={10}
+                        inputMode="numeric"
+                        value={withdrawAcctNum}
+                        onChange={(e) => setWithdrawAcctNum(e.target.value.replace(/\D/g, ""))}
+                        placeholder="10-digit Account Number"
+                        className={`w-full rounded-xl px-3 py-2 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                      />
+                      <input
+                        type="text"
+                        value={withdrawAcctName}
+                        onChange={(e) => setWithdrawAcctName(e.target.value)}
+                        placeholder="Account Holder Full Name"
+                        className={`w-full rounded-xl px-3 py-2 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                      />
+                      <button
+                        type="button"
+                        disabled={withdrawing}
+                        onClick={async () => {
+                          const [bank_code, bank_name] = withdrawBank.split("|");
+                          setWithdrawing(true);
+                          try {
+                            const res = await fetch("/api/wallet/withdraw", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                amount_ngn: Number(withdrawAmount),
+                                bank_code,
+                                bank_name,
+                                account_number: withdrawAcctNum,
+                                account_name: withdrawAcctName,
+                              }),
+                            });
+                            const data = await res.json();
+                            if (!res.ok) {
+                              showToast(data.error || "Withdrawal failed");
+                            } else {
+                              setWalletBalance(Number(data.new_balance_ngn ?? walletBalance));
+                              cacheSet("wallet_balance", Number(data.new_balance_ngn ?? walletBalance));
+                              setShowWithdraw(false);
+                              setWithdrawAcctNum("");
+                              showToast(data.message || "Withdrawal submitted!");
+                            }
+                          } catch {
+                            showToast("Network error while submitting withdrawal.");
+                          } finally {
+                            setWithdrawing(false);
+                          }
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {withdrawing ? "Processing..." : "Withdraw to Bank"}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* App Preferences */}

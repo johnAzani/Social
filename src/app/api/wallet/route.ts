@@ -14,7 +14,7 @@ export async function GET() {
   const txs = await db.all(
     `SELECT id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, status, created_at, user_id, recipient_id
      FROM transactions
-     WHERE (user_id = ? OR recipient_id = ?) AND status = 'completed'
+     WHERE (user_id = ? OR recipient_id = ?) AND status IN ('completed', 'pending_payout')
      ORDER BY created_at DESC
      LIMIT 20`,
     user.id,
