@@ -48,7 +48,24 @@ export async function PATCH(req: Request) {
       }
       const existing = await db.get("SELECT id FROM users WHERE username = ? AND id != ?", candidate, user.id);
       if (existing) {
-        return NextResponse.json({ error: `Username @${candidate} is already taken.` }, { status: 409 });
+        const base = candidate.slice(0, 14);
+        const candidates = [
+          `${base}_${Math.floor(10 + Math.random() * 89)}`,
+          `${base}_official`,
+          `the_${base}`,
+          `${base}_${Math.floor(100 + Math.random() * 899)}`,
+          `${base}_ng`,
+        ].map((s) => s.slice(0, 20));
+        const suggestions: string[] = [];
+        for (const s of candidates) {
+          const taken = await db.get("SELECT id FROM users WHERE username = ?", s);
+          if (!taken) suggestions.push(s);
+          if (suggestions.length >= 3) break;
+        }
+        return NextResponse.json(
+          { error: `Username @${candidate} is already taken.`, suggestions },
+          { status: 409 }
+        );
       }
       newUsername = candidate;
       newUsernameUpdatedAt = Date.now();
