@@ -1931,6 +1931,12 @@ export default function KoraApp() {
                       Clear Offline Cache
                     </button>
                     <a
+                      href="/download"
+                      className="px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-xs font-bold text-left"
+                    >
+                      📱 Download Android App
+                    </a>
+                    <a
                       href="/api/users/me/export"
                       className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${dark ? "border-[#222e35] hover:bg-zinc-800/60" : "border-zinc-200 hover:bg-zinc-100"}`}
                     >
