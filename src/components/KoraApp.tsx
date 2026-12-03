@@ -115,6 +115,8 @@ export default function KoraApp() {
   const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
   const [tipAmount, setTipAmount] = useState(500);
   const [paying, setPaying] = useState(false);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [fundAmount, setFundAmount] = useState<number>(2500);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
 
@@ -397,8 +399,53 @@ export default function KoraApp() {
     return () => clearInterval(timer);
   }, [view, activeConvId, loadMessages]);
 
-  const startFlutterwaveCheckout = async (payload: {
+  const loadWallet = useCallback(async () => {
+    try {
+      const res = await fetch("/api/wallet", { cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        setWalletBalance(Number(d.balance_ngn || 0));
+      }
+    } catch {
+      // Offline
+    }
+  }, []);
+
+  const spendFromWallet = async (payload: {
     type: "pro_subscription" | "tip" | "boost";
+    amount?: number;
+    recipientId?: string;
+    postId?: string;
+  }) => {
+    setPaying(true);
+    try {
+      const res = await fetch("/api/wallet/spend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not spend from wallet");
+      } else {
+        setWalletBalance(Number(d.new_balance_ngn ?? walletBalance));
+        setTipModal(null);
+        await loadMe();
+        showToast(
+          payload.type === "pro_subscription"
+            ? "Verified Badge activated from Wallet!"
+            : payload.type === "boost"
+            ? "Post boosted for 72h from Wallet!"
+            : "Tip sent instantly from Wallet!"
+        );
+      }
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const startFlutterwaveCheckout = async (payload: {
+    type: "pro_subscription" | "tip" | "boost" | "wallet_fund";
     amount?: number;
     recipientId?: string;
     postId?: string;
@@ -426,6 +473,12 @@ export default function KoraApp() {
       setPaying(false);
     }
   };
+
+  useEffect(() => {
+    if (me) {
+      void loadWallet();
+    }
+  }, [me, loadWallet]);
 
   const toggleDataSaver = async () => {
     const next = !dataSaver;
@@ -1596,6 +1649,43 @@ export default function KoraApp() {
                   )}
                 </div>
 
+                {/* Kora Wallet Card */}
+                <div className={`rounded-xl border p-4 space-y-3 ${dark ? "border-emerald-500/30 bg-emerald-500/5" : "border-emerald-200 bg-emerald-50"}`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Kora Wallet</div>
+                      <div className="text-2xl font-black mt-0.5">₦{walletBalance.toLocaleString()}</div>
+                    </div>
+                    <span className={`text-[11px] ${subtleText}`}>Spend on Tips, Boosts &amp; Pro</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1000, 2500, 5000, 10000].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setFundAmount(amt)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                          fundAmount === amt
+                            ? "bg-emerald-600 border-emerald-500 text-white"
+                            : dark
+                            ? "border-[#222e35] hover:bg-zinc-800"
+                            : "border-zinc-300 hover:bg-zinc-100"
+                        }`}
+                      >
+                        ₦{amt.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={paying}
+                    onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: fundAmount })}
+                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {paying ? "Opening Flutterwave..." : `Fund Wallet ₦${fundAmount.toLocaleString()} via Flutterwave`}
+                  </button>
+                </div>
+
                 {/* App Preferences */}
                 <div className="space-y-2">
                   <h3 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Preferences</h3>
@@ -2220,21 +2310,46 @@ export default function KoraApp() {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              disabled={paying}
-              onClick={() =>
-                startFlutterwaveCheckout({
-                  type: "tip",
-                  amount: tipAmount,
-                  recipientId: tipModal.recipientId,
-                  postId: tipModal.postId,
-                })
-              }
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
-            >
-              {paying ? "Opening Flutterwave..." : `Pay ₦${tipAmount.toLocaleString()} with Flutterwave`}
-            </button>
+            <div className="space-y-2">
+              {walletBalance >= tipAmount && (
+                <button
+                  type="button"
+                  disabled={paying}
+                  onClick={() =>
+                    spendFromWallet({
+                      type: "tip",
+                      amount: tipAmount,
+                      recipientId: tipModal.recipientId,
+                      postId: tipModal.postId,
+                    })
+                  }
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
+                >
+                  {paying
+                    ? "Sending..."
+                    : `Pay ₦${tipAmount.toLocaleString()} from Wallet (Bal: ₦${walletBalance.toLocaleString()})`}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={paying}
+                onClick={() =>
+                  startFlutterwaveCheckout({
+                    type: "tip",
+                    amount: tipAmount,
+                    recipientId: tipModal.recipientId,
+                    postId: tipModal.postId,
+                  })
+                }
+                className={`w-full py-3 rounded-xl text-sm font-bold disabled:opacity-50 ${
+                  walletBalance >= tipAmount
+                    ? "border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
+                    : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                }`}
+              >
+                {paying ? "Opening Flutterwave..." : `Pay ₦${tipAmount.toLocaleString()} with Flutterwave`}
+              </button>
+            </div>
           </div>
         </div>
       )}
