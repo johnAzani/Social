@@ -68,7 +68,24 @@ export async function GET(req: NextRequest) {
   );
 
   // Fulfill the purchase
-  if (tx.type === "pro_subscription") {
+  if (tx.type === "wallet_fund") {
+    await db.run(
+      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+      tx.amount_ngn,
+      now,
+      tx.user_id
+    );
+    await db.run(
+      `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
+       VALUES (?, ?, ?, 'system', ?, ?, ?)`,
+      newId("ntf"),
+      tx.user_id,
+      tx.user_id,
+      tx.id,
+      `Your Kora Wallet was funded with ₦${tx.amount_ngn.toLocaleString()}!`,
+      now
+    );
+  } else if (tx.type === "pro_subscription") {
     await db.run("UPDATE users SET is_verified = 1, updated_at = ? WHERE id = ?", now, tx.user_id);
     await db.run(
       `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)

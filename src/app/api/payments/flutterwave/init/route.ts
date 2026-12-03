@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const type = String(body.type || "");
-  if (!["pro_subscription", "tip", "boost"].includes(type)) {
+  if (!["pro_subscription", "tip", "boost", "wallet_fund"].includes(type)) {
     return NextResponse.json({ error: "Invalid payment type" }, { status: 400 });
   }
 
@@ -30,7 +30,10 @@ export async function POST(req: NextRequest) {
   const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
   const postId: string | null = body.postId ? String(body.postId) : null;
 
-  if (type === "pro_subscription") {
+  if (type === "wallet_fund") {
+    amountNgn = Math.max(500, Math.min(1000000, Math.round(Number(body.amount) || 2000)));
+    description = `Fund Kora Wallet (₦${amountNgn.toLocaleString()})`;
+  } else if (type === "pro_subscription") {
     amountNgn = 2500;
     description = "Kora Pro Verified Badge (₦2,500)";
   } else if (type === "boost") {
@@ -43,7 +46,8 @@ export async function POST(req: NextRequest) {
     if (!recipientId) return NextResponse.json({ error: "recipientId required" }, { status: 400 });
   }
 
-  const platformFee = type === "tip" ? Math.round(amountNgn * PLATFORM_FEE_RATE) : amountNgn;
+  const platformFee =
+    type === "wallet_fund" ? 0 : type === "tip" ? Math.round(amountNgn * PLATFORM_FEE_RATE) : amountNgn;
   const creatorEarning = type === "tip" ? amountNgn - platformFee : 0;
 
   const db = await getDb();
