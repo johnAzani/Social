@@ -75,6 +75,7 @@ export async function GET(req: Request) {
     }
 
     const now = Date.now();
+    const cfCountry = (req.headers.get("cf-ipcountry") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
     if (!user) {
       // Derive @username from the user's real display name (not email!), keeping it unique
       const nameSource = (profile.name || "").trim() || email.split("@")[0];

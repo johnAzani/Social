@@ -433,6 +433,8 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN phone TEXT",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL",
     "ALTER TABLE users ADD COLUMN username_updated_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversations ADD COLUMN title TEXT DEFAULT ''",
     "ALTER TABLE messages ADD COLUMN reply_to_id TEXT",

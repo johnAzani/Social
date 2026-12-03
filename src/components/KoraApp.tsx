@@ -94,7 +94,7 @@ export default function KoraApp() {
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountry] = useState<string>("auto");
-  const [detectedCountry, setDetectedCountry] = useState<string>("NG");
+  const [availableCountries, setAvailableCountries] = useState<string[]>([]);
   const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
@@ -213,7 +213,7 @@ export default function KoraApp() {
         const data = await res.json();
         if (reqId !== feedReqIdRef.current) return;
         const fresh: Post[] = data.posts || [];
-        if (data.meta?.detectedCountry) setDetectedCountry(data.meta.detectedCountry);
+        if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
         cacheSet(cacheKey, fresh);
@@ -1206,14 +1206,18 @@ export default function KoraApp() {
                     aria-label="Trending country"
                     className={`rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none ${inputBg}`}
                   >
-                    <option value="auto">📍 My Country ({detectedCountry})</option>
                     <option value="GLOBAL">🌍 Global</option>
-                    <option value="NG">🇳🇬 Nigeria</option>
-                    <option value="GH">🇬🇭 Ghana</option>
-                    <option value="KE">🇰🇪 Kenya</option>
-                    <option value="ZA">🇿🇦 South Africa</option>
-                    <option value="GB">🇬🇧 United Kingdom</option>
-                    <option value="US">🇺🇸 United States</option>
+                    {availableCountries.map((code) => {
+                      const label =
+                        typeof Intl !== "undefined" && Intl.DisplayNames
+                          ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) || code
+                          : code;
+                      return (
+                        <option key={code} value={code}>
+                          📍 {label} ({code})
+                        </option>
+                      );
+                    })}
                   </select>
                   {trendingTopics.length > 0 && (
                     <div className="w-full flex items-center gap-1.5 overflow-x-auto pt-1.5 border-t border-[#222e35]">

@@ -29,10 +29,18 @@ export async function POST(req: Request) {
   const id = newId("pst");
   const now = Date.now();
   const finalType = pollOptions.length >= 2 ? "poll" : postType;
+  const cfCountry = (req.headers.get("cf-ipcountry") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
+  let postCountry = cfCountry;
+  if (!postCountry) {
+    const uRow = await db.get<{ country_code?: string }>("SELECT country_code FROM users WHERE id = ?", user.id);
+    postCountry = (uRow?.country_code || "").toUpperCase();
+  } else {
+    await db.run("UPDATE users SET country_code = ? WHERE id = ? AND (country_code = '' OR country_code IS NULL)", postCountry, user.id);
+  }
 
   await db.run(
-    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, country_code, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     communityId,
@@ -41,6 +49,7 @@ export async function POST(req: Request) {
     mediaUrl,
     mediaMime,
     mediaAlt,
+    postCountry,
     now,
     now
   );
