@@ -9,6 +9,9 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const APK_DOWNLOAD_URL =
+  "https://github.com/johnAzani/Social/releases/download/android-latest/Kora-Android.apk";
+
 export default function DownloadPage() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(false);
@@ -79,31 +82,28 @@ export default function DownloadPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-            {apkStatus === "available" ? (
-              <a
-                href="/kora.apk"
-                download="Kora-Android.apk"
-                className="flex-1 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg"
-              >
-                <Download className="w-4 h-4" /> Download Kora APK (Android)
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={handleInstallPwa}
-                className="flex-1 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg"
-              >
-                {installed ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" /> Kora Installed!
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" /> Install Android App (Instant)
-                  </>
-                )}
-              </button>
-            )}
+            <a
+              href={APK_DOWNLOAD_URL}
+              download="Kora-Android.apk"
+              className="flex-1 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg"
+            >
+              <Download className="w-4 h-4" /> Download Kora APK (Android)
+            </a>
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="flex-1 py-3.5 px-5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-bold text-sm flex items-center justify-center gap-2"
+            >
+              {installed ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4" /> Kora Installed!
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-4 h-4" /> Instant Web App Install
+                </>
+              )}
+            </button>
           </div>
 
           {notice && (
