@@ -5,12 +5,19 @@ export const metadata: Metadata = {
   title: "Kora — Your voice, your circle, zero noise",
   description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Kora",
+  },
 };
 
 export const viewport: Viewport = {
   themeColor: "#00a884",
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
