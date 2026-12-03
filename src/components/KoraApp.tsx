@@ -654,7 +654,7 @@ export default function KoraApp() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, optionId }),
     });
-    if (res.ok) {
+    if (res.ok && action === "vote") {
       void loadFeed();
       if (view === "profile" && profileUsername) void loadProfile(profileUsername);
     }
