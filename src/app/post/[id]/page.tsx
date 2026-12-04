@@ -1,0 +1,156 @@
+import React from "react";
+import Link from "next/link";
+import type { Metadata } from "next";
+import { getDb } from "@/lib/db";
+
+const SITE_URL = "https://kora-social.tagme-int.workers.dev";
+
+interface PostRow {
+  id: string;
+  content: string;
+  media_url: string | null;
+  media_type: string | null;
+  created_at: number;
+  author_username: string;
+  author_name: string;
+  author_avatar: string | null;
+}
+
+async function getPostById(id: string): Promise<PostRow | null> {
+  try {
+    const db = await getDb();
+    const row = await db.get<PostRow>(
+      `SELECT p.id, p.content, p.media_url, p.media_type, p.created_at,
+              u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar
+       FROM posts p
+       JOIN users u ON u.id = p.author_id
+       WHERE p.id = ? AND p.is_deleted = 0`,
+      id
+    );
+    return row || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const post = await getPostById(id);
+
+  if (!post) {
+    return {
+      title: "Post on Kora",
+      description: "Join the conversation on Kora — your voice, your circle, zero noise.",
+    };
+  }
+
+  const title = `${post.author_name} (@${post.author_username}) on Kora`;
+  const description = (post.content || "View this post on Kora").replace(/\s+/g, " ").trim().slice(0, 160);
+  const rawImg =
+    post.media_url && post.media_type !== "video"
+      ? post.media_url.startsWith("http")
+        ? post.media_url
+        : `${SITE_URL}${post.media_url}`
+      : `${SITE_URL}/icons/icon-512.png`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      url: `${SITE_URL}/post/${post.id}`,
+      siteName: "Kora",
+      type: "article",
+      images: [{ url: rawImg, alt: title }],
+    },
+    twitter: {
+      card: post.media_url && post.media_type !== "video" ? "summary_large_image" : "summary",
+      title,
+      description,
+      images: [rawImg],
+    },
+  };
+}
+
+export default async function PublicPostPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const post = await getPostById(id);
+
+  return (
+    <div className="min-h-screen bg-[#0b141a] text-[#e9edef] flex flex-col">
+      <header className="sticky top-0 z-20 bg-[#111b21] border-b border-[#222e35]">
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 font-black text-base">
+            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
+              K
+            </span>
+            <span>Kora</span>
+          </Link>
+          <Link
+            href="/"
+            className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+          >
+            Open Kora App
+          </Link>
+        </div>
+      </header>
+
+      <main className="max-w-xl mx-auto w-full px-4 py-6 flex-1">
+        {!post ? (
+          <div className="rounded-2xl bg-[#111b21] border border-[#222e35] p-8 text-center space-y-3">
+            <div className="text-base font-bold">Post not found</div>
+            <p className="text-xs text-zinc-400">This post may have been deleted or the link is invalid.</p>
+            <Link
+              href="/"
+              className="inline-block px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+            >
+              Go to Kora Feed
+            </Link>
+          </div>
+        ) : (
+          <article className="rounded-2xl bg-[#111b21] border border-[#222e35] p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <img
+                src={
+                  post.author_avatar ||
+                  `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(post.author_username)}`
+                }
+                alt={post.author_name}
+                className="w-11 h-11 rounded-full object-cover bg-zinc-800"
+              />
+              <div className="min-w-0">
+                <div className="font-bold text-sm truncate">{post.author_name}</div>
+                <div className="text-xs text-zinc-400 truncate">@{post.author_username}</div>
+              </div>
+            </div>
+
+            {post.content && (
+              <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{post.content}</p>
+            )}
+
+            {post.media_url && (
+              <div className="rounded-xl overflow-hidden bg-black">
+                {post.media_type === "video" ? (
+                  <video src={post.media_url} controls playsInline className="w-full max-h-[480px] object-contain" />
+                ) : (
+                  <img src={post.media_url} alt="Post attachment" className="w-full max-h-[520px] object-cover" />
+                )}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-[#222e35] flex items-center justify-between gap-3">
+              <span className="text-xs text-zinc-400">Shared from Kora</span>
+              <Link
+                href="/"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                Reply &amp; Like on Kora →
+              </Link>
+            </div>
+          </article>
+        )}
+      </main>
+    </div>
+  );
+}
