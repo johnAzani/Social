@@ -12,6 +12,7 @@ import {
   Reply,
   Trash2,
   X,
+  Check,
   CheckCheck,
   Lock,
 } from "lucide-react";
@@ -55,6 +56,7 @@ export default function WhatsAppChat({
   showToast: (msg: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [chatFilter, setChatFilter] = useState<"all" | "unread">("all");
   const [msgText, setMsgText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
@@ -341,9 +343,12 @@ export default function WhatsAppChat({
     setActiveConvId(data.id);
   };
 
-  const filteredConvs = conversations.filter((c) =>
-    `${c.peer_name} ${c.peer_username} ${c.title || ""}`.toLowerCase().includes(filter.toLowerCase())
-  );
+  const unreadChatsCount = conversations.filter((c) => Number(c.unread_count || 0) > 0).length;
+
+  const filteredConvs = conversations.filter((c) => {
+    if (chatFilter === "unread" && Number(c.unread_count || 0) <= 0) return false;
+    return `${c.peer_name} ${c.peer_username} ${c.title || ""}`.toLowerCase().includes(filter.toLowerCase());
+  });
 
   const cardBg = dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200";
   const subtle = dark ? "text-zinc-400" : "text-zinc-500";
@@ -388,13 +393,64 @@ export default function WhatsAppChat({
                 }`}
               />
             </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setChatFilter("all")}
+                className={`px-3 py-1 rounded-full text-xs font-medium transition ${
+                  chatFilter === "all"
+                    ? "bg-emerald-600 text-white"
+                    : dark
+                    ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                }`}
+              >
+                All
+              </button>
+              <button
+                onClick={() => setChatFilter("unread")}
+                className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
+                  chatFilter === "unread"
+                    ? "bg-emerald-600 text-white"
+                    : dark
+                    ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                }`}
+              >
+                <span>Unread</span>
+                {unreadChatsCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      chatFilter === "unread"
+                        ? "bg-white/20 text-white"
+                        : "bg-emerald-500 text-white"
+                    }`}
+                  >
+                    {unreadChatsCount}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/40">
             {filteredConvs.length === 0 ? (
               <div className={`p-6 text-center text-xs ${subtle} space-y-2`}>
-                <p>No conversations yet.</p>
-                <p>Tap the green icon above to start a chat or create a group!</p>
+                {chatFilter === "unread" ? (
+                  <>
+                    <p>No unread messages.</p>
+                    <button
+                      onClick={() => setChatFilter("all")}
+                      className="text-emerald-500 font-semibold hover:underline"
+                    >
+                      View all chats
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>No conversations yet.</p>
+                    <p>Tap the green icon above to start a chat or create a group!</p>
+                  </>
+                )}
               </div>
             ) : (
               filteredConvs.map((c) => {
@@ -594,7 +650,15 @@ export default function WhatsAppChat({
 
                         <div className="flex items-center justify-end gap-1 text-[10px] opacity-75 mt-1">
                           <span>{fmtTime(m.created_at)}</span>
-                          {mine && <CheckCheck className="w-3.5 h-3.5" />}
+                          {mine && (
+                            m.status === "read" ? (
+                              <CheckCheck className="w-3.5 h-3.5 text-sky-400" aria-label="Read" />
+                            ) : m.status === "delivered" ? (
+                              <CheckCheck className="w-3.5 h-3.5 opacity-75" aria-label="Delivered" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5 opacity-75" aria-label="Sent" />
+                            )
+                          )}
                         </div>
                       </div>
 

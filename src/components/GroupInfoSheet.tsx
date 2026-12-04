@@ -223,7 +223,7 @@ export default function GroupInfoSheet({
     <div className="fixed inset-0 z-[65] bg-black/70 flex items-end sm:items-center justify-center" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full sm:max-w-md h-[92vh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}
+        className={`w-full sm:max-w-md h-[92dvh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}
       >
         <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
           <h3 className="text-sm font-bold">Group info</h3>
