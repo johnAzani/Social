@@ -126,6 +126,7 @@ export default function KoraApp() {
   const [withdrawing, setWithdrawing] = useState(false);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
+  const [sharePost, setSharePost] = useState<Post | null>(null);
   const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -1179,11 +1180,9 @@ export default function KoraApp() {
         )}
 
         <button
-          onClick={() => {
-            navigator.clipboard?.writeText(`${window.location.origin}/?post=${post.id}`);
-            showToast("Post link copied!");
-          }}
+          onClick={() => setSharePost(post)}
           className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-zinc-800/40 transition"
+          title="Share post"
         >
           <Share2 className="w-4 h-4" />
         </button>
@@ -2752,6 +2751,109 @@ export default function KoraApp() {
       )}
 
       {/* Auth Modal */}
+      {/* Cross-Platform Share Sheet */}
+      {sharePost && (() => {
+        const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://kora-social.tagme-int.workers.dev"}/post/${sharePost.id}`;
+        const snippet = (sharePost.content || `Check out @${sharePost.author_username}'s post on Kora`).slice(0, 140);
+        const shareText = `${snippet}\n\n${shareUrl}`;
+        const encUrl = encodeURIComponent(shareUrl);
+        const encSnippet = encodeURIComponent(snippet);
+        const encFull = encodeURIComponent(shareText);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-3"
+            onClick={() => setSharePost(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-base">Share Post</h3>
+                  <p className={`text-[11px] ${subtleText}`}>Rich preview card on WhatsApp, X, Facebook &amp; Telegram</p>
+                </div>
+                <button type="button" onClick={() => setSharePost(null)} className="p-1.5 rounded-lg hover:bg-white/10">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <a
+                  href={`https://wa.me/?text=${encFull}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setSharePost(null)}
+                  className="py-2.5 px-3 rounded-xl bg-[#25d366]/15 border border-[#25d366]/40 text-[#25d366] text-xs font-bold text-center"
+                >
+                  WhatsApp
+                </a>
+                <a
+                  href={`https://twitter.com/intent/tweet?text=${encSnippet}&url=${encUrl}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setSharePost(null)}
+                  className="py-2.5 px-3 rounded-xl bg-zinc-800 border border-zinc-700 text-white text-xs font-bold text-center"
+                >
+                  X (Twitter)
+                </a>
+                <a
+                  href={`https://www.facebook.com/sharer/sharer.php?u=${encUrl}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setSharePost(null)}
+                  className="py-2.5 px-3 rounded-xl bg-blue-600/15 border border-blue-500/40 text-blue-400 text-xs font-bold text-center"
+                >
+                  Facebook
+                </a>
+                <a
+                  href={`https://t.me/share/url?url=${encUrl}&text=${encSnippet}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setSharePost(null)}
+                  className="py-2.5 px-3 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-400 text-xs font-bold text-center"
+                >
+                  Telegram
+                </a>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(shareUrl);
+                    setSharePost(null);
+                    showToast("Rich post link copied!");
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                >
+                  Copy Link
+                </button>
+                {typeof navigator !== "undefined" && "share" in navigator && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.share({
+                          title: `${sharePost.author_name} on Kora`,
+                          text: snippet,
+                          url: shareUrl,
+                        });
+                        setSharePost(null);
+                      } catch {}
+                    }}
+                    className="flex-1 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-xs font-bold"
+                  >
+                    More Apps
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {avatarLightbox && (
         <div
           className="fixed inset-0 z-[70] bg-black/95 flex flex-col items-center justify-center p-4"
