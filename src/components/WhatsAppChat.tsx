@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   ArrowLeft,
   Send,
@@ -75,22 +75,22 @@ export default function WhatsAppChat({
   }, [newChatModal]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  const scrollToBottom = () => {
+  const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     } else {
       bottomRef.current?.scrollIntoView({ behavior: "auto" });
     }
-  };
+  }, []);
 
-  // Automatically keep scrolled to the last message whenever the chat container resizes (e.g. Android keyboard opens)
+  // Keep the last message visible whenever the thread resizes (Android keyboard opening/closing)
   useEffect(() => {
     const el = messagesContainerRef.current;
     if (!el || !activeConvId || typeof ResizeObserver === "undefined") return;
@@ -100,44 +100,28 @@ export default function WhatsAppChat({
     ro.observe(el);
     return () => ro.disconnect();
   }, [activeConvId]);
+
   const swipeStartXRef = useRef<number | null>(null);
   const [swipingMsg, setSwipingMsg] = useState<{ id: string; dx: number } | null>(null);
-  const [vpStyle, setVpStyle] = useState<{ height: number; top: number } | null>(null);
 
-  // Lock full-screen mobile chat to exact Android/iOS visualViewport when keyboard opens
+  // Lock the mobile chat to the visible viewport while the keyboard is open.
+  // NOTE: intentionally no setState here — re-rendering the thread on every visualViewport
+  // scroll frame while the keyboard animates made taps/keystrokes feel dead on Android.
   useEffect(() => {
-    if (!activeConvId || typeof window === "undefined") {
-      setVpStyle(null);
-      return;
-    }
-    if (window.innerWidth >= 640) {
-      setVpStyle(null);
-      return;
-    }
+    if (!activeConvId || typeof window === "undefined") return;
+    if (window.innerWidth >= 640) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-
-    const syncViewport = () => {
-      const vv = window.visualViewport;
-      if (vv) {
-        setVpStyle({ height: Math.round(vv.height), top: Math.round(vv.offsetTop) });
-      } else {
-        setVpStyle({ height: window.innerHeight, top: 0 });
-      }
-    };
-    syncViewport();
     const vv = window.visualViewport;
-    vv?.addEventListener("resize", syncViewport);
-    vv?.addEventListener("scroll", syncViewport);
-    window.addEventListener("resize", syncViewport);
-
+    const onViewportChange = () => scrollToBottom();
+    vv?.addEventListener("resize", onViewportChange);
+    window.addEventListener("resize", onViewportChange);
     return () => {
       document.body.style.overflow = prevOverflow;
-      vv?.removeEventListener("resize", syncViewport);
-      vv?.removeEventListener("scroll", syncViewport);
-      window.removeEventListener("resize", syncViewport);
+      vv?.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("resize", onViewportChange);
     };
-  }, [activeConvId]);
+  }, [activeConvId, scrollToBottom]);
 
   const formatLastSeen = (ts?: number) => {
     if (!ts) return "";
@@ -216,6 +200,31 @@ export default function WhatsAppChat({
       }
     }
   };
+
+  // Single entry point for sending the current draft (tap Send, Enter key, or Gboard send key)
+  const submitDraft = () => {
+    const text = msgText.trim();
+    if (!text) {
+      inputRef.current?.focus();
+      return;
+    }
+    void sendMessage({ content: msgText });
+    setMsgText("");
+    // Keep the Android keyboard open and the caret in the composer after sending
+    const el = inputRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.focus({ preventScroll: true });
+    }
+    scrollToBottom();
+  };
+
+  // Reset the auto-growing composer height whenever the draft is emptied
+  useEffect(() => {
+    if (msgText === "" && inputRef.current) {
+      inputRef.current.style.height = "auto";
+    }
+  }, [msgText]);
 
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.files?.[0];
@@ -479,7 +488,10 @@ export default function WhatsAppChat({
               </div>
 
               {/* Messages List */}
-              <div className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto sm:max-h-[460px] ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}>
+              <div
+                ref={messagesContainerRef}
+                className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto overscroll-contain sm:max-h-[460px] ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
+              >
                 {messages.map((m) => {
                   const mine = m.sender_id === me.id;
                   let reactions: Record<string, string[]> = {};
@@ -629,35 +641,59 @@ export default function WhatsAppChat({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (msgText.trim()) {
-                    void sendMessage({ content: msgText });
-                    inputRef.current?.focus();
-                  }
+                  e.stopPropagation();
+                  submitDraft();
                 }}
-                className={`px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0 ${
+                className={`px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-end gap-2 shrink-0 ${
                   dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
                 }`}
               >
                 <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" onChange={handleAttach} className="hidden" />
                 <div
-                  className={`flex-1 flex items-center rounded-full px-3 py-1.5 shadow-sm ${
+                  onPointerUp={(e) => {
+                    // Tapping anywhere on the pill focuses the composer (never a dead tap),
+                    // but leave the attach button's own gesture alone.
+                    if ((e.target as HTMLElement).closest("button")) return;
+                    inputRef.current?.focus();
+                  }}
+                  className={`flex-1 min-w-0 flex items-end rounded-[22px] px-3 py-1 shadow-sm ${
                     dark ? "bg-[#202c33] text-[#e9edef]" : "bg-white text-zinc-900"
                   }`}
                 >
-                  <input
+                  <textarea
                     ref={inputRef}
                     value={msgText}
-                    onChange={(e) => setMsgText(e.target.value)}
+                    rows={1}
+                    inputMode="text"
+                    enterKeyHint="send"
+                    autoComplete="off"
+                    autoCorrect="on"
+                    spellCheck
+                    onChange={(e) => {
+                      setMsgText(e.target.value);
+                      const el = e.currentTarget;
+                      el.style.height = "auto";
+                      el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+                      scrollToBottom();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        submitDraft();
+                      }
+                    }}
                     onFocus={() => {
-                      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "auto" }), 120);
+                      setTimeout(scrollToBottom, 120);
+                      setTimeout(scrollToBottom, 350);
                     }}
                     placeholder="Message"
-                    className="flex-1 bg-transparent px-1 py-1 text-sm outline-none placeholder:text-[#8696a0]"
+                    className="flex-1 min-w-0 bg-transparent px-1 py-1.5 text-base leading-5 outline-none resize-none max-h-[120px] overflow-y-auto placeholder:text-[#8696a0]"
                   />
                   <button
                     type="button"
+                    onPointerDown={(e) => e.preventDefault()}
                     onClick={() => fileRef.current?.click()}
-                    className="p-1.5 rounded-full text-[#8696a0] hover:text-[#e9edef]"
+                    className="p-1.5 mb-0.5 rounded-full text-[#8696a0] hover:text-[#e9edef] shrink-0"
                     aria-label="Attach media"
                   >
                     <Paperclip className="w-5 h-5" />
@@ -666,16 +702,19 @@ export default function WhatsAppChat({
                 {msgText.trim() ? (
                   <button
                     type="submit"
-                    onMouseDown={(e) => e.preventDefault()}
-                    className="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0"
+                    aria-label="Send message"
+                    onPointerDown={(e) => e.preventDefault()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    className="w-11 h-11 mb-0.5 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0 active:scale-95 transition"
                   >
                     <Send className="w-4 h-4" />
                   </button>
                 ) : (
                   <button
                     type="button"
+                    onPointerDown={(e) => e.preventDefault()}
                     onClick={toggleVoice}
-                    className={`p-2.5 rounded-full ${recording ? "bg-rose-500 text-white animate-pulse" : "bg-emerald-600 text-white"}`}
+                    className={`w-11 h-11 mb-0.5 rounded-full flex items-center justify-center shrink-0 ${recording ? "bg-rose-500 text-white animate-pulse" : "bg-emerald-600 text-white"}`}
                   >
                     <Mic className="w-4 h-4" />
                   </button>
