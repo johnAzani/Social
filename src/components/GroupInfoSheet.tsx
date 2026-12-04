@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search } from "lucide-react";
+import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw } from "lucide-react";
 import type { User } from "./types";
 
 type Member = {
@@ -15,7 +15,7 @@ type Member = {
 };
 
 type GroupInfo = {
-  conversation: { id: string; is_group: number; title: string; description: string; only_admins_send?: number; created_at: number; created_by: string };
+  conversation: { id: string; is_group: number; title: string; description: string; only_admins_send?: number; invite_code?: string; created_at: number; created_by: string };
   members: Member[];
   my_role: "admin" | "member";
   member_count: number;
@@ -147,6 +147,48 @@ export default function GroupInfoSheet({
     } finally {
       setBusy(false);
     }
+  };
+
+  const ensureInviteLink = async (reset = false) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reset }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not create invite link");
+        return;
+      }
+      await load();
+      if (reset) showToast("Invite link reset");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyInviteLink = async (code: string) => {
+    const url = `${window.location.origin}/?invite=${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Invite link copied!");
+    } catch {
+      showToast(url);
+    }
+  };
+
+  const shareInviteLink = async (code: string, title: string) => {
+    const url = `${window.location.origin}/?invite=${code}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Join ${title} on Kora`, text: `Join our group "${title}" on Kora:`, url });
+        return;
+      } catch {}
+    }
+    await copyInviteLink(code);
   };
 
   const toggleOnlyAdminsSend = async () => {
@@ -424,6 +466,75 @@ export default function GroupInfoSheet({
                   >
                     {picked.length > 0 ? `Add ${picked.length} participant${picked.length > 1 ? "s" : ""}` : "Select people to add"}
                   </button>
+                </div>
+              )}
+
+              {/* Invite via link */}
+              {(isAdmin || info.conversation.invite_code) && (
+                <div className={`px-4 py-3 border-t space-y-2 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-[#00a884]/15 text-[#00a884] flex items-center justify-center shrink-0">
+                        <Link2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium">Invite via link</p>
+                        <p className={`text-[11px] ${subtle}`}>
+                          {info.conversation.invite_code
+                            ? "Anyone on Kora can join with this link"
+                            : "Create a link to share on any platform"}
+                        </p>
+                      </div>
+                    </div>
+                    {!info.conversation.invite_code && isAdmin && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void ensureInviteLink(false)}
+                        className="px-3 py-1.5 rounded-lg bg-[#00a884] text-white text-xs font-semibold shrink-0"
+                      >
+                        Create link
+                      </button>
+                    )}
+                  </div>
+                  {info.conversation.invite_code && (
+                    <div className="space-y-2 pt-1">
+                      <div className={`px-3 py-2 rounded-xl text-[11px] font-mono truncate ${inputBg}`}>
+                        {typeof window !== "undefined" ? `${window.location.origin}/?invite=${info.conversation.invite_code}` : `/?invite=${info.conversation.invite_code}`}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void copyInviteLink(info.conversation.invite_code!)}
+                          className="flex-1 py-1.5 rounded-lg bg-[#00a884] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <Copy className="w-3.5 h-3.5" /> Copy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void shareInviteLink(info.conversation.invite_code!, info.conversation.title || "Group Chat")}
+                          className={`flex-1 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
+                            dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
+                          }`}
+                        >
+                          <Share2 className="w-3.5 h-3.5" /> Share
+                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void ensureInviteLink(true)}
+                            title="Reset invite link"
+                            className={`p-1.5 rounded-lg border ${
+                              dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
+                            }`}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
