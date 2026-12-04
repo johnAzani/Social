@@ -1971,7 +1971,7 @@ export default function KoraApp() {
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                 </div>
-                <div className="p-4 -mt-10">
+                <div className="p-4 -mt-10 relative z-10">
                   <div className="flex items-end justify-between gap-2">
                     <button
                       type="button"
