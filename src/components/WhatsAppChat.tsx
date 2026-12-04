@@ -87,7 +87,8 @@ export default function WhatsAppChat({
       return;
     }
     const conv = conversations.find((c) => c.id === activeConvId);
-    setInitialUnreadCount(Number(conv?.unread_count || 0));
+    const count = Number(conv?.unread_count || 0);
+    if (count > 0) setInitialUnreadCount(count);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeConvId]);
 
@@ -488,7 +489,10 @@ export default function WhatsAppChat({
                 return (
                   <button
                     key={c.id}
-                    onClick={() => setActiveConvId(c.id)}
+                    onClick={() => {
+                      setInitialUnreadCount(Number(c.unread_count || 0));
+                      setActiveConvId(c.id);
+                    }}
                     className={`w-full flex items-center gap-3 p-3 text-left transition ${
                       activeConvId === c.id ? "bg-emerald-600/15" : "hover:bg-zinc-800/30"
                     }`}
