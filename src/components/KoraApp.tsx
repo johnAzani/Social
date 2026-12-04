@@ -500,14 +500,19 @@ export default function KoraApp() {
       if (typeof window === "undefined" || !("Notification" in window)) return;
       if (Notification.permission !== "granted") return;
       if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.ready
+        navigator.serviceWorker
+          .getRegistration()
           .then((reg) => {
-            void reg.showNotification(title, {
-              body,
-              icon: "/icons/icon-192.png",
-              badge: "/icons/icon-192.png",
-              tag,
-            });
+            if (reg) {
+              void reg.showNotification(title, {
+                body,
+                icon: "/icons/icon-192.png",
+                badge: "/icons/icon-192.png",
+                tag,
+              });
+            } else {
+              new Notification(title, { body, icon: "/icons/icon-192.png", tag });
+            }
           })
           .catch(() => {
             try {
@@ -583,11 +588,10 @@ export default function KoraApp() {
     }
   }, [sendPhoneNotification]);
 
-  // Gentle 30s visible-tab poll for new Activity & Chat phone notifications
+  // Gentle 30s poll for new Activity & Chat phone notifications (plus immediate check on return)
   useEffect(() => {
     if (!me) return;
     const poll = async () => {
-      if (document.visibilityState !== "visible") return;
       await loadNotifications();
       try {
         const res = await fetch("/api/conversations");
@@ -614,8 +618,15 @@ export default function KoraApp() {
         setConversations(convs);
       } catch {}
     };
+    const onVis = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVis);
     const timer = window.setInterval(poll, 30000);
-    return () => window.clearInterval(timer);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.clearInterval(timer);
+    };
   }, [me?.id, loadNotifications, sendPhoneNotification]);
 
   const loadSearch = useCallback(async (q: string) => {
