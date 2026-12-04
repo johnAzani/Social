@@ -378,7 +378,7 @@ export default function WhatsAppChat({
               </div>
 
               {/* Messages List */}
-              <div className={`flex-1 p-3 space-y-2.5 overflow-y-auto max-h-[400px] ${dark ? "bg-zinc-950/60" : "bg-zinc-50"}`}>
+              <div className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto sm:max-h-[460px] ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}>
                 {messages.map((m) => {
                   const mine = m.sender_id === me.id;
                   let reactions: Record<string, string[]> = {};
