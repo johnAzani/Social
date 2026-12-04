@@ -392,16 +392,11 @@ export default function WhatsAppChat({
           </div>
         </div>
 
-        {/* Active Chat Thread — Full-screen edge-to-edge on mobile, locked to visualViewport */}
+        {/* Active Chat Thread — Full-screen edge-to-edge on mobile, natively resized above keyboard */}
         <div
-          style={
-            activeConvId && vpStyle
-              ? { top: `${vpStyle.top}px`, height: `${vpStyle.height}px` }
-              : undefined
-          }
           className={`${
             activeConvId
-              ? "fixed inset-x-0 top-0 z-50 flex h-[100dvh] overflow-hidden overscroll-none sm:static sm:z-auto sm:h-auto"
+              ? "fixed inset-0 z-50 flex overflow-hidden overscroll-none sm:static sm:z-auto sm:h-auto"
               : "hidden sm:flex"
           } sm:col-span-7 flex-col ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
         >
