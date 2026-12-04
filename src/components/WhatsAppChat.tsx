@@ -76,9 +76,30 @@ export default function WhatsAppChat({
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToBottom = () => {
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    }
+  };
+
+  // Automatically keep scrolled to the last message whenever the chat container resizes (e.g. Android keyboard opens)
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el || !activeConvId || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeConvId]);
   const swipeStartXRef = useRef<number | null>(null);
   const [swipingMsg, setSwipingMsg] = useState<{ id: string; dx: number } | null>(null);
   const [vpStyle, setVpStyle] = useState<{ height: number; top: number } | null>(null);
