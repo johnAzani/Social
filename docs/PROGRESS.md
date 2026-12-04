@@ -56,3 +56,8 @@
 - [x] **Delete my status** — `DELETE /api/stories/[id]` (author only), removes the status and its view records instantly, behind a "Delete this status?" confirmation dialog ("Keep it" is the default). Deleting one of several statuses keeps you browsing the rest; the last one closes the viewer.
 - [x] **Manage menu** — my own status now has a `⋯` button in the viewer header: Edit status · See who viewed · Delete status.
 - [x] Inline error text in the editor for failed saves (no silent failures).
+
+## Status navigation (December 2026)
+- [x] **Move between statuses**: tap the **right side** of the screen (or the **›** chevron) for the next status, the **left side** (or **‹**) to go back.
+- [x] **Continuous playback** — reaching the end of one person's statuses flows straight into the next person's in the status bar, and only closes after the last one (WhatsApp behaviour). Opening "My Status" plays only your own statuses.
+- [x] Progress segments are now per person, and the header shows `2/3` position within that person's statuses.

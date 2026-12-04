@@ -28,6 +28,8 @@ import {
   Mic,
   MoreHorizontal,
   Pencil,
+  ChevronLeft,
+  ChevronRight,
   BarChart3,
   CheckCircle2,
   LogOut,
@@ -416,6 +418,15 @@ export default function KoraApp() {
     void fetch(`/api/stories/${st.id}/view`, { method: "POST" }).catch(() => {});
   }, [storyFeed, storyIndex, me?.id]);
 
+  // Play through a person's statuses and then carry on into the next person's (WhatsApp flow)
+  const openStoryFromGroup = useCallback(
+    (groupIndex: number) => {
+      const queue = storyGroups.slice(groupIndex).flat();
+      openStoryFeed(queue, 0);
+    },
+    [storyGroups, openStoryFeed]
+  );
+
   const loadStoryViewers = useCallback(async (storyId: string) => {
     setStoryViewersLoading(true);
     try {
@@ -428,6 +439,13 @@ export default function KoraApp() {
       setStoryViewersLoading(false);
     }
   }, []);
+
+  const storyAuthorId = storyFeed[storyIndex]?.author_id || null;
+  const authorStoryQueue = React.useMemo(
+    () => (storyAuthorId ? storyFeed.filter((st) => st.author_id === storyAuthorId) : []),
+    [storyFeed, storyAuthorId]
+  );
+  const authorStoryPosition = authorStoryQueue.findIndex((st) => st.id === storyFeed[storyIndex]?.id);
 
   const deleteStatus = useCallback(
     async (storyId: string) => {
@@ -1679,12 +1697,12 @@ export default function KoraApp() {
                     </div>
 
                     {/* Everyone else: one circle per author, tap opens that author's statuses in order */}
-                    {storyGroups.map((group) => {
+                    {storyGroups.map((group, groupIdx) => {
                       const st = group[group.length - 1];
                       return (
                         <button
                           key={st.author_id}
-                          onClick={() => openStoryFeed(group, 0)}
+                          onClick={() => openStoryFromGroup(groupIdx)}
                           className="flex flex-col items-center gap-1 shrink-0"
                         >
                           <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
@@ -2977,12 +2995,14 @@ export default function KoraApp() {
               style={{ backgroundColor: activeStory.bg_color || "#00a884" }}
               className="w-full max-w-sm h-[88vh] max-h-[620px] rounded-3xl flex flex-col text-white relative shadow-2xl overflow-hidden"
             >
-              {/* Progress segments */}
+              {/* Progress segments for the status currently playing (one segment per status of this person) */}
               <div className="flex gap-1 px-3 pt-3">
-                {storyFeed.map((st, i) => (
+                {(authorStoryQueue.length > 0 ? authorStoryQueue : storyFeed).map((st, i) => (
                   <span
                     key={st.id}
-                    className={`h-0.5 flex-1 rounded-full ${i <= storyIndex ? "bg-white" : "bg-white/30"}`}
+                    className={`h-0.5 flex-1 rounded-full ${
+                      i <= (authorStoryPosition >= 0 ? authorStoryPosition : storyIndex) ? "bg-white" : "bg-white/30"
+                    }`}
                   />
                 ))}
               </div>
@@ -2995,7 +3015,12 @@ export default function KoraApp() {
                     <div className="text-xs font-bold truncate">
                       {isMine ? "My Status" : activeStory.author_name}
                     </div>
-                    <div className="text-[11px] opacity-80">{timeAgo(activeStory.created_at)} ago</div>
+                    <div className="text-[11px] opacity-80">
+                      {timeAgo(activeStory.created_at)} ago
+                      {authorStoryQueue.length > 1 && authorStoryPosition >= 0
+                        ? ` · ${authorStoryPosition + 1}/${authorStoryQueue.length}`
+                        : ""}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -3054,6 +3079,32 @@ export default function KoraApp() {
                 </div>
               )}
 
+              {/* Explicit previous / next controls (same as tapping the sides) */}
+              {storyIndex > 0 && (
+                <button
+                  type="button"
+                  aria-label="Previous status"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goPrev();
+                  }}
+                  className="absolute left-1 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-black/30 text-white/80 active:scale-95 transition"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Next status"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goNext();
+                }}
+                className="absolute right-1 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-black/30 text-white/80 active:scale-95 transition"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+
               {/* Body — tap left third for previous, right two-thirds for next */}
               <div
                 className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-3 overflow-hidden"
@@ -3099,7 +3150,9 @@ export default function KoraApp() {
                     👁 {activeStory.view_count || 0} {activeStory.view_count === 1 ? "view" : "views"} · See who viewed
                   </button>
                 ) : (
-                  <div className="text-xs opacity-80 text-center">Tap right to see the next status</div>
+                  <div className="text-xs opacity-80 text-center">
+                    Tap the right side or › for the next status · left side or ‹ to go back
+                  </div>
                 )}
               </div>
 
