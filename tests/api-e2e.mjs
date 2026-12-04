@@ -76,6 +76,24 @@ async function run() {
   assert.equal(post.status, 201);
   const postId = post.data.id;
 
+  // 5b. Comments: create, reply, like toggle, edit, delete (owner-only)
+  const cRes = await api(`/api/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ content: "E2E comment" }) }, cookie);
+  assert.equal(cRes.status, 201, `comment create failed: ${JSON.stringify(cRes.data)}`);
+  const commentId = cRes.data.comment.id;
+  const replyRes = await api(`/api/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ content: "E2E reply", parent_id: commentId }) }, cookie);
+  assert.equal(replyRes.status, 201);
+  assert.equal(replyRes.data.comment.parent_id, commentId);
+  const likeRes = await api(`/api/comments/${commentId}/like`, { method: "POST" }, cookie);
+  assert.equal(likeRes.data.liked, true);
+  const unlikeRes = await api(`/api/comments/${commentId}/like`, { method: "POST" }, cookie);
+  assert.equal(unlikeRes.data.liked, false);
+  const editRes = await api(`/api/comments/${commentId}`, { method: "PATCH", body: JSON.stringify({ content: "E2E comment edited" }) }, cookie);
+  assert.equal(editRes.status, 200, `comment edit failed: ${JSON.stringify(editRes.data)}`);
+  const feedRow = (await api("/api/feed?tab=foryou", {}, cookie)).data.posts.find((p) => p.id === postId);
+  assert.ok(feedRow && feedRow.latest_comment, "feed must carry a single latest_comment preview");
+  const delRes = await api(`/api/comments/${commentId}`, { method: "DELETE" }, cookie);
+  assert.equal(delRes.status, 200, `comment delete failed: ${JSON.stringify(delRes.data)}`);
+
   // 6. Like, Repost, Bookmark
   assert.equal((await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "like" }) }, cookie)).data.active, true);
   assert.equal((await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, cookie)).data.active, true);

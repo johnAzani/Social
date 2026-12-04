@@ -106,6 +106,11 @@ export async function GET(req: Request) {
             c.name as community_name, c.slug as community_slug,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
             (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
+            (SELECT cm.content FROM comments cm WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment,
+            (SELECT u2.username FROM comments cm JOIN users u2 ON u2.id = cm.author_id
+              WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment_username,
+            (SELECT u2.display_name FROM comments cm JOIN users u2 ON u2.id = cm.author_id
+              WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment_name,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
      FROM posts p
      JOIN users u ON u.id = p.author_id

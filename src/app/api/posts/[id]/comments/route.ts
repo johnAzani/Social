@@ -5,13 +5,20 @@ import { createNotification, getCurrentUser } from "@/lib/auth";
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const db = await getDb();
+  const me = await getCurrentUser();
+
   const comments = await db.all(
-    `SELECT c.*, u.username as author_username, u.display_name as author_name,
-            u.avatar_url as author_avatar, u.is_verified as author_verified
+    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+            COALESCE(c.edited_at, 0) as edited_at,
+            u.username as author_username, u.display_name as author_name,
+            u.avatar_url as author_avatar, u.is_verified as author_verified,
+            (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) as like_count,
+            (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) as liked_by_me
      FROM comments c
      JOIN users u ON u.id = c.author_id
      WHERE c.post_id = ?
      ORDER BY c.created_at ASC`,
+    me?.id || "",
     id
   );
 
@@ -35,6 +42,17 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
   if (post.comments_disabled) return NextResponse.json({ error: "Comments are disabled on this post" }, { status: 403 });
 
+  // Only allow replying to a comment that belongs to this post
+  let parentId: string | null = null;
+  if (body.parent_id) {
+    const parent = await db.get<{ id: string }>(
+      "SELECT id FROM comments WHERE id = ? AND post_id = ?",
+      String(body.parent_id),
+      id
+    );
+    parentId = parent ? parent.id : null;
+  }
+
   const cid = newId("cmt");
   const now = Date.now();
   await db.run(
@@ -43,22 +61,39 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     cid,
     id,
     user.id,
-    body.parent_id || null,
+    parentId,
     content,
     now
   );
 
-  await createNotification({
-    userId: post.author_id,
-    actorId: user.id,
-    type: "comment",
-    entityId: id,
-    message: `${user.display_name} commented: "${content.slice(0, 60)}"`,
-  });
+  if (parentId) {
+    const parentAuthor = await db.get<{ author_id: string }>("SELECT author_id FROM comments WHERE id = ?", parentId);
+    if (parentAuthor && parentAuthor.author_id !== user.id) {
+      await createNotification({
+        userId: parentAuthor.author_id,
+        actorId: user.id,
+        type: "comment",
+        entityId: id,
+        message: `${user.display_name} replied to your comment: "${content.slice(0, 60)}"`,
+      });
+    }
+  }
+  if (post.author_id !== user.id) {
+    await createNotification({
+      userId: post.author_id,
+      actorId: user.id,
+      type: "comment",
+      entityId: id,
+      message: `${user.display_name} commented: "${content.slice(0, 60)}"`,
+    });
+  }
 
   const comment = await db.get(
-    `SELECT c.*, u.username as author_username, u.display_name as author_name,
-            u.avatar_url as author_avatar, u.is_verified as author_verified
+    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+            COALESCE(c.edited_at, 0) as edited_at,
+            u.username as author_username, u.display_name as author_name,
+            u.avatar_url as author_avatar, u.is_verified as author_verified,
+            0 as like_count, 0 as liked_by_me
      FROM comments c JOIN users u ON u.id = c.author_id WHERE c.id = ?`,
     cid
   );

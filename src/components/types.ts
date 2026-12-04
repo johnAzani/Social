@@ -57,6 +57,9 @@ export interface Post {
   created_at: number;
   like_count: number;
   comment_count: number;
+  latest_comment?: string | null;
+  latest_comment_username?: string | null;
+  latest_comment_name?: string | null;
   repost_count: number;
   liked: boolean;
   reposted: boolean;
@@ -70,12 +73,16 @@ export interface Comment {
   id: string;
   post_id: string;
   author_id: string;
+  parent_id?: string | null;
   author_username: string;
   author_name: string;
   author_avatar: string;
   author_verified: number;
   content: string;
   created_at: number;
+  edited_at?: number;
+  like_count?: number;
+  liked_by_me?: number;
 }
 
 export interface Story {
