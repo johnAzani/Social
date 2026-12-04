@@ -81,6 +81,42 @@ export default function WhatsAppChat({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const swipeStartXRef = useRef<number | null>(null);
   const [swipingMsg, setSwipingMsg] = useState<{ id: string; dx: number } | null>(null);
+  const [vpStyle, setVpStyle] = useState<{ height: number; top: number } | null>(null);
+
+  // Lock full-screen mobile chat to exact Android/iOS visualViewport when keyboard opens
+  useEffect(() => {
+    if (!activeConvId || typeof window === "undefined") {
+      setVpStyle(null);
+      return;
+    }
+    if (window.innerWidth >= 640) {
+      setVpStyle(null);
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setVpStyle({ height: Math.round(vv.height), top: Math.round(vv.offsetTop) });
+      } else {
+        setVpStyle({ height: window.innerHeight, top: 0 });
+      }
+    };
+    syncViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", syncViewport);
+    vv?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      vv?.removeEventListener("resize", syncViewport);
+      vv?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+    };
+  }, [activeConvId]);
 
   const formatLastSeen = (ts?: number) => {
     if (!ts) return "";
@@ -356,11 +392,16 @@ export default function WhatsAppChat({
           </div>
         </div>
 
-        {/* Active Chat Thread — Full-screen edge-to-edge on mobile like real WhatsApp */}
+        {/* Active Chat Thread — Full-screen edge-to-edge on mobile, locked to visualViewport */}
         <div
+          style={
+            activeConvId && vpStyle
+              ? { top: `${vpStyle.top}px`, height: `${vpStyle.height}px` }
+              : undefined
+          }
           className={`${
             activeConvId
-              ? "fixed inset-0 z-50 flex h-[100dvh] sm:static sm:z-auto sm:h-auto"
+              ? "fixed inset-x-0 top-0 z-50 flex h-[100dvh] overflow-hidden overscroll-none sm:static sm:z-auto sm:h-auto"
               : "hidden sm:flex"
           } sm:col-span-7 flex-col ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
         >
