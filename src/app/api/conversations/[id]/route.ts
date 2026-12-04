@@ -1,0 +1,56 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+
+// PATCH /api/conversations/[id] — rename a group / update its description (admins only)
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+
+  const conv = await db.get<{ id: string; is_group: number }>(
+    "SELECT id, COALESCE(is_group,0) as is_group FROM conversations WHERE id = ?",
+    id
+  );
+  if (!conv) return NextResponse.json({ error: "Chat not found" }, { status: 404 });
+  if (!Number(conv.is_group)) return NextResponse.json({ error: "This is not a group" }, { status: 400 });
+
+  const myRow = await db.get<{ is_admin?: number }>(
+    "SELECT COALESCE(is_admin,0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    me.id
+  );
+  if (!myRow) return NextResponse.json({ error: "You are not in this group" }, { status: 403 });
+  if (!Number(myRow.is_admin)) {
+    return NextResponse.json({ error: "Only a group admin can edit the group" }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const updates: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (Object.prototype.hasOwnProperty.call(body, "title")) {
+    const title = String(body.title || "").trim().slice(0, 60);
+    if (title.length < 2) return NextResponse.json({ error: "Group name must be at least 2 characters" }, { status: 400 });
+    updates.push("title = ?");
+    params.push(title);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "description")) {
+    updates.push("description = ?");
+    params.push(String(body.description || "").trim().slice(0, 300));
+  }
+  if (updates.length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+
+  updates.push("updated_at = ?");
+  params.push(Date.now());
+  params.push(id);
+  await db.run(`UPDATE conversations SET ${updates.join(", ")} WHERE id = ?`, ...params);
+
+  const updated = await db.get(
+    "SELECT id, COALESCE(title,'') as title, COALESCE(description,'') as description FROM conversations WHERE id = ?",
+    id
+  );
+  return NextResponse.json({ conversation: updated });
+}

@@ -18,6 +18,7 @@ import {
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { queueOfflineMessage } from "@/lib/offlineCache";
+import GroupInfoSheet from "./GroupInfoSheet";
 
 const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
 
@@ -65,6 +66,7 @@ export default function WhatsAppChat({
   const [followingList, setFollowingList] = useState<Array<{ id: string; username: string; display_name: string; avatar_url: string; verified?: number }>>([]);
   const [contactFilter, setContactFilter] = useState("");
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
 
   const [followingLoading, setFollowingLoading] = useState(false);
   const [followingError, setFollowingError] = useState("");
@@ -471,10 +473,13 @@ export default function WhatsAppChat({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!activeConv.is_group && activeConv.peer_username && onOpenProfile) {
+                    if (activeConv.is_group) {
+                      setGroupInfoOpen(true);
+                    } else if (activeConv.peer_username && onOpenProfile) {
                       onOpenProfile(activeConv.peer_username);
                     }
                   }}
+                  aria-label={activeConv.is_group ? "Open group info" : "Open profile"}
                   className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg py-0.5 active:opacity-80"
                 >
                   <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#00a884] to-[#25d366] text-white font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
@@ -487,7 +492,10 @@ export default function WhatsAppChat({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-semibold leading-tight truncate">{activeConv.peer_name}</div>
+                    <div className="text-[15px] font-semibold leading-tight truncate flex items-center gap-1">
+                      <span className="truncate">{activeConv.peer_name}</span>
+                      {activeConv.is_group && <span className="text-[11px] opacity-60">›</span>}
+                    </div>
                     <div
                       className={`text-[11px] leading-tight truncate ${
                         !activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online"
@@ -742,6 +750,23 @@ export default function WhatsAppChat({
           )}
         </div>
       </div>
+
+      {/* Group info (opened by tapping the group header) */}
+      {groupInfoOpen && activeConvId && (
+        <GroupInfoSheet
+          conversationId={activeConvId}
+          me={me}
+          dark={dark}
+          onClose={() => setGroupInfoOpen(false)}
+          onChanged={() => onReloadConversations()}
+          onExited={() => {
+            setGroupInfoOpen(false);
+            setActiveConvId(null);
+            onReloadConversations();
+          }}
+          showToast={showToast}
+        />
+      )}
 
       {/* New DM / Group Modal — People You Follow Picker */}
       {newChatModal && (

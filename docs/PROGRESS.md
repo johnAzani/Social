@@ -73,3 +73,10 @@
 - [x] **API**: `GET /api/posts/[id]/comments` now returns `like_count`, `liked_by_me`, `edited_at` and `parent_id`; `POST` validates `parent_id` belongs to the post and notifies both the post author and the parent-comment author; new `PATCH/DELETE /api/comments/[id]` and `POST /api/comments/[id]/like`; new `comment_likes` table + `comments.edited_at` migration.
 - [x] **Feed API** returns `latest_comment`, `latest_comment_username`, `latest_comment_name` for the single preview.
 - [x] E2E suite extended (step 5b): comment create → reply → like/unlike → edit → feed preview → delete.
+
+## Group profile (December 2026)
+- [x] **Tapping a group header opens the group profile** (WhatsApp behaviour) — previously only 1-on-1 headers were tappable. A `›` on the group title hints that it opens.
+- [x] New `GroupInfoSheet` (`src/components/GroupInfoSheet.tsx`): group avatar, name (rename inline, admins), participant count, description, participant list with **admin** badges and last seen, **Add participants** (search people you follow, multi-select), **Remove** (admins, confirm), **Exit group** (confirm, logs “X left the group”).
+- [x] **API**: `GET/POST /api/conversations/[id]/members`, `DELETE /api/conversations/[id]/members/[userId]`, `PATCH /api/conversations/[id]` (rename/description, admins only).
+- [x] **Schema**: `conversation_members.is_admin`, `conversations.description`, `conversations.created_by`; group creators become admin and existing groups auto-promote a member if they have none; if an admin leaves, the next member is promoted.
+- [x] Removing the last member deletes the group and its messages. E2E step 11b covers group info, rename and leave.

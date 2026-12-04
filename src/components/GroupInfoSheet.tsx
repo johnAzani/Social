@@ -1,0 +1,465 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search } from "lucide-react";
+import type { User } from "./types";
+
+type Member = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  is_verified: number;
+  is_admin: number;
+  last_seen_at: number;
+};
+
+type GroupInfo = {
+  conversation: { id: string; is_group: number; title: string; description: string; created_at: number; created_by: string };
+  members: Member[];
+  my_role: "admin" | "member";
+  member_count: number;
+};
+
+function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" }) {
+  const sz = size === "sm" ? "w-8 h-8 text-xs" : "w-10 h-10 text-sm";
+  if (url) return <img src={url} alt={name} className={`${sz} rounded-full object-cover shrink-0 bg-zinc-800`} />;
+  return (
+    <div
+      className={`${sz} rounded-full bg-gradient-to-br from-[#00a884] via-emerald-500 to-teal-600 text-white font-bold flex items-center justify-center shrink-0`}
+    >
+      {(name || "K").slice(0, 2).toUpperCase()}
+    </div>
+  );
+}
+
+function lastSeenText(ts: number) {
+  if (!ts) return "";
+  const diff = Date.now() - ts;
+  if (diff < 2 * 60 * 1000) return "online";
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `last seen ${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `last seen ${hours}h ago`;
+  return "offline";
+}
+
+/**
+ * WhatsApp-style group profile, opened by tapping the group name in the chat header.
+ * Participants, add/remove, rename, description and "Exit group".
+ */
+export default function GroupInfoSheet({
+  conversationId,
+  me,
+  dark,
+  onClose,
+  onChanged,
+  onExited,
+  showToast,
+}: {
+  conversationId: string;
+  me: User | null;
+  dark: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+  onExited: () => void;
+  showToast: (msg: string) => void;
+}) {
+  const [info, setInfo] = useState<GroupInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorText, setErrorText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const [adding, setAdding] = useState(false);
+  const [following, setFollowing] = useState<Member[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [contactFilter, setContactFilter] = useState("");
+
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState<Member | null>(null);
+  const [confirmExit, setConfirmExit] = useState(false);
+
+  const cardBg = dark ? "bg-[#111b21] border-[#222e35] text-[#e9edef]" : "bg-white border-zinc-200 text-zinc-900";
+  const subtle = dark ? "text-[#8696a0]" : "text-zinc-500";
+  const inputBg = dark ? "bg-[#202c33] text-[#e9edef]" : "bg-zinc-100 text-zinc-900";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErrorText("");
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/members`, { cache: "no-store", credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Could not load group (${res.status})`);
+      setInfo(data);
+      setTitleDraft(data.conversation?.title || "");
+    } catch (err) {
+      setErrorText((err as Error).message || "Could not load group");
+    } finally {
+      setLoading(false);
+    }
+  }, [conversationId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!adding) return;
+    setFollowing([]);
+    fetch("/api/users/me/following", { cache: "no-store", credentials: "same-origin" })
+      .then(async (r) => (r.ok ? (await r.json()).following || [] : []))
+      .then((list: Member[]) => setFollowing(Array.isArray(list) ? list : []))
+      .catch(() => setFollowing([]));
+  }, [adding]);
+
+  const memberIds = useMemo(() => new Set((info?.members || []).map((m) => m.id)), [info]);
+  const addable = following.filter((u) => !memberIds.has(u.id));
+  const visibleAddable = addable.filter((u) => {
+    const q = contactFilter.trim().toLowerCase();
+    if (!q) return true;
+    return u.display_name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q);
+  });
+
+  const isAdmin = info?.my_role === "admin";
+
+  const addMembers = async () => {
+    if (picked.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ usernames: picked }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not add participants");
+        return;
+      }
+      showToast(`Added ${data.added.join(", ")}`);
+      setPicked([]);
+      setAdding(false);
+      await load();
+      onChanged();
+    } catch {
+      showToast("Network error — nobody was added");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveTitle = async () => {
+    const title = titleDraft.trim();
+    if (title.length < 2) {
+      showToast("Group name must be at least 2 characters");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not rename group");
+        return;
+      }
+      setRenaming(false);
+      await load();
+      onChanged();
+      showToast("Group name updated");
+    } catch {
+      showToast("Network error — name not saved");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeMember = async (m: Member) => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/members/${m.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not remove participant");
+        return;
+      }
+      showToast(`${m.display_name} removed`);
+      setConfirmRemove(null);
+      await load();
+      onChanged();
+    } catch {
+      showToast("Network error — participant not removed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exitGroup = async () => {
+    if (!me) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/members/${me.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not exit group");
+        return;
+      }
+      setConfirmExit(false);
+      onChanged();
+      onExited();
+      showToast("You left the group");
+    } catch {
+      showToast("Network error — you are still in the group");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[65] bg-black/70 flex items-end sm:items-center justify-center" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full sm:max-w-md h-[92vh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}
+      >
+        <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+          <h3 className="text-sm font-bold">Group info</h3>
+          <button type="button" onClick={onClose} aria-label="Close group info" className="p-1.5 rounded-full hover:bg-white/10">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {loading ? (
+            <div className={`py-12 flex items-center justify-center gap-2 text-xs ${subtle}`}>
+              <Loader2 className="w-4 h-4 animate-spin" /> Loading group…
+            </div>
+          ) : errorText ? (
+            <div className="py-12 text-center space-y-2">
+              <p className="text-xs text-rose-400">{errorText}</p>
+              <button type="button" onClick={() => void load()} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">
+                Try again
+              </button>
+            </div>
+          ) : info ? (
+            <>
+              {/* Group identity */}
+              <div className="px-5 py-5 flex flex-col items-center text-center gap-2">
+                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#00a884] to-[#25d366] text-white flex items-center justify-center">
+                  <Users className="w-9 h-9" />
+                </div>
+                {renaming ? (
+                  <div className="w-full max-w-xs flex items-center gap-2">
+                    <input
+                      value={titleDraft}
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      autoFocus
+                      className={`flex-1 rounded-xl px-3 py-2 text-sm outline-none ${inputBg}`}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void saveTitle()}
+                      className="p-2 rounded-lg bg-emerald-600 text-white"
+                      aria-label="Save group name"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenaming(false);
+                        setTitleDraft(info.conversation.title);
+                      }}
+                      className="p-2 rounded-lg border border-zinc-600"
+                      aria-label="Cancel rename"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-bold">{info.conversation.title || "Group Chat"}</h2>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setRenaming(true)}
+                        aria-label="Rename group"
+                        className="p-1.5 rounded-full hover:bg-white/10"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                <p className={`text-[11px] ${subtle}`}>
+                  Group · {info.member_count} {info.member_count === 1 ? "participant" : "participants"}
+                </p>
+                {info.conversation.description && (
+                  <p className="text-xs max-w-xs whitespace-pre-wrap">{info.conversation.description}</p>
+                )}
+              </div>
+
+              {/* Add participants */}
+              <button
+                type="button"
+                onClick={() => setAdding((v) => !v)}
+                className="w-full flex items-center gap-3 px-5 py-3 text-left border-t border-white/10 hover:bg-white/5"
+              >
+                <div className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <span className="text-sm font-semibold">Add participants</span>
+              </button>
+
+              {adding && (
+                <div className={`px-4 py-3 border-t ${dark ? "border-[#222e35]" : "border-zinc-200"} space-y-2`}>
+                  <div className="flex items-center gap-2">
+                    <Search className={`w-4 h-4 ${subtle}`} />
+                    <input
+                      value={contactFilter}
+                      onChange={(e) => setContactFilter(e.target.value)}
+                      placeholder="Search people you follow…"
+                      className={`flex-1 rounded-xl px-3 py-2 text-xs outline-none ${inputBg}`}
+                    />
+                  </div>
+                  {addable.length === 0 ? (
+                    <p className={`text-[11px] ${subtle} py-2`}>
+                      Everyone you follow is already in this group. Follow more people to add them.
+                    </p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-1">
+                      {visibleAddable.map((u) => {
+                        const on = picked.includes(u.username);
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() =>
+                              setPicked((prev) => (on ? prev.filter((x) => x !== u.username) : [...prev, u.username]))
+                            }
+                            className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-xl border text-left ${
+                              on ? "border-emerald-500 bg-emerald-500/15" : "border-transparent hover:bg-white/5"
+                            }`}
+                          >
+                            <Avatar name={u.display_name} url={u.avatar_url} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold truncate">{u.display_name}</div>
+                              <div className={`text-[11px] truncate ${subtle}`}>@{u.username}</div>
+                            </div>
+                            {on && <Check className="w-4 h-4 text-emerald-400" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || picked.length === 0}
+                    onClick={() => void addMembers()}
+                    className="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-40"
+                  >
+                    {picked.length > 0 ? `Add ${picked.length} participant${picked.length > 1 ? "s" : ""}` : "Select people to add"}
+                  </button>
+                </div>
+              )}
+
+              {/* Participants */}
+              <div className={`px-5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider ${subtle} border-t ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                {info.member_count} participants
+              </div>
+              <div className="pb-3">
+                {info.members.map((m) => {
+                  const isMe = m.id === me?.id;
+                  return (
+                    <div key={m.id} className="flex items-center gap-3 px-5 py-2">
+                      <Avatar name={m.display_name} url={m.avatar_url} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                          {m.display_name}
+                          {isMe && <span className={`text-[10px] font-normal ${subtle}`}>(You)</span>}
+                          {Number(m.is_admin) ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center gap-0.5">
+                              <ShieldCheck className="w-2.5 h-2.5" /> admin
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className={`text-[11px] truncate ${subtle}`}>
+                          @{m.username} · {lastSeenText(m.last_seen_at)}
+                        </div>
+                      </div>
+                      {isAdmin && !isMe && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemove(m)}
+                          className="text-[11px] font-bold text-rose-400 px-2 py-1 rounded-lg hover:bg-rose-500/10 shrink-0"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {/* Confirm remove / exit */}
+        {confirmRemove && (
+          <div className="px-4 py-3 border-t border-rose-500/30 bg-rose-500/10 shrink-0">
+            <p className="text-xs font-bold text-rose-300">Remove {confirmRemove.display_name} from the group?</p>
+            <div className="flex gap-2 mt-2">
+              <button type="button" onClick={() => setConfirmRemove(null)} className="flex-1 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void removeMember(confirmRemove)}
+                className="flex-1 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-[11px] font-bold disabled:opacity-50"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        )}
+        {confirmExit && (
+          <div className="px-4 py-3 border-t border-rose-500/30 bg-rose-500/10 shrink-0">
+            <p className="text-xs font-bold text-rose-300">Exit this group? You will stop receiving its messages.</p>
+            <div className="flex gap-2 mt-2">
+              <button type="button" onClick={() => setConfirmExit(false)} className="flex-1 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">
+                Stay
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void exitGroup()}
+                className="flex-1 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-[11px] font-bold disabled:opacity-50"
+              >
+                Exit group
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Exit group */}
+        {!confirmExit && (
+          <button
+            type="button"
+            onClick={() => setConfirmExit(true)}
+            className={`shrink-0 w-full flex items-center gap-3 px-5 py-3.5 text-left border-t font-bold text-rose-400 hover:bg-rose-500/10 ${
+              dark ? "border-[#222e35]" : "border-zinc-200"
+            }`}
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="text-sm">Exit group</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

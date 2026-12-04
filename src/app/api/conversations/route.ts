@@ -101,6 +101,11 @@ export async function POST(req: Request) {
       now,
       now
     );
+    try {
+      await db.run("UPDATE conversations SET created_by = ? WHERE id = ?", user.id, cid);
+    } catch {
+      // column added by migration
+    }
     for (const mid of memberIds) {
       await db.run(
         "INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)",
@@ -108,6 +113,17 @@ export async function POST(req: Request) {
         mid,
         mid === user.id ? now : 0
       );
+      if (mid === user.id) {
+        try {
+          await db.run(
+            "UPDATE conversation_members SET is_admin = 1 WHERE conversation_id = ? AND user_id = ?",
+            cid,
+            mid
+          );
+        } catch {
+          // column added by migration
+        }
+      }
     }
     return NextResponse.json({ id: cid }, { status: 201 });
   }
