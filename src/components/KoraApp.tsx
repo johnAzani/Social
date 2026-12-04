@@ -283,55 +283,78 @@ export default function KoraApp() {
 
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const seenChatTimesRef = useRef<Map<string, number>>(new Map());
+  const notifInitializedRef = useRef(false);
+  const chatInitializedRef = useRef(false);
   const notifPromptedRef = useRef(false);
+  const activeChatStateRef = useRef<{ view: string; activeConvId: string | null }>({ view: "feed", activeConvId: null });
+  useEffect(() => {
+    activeChatStateRef.current = { view, activeConvId };
+  }, [view, activeConvId]);
 
   const sendPhoneNotification = useCallback((title: string, body: string, tag = "kora-notif") => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    if (Notification.permission !== "granted") return;
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.ready
-        .then((reg) => {
-          void reg.showNotification(title, {
-            body,
-            icon: "/icons/icon-192.png",
-            badge: "/icons/icon-192.png",
-            tag,
+    try {
+      if (typeof window === "undefined" || !("Notification" in window)) return;
+      if (Notification.permission !== "granted") return;
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => {
+            void reg.showNotification(title, {
+              body,
+              icon: "/icons/icon-192.png",
+              badge: "/icons/icon-192.png",
+              tag,
+            });
+          })
+          .catch(() => {
+            try {
+              new Notification(title, { body, icon: "/icons/icon-192.png", tag });
+            } catch {}
           });
-        })
-        .catch(() => {
-          try {
-            new Notification(title, { body, icon: "/icons/icon-192.png", tag });
-          } catch {}
-        });
-    } else {
-      try {
+      } else {
         new Notification(title, { body, icon: "/icons/icon-192.png", tag });
-      } catch {}
-    }
+      }
+    } catch {}
   }, []);
+
+  // Reset notification tracking when user signs out or switches account
+  useEffect(() => {
+    seenNotifIdsRef.current.clear();
+    seenChatTimesRef.current.clear();
+    notifInitializedRef.current = false;
+    chatInitializedRef.current = false;
+    notifPromptedRef.current = false;
+  }, [me?.id]);
 
   // Auto-enable phone notifications by default on first user tap after sign-in
   useEffect(() => {
-    if (!me || typeof window === "undefined" || !("Notification" in window)) return;
-    setNotifPerm(Notification.permission);
-    if (Notification.permission !== "default" || notifPromptedRef.current) return;
+    try {
+      if (!me || typeof window === "undefined" || !("Notification" in window)) return;
+      setNotifPerm(Notification.permission);
+      if (Notification.permission !== "default" || notifPromptedRef.current) return;
 
-    const triggerOnce = () => {
-      if (notifPromptedRef.current) return;
-      notifPromptedRef.current = true;
-      window.removeEventListener("pointerdown", triggerOnce);
-      Notification.requestPermission()
-        .then((perm) => {
-          setNotifPerm(perm);
-          if (perm === "granted") {
-            sendPhoneNotification("Kora Notifications Active", "You will now receive chat & activity alerts on your phone.", "kora-welcome");
-          }
-        })
-        .catch(() => {});
-    };
+      const triggerOnce = () => {
+        if (notifPromptedRef.current) return;
+        notifPromptedRef.current = true;
+        window.removeEventListener("pointerdown", triggerOnce);
+        Notification.requestPermission()
+          .then((perm) => {
+            setNotifPerm(perm);
+            if (perm === "granted") {
+              sendPhoneNotification(
+                "Kora Notifications Active",
+                "You will now receive chat & activity alerts on your phone.",
+                "kora-welcome"
+              );
+            }
+          })
+          .catch(() => {});
+      };
 
-    window.addEventListener("pointerdown", triggerOnce, { passive: true });
-    return () => window.removeEventListener("pointerdown", triggerOnce);
+      window.addEventListener("pointerdown", triggerOnce, { passive: true });
+      return () => window.removeEventListener("pointerdown", triggerOnce);
+    } catch {
+      return;
+    }
   }, [me?.id, sendPhoneNotification]);
 
   const loadNotifications = useCallback(async () => {
@@ -340,7 +363,7 @@ export default function KoraApp() {
       if (!res.ok) return;
       const data = await res.json();
       const list: NotificationItem[] = data.notifications || [];
-      if (seenNotifIdsRef.current.size > 0) {
+      if (notifInitializedRef.current) {
         const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
         if (freshUnread.length > 0) {
           const newest = freshUnread[0];
@@ -348,6 +371,7 @@ export default function KoraApp() {
         }
       }
       list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+      notifInitializedRef.current = true;
       setNotifications(list);
       setUnreadCount(data.unread_count || 0);
     } catch {
@@ -366,11 +390,13 @@ export default function KoraApp() {
         if (!res.ok) return;
         const data = await res.json();
         const convs: Conversation[] = data.conversations || [];
-        if (seenChatTimesRef.current.size > 0) {
+        if (chatInitializedRef.current) {
           for (const c of convs) {
             const prevTime = seenChatTimesRef.current.get(c.id) || 0;
             const currTime = Number(c.last_message_at || 0);
-            if (currTime > prevTime && Number(c.unread_count || 0) > 0) {
+            const alreadyViewingThisChat =
+              activeChatStateRef.current.view === "chat" && activeChatStateRef.current.activeConvId === c.id;
+            if (currTime > prevTime && Number(c.unread_count || 0) > 0 && !alreadyViewingThisChat) {
               sendPhoneNotification(
                 c.peer_name || "New Message",
                 c.last_message || "Sent you a message",
@@ -380,6 +406,7 @@ export default function KoraApp() {
           }
         }
         convs.forEach((c) => seenChatTimesRef.current.set(c.id, Number(c.last_message_at || 0)));
+        chatInitializedRef.current = true;
         setConversations(convs);
       } catch {}
     };
