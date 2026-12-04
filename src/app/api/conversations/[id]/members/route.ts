@@ -14,7 +14,7 @@ type MemberRow = {
 
 async function loadGroup(db: Awaited<ReturnType<typeof getDb>>, id: string) {
   return db.get<{ id: string; is_group: number; title: string; description: string; created_at: number; created_by: string }>(
-    "SELECT id, COALESCE(is_group,0) as is_group, COALESCE(title,'') as title, COALESCE(description,'') as description, created_at, COALESCE(created_by,'') as created_by FROM conversations WHERE id = ?",
+    "SELECT id, COALESCE(is_group,0) as is_group, COALESCE(title,'') as title, COALESCE(description,'') as description, COALESCE(only_admins_send,0) as only_admins_send, created_at, COALESCE(created_by,'') as created_by FROM conversations WHERE id = ?",
     id
   );
 }

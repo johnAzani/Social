@@ -15,7 +15,7 @@ type Member = {
 };
 
 type GroupInfo = {
-  conversation: { id: string; is_group: number; title: string; description: string; created_at: number; created_by: string };
+  conversation: { id: string; is_group: number; title: string; description: string; only_admins_send?: number; created_at: number; created_by: string };
   members: Member[];
   my_role: "admin" | "member";
   member_count: number;
@@ -144,6 +144,28 @@ export default function GroupInfoSheet({
       onChanged();
     } catch {
       showToast("Network error — nobody was added");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleOnlyAdminsSend = async () => {
+    if (!info || busy) return;
+    const nextVal = !Number(info.conversation.only_admins_send);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ only_admins_send: nextVal ? 1 : 0 }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not update group settings");
+        return;
+      }
+      await load();
+      onChanged();
     } finally {
       setBusy(false);
     }
@@ -300,6 +322,44 @@ export default function GroupInfoSheet({
                 </p>
                 {info.conversation.description && (
                   <p className="text-xs max-w-xs whitespace-pre-wrap">{info.conversation.description}</p>
+                )}
+              </div>
+
+              {/* Group settings */}
+              <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">Only admins can send messages</p>
+                  <p className={`text-[11px] ${subtle}`}>
+                    {Number(info.conversation.only_admins_send)
+                      ? "Only group admins can send messages"
+                      : "All participants can send messages"}
+                  </p>
+                </div>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void toggleOnlyAdminsSend()}
+                    role="switch"
+                    aria-checked={Boolean(Number(info.conversation.only_admins_send))}
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      Number(info.conversation.only_admins_send)
+                        ? "bg-[#00a884]"
+                        : dark
+                        ? "bg-zinc-700"
+                        : "bg-zinc-300"
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                        Number(info.conversation.only_admins_send) ? "translate-x-5" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <span className={`text-[11px] font-semibold ${subtle}`}>
+                    {Number(info.conversation.only_admins_send) ? "Admins only" : "Everyone"}
+                  </span>
                 )}
               </div>
 
