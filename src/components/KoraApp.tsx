@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   Home,
+  ArrowLeft,
   Compass,
   Globe,
   PlaySquare,
@@ -94,6 +95,25 @@ export default function KoraApp() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [view, setView] = useState<NavView>("home");
+  const viewHistoryRef = useRef<NavView[]>([]);
+  const prevViewRef = useRef<NavView>("home");
+  useEffect(() => {
+    if (prevViewRef.current !== view) {
+      viewHistoryRef.current.push(prevViewRef.current);
+      if (viewHistoryRef.current.length > 20) viewHistoryRef.current.shift();
+      prevViewRef.current = view;
+    }
+  }, [view]);
+  const goBack = useCallback(() => {
+    const prev = viewHistoryRef.current.pop();
+    if (prev && prev !== view) {
+      prevViewRef.current = prev;
+      setView(prev);
+    } else {
+      prevViewRef.current = "home";
+      setView("home");
+    }
+  }, [view]);
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountry] = useState<string>("auto");
@@ -1807,6 +1827,14 @@ export default function KoraApp() {
             <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
               <div className={`px-4 py-3.5 border-b flex items-center justify-between ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={goBack}
+                    aria-label="Go back"
+                    className="p-1.5 -ml-1 rounded-full hover:bg-white/10 active:scale-95 transition"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
                   <Bell className="w-4 h-4 text-emerald-400" />
                   <h2 className="font-bold text-base">Activity</h2>
                   {unreadCount > 0 && (
@@ -1912,7 +1940,16 @@ export default function KoraApp() {
           {view === "profile" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-                <div className="h-28 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884]" />
+                <div className="h-28 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884] relative">
+                  <button
+                    type="button"
+                    onClick={goBack}
+                    aria-label="Go back"
+                    className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/45 hover:bg-black/65 text-white text-xs font-semibold active:scale-95 transition"
+                  >
+                    <ArrowLeft className="w-4 h-4" /> Back
+                  </button>
+                </div>
                 <div className="p-4 -mt-10">
                   <div className="flex items-end justify-between gap-2">
                     <button
@@ -2027,12 +2064,22 @@ export default function KoraApp() {
             <div className="space-y-4">
               <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-lg font-bold flex items-center gap-2">
-                      <Settings className="w-5 h-5 text-emerald-400" />
-                      Settings
-                    </h2>
-                    <p className={`text-xs ${subtleText}`}>Account, privacy, data saver &amp; app preferences</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={goBack}
+                      aria-label="Go back"
+                      className="p-1.5 -ml-1 rounded-full hover:bg-white/10 active:scale-95 transition"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div>
+                      <h2 className="text-lg font-bold flex items-center gap-2">
+                        <Settings className="w-5 h-5 text-emerald-400" />
+                        Settings
+                      </h2>
+                      <p className={`text-xs ${subtleText}`}>Account, privacy, data saver &amp; app preferences</p>
+                    </div>
                   </div>
                   <button
                     onClick={() => setEditProfileOpen(true)}
