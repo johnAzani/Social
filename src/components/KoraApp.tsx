@@ -1453,16 +1453,6 @@ export default function KoraApp() {
           )}
         </div>
       )}
-
-      <button
-        type="button"
-        onClick={() => (me ? openComments(post) : setAuthModal("login"))}
-        className={`mt-2 w-full text-left text-[11px] px-3 py-2 rounded-xl border ${subtleText} ${
-          dark ? "border-[#222e35] bg-zinc-900/40" : "border-zinc-200 bg-zinc-50"
-        }`}
-      >
-        Add a comment…
-      </button>
     </article>
   );
 
