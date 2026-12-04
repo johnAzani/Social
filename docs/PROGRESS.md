@@ -61,3 +61,8 @@
 - [x] **Move between statuses**: tap the **right side** of the screen (or the **›** chevron) for the next status, the **left side** (or **‹**) to go back.
 - [x] **Continuous playback** — reaching the end of one person's statuses flows straight into the next person's in the status bar, and only closes after the last one (WhatsApp behaviour). Opening "My Status" plays only your own statuses.
 - [x] Progress segments are now per person, and the header shows `2/3` position within that person's statuses.
+
+## Chat picker fix (December 2026)
+- [x] **"You're not following anyone yet" was wrong** — `GET /api/users/me/following` selected `u.verified`, but the schema column is `is_verified`, so the query threw and returned **500**. The Chat picker swallowed the error and rendered the empty-following message. Fixed to `u.is_verified AS verified`; the endpoint now returns `200` with your followed people, so New Chat / New Group list them.
+- [x] The picker no longer hides failures: it shows a loading state, and on a real error shows the message with a **Try again** button instead of claiming you follow nobody.
+- [x] Regression test added to `tests/api-e2e.mjs` (step 4b) asserting the followed user appears in `/api/users/me/following`.
