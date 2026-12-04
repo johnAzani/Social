@@ -575,7 +575,16 @@ export default function KoraApp() {
       };
 
       window.addEventListener("pointerdown", triggerOnce, { passive: true });
-      return () => window.removeEventListener("pointerdown", triggerOnce);
+      const syncPerm = () => {
+        if ("Notification" in window) setNotifPerm(Notification.permission);
+      };
+      window.addEventListener("focus", syncPerm);
+      document.addEventListener("visibilitychange", syncPerm);
+      return () => {
+        window.removeEventListener("pointerdown", triggerOnce);
+        window.removeEventListener("focus", syncPerm);
+        document.removeEventListener("visibilitychange", syncPerm);
+      };
     } catch {
       return;
     }
@@ -3677,6 +3686,61 @@ export default function KoraApp() {
             showToast("Welcome to Kora!");
           }}
         />
+      )}
+
+      {/* Mandatory Notifications Gate */}
+      {me && typeof window !== "undefined" && "Notification" in window && notifPerm !== "granted" && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-sm rounded-2xl border p-6 text-center space-y-4 shadow-2xl ${
+              dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+            }`}
+          >
+            <div className="w-12 h-12 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto">
+              <Bell className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold">Notifications Required</h3>
+              <p className={`text-xs leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-600"}`}>
+                {notifPerm === "denied"
+                  ? "Notifications are currently blocked. Please enable them in your browser or phone Site Settings (Notifications → Allow) to continue using Kora."
+                  : "Kora requires notifications to be enabled so you never miss likes, comments, or direct messages."}
+              </p>
+            </div>
+            {notifPerm === "denied" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if ("Notification" in window) setNotifPerm(Notification.permission);
+                }}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+              >
+                I&apos;ve Enabled It — Check Again
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  Notification.requestPermission()
+                    .then((perm) => {
+                      setNotifPerm(perm);
+                      if (perm === "granted") {
+                        sendPhoneNotification(
+                          "Kora Notifications Active",
+                          "You will now receive chat & activity alerts on your phone.",
+                          "kora-welcome"
+                        );
+                      }
+                    })
+                    .catch(() => {});
+                }}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+              >
+                Enable Notifications
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Toast */}
