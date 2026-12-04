@@ -400,7 +400,7 @@ export default function WhatsAppChat({
                             : "bg-white border border-zinc-200 text-zinc-900 rounded-bl-sm"
                         }`}
                       >
-                        {activeConv.is_group && !mine && (
+                        {Boolean(activeConv.is_group) && !mine && (
                           <div className="text-[10px] font-bold text-emerald-400 mb-0.5">{m.sender_name}</div>
                         )}
 
