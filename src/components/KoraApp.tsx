@@ -1000,6 +1000,22 @@ export default function KoraApp() {
               )}
               {me?.id !== post.author_id && (
                 <button
+                  type="button"
+                  onClick={() => {
+                    setOpenPostMenuId(null);
+                    if (me) {
+                      setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
+                    } else {
+                      setAuthModal("login");
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-left text-emerald-400 hover:bg-emerald-500/15 flex items-center gap-2"
+                >
+                  💸 Tip creator (₦)
+                </button>
+              )}
+              {me?.id !== post.author_id && (
+                <button
                   onClick={() => {
                     setOpenPostMenuId(null);
                     handleReport("post", post.id);
@@ -1193,23 +1209,12 @@ export default function KoraApp() {
           <Bookmark className={`w-4 h-4 ${post.bookmarked ? "fill-emerald-400" : ""}`} />
         </button>
 
-        {me && me.id === post.author_id ? (
+        {view === "profile" && me && me.id === post.author_id && (
           <button
             onClick={() => startFlutterwaveCheckout({ type: "boost", postId: post.id })}
             className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition"
           >
             Boost ₦1.5k
-          </button>
-        ) : (
-          <button
-            onClick={() =>
-              me
-                ? setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id })
-                : setAuthModal("login")
-            }
-            className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition"
-          >
-            Tip ₦
           </button>
         )}
 
