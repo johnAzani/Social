@@ -541,8 +541,23 @@ export default function KoraApp() {
       setNotifPerm(Notification.permission);
       if (Notification.permission !== "default" || notifPromptedRef.current) return;
 
+      // Try requesting immediately on sign-in; if browser requires a gesture, fall back to first tap
+      Notification.requestPermission()
+        .then((perm) => {
+          setNotifPerm(perm);
+          if (perm === "granted") {
+            notifPromptedRef.current = true;
+            sendPhoneNotification(
+              "Kora Notifications Active",
+              "You will now receive chat & activity alerts on your phone.",
+              "kora-welcome"
+            );
+          }
+        })
+        .catch(() => {});
+
       const triggerOnce = () => {
-        if (notifPromptedRef.current) return;
+        if (notifPromptedRef.current || Notification.permission !== "default") return;
         notifPromptedRef.current = true;
         window.removeEventListener("pointerdown", triggerOnce);
         Notification.requestPermission()
