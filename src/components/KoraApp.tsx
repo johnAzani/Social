@@ -1223,29 +1223,6 @@ export default function KoraApp() {
               )}
             </button>
 
-            <button
-              onClick={toggleDataSaver}
-              title="Toggle Data Saver Mode"
-              className={`flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-xl text-xs font-medium border transition whitespace-nowrap ${
-                dataSaver
-                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-                  : dark
-                  ? "border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                  : "border-zinc-200 text-zinc-600 hover:text-zinc-900"
-              }`}
-            >
-              <Wifi className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              <span className="hidden sm:inline">{dataSaver ? "Data Saver ON" : "Data Saver"}</span>
-            </button>
-
-            <button
-              onClick={() => setDark((d) => !d)}
-              title="Toggle theme"
-              className={`p-2 rounded-xl border ${dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
-            >
-              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-
             {me ? (
               <button
                 onClick={() => openProfile(me.username)}
