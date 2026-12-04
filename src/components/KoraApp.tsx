@@ -146,6 +146,8 @@ export default function KoraApp() {
   const [withdrawing, setWithdrawing] = useState(false);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
+  const [editingPost, setEditingPost] = useState<{ id: string; content: string } | null>(null);
+  const [savingPostEdit, setSavingPostEdit] = useState(false);
   const [sharePost, setSharePost] = useState<Post | null>(null);
   const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
 
@@ -982,6 +984,18 @@ export default function KoraApp() {
                   className="w-full px-3 py-2 text-left text-rose-400 hover:bg-rose-500/15 flex items-center gap-2"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Delete post
+                </button>
+              )}
+              {me?.id === post.author_id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenPostMenuId(null);
+                    setEditingPost({ id: post.id, content: post.content });
+                  }}
+                  className="w-full px-3 py-2 text-left text-emerald-400 hover:bg-emerald-500/15 flex items-center gap-2"
+                >
+                  ✏️ Edit post
                 </button>
               )}
               {me?.id !== post.author_id && (
@@ -1940,12 +1954,19 @@ export default function KoraApp() {
           {view === "profile" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-                <div className="h-28 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884] relative">
+                <div className="h-32 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884] relative overflow-hidden">
+                  {profileData.cover_url && (
+                    <img
+                      src={profileData.cover_url}
+                      alt="Cover banner"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={goBack}
                     aria-label="Go back"
-                    className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/45 hover:bg-black/65 text-white text-xs font-semibold active:scale-95 transition"
+                    className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-semibold active:scale-95 transition"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
@@ -2802,6 +2823,73 @@ export default function KoraApp() {
       )}
 
       {/* Auth Modal */}
+      {/* Edit Post Modal */}
+      {editingPost && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setEditingPost(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editingPost.content.trim()) return;
+              setSavingPostEdit(true);
+              try {
+                const res = await fetch(`/api/posts/${editingPost.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ content: editingPost.content }),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  showToast(d.error || "Could not update post");
+                } else {
+                  const nextContent = d.content ?? editingPost.content.trim();
+                  setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, content: nextContent } : p)));
+                  setProfilePosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, content: nextContent } : p)));
+                  setEditingPost(null);
+                  showToast("Post updated!");
+                }
+              } finally {
+                setSavingPostEdit(false);
+              }
+            }}
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-3 ${cardBg}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Post</h3>
+              <button type="button" onClick={() => setEditingPost(null)}><X className="w-4 h-4" /></button>
+            </div>
+            <textarea
+              rows={5}
+              maxLength={2000}
+              value={editingPost.content}
+              onChange={(e) => setEditingPost({ ...editingPost, content: e.target.value })}
+              className={`w-full rounded-xl border p-3 text-sm outline-none resize-none ${
+                dark ? "bg-[#0b141a] border-[#222e35] text-zinc-100" : "bg-zinc-50 border-zinc-300 text-zinc-900"
+              }`}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingPost(null)}
+                className="px-4 py-2 rounded-xl border border-zinc-700 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingPostEdit || !editingPost.content.trim()}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {savingPostEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Cross-Platform Share Sheet */}
       {sharePost && (() => {
         const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://kora-social.tagme-int.workers.dev"}/post/${sharePost.id}`;
@@ -3354,9 +3442,35 @@ function EditProfileModal({
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
   const [website, setWebsite] = useState(user.website);
+  const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || "");
+  const [coverUrl, setCoverUrl] = useState(user.cover_url || "");
+  const [uploadingField, setUploadingField] = useState<null | "avatar" | "cover">(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
+
+  const uploadProfileImage = async (file: File, kind: "avatar" | "cover") => {
+    setUploadingField(kind);
+    setStatusMsg("");
+    try {
+      const compressed = await compressImageFile(file, kind === "cover" ? 1280 : 512, 0.82);
+      const fd = new FormData();
+      fd.append("file", compressed);
+      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.url) {
+        setStatusMsg(d.error || "Image upload failed");
+      } else if (kind === "avatar") {
+        setAvatarUrl(d.url);
+      } else {
+        setCoverUrl(d.url);
+      }
+    } catch {
+      setStatusMsg("Network error uploading image");
+    } finally {
+      setUploadingField(null);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3365,7 +3479,15 @@ function EditProfileModal({
     const res = await fetch("/api/users/me", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, display_name: displayName, bio, location, website }),
+      body: JSON.stringify({
+        username,
+        display_name: displayName,
+        bio,
+        location,
+        website,
+        avatar_url: avatarUrl,
+        cover_url: coverUrl,
+      }),
     });
     const d = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -3403,6 +3525,44 @@ function EditProfileModal({
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Edit Profile & Settings</h3>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
+        </div>
+
+        {/* Cover Banner & Profile Photo Uploaders */}
+        <div className="space-y-2">
+          <div className="relative h-24 rounded-xl overflow-hidden bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884]">
+            {coverUrl && <img src={coverUrl} alt="Cover preview" className="w-full h-full object-cover" />}
+            <label className="absolute right-2 bottom-2 px-2.5 py-1 rounded-lg bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold cursor-pointer">
+              {uploadingField === "cover" ? "Uploading..." : "Change Cover"}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadProfileImage(f, "cover");
+                }}
+              />
+            </label>
+          </div>
+          <div className="flex items-center gap-3">
+            <img
+              src={avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(username || "kora")}`}
+              alt="Avatar preview"
+              className="w-12 h-12 rounded-full object-cover bg-zinc-800 border border-emerald-500/40"
+            />
+            <label className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-xs font-bold cursor-pointer">
+              {uploadingField === "avatar" ? "Uploading..." : "Change Profile Photo"}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadProfileImage(f, "avatar");
+                }}
+              />
+            </label>
+          </div>
         </div>
         <div className="space-y-1">
           <div className="flex items-center rounded-xl border border-zinc-700 px-3 py-2">
