@@ -472,6 +472,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE conversations ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN only_admins_send INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversations ADD COLUMN invite_code TEXT DEFAULT ''",
   ];
   for (const sql of additiveMigrations) {
     try {

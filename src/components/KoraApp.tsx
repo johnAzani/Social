@@ -525,6 +525,39 @@ export default function KoraApp() {
     } catch {}
   }, []);
 
+  // Handle ?invite=<code> group invite links
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const urlInvite = params.get("invite")?.trim() || "";
+    if (urlInvite) {
+      sessionStorage.setItem("kora_pending_invite", urlInvite);
+      params.delete("invite");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+    const pending = sessionStorage.getItem("kora_pending_invite");
+    if (!pending || !me) return;
+    sessionStorage.removeItem("kora_pending_invite");
+    fetch("/api/conversations/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ invite_code: pending }),
+    })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          showToast(d.error || "Could not join group");
+          return;
+        }
+        await loadConversations();
+        setView("chat");
+        setActiveConvId(d.conversation_id);
+        showToast(d.joined ? `Joined ${d.title}` : `Opened ${d.title}`);
+      })
+      .catch(() => {});
+  }, [me?.id]);
+
   // Reset notification tracking when user signs out or switches account
   useEffect(() => {
     seenNotifIdsRef.current.clear();
