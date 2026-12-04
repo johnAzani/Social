@@ -613,7 +613,10 @@ export default function WhatsAppChat({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (msgText.trim()) void sendMessage({ content: msgText });
+                  if (msgText.trim()) {
+                    void sendMessage({ content: msgText });
+                    inputRef.current?.focus();
+                  }
                 }}
                 className={`px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0 ${
                   dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
@@ -629,6 +632,9 @@ export default function WhatsAppChat({
                     ref={inputRef}
                     value={msgText}
                     onChange={(e) => setMsgText(e.target.value)}
+                    onFocus={() => {
+                      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "auto" }), 120);
+                    }}
                     placeholder="Message"
                     className="flex-1 bg-transparent px-1 py-1 text-sm outline-none placeholder:text-[#8696a0]"
                   />
@@ -642,7 +648,11 @@ export default function WhatsAppChat({
                   </button>
                 </div>
                 {msgText.trim() ? (
-                  <button type="submit" className="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0">
+                  <button
+                    type="submit"
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0"
+                  >
                     <Send className="w-4 h-4" />
                   </button>
                 ) : (
