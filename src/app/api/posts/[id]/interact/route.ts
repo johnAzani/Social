@@ -20,14 +20,22 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       await db.run("DELETE FROM likes WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    await db.run("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
-    await createNotification({
-      userId: post.author_id,
-      actorId: user.id,
-      type: "like",
-      entityId: id,
-      message: `${user.display_name} liked your post`,
-    });
+    await db.run("INSERT OR IGNORE INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
+    const existingNotif = await db.get(
+      "SELECT id FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'like' AND entity_id = ?",
+      post.author_id,
+      user.id,
+      id
+    );
+    if (!existingNotif) {
+      await createNotification({
+        userId: post.author_id,
+        actorId: user.id,
+        type: "like",
+        entityId: id,
+        message: `${user.display_name} liked your post`,
+      });
+    }
     return NextResponse.json({ active: true });
   }
 
@@ -37,14 +45,22 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       await db.run("DELETE FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    await db.run("INSERT INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
-    await createNotification({
-      userId: post.author_id,
-      actorId: user.id,
-      type: "repost",
-      entityId: id,
-      message: `${user.display_name} reposted your post`,
-    });
+    await db.run("INSERT OR IGNORE INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
+    const existingNotif = await db.get(
+      "SELECT id FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'repost' AND entity_id = ?",
+      post.author_id,
+      user.id,
+      id
+    );
+    if (!existingNotif) {
+      await createNotification({
+        userId: post.author_id,
+        actorId: user.id,
+        type: "repost",
+        entityId: id,
+        message: `${user.display_name} reposted your post`,
+      });
+    }
     return NextResponse.json({ active: true });
   }
 
@@ -54,7 +70,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       await db.run("DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
-    await db.run("INSERT INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
+    await db.run("INSERT OR IGNORE INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
     return NextResponse.json({ active: true });
   }
 
