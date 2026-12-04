@@ -54,6 +54,7 @@ import type {
 import { compressImageFile } from "@/lib/compress";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
 import WhatsAppChat from "./WhatsAppChat";
+import CommentsSheet from "./CommentsSheet";
 
 type NavView =
   | "home"
@@ -238,9 +239,7 @@ export default function KoraApp() {
   }>({ users: [], posts: [], communities: [], hashtags: [] });
 
   // Comments drawer
-  const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
-  const [commentsMap, setCommentsMap] = useState<Record<string, Comment[]>>({});
-  const [commentInput, setCommentInput] = useState("");
+  const [commentsPost, setCommentsPost] = useState<Post | null>(null);
 
   // Post composer
   const [composerModalOpen, setComposerModalOpen] = useState(false);
@@ -1045,34 +1044,9 @@ export default function KoraApp() {
     if (res.ok) showToast("Report submitted to moderators. Thank you.");
   };
 
-  const toggleComments = async (postId: string) => {
-    if (openCommentsPostId === postId) {
-      setOpenCommentsPostId(null);
-      return;
-    }
-    setOpenCommentsPostId(postId);
-    const res = await fetch(`/api/posts/${postId}/comments`);
-    const data = await res.json();
-    setCommentsMap((m) => ({ ...m, [postId]: data.comments || [] }));
-  };
-
-  const submitComment = async (postId: string) => {
-    if (!me) {
-      setAuthModal("login");
-      return;
-    }
-    if (!commentInput.trim()) return;
-    const res = await fetch(`/api/posts/${postId}/comments`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: commentInput }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setCommentsMap((m) => ({ ...m, [postId]: [...(m[postId] || []), data.comment] }));
-      setCommentInput("");
-      void loadFeed();
-    }
+  // Comments live in their own sheet (Instagram-style); the feed only shows one preview line
+  const openComments = (post: Post) => {
+    setCommentsPost(post);
   };
 
   const openProfile = (username: string) => {
@@ -1386,7 +1360,7 @@ export default function KoraApp() {
         </button>
 
         <button
-          onClick={() => toggleComments(post.id)}
+          onClick={() => openComments(post)}
           className="flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-zinc-800/40 transition"
         >
           <MessageCircle className="w-4 h-4" />
@@ -1455,41 +1429,40 @@ export default function KoraApp() {
         );
       })()}
 
-      {/* Inline Comments Drawer */}
-      {openCommentsPostId === post.id && (
-        <div className={`mt-3 pt-3 border-t ${dark ? "border-zinc-800" : "border-zinc-200"} space-y-3`}>
-          <div className="space-y-2 max-h-60 overflow-y-auto">
-            {(commentsMap[post.id] || []).length === 0 ? (
-              <p className={`text-xs ${subtleText}`}>No comments yet. Start the conversation!</p>
-            ) : (
-              (commentsMap[post.id] || []).map((c) => (
-                <div key={c.id} className={`rounded-xl p-2.5 text-xs ${dark ? "bg-zinc-800/60" : "bg-zinc-100"}`}>
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    <span>{c.author_name}</span>
-                    <span className={`font-normal ${subtleText}`}>@{c.author_username} · {timeAgo(c.created_at)}</span>
-                  </div>
-                  <p className="mt-1">{c.content}</p>
-                </div>
-              ))
-            )}
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={commentInput}
-              onChange={(e) => setCommentInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && submitComment(post.id)}
-              placeholder="Write a reply..."
-              className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none focus:border-emerald-500 ${inputBg}`}
-            />
+      {/* One comment preview under the post — the full thread lives in the comments sheet */}
+      {Number(post.comment_count || 0) > 0 && (
+        <div className={`mt-2 pt-2 border-t space-y-1 ${dark ? "border-zinc-800" : "border-zinc-200"}`}>
+          {Number(post.comment_count) > 1 && (
             <button
-              onClick={() => submitComment(post.id)}
-              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+              type="button"
+              onClick={() => openComments(post)}
+              className={`text-[11px] font-semibold ${subtleText} hover:text-emerald-400`}
             >
-              Reply
+              View all {post.comment_count} comments
             </button>
-          </div>
+          )}
+          {post.latest_comment && (
+            <button
+              type="button"
+              onClick={() => openComments(post)}
+              className="w-full text-left text-xs leading-snug line-clamp-2"
+            >
+              <span className="font-bold">{post.latest_comment_username || post.latest_comment_name || "someone"}</span>{" "}
+              <span className={dark ? "text-zinc-300" : "text-zinc-700"}>{post.latest_comment}</span>
+            </button>
+          )}
         </div>
       )}
+
+      <button
+        type="button"
+        onClick={() => (me ? openComments(post) : setAuthModal("login"))}
+        className={`mt-2 w-full text-left text-[11px] px-3 py-2 rounded-xl border ${subtleText} ${
+          dark ? "border-[#222e35] bg-zinc-900/40" : "border-zinc-200 bg-zinc-50"
+        }`}
+      >
+        Add a comment…
+      </button>
     </article>
   );
 
@@ -3233,6 +3206,22 @@ export default function KoraApp() {
             void loadStories();
             showToast(wasEditing ? "Status updated!" : "Story posted for 24h!");
           }}
+        />
+      )}
+
+      {/* Full comment thread (like, reply, edit, delete) */}
+      {commentsPost && (
+        <CommentsSheet
+          post={commentsPost}
+          me={me}
+          dark={dark}
+          onClose={() => setCommentsPost(null)}
+          onChanged={() => {
+            void loadFeed();
+            if (profileUsername) void loadProfile(profileUsername);
+          }}
+          onRequireLogin={() => setAuthModal("login")}
+          showToast={showToast}
         />
       )}
 

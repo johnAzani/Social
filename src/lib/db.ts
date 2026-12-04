@@ -460,6 +460,14 @@ async function initSchema(db: DbClient) {
     )`,
     "CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_tx_recipient ON transactions(recipient_id, status)",
+    `CREATE TABLE IF NOT EXISTS comment_likes (
+      comment_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (comment_id, user_id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id)",
+    "ALTER TABLE comments ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0",
   ];
   for (const sql of additiveMigrations) {
     try {

@@ -66,3 +66,10 @@
 - [x] **"You're not following anyone yet" was wrong** — `GET /api/users/me/following` selected `u.verified`, but the schema column is `is_verified`, so the query threw and returned **500**. The Chat picker swallowed the error and rendered the empty-following message. Fixed to `u.is_verified AS verified`; the endpoint now returns `200` with your followed people, so New Chat / New Group list them.
 - [x] The picker no longer hides failures: it shows a loading state, and on a real error shows the message with a **Try again** button instead of claiming you follow nobody.
 - [x] Regression test added to `tests/api-e2e.mjs` (step 4b) asserting the followed user appears in `/api/users/me/following`.
+
+## Comments rework — Instagram-style (December 2026)
+- [x] **Feed no longer renders comment threads.** A post shows at most **one** preview line — *“View all N comments”* (when N > 1) plus the **latest** comment (`@username text`, 2-line clamp) and an *“Add a comment…”* row. The preview is always the newest comment, so it changes as people comment.
+- [x] **Dedicated comments sheet** (`src/components/CommentsSheet.tsx`, full-screen on mobile): read, **like/unlike** (heart + count, optimistic), **reply** (one level of nesting, “Replying to @user” composer state), **edit** own comment (`PATCH`, shows an “edited” marker), **delete** own comment behind a *“Delete this comment?”* confirm — post authors and admins may also delete. Loading, error + retry and empty states included.
+- [x] **API**: `GET /api/posts/[id]/comments` now returns `like_count`, `liked_by_me`, `edited_at` and `parent_id`; `POST` validates `parent_id` belongs to the post and notifies both the post author and the parent-comment author; new `PATCH/DELETE /api/comments/[id]` and `POST /api/comments/[id]/like`; new `comment_likes` table + `comments.edited_at` migration.
+- [x] **Feed API** returns `latest_comment`, `latest_comment_username`, `latest_comment_name` for the single preview.
+- [x] E2E suite extended (step 5b): comment create → reply → like/unlike → edit → feed preview → delete.
