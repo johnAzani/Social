@@ -43,3 +43,10 @@
 ## Mobile UX Polish (July 2026)
 - [x] Android hardware **Back** button is deactivated at Home while signed in — a `koraGuard` history entry is parked above the login/redirect page and re-armed on every `popstate`, so the user can never be bounced back to the Google login screen (Back closes an open chat first, then walks back through in-app pages).
 - [x] **Log out** removed from the Profile page and moved to the **last item in Settings** (`Data & Account`), with a **"Log out of Kora?"** confirmation dialog (Cancel keeps the user signed in) so accidental taps can be cancelled.
+
+## Stories / Status (December 2026)
+- [x] **My Status merged into the upload circle** — my own active 24h status no longer appears as a separate item in the status list. The first circle is now "My Status" (green gradient ring around my avatar + a small **+** badge to post another) and it opens my own status; with no status it stays the dashed "Add Story" button.
+- [x] **One circle per author** — stories are grouped per person (latest avatar, chronological playback) instead of one circle per story.
+- [x] **Full-screen story viewer** — progress segments, tap left third = previous / right two-thirds = next, image & video support, author header, 24h expiry.
+- [x] **"Seen by" list for my own status** — new `GET /api/stories/[id]/views` (author-only, 403 for anyone else) returns `viewers[]` with name, `@username`, avatar and `viewed_at`. My status footer shows `👁 N views · See who viewed`, opening a bottom sheet listing every viewer in reverse-chronological order; tapping a viewer opens their profile.
+- [x] Own views are never recorded for my own status (view POST is skipped for the author).
