@@ -144,6 +144,7 @@ export interface Message {
   reactions?: string;
   is_deleted?: number;
   created_at: number;
+  status?: "sent" | "delivered" | "read";
 }
 
 export interface NotificationItem {

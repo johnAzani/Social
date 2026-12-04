@@ -26,7 +26,25 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     id
   );
 
-  return NextResponse.json({ messages });
+  const peerState = await db.get<{ max_read_at: number | null; max_seen_at: number | null }>(
+    `SELECT MAX(cm.last_read_at) as max_read_at, MAX(u.last_seen_at) as max_seen_at
+     FROM conversation_members cm
+     JOIN users u ON u.id = cm.user_id
+     WHERE cm.conversation_id = ? AND cm.user_id != ?`,
+    id,
+    user.id
+  );
+  const maxReadAt = Number(peerState?.max_read_at || 0);
+  const maxSeenAt = Number(peerState?.max_seen_at || 0);
+
+  const enriched = messages.map((m) => {
+    const createdAt = Number((m as { created_at: number }).created_at || 0);
+    const status =
+      maxReadAt >= createdAt ? "read" : maxSeenAt >= createdAt ? "delivered" : "sent";
+    return { ...m, status };
+  });
+
+  return NextResponse.json({ messages: enriched });
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
