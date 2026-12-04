@@ -281,12 +281,111 @@ export default function KoraApp() {
     setCommunities(data.communities || []);
   }, []);
 
-  const loadNotifications = useCallback(async () => {
-    const res = await fetch("/api/notifications");
-    const data = await res.json();
-    setNotifications(data.notifications || []);
-    setUnreadCount(data.unread_count || 0);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const seenChatTimesRef = useRef<Map<string, number>>(new Map());
+  const notifPromptedRef = useRef(false);
+
+  const sendPhoneNotification = useCallback((title: string, body: string, tag = "kora-notif") => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (Notification.permission !== "granted") return;
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => {
+          void reg.showNotification(title, {
+            body,
+            icon: "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+            tag,
+          });
+        })
+        .catch(() => {
+          try {
+            new Notification(title, { body, icon: "/icons/icon-192.png", tag });
+          } catch {}
+        });
+    } else {
+      try {
+        new Notification(title, { body, icon: "/icons/icon-192.png", tag });
+      } catch {}
+    }
   }, []);
+
+  // Auto-enable phone notifications by default on first user tap after sign-in
+  useEffect(() => {
+    if (!me || typeof window === "undefined" || !("Notification" in window)) return;
+    setNotifPerm(Notification.permission);
+    if (Notification.permission !== "default" || notifPromptedRef.current) return;
+
+    const triggerOnce = () => {
+      if (notifPromptedRef.current) return;
+      notifPromptedRef.current = true;
+      window.removeEventListener("pointerdown", triggerOnce);
+      Notification.requestPermission()
+        .then((perm) => {
+          setNotifPerm(perm);
+          if (perm === "granted") {
+            sendPhoneNotification("Kora Notifications Active", "You will now receive chat & activity alerts on your phone.", "kora-welcome");
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener("pointerdown", triggerOnce, { passive: true });
+    return () => window.removeEventListener("pointerdown", triggerOnce);
+  }, [me?.id, sendPhoneNotification]);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notifications");
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: NotificationItem[] = data.notifications || [];
+      if (seenNotifIdsRef.current.size > 0) {
+        const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
+        if (freshUnread.length > 0) {
+          const newest = freshUnread[0];
+          sendPhoneNotification("Kora", newest.message, `kora-act-${newest.id}`);
+        }
+      }
+      list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+      setNotifications(list);
+      setUnreadCount(data.unread_count || 0);
+    } catch {
+      // Offline
+    }
+  }, [sendPhoneNotification]);
+
+  // Gentle 30s visible-tab poll for new Activity & Chat phone notifications
+  useEffect(() => {
+    if (!me) return;
+    const poll = async () => {
+      if (document.visibilityState !== "visible") return;
+      await loadNotifications();
+      try {
+        const res = await fetch("/api/conversations");
+        if (!res.ok) return;
+        const data = await res.json();
+        const convs: Conversation[] = data.conversations || [];
+        if (seenChatTimesRef.current.size > 0) {
+          for (const c of convs) {
+            const prevTime = seenChatTimesRef.current.get(c.id) || 0;
+            const currTime = Number(c.last_message_at || 0);
+            if (currTime > prevTime && Number(c.unread_count || 0) > 0) {
+              sendPhoneNotification(
+                c.peer_name || "New Message",
+                c.last_message || "Sent you a message",
+                `kora-chat-${c.id}`
+              );
+            }
+          }
+        }
+        convs.forEach((c) => seenChatTimesRef.current.set(c.id, Number(c.last_message_at || 0)));
+        setConversations(convs);
+      } catch {}
+    };
+    const timer = window.setInterval(poll, 30000);
+    return () => window.clearInterval(timer);
+  }, [me?.id, loadNotifications, sendPhoneNotification]);
 
   const loadSearch = useCallback(async (q: string) => {
     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
