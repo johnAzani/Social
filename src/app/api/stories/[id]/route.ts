@@ -1,0 +1,76 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+
+type StoryRow = {
+  id: string;
+  author_id: string;
+  content: string;
+  media_url: string;
+  media_mime: string;
+  bg_color: string;
+  expires_at: number;
+  created_at: number;
+};
+
+// PATCH /api/stories/[id] — edit my own status (text, background colour, media)
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+
+  const story = await db.get<StoryRow>("SELECT * FROM stories WHERE id = ?", id);
+  if (!story) return NextResponse.json({ error: "Status not found" }, { status: 404 });
+  if (story.author_id !== me.id) {
+    return NextResponse.json({ error: "You can only edit your own status" }, { status: 403 });
+  }
+  if (story.expires_at <= Date.now()) {
+    return NextResponse.json({ error: "This status has already expired" }, { status: 410 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+
+  const content = has("content") ? String(body.content ?? "").trim().slice(0, 300) : story.content;
+  const mediaUrl = has("media_url") ? String(body.media_url ?? "").trim().slice(0, 300) : story.media_url;
+  const mediaMime = has("media_mime") ? String(body.media_mime ?? "").trim().slice(0, 80) : story.media_mime;
+  const bgColor = has("bg_color") ? String(body.bg_color ?? "#00a884").slice(0, 20) : story.bg_color;
+
+  if (!content && !mediaUrl) {
+    return NextResponse.json({ error: "Status needs text or media" }, { status: 400 });
+  }
+
+  await db.run(
+    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ? WHERE id = ?",
+    content,
+    mediaUrl,
+    mediaMime,
+    bgColor,
+    id
+  );
+
+  const updated = await db.get<StoryRow>("SELECT * FROM stories WHERE id = ?", id);
+  return NextResponse.json({ story: updated });
+}
+
+// DELETE /api/stories/[id] — delete my own status immediately
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+
+  const story = await db.get<StoryRow>("SELECT * FROM stories WHERE id = ?", id);
+  if (!story) return NextResponse.json({ error: "Status not found" }, { status: 404 });
+  if (story.author_id !== me.id) {
+    return NextResponse.json({ error: "You can only delete your own status" }, { status: 403 });
+  }
+
+  await db.run("DELETE FROM story_views WHERE story_id = ?", id);
+  await db.run("DELETE FROM stories WHERE id = ?", id);
+
+  return NextResponse.json({ ok: true, id });
+}
