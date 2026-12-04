@@ -171,7 +171,7 @@ export default function GroupInfoSheet({
   };
 
   const copyInviteLink = async (code: string) => {
-    const url = `${window.location.origin}/?invite=${code}`;
+    const url = `${window.location.origin}/invite/${code}`;
     try {
       await navigator.clipboard.writeText(url);
       showToast("Invite link copied!");
@@ -181,7 +181,7 @@ export default function GroupInfoSheet({
   };
 
   const shareInviteLink = async (code: string, title: string) => {
-    const url = `${window.location.origin}/?invite=${code}`;
+    const url = `${window.location.origin}/invite/${code}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: `Join ${title} on Kora`, text: `Join our group "${title}" on Kora:`, url });
@@ -500,7 +500,7 @@ export default function GroupInfoSheet({
                   {info.conversation.invite_code && (
                     <div className="space-y-2 pt-1">
                       <div className={`px-3 py-2 rounded-xl text-[11px] font-mono truncate ${inputBg}`}>
-                        {typeof window !== "undefined" ? `${window.location.origin}/?invite=${info.conversation.invite_code}` : `/?invite=${info.conversation.invite_code}`}
+                        {typeof window !== "undefined" ? `${window.location.origin}/invite/${info.conversation.invite_code}` : `/invite/${info.conversation.invite_code}`}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
