@@ -27,6 +27,7 @@ import {
   Film,
   Mic,
   MoreHorizontal,
+  Pencil,
   BarChart3,
   CheckCircle2,
   LogOut,
@@ -143,6 +144,10 @@ export default function KoraApp() {
   const [storyViewersLoading, setStoryViewersLoading] = useState(false);
   const activeStory = storyFeed[storyIndex] || null;
   const [storyModalOpen, setStoryModalOpen] = useState(false);
+  const [editingStory, setEditingStory] = useState<Story | null>(null);
+  const [deleteStoryTarget, setDeleteStoryTarget] = useState<Story | null>(null);
+  const [deletingStory, setDeletingStory] = useState(false);
+  const [storyMenuOpen, setStoryMenuOpen] = useState(false);
 
   const [communities, setCommunities] = useState<Community[]>([]);
   const [createCircleOpen, setCreateCircleOpen] = useState(false);
@@ -389,6 +394,7 @@ export default function KoraApp() {
     if (!list.length) return;
     setStoryViewersOpen(false);
     setStoryViewers([]);
+    setStoryMenuOpen(false);
     setStoryFeed(list);
     setStoryIndex(Math.max(0, Math.min(startIndex, list.length - 1)));
   }, []);
@@ -396,12 +402,14 @@ export default function KoraApp() {
   const closeStoryFeed = useCallback(() => {
     setStoryViewersOpen(false);
     setStoryViewers([]);
+    setStoryMenuOpen(false);
     setStoryFeed([]);
     setStoryIndex(0);
   }, []);
 
   // Record a view for someone else's status (never count my own view)
   useEffect(() => {
+    setStoryMenuOpen(false);
     const st = storyFeed[storyIndex];
     if (!st) return;
     if (me && st.author_id === me.id) return;
@@ -420,6 +428,39 @@ export default function KoraApp() {
       setStoryViewersLoading(false);
     }
   }, []);
+
+  const deleteStatus = useCallback(
+    async (storyId: string) => {
+      setDeletingStory(true);
+      try {
+        const res = await fetch(`/api/stories/${storyId}`, { method: "DELETE" });
+        if (res.ok) {
+          showToast("Status deleted");
+          // Keep browsing my remaining statuses; only close when the last one is gone
+          const remaining = storyFeed.filter((st) => st.id !== storyId);
+          setStoryViewersOpen(false);
+          setStoryMenuOpen(false);
+          if (remaining.length > 0) {
+            setStoryFeed(remaining);
+            setStoryIndex(Math.min(storyIndex, remaining.length - 1));
+          } else {
+            closeStoryFeed();
+          }
+          void loadStories();
+        } else {
+          const d = await res.json().catch(() => ({}));
+          showToast(d.error || "Could not delete status");
+        }
+      } catch {
+        showToast("Network error — status was not deleted");
+      } finally {
+        setDeletingStory(false);
+        setDeleteStoryTarget(null);
+        setStoryMenuOpen(false);
+      }
+    },
+    [closeStoryFeed, loadStories, showToast, storyFeed, storyIndex]
+  );
 
   const loadCommunities = useCallback(async () => {
     const res = await fetch("/api/communities");
@@ -2957,10 +2998,61 @@ export default function KoraApp() {
                     <div className="text-[11px] opacity-80">{timeAgo(activeStory.created_at)} ago</div>
                   </div>
                 </div>
-                <button onClick={closeStoryFeed} aria-label="Close status" className="p-1.5 rounded-full bg-black/30 shrink-0">
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isMine && (
+                    <button
+                      type="button"
+                      onClick={() => setStoryMenuOpen((v) => !v)}
+                      aria-label="Manage my status"
+                      className="p-1.5 rounded-full bg-black/30"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button onClick={closeStoryFeed} aria-label="Close status" className="p-1.5 rounded-full bg-black/30">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
+
+              {/* Manage my status: edit / delete / viewers */}
+              {isMine && storyMenuOpen && (
+                <div className="absolute right-3 top-14 z-30 w-52 rounded-2xl bg-[#1f2c34] text-[#e9edef] shadow-2xl border border-white/10 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryMenuOpen(false);
+                      setEditingStory(activeStory);
+                      setStoryModalOpen(true);
+                      closeStoryFeed();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-semibold text-left hover:bg-white/10"
+                  >
+                    <Pencil className="w-4 h-4 text-emerald-400" /> Edit status
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryMenuOpen(false);
+                      setStoryViewersOpen(true);
+                      void loadStoryViewers(activeStory.id);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-semibold text-left hover:bg-white/10 border-t border-white/10"
+                  >
+                    👁 See who viewed
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryMenuOpen(false);
+                      setDeleteStoryTarget(activeStory);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-bold text-left text-rose-400 hover:bg-rose-500/10 border-t border-white/10"
+                  >
+                    <Trash2 className="w-4 h-4" /> Delete status
+                  </button>
+                </div>
+              )}
 
               {/* Body — tap left third for previous, right two-thirds for next */}
               <div
@@ -3071,17 +3163,69 @@ export default function KoraApp() {
         );
       })()}
 
-      {/* Create Story Modal */}
+      {/* Create / Edit Status Modal */}
       {storyModalOpen && (
         <StoryCreateModal
+          key={editingStory?.id || "new"}
           dark={dark}
-          onClose={() => setStoryModalOpen(false)}
-          onCreated={() => {
+          story={editingStory}
+          onClose={() => {
             setStoryModalOpen(false);
+            setEditingStory(null);
+          }}
+          onCreated={() => {
+            const wasEditing = Boolean(editingStory);
+            setStoryModalOpen(false);
+            setEditingStory(null);
             void loadStories();
-            showToast("Story posted for 24h!");
+            showToast(wasEditing ? "Status updated!" : "Story posted for 24h!");
           }}
         />
+      )}
+
+      {/* Delete Status Confirmation */}
+      {deleteStoryTarget && (
+        <div
+          className="fixed inset-0 z-[85] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => !deletingStory && setDeleteStoryTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="shrink-0 w-10 h-10 rounded-full bg-rose-500/15 flex items-center justify-center">
+                <Trash2 className="w-5 h-5 text-rose-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold">Delete this status?</h3>
+                <p className={`text-xs mt-1 ${subtleText}`}>
+                  It disappears immediately for everyone who can see it. This can&apos;t be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={deletingStory}
+                onClick={() => setDeleteStoryTarget(null)}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                Keep it
+              </button>
+              <button
+                type="button"
+                disabled={deletingStory}
+                onClick={() => void deleteStatus(deleteStoryTarget.id)}
+                className={`flex-1 py-2.5 rounded-xl border text-xs font-bold disabled:opacity-50 ${
+                  dark ? "border-rose-500/40 text-rose-400 hover:bg-rose-500/10" : "border-rose-300 text-rose-600 hover:bg-rose-50"
+                }`}
+              >
+                {deletingStory ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Create Circle Modal */}
@@ -3539,12 +3683,25 @@ function AuthModal({
   );
 }
 
-function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose: () => void; onCreated: () => void }) {
-  const [content, setContent] = useState("");
-  const [bgColor, setBgColor] = useState("#00a884");
+function StoryCreateModal({
+  dark,
+  story,
+  onClose,
+  onCreated,
+}: {
+  dark: boolean;
+  story?: Story | null;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const isEdit = Boolean(story);
+  const [content, setContent] = useState(story?.content || "");
+  const [bgColor, setBgColor] = useState(story?.bg_color || "#00a884");
   const [fontStyle, setFontStyle] = useState<"sans" | "serif" | "mono" | "bold">("bold");
-  const [mediaUrl, setMediaUrl] = useState("");
+  const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorText, setErrorText] = useState("");
 
   const colors = [
     "#00a884", // WhatsApp Green
@@ -3577,12 +3734,25 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!content.trim() && !mediaUrl) return;
-    const res = await fetch("/api/stories", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, bg_color: bgColor, media_url: mediaUrl }),
-    });
-    if (res.ok) onCreated();
+    setSaving(true);
+    setErrorText("");
+    try {
+      const res = await fetch(isEdit ? `/api/stories/${story!.id}` : "/api/stories", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, bg_color: bgColor, media_url: mediaUrl }),
+      });
+      if (res.ok) {
+        onCreated();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setErrorText(d.error || `Could not ${isEdit ? "update" : "publish"} your status`);
+      }
+    } catch {
+      setErrorText("Network error — please try again");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const fontClass =
@@ -3602,7 +3772,7 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
         className={`w-full max-w-sm rounded-3xl border p-4 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
       >
         <div className="flex justify-between items-center">
-          <h3 className="font-bold text-sm">Design 24h Story</h3>
+          <h3 className="font-bold text-sm">{isEdit ? "Edit Status" : "Design 24h Story"}</h3>
           <div className="flex items-center gap-2">
             <label className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold cursor-pointer hover:bg-emerald-500/25">
               {uploading ? "Uploading..." : "📷 Photo"}
@@ -3691,12 +3861,16 @@ function StoryCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClose
           </div>
         </div>
 
+        {errorText && (
+          <p className="text-[11px] text-rose-400 font-semibold">{errorText}</p>
+        )}
+
         <button
           type="submit"
-          disabled={uploading || (!content.trim() && !mediaUrl)}
+          disabled={uploading || saving || (!content.trim() && !mediaUrl)}
           className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
         >
-          Publish Story
+          {saving ? "Saving…" : isEdit ? "Save Changes" : "Publish Story"}
         </button>
       </form>
     </div>

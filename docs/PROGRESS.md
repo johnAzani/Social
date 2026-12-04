@@ -50,3 +50,9 @@
 - [x] **Full-screen story viewer** — progress segments, tap left third = previous / right two-thirds = next, image & video support, author header, 24h expiry.
 - [x] **"Seen by" list for my own status** — new `GET /api/stories/[id]/views` (author-only, 403 for anyone else) returns `viewers[]` with name, `@username`, avatar and `viewed_at`. My status footer shows `👁 N views · See who viewed`, opening a bottom sheet listing every viewer in reverse-chronological order; tapping a viewer opens their profile.
 - [x] Own views are never recorded for my own status (view POST is skipped for the author).
+
+## Status management (December 2026)
+- [x] **Edit my status** — `PATCH /api/stories/[id]` (author only, 403 for others, 410 once expired). The story designer doubles as the editor: it opens prefilled with the existing text, background colour and photo, and saves with "Save Changes".
+- [x] **Delete my status** — `DELETE /api/stories/[id]` (author only), removes the status and its view records instantly, behind a "Delete this status?" confirmation dialog ("Keep it" is the default). Deleting one of several statuses keeps you browsing the rest; the last one closes the viewer.
+- [x] **Manage menu** — my own status now has a `⋯` button in the viewer header: Edit status · See who viewed · Delete status.
+- [x] Inline error text in the editor for failed saves (no silent failures).
