@@ -338,8 +338,14 @@ export default function WhatsAppChat({
           </div>
         </div>
 
-        {/* Active Chat Thread */}
-        <div className={`${activeConvId ? "flex" : "hidden sm:flex"} sm:col-span-7 flex-col`}>
+        {/* Active Chat Thread — Full-screen edge-to-edge on mobile like real WhatsApp */}
+        <div
+          className={`${
+            activeConvId
+              ? "fixed inset-0 z-50 flex h-[100dvh] sm:static sm:z-auto sm:h-auto"
+              : "hidden sm:flex"
+          } sm:col-span-7 flex-col ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
+        >
           {!activeConv ? (
             <div className={`flex-1 flex flex-col items-center justify-center p-6 text-center text-xs ${subtle} gap-2`}>
               <Users className="w-8 h-8 opacity-40" />
@@ -347,17 +353,25 @@ export default function WhatsAppChat({
             </div>
           ) : (
             <>
-              {/* Chat Header */}
-              <div className={`p-3 border-b ${dark ? "border-zinc-800" : "border-zinc-200"} flex items-center gap-3`}>
-                <button onClick={() => setActiveConvId(null)} className="sm:hidden p-1.5 rounded-lg hover:bg-zinc-800/50">
+              {/* Authentic WhatsApp Top Bar */}
+              <div
+                className={`px-2 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-center gap-2.5 shadow-sm shrink-0 ${
+                  dark ? "bg-[#1f2c34] text-[#e9edef]" : "bg-[#008069] text-white"
+                }`}
+              >
+                <button
+                  onClick={() => setActiveConvId(null)}
+                  className="sm:hidden p-1.5 rounded-full hover:bg-white/10 active:scale-95"
+                  aria-label="Back to chats"
+                >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
-                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#00a884] to-[#25d366] text-white font-bold text-xs flex items-center justify-center shrink-0">
                   {activeConv.is_group ? <Users className="w-4 h-4" /> : activeConv.peer_name.slice(0, 2).toUpperCase()}
                 </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold truncate">{activeConv.peer_name}</div>
-                  <div className={`text-[11px] ${subtle}`}>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold leading-tight truncate">{activeConv.peer_name}</div>
+                  <div className={`text-[11px] leading-tight truncate ${dark ? "text-[#8696a0]" : "text-emerald-100"}`}>
                     {activeConv.is_group ? `${activeConv.member_count || 2} members` : `@${activeConv.peer_username}`}
                   </div>
                 </div>
@@ -485,28 +499,39 @@ export default function WhatsAppChat({
                 </div>
               )}
 
-              {/* Input Bar */}
+              {/* Authentic WhatsApp Bottom Input Bar */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (msgText.trim()) void sendMessage({ content: msgText });
                 }}
-                className={`p-2.5 border-t ${dark ? "border-zinc-800" : "border-zinc-200"} flex items-center gap-1.5`}
+                className={`px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0 ${
+                  dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
+                }`}
               >
                 <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" onChange={handleAttach} className="hidden" />
-                <button type="button" onClick={() => fileRef.current?.click()} className={`p-2 rounded-xl hover:bg-zinc-800/50 ${subtle}`}>
-                  <Paperclip className="w-4 h-4" />
-                </button>
-                <input
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="Message"
-                  className={`flex-1 rounded-full px-3.5 py-2 text-xs outline-none ${
-                    dark ? "bg-zinc-800 text-zinc-100" : "bg-zinc-100 text-zinc-900"
+                <div
+                  className={`flex-1 flex items-center rounded-full px-3 py-1.5 shadow-sm ${
+                    dark ? "bg-[#202c33] text-[#e9edef]" : "bg-white text-zinc-900"
                   }`}
-                />
+                >
+                  <input
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="Message"
+                    className="flex-1 bg-transparent px-1 py-1 text-sm outline-none placeholder:text-[#8696a0]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="p-1.5 rounded-full text-[#8696a0] hover:text-[#e9edef]"
+                    aria-label="Attach media"
+                  >
+                    <Paperclip className="w-5 h-5" />
+                  </button>
+                </div>
                 {msgText.trim() ? (
-                  <button type="submit" className="p-2.5 rounded-full bg-emerald-600 text-white">
+                  <button type="submit" className="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0">
                     <Send className="w-4 h-4" />
                   </button>
                 ) : (
