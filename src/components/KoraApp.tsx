@@ -63,6 +63,14 @@ type NavView =
   | "settings"
   | "admin";
 
+type StoryViewer = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  viewed_at: number;
+};
+
 function timeAgo(ts: number): string {
   const diff = Math.max(1, Math.floor((Date.now() - ts) / 1000));
   if (diff < 60) return `${diff}s`;
@@ -128,7 +136,12 @@ export default function KoraApp() {
   const feedReqIdRef = useRef(0);
   const feedAbortRef = useRef<AbortController | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
-  const [activeStory, setActiveStory] = useState<Story | null>(null);
+  const [storyFeed, setStoryFeed] = useState<Story[]>([]);
+  const [storyIndex, setStoryIndex] = useState(0);
+  const [storyViewers, setStoryViewers] = useState<StoryViewer[]>([]);
+  const [storyViewersOpen, setStoryViewersOpen] = useState(false);
+  const [storyViewersLoading, setStoryViewersLoading] = useState(false);
+  const activeStory = storyFeed[storyIndex] || null;
   const [storyModalOpen, setStoryModalOpen] = useState(false);
 
   const [communities, setCommunities] = useState<Community[]>([]);
@@ -350,6 +363,61 @@ export default function KoraApp() {
       }
     } catch {
       // Offline: keep cached stories
+    }
+  }, []);
+
+  // Stories: my own status lives in the "My Status" circle, everyone else is grouped per author
+  const myStories = React.useMemo(
+    () => (me ? stories.filter((st) => st.author_id === me.id).sort((a, b) => a.created_at - b.created_at) : []),
+    [stories, me]
+  );
+
+  const storyGroups = React.useMemo(() => {
+    const map = new Map<string, Story[]>();
+    for (const st of stories) {
+      if (!me || st.author_id === me.id) continue;
+      const arr = map.get(st.author_id) || [];
+      arr.push(st);
+      map.set(st.author_id, arr);
+    }
+    return Array.from(map.values())
+      .map((arr) => arr.sort((a, b) => a.created_at - b.created_at))
+      .sort((a, b) => (b[b.length - 1]?.created_at || 0) - (a[a.length - 1]?.created_at || 0));
+  }, [stories, me]);
+
+  const openStoryFeed = useCallback((list: Story[], startIndex = 0) => {
+    if (!list.length) return;
+    setStoryViewersOpen(false);
+    setStoryViewers([]);
+    setStoryFeed(list);
+    setStoryIndex(Math.max(0, Math.min(startIndex, list.length - 1)));
+  }, []);
+
+  const closeStoryFeed = useCallback(() => {
+    setStoryViewersOpen(false);
+    setStoryViewers([]);
+    setStoryFeed([]);
+    setStoryIndex(0);
+  }, []);
+
+  // Record a view for someone else's status (never count my own view)
+  useEffect(() => {
+    const st = storyFeed[storyIndex];
+    if (!st) return;
+    if (me && st.author_id === me.id) return;
+    void fetch(`/api/stories/${st.id}/view`, { method: "POST" }).catch(() => {});
+  }, [storyFeed, storyIndex, me?.id]);
+
+  const loadStoryViewers = useCallback(async (storyId: string) => {
+    setStoryViewersLoading(true);
+    try {
+      const res = await fetch(`/api/stories/${storyId}/views`, { cache: "no-store" });
+      const data = await res.json();
+      setStoryViewers(res.ok ? data.viewers || [] : []);
+    } catch {
+      setStoryViewers([]);
+    } finally {
+      setStoryViewersLoading(false);
     }
   }, []);
 
@@ -1526,33 +1594,67 @@ export default function KoraApp() {
               {me && (
                 <div className={`rounded-2xl border p-3 ${cardBg}`}>
                   <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
-                    <button
-                      onClick={() => setStoryModalOpen(true)}
-                      className="flex flex-col items-center gap-1 shrink-0"
-                    >
-                      <div className="w-14 h-14 rounded-full border-2 border-dashed border-emerald-500 flex items-center justify-center bg-emerald-500/10 text-emerald-400">
-                        <Plus className="w-5 h-5" />
-                      </div>
-                      <span className="text-[11px] font-medium">Add Story</span>
-                    </button>
-
-                    {stories.map((st) => (
+                    {/* My Status: my own 24h status lives inside this circle (never as a separate item) */}
+                    <div className="relative shrink-0">
                       <button
-                        key={st.id}
                         onClick={() => {
-                          setActiveStory(st);
-                          void fetch(`/api/stories/${st.id}/view`, { method: "POST" });
+                          if (myStories.length > 0) openStoryFeed(myStories, myStories.length - 1);
+                          else setStoryModalOpen(true);
                         }}
-                        className="flex flex-col items-center gap-1 shrink-0"
+                        className="flex flex-col items-center gap-1"
                       >
-                        <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
+                        <div
+                          className={
+                            myStories.length > 0
+                              ? "p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400"
+                              : "p-0.5 rounded-full border-2 border-dashed border-emerald-500"
+                          }
+                        >
                           <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
-                            <Avatar name={st.author_name} url={st.author_avatar} size="md" />
+                            {myStories.length > 0 && me ? (
+                              <Avatar name={me.display_name} url={me.avatar_url} size="md" />
+                            ) : (
+                              <div className="w-10 h-10 rounded-full flex items-center justify-center bg-emerald-500/10 text-emerald-400">
+                                <Plus className="w-5 h-5" />
+                              </div>
+                            )}
                           </div>
                         </div>
-                        <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
+                        <span className="text-[11px] font-medium">
+                          {myStories.length > 0 ? "My Status" : "Add Story"}
+                        </span>
                       </button>
-                    ))}
+                      {myStories.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setStoryModalOpen(true)}
+                          aria-label="Add to my status"
+                          title="Add to my status"
+                          className="absolute bottom-4 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-white ring-2 ring-[#111b21] flex items-center justify-center active:scale-95 transition"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Everyone else: one circle per author, tap opens that author's statuses in order */}
+                    {storyGroups.map((group) => {
+                      const st = group[group.length - 1];
+                      return (
+                        <button
+                          key={st.author_id}
+                          onClick={() => openStoryFeed(group, 0)}
+                          className="flex flex-col items-center gap-1 shrink-0"
+                        >
+                          <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
+                            <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
+                              <Avatar name={st.author_name} url={st.author_avatar} size="md" />
+                            </div>
+                          </div>
+                          <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2818,32 +2920,156 @@ export default function KoraApp() {
       )}
 
       {/* Story Viewer Modal */}
-      {activeStory && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setActiveStory(null)}>
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ backgroundColor: activeStory.bg_color || "#00a884" }}
-            className="w-full max-w-sm h-[520px] rounded-3xl p-5 flex flex-col justify-between text-white relative shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Avatar name={activeStory.author_name} url={activeStory.author_avatar} size="sm" />
-                <div>
-                  <div className="text-xs font-bold">{activeStory.author_name}</div>
-                  <div className="text-[11px] opacity-80">{timeAgo(activeStory.created_at)} ago</div>
-                </div>
+      {activeStory && (() => {
+        const isMine = Boolean(me && activeStory.author_id === me.id);
+        const goNext = () => {
+          if (storyIndex < storyFeed.length - 1) setStoryIndex(storyIndex + 1);
+          else closeStoryFeed();
+        };
+        const goPrev = () => {
+          if (storyIndex > 0) setStoryIndex(storyIndex - 1);
+        };
+        return (
+          <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-3" onClick={closeStoryFeed}>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ backgroundColor: activeStory.bg_color || "#00a884" }}
+              className="w-full max-w-sm h-[88vh] max-h-[620px] rounded-3xl flex flex-col text-white relative shadow-2xl overflow-hidden"
+            >
+              {/* Progress segments */}
+              <div className="flex gap-1 px-3 pt-3">
+                {storyFeed.map((st, i) => (
+                  <span
+                    key={st.id}
+                    className={`h-0.5 flex-1 rounded-full ${i <= storyIndex ? "bg-white" : "bg-white/30"}`}
+                  />
+                ))}
               </div>
-              <button onClick={() => setActiveStory(null)} className="p-1.5 rounded-full bg-black/30">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-center text-lg font-bold leading-snug px-3">{activeStory.content}</div>
-            <div className="text-xs opacity-80 text-center">
-              👁 {activeStory.view_count} views · Auto-expires in 24h
+
+              {/* Header */}
+              <div className="relative z-10 px-4 pt-2 flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Avatar name={activeStory.author_name} url={activeStory.author_avatar} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">
+                      {isMine ? "My Status" : activeStory.author_name}
+                    </div>
+                    <div className="text-[11px] opacity-80">{timeAgo(activeStory.created_at)} ago</div>
+                  </div>
+                </div>
+                <button onClick={closeStoryFeed} aria-label="Close status" className="p-1.5 rounded-full bg-black/30 shrink-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Body — tap left third for previous, right two-thirds for next */}
+              <div
+                className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-3 overflow-hidden"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("video")) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (e.clientX - rect.left < rect.width / 3) goPrev();
+                  else goNext();
+                }}
+              >
+                {activeStory.media_url ? (
+                  activeStory.media_mime?.startsWith("video") ? (
+                    <video
+                      src={activeStory.media_url}
+                      controls
+                      playsInline
+                      className="max-h-full max-w-full rounded-2xl object-contain"
+                    />
+                  ) : (
+                    <img
+                      src={activeStory.media_url}
+                      alt="Status"
+                      className="max-h-full max-w-full rounded-2xl object-contain"
+                    />
+                  )
+                ) : null}
+                {activeStory.content && (
+                  <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="relative z-10 px-4 pb-4 pt-1">
+                {isMine ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryViewersOpen(true);
+                      void loadStoryViewers(activeStory.id);
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-black/35 backdrop-blur text-xs font-bold active:scale-[0.99] transition"
+                  >
+                    👁 {activeStory.view_count || 0} {activeStory.view_count === 1 ? "view" : "views"} · See who viewed
+                  </button>
+                ) : (
+                  <div className="text-xs opacity-80 text-center">Tap right to see the next status</div>
+                )}
+              </div>
+
+              {/* "Seen by" sheet — only ever shown for my own status */}
+              {isMine && storyViewersOpen && (
+                <div
+                  className="absolute inset-0 z-20 bg-black/60 flex items-end"
+                  onClick={() => setStoryViewersOpen(false)}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-h-[70%] rounded-t-3xl bg-[#111b21] text-white flex flex-col overflow-hidden"
+                  >
+                    <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-bold">Viewed by {storyViewers.length}</div>
+                        <div className="text-[11px] text-zinc-400">Only you can see this list</div>
+                      </div>
+                      <button
+                        onClick={() => setStoryViewersOpen(false)}
+                        aria-label="Close viewers"
+                        className="p-1.5 rounded-full bg-white/10"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+                      {storyViewersLoading ? (
+                        <div className="p-6 text-center text-xs text-zinc-400">Loading viewers…</div>
+                      ) : storyViewers.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-zinc-400">
+                          No views yet. Views appear here as people watch your status.
+                        </div>
+                      ) : (
+                        storyViewers.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              setStoryViewersOpen(false);
+                              closeStoryFeed();
+                              void openProfile(v.username);
+                            }}
+                            className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/5"
+                          >
+                            <Avatar name={v.display_name} url={v.avatar_url} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-semibold truncate">{v.display_name}</div>
+                              <div className="text-[11px] text-zinc-400 truncate">@{v.username}</div>
+                            </div>
+                            <span className="text-[11px] text-zinc-500 shrink-0">{timeAgo(v.viewed_at)} ago</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Create Story Modal */}
       {storyModalOpen && (
