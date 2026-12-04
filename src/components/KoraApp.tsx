@@ -567,6 +567,21 @@ export default function KoraApp() {
     notifPromptedRef.current = false;
   }, [me?.id]);
 
+  // Continuously sync notification permission for already-logged-in users
+  useEffect(() => {
+    if (!me || typeof window === "undefined" || !("Notification" in window)) return;
+    const sync = () => setNotifPerm(Notification.permission);
+    sync();
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    const id = window.setInterval(sync, 5000);
+    return () => {
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+      window.clearInterval(id);
+    };
+  }, [me?.id]);
+
   // Auto-enable phone notifications by default on first user tap after sign-in
   useEffect(() => {
     try {
