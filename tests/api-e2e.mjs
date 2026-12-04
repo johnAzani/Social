@@ -125,6 +125,21 @@ async function run() {
   );
   assert.equal((await api(`/api/posts/${postId}`, { method: "DELETE" }, cookie)).status, 200);
 
+  // 11b. Group chat profile: creator is admin, members listed, rename + remove rules
+  const grp = await api("/api/conversations", { method: "POST", body: JSON.stringify({ is_group: true, title: "E2E Squad", usernames: ["amara_dev"] }) }, cookie);
+  assert.equal(grp.status, 201, `group create failed: ${JSON.stringify(grp.data)}`);
+  const grpId = grp.data.id;
+  const gInfo = await api(`/api/conversations/${grpId}/members`, {}, cookie);
+  assert.equal(gInfo.status, 200, `group info failed: ${JSON.stringify(gInfo.data)}`);
+  assert.equal(gInfo.data.my_role, "admin");
+  assert.ok(gInfo.data.members.length >= 1, "group must list participants");
+  assert.equal(
+    (await api(`/api/conversations/${grpId}`, { method: "PATCH", body: JSON.stringify({ title: "E2E Squad HQ" }) }, cookie)).status,
+    200
+  );
+  const selfId = gInfo.data.members.find((m) => m.username === username).id;
+  assert.equal((await api(`/api/conversations/${grpId}/members/${selfId}`, { method: "DELETE" }, cookie)).status, 200);
+
   // 12. Block user
   assert.equal((await api("/api/users/tunde_creates/block", { method: "POST" }, cookie)).data.blocked, true);
 

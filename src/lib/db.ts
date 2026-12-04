@@ -468,6 +468,9 @@ async function initSchema(db: DbClient) {
     )`,
     "CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id)",
     "ALTER TABLE comments ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversation_members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversations ADD COLUMN description TEXT DEFAULT ''",
+    "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
   ];
   for (const sql of additiveMigrations) {
     try {
@@ -475,6 +478,33 @@ async function initSchema(db: DbClient) {
     } catch {
       // Already applied
     }
+  }
+  // Every existing group needs at least one admin: promote its longest-standing member
+  try {
+    const groupsWithoutAdmin = await db.all<{ conversation_id: string }>(
+      `SELECT c.id as conversation_id
+       FROM conversations c
+       WHERE COALESCE(c.is_group, 0) = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM conversation_members cm
+           WHERE cm.conversation_id = c.id AND cm.is_admin = 1
+         )`
+    );
+    for (const g of groupsWithoutAdmin) {
+      const first = await db.get<{ user_id: string }>(
+        "SELECT user_id FROM conversation_members WHERE conversation_id = ? ORDER BY user_id ASC LIMIT 1",
+        g.conversation_id
+      );
+      if (first) {
+        await db.run(
+          "UPDATE conversation_members SET is_admin = 1 WHERE conversation_id = ? AND user_id = ?",
+          g.conversation_id,
+          first.user_id
+        );
+      }
+    }
+  } catch {
+    // Column not available yet on this deploy
   }
   // Clean up legacy demo seed accounts in production (keeps all real users intact)
   if (process.env.KORA_SEED_DEMO !== "1") {
