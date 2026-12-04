@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   Home,
   Compass,
+  Globe,
   PlaySquare,
   Users,
   MessageCircle,
@@ -978,26 +979,87 @@ export default function KoraApp() {
         </div>
       </div>
 
-      {post.content && (
-        <p className="mt-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
-          {post.content.split(/(#[a-zA-Z0-9_]+)/g).map((part, i) =>
-            part.startsWith("#") ? (
-              <button
-                key={i}
-                onClick={() => {
-                  setActiveHashtag(part.slice(1));
-                  setView("home");
-                }}
-                className="text-emerald-400 hover:underline font-medium"
+      {post.content && (() => {
+        const urlRegex = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/i;
+        const firstUrlMatch = post.content.match(urlRegex);
+        const firstRawUrl = firstUrlMatch ? firstUrlMatch[0].replace(/[.,!?;:)\]]+$/, "") : null;
+        const firstHref = firstRawUrl
+          ? /^https?:\/\//i.test(firstRawUrl)
+            ? firstRawUrl
+            : `https://${firstRawUrl}`
+          : null;
+        let firstHost = "";
+        if (firstHref) {
+          try {
+            firstHost = new URL(firstHref).hostname.replace(/^www\./, "");
+          } catch {}
+        }
+
+        return (
+          <>
+            <p className="mt-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
+              {post.content.split(/(#[a-zA-Z0-9_]+|https?:\/\/[^\s<]+|www\.[^\s<]+)/gi).map((part, i) => {
+                if (part.startsWith("#")) {
+                  return (
+                    <button
+                      key={i}
+                      onClick={() => {
+                        setActiveHashtag(part.slice(1));
+                        setView("home");
+                      }}
+                      className="text-emerald-400 hover:underline font-medium"
+                    >
+                      {part}
+                    </button>
+                  );
+                }
+                if (/^(https?:\/\/|www\.)/i.test(part)) {
+                  const clean = part.replace(/[.,!?;:)\]]+$/, "");
+                  const trailing = part.slice(clean.length);
+                  const href = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+                  return (
+                    <React.Fragment key={i}>
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-sky-400 hover:underline break-all"
+                      >
+                        {clean}
+                      </a>
+                      {trailing}
+                    </React.Fragment>
+                  );
+                }
+                return <React.Fragment key={i}>{part}</React.Fragment>;
+              })}
+            </p>
+            {firstHref && firstHost && (
+              <a
+                href={firstHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className={`mt-2.5 flex items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
+                  dark
+                    ? "border-[#222e35] bg-[#0b141a]/70 hover:bg-[#1f2c34]"
+                    : "border-zinc-200 bg-zinc-50 hover:bg-zinc-100"
+                }`}
               >
-                {part}
-              </button>
-            ) : (
-              <React.Fragment key={i}>{part}</React.Fragment>
-            )
-          )}
-        </p>
-      )}
+                <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold truncate">{firstHost}</div>
+                  <div className={`text-[11px] truncate ${subtleText}`}>{firstRawUrl}</div>
+                </div>
+                <span className="text-[11px] font-semibold text-emerald-400 shrink-0">Open ↗</span>
+              </a>
+            )}
+          </>
+        );
+      })()}
 
       {/* Media rendering (Data-Saver aware) */}
       {post.media_url && (
