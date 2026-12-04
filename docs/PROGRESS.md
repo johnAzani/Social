@@ -39,3 +39,7 @@
 - [x] Automated end-to-end API workflow test suite (`tests/api-e2e.mjs` — 13/13 passed)
 - [x] Production build & TypeScript check (`npm run build` — 0 errors, 119 kB First Load JS)
 - [x] Live preview server running and verified
+
+## Mobile UX Polish (July 2026)
+- [x] Android hardware **Back** button is deactivated at Home while signed in — a `koraGuard` history entry is parked above the login/redirect page and re-armed on every `popstate`, so the user can never be bounced back to the Google login screen (Back closes an open chat first, then walks back through in-app pages).
+- [x] **Log out** removed from the Profile page and moved to the **last item in Settings** (`Data & Account`), with a **"Log out of Kora?"** confirmation dialog (Cancel keeps the user signed in) so accidental taps can be cancelled.
