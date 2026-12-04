@@ -28,6 +28,16 @@ function fmtTime(ts: number): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function fmtDateLabel(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (target === today) return "Today";
+  if (target === today - 86400000) return "Yesterday";
+  return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
 export default function WhatsAppChat({
   me,
   dark,
@@ -69,6 +79,17 @@ export default function WhatsAppChat({
   const [contactFilter, setContactFilter] = useState("");
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [initialUnreadCount, setInitialUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!activeConvId) {
+      setInitialUnreadCount(0);
+      return;
+    }
+    const conv = conversations.find((c) => c.id === activeConvId);
+    setInitialUnreadCount(Number(conv?.unread_count || 0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConvId]);
 
   const [followingLoading, setFollowingLoading] = useState(false);
   const [followingError, setFollowingError] = useState("");
@@ -574,7 +595,19 @@ export default function WhatsAppChat({
                 ref={messagesContainerRef}
                 className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto overscroll-contain sm:max-h-[460px] ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
               >
-                {messages.map((m) => {
+                {(() => {
+                  let firstUnreadIdx = -1;
+                  if (initialUnreadCount > 0 && messages.length > 0) {
+                    let remaining = initialUnreadCount;
+                    for (let i = messages.length - 1; i >= 0; i--) {
+                      if (messages[i].sender_id !== me?.id) {
+                        firstUnreadIdx = i;
+                        remaining--;
+                        if (remaining <= 0) break;
+                      }
+                    }
+                  }
+                  return messages.map((m, idx) => {
                   const mine = m.sender_id === me.id;
                   let reactions: Record<string, string[]> = {};
                   try {
@@ -584,10 +617,37 @@ export default function WhatsAppChat({
                   }
 
                   const swipeOffset = swipingMsg?.id === m.id ? swipingMsg.dx : 0;
+                  const showDateSep =
+                    idx === 0 ||
+                    new Date(m.created_at).toDateString() !==
+                      new Date(messages[idx - 1].created_at).toDateString();
+                  const showUnreadSep = idx === firstUnreadIdx && initialUnreadCount > 0;
 
                   return (
+                    <React.Fragment key={m.id}>
+                      {showUnreadSep && (
+                        <div className="flex justify-center my-2">
+                          <span
+                            className={`px-3.5 py-1 rounded-full text-xs font-medium shadow-sm ${
+                              dark ? "bg-[#182229] text-zinc-100" : "bg-white text-zinc-700 border border-zinc-200"
+                            }`}
+                          >
+                            {initialUnreadCount} {initialUnreadCount === 1 ? "unread message" : "unread messages"}
+                          </span>
+                        </div>
+                      )}
+                      {showDateSep && (
+                        <div className="flex justify-center my-2">
+                          <span
+                            className={`px-3 py-1 rounded-lg text-[11px] font-medium shadow-sm ${
+                              dark ? "bg-[#182229] text-zinc-400" : "bg-white/90 text-zinc-600 border border-zinc-200"
+                            }`}
+                          >
+                            {fmtDateLabel(m.created_at)}
+                          </span>
+                        </div>
+                      )}
                     <div
-                      key={m.id}
                       onTouchStart={(e) => {
                         if (m.is_deleted) return;
                         swipeStartXRef.current = e.touches[0].clientX;
@@ -735,8 +795,10 @@ export default function WhatsAppChat({
                         </div>
                       )}
                     </div>
+                    </React.Fragment>
                   );
-                })}
+                });
+                })()}
                 <div ref={bottomRef} />
               </div>
 
