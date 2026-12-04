@@ -116,6 +116,7 @@ export interface Conversation {
   peer_username: string;
   peer_name: string;
   peer_avatar: string;
+  peer_last_seen?: number;
   last_message: string | null;
   last_message_mime?: string | null;
   last_message_at: number | null;

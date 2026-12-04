@@ -37,6 +37,7 @@ export default function WhatsAppChat({
   onReloadConversations,
   onReloadMessages,
   onRequireLogin,
+  onOpenProfile,
   showToast,
 }: {
   me: User | null;
@@ -49,6 +50,7 @@ export default function WhatsAppChat({
   onReloadConversations: () => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
+  onOpenProfile?: (username: string) => void;
   showToast: (msg: string) => void;
 }) {
   const [filter, setFilter] = useState("");
@@ -73,9 +75,25 @@ export default function WhatsAppChat({
   }, [newChatModal]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
+  const [swipingMsg, setSwipingMsg] = useState<{ id: string; dx: number } | null>(null);
+
+  const formatLastSeen = (ts?: number) => {
+    if (!ts) return "";
+    const diffMs = Date.now() - ts;
+    if (diffMs < 2 * 60 * 1000) return "online";
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 60) return `last seen ${mins}m ago`;
+    const d = new Date(ts);
+    const now = new Date();
+    const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return `last seen today at ${timeStr}`;
+    return `last seen ${d.toLocaleDateString([], { month: "short", day: "numeric" })} at ${timeStr}`;
+  };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
 
@@ -366,15 +384,41 @@ export default function WhatsAppChat({
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
-                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#00a884] to-[#25d366] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                  {activeConv.is_group ? <Users className="w-4 h-4" /> : activeConv.peer_name.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-semibold leading-tight truncate">{activeConv.peer_name}</div>
-                  <div className={`text-[11px] leading-tight truncate ${dark ? "text-[#8696a0]" : "text-emerald-100"}`}>
-                    {activeConv.is_group ? `${activeConv.member_count || 2} members` : `@${activeConv.peer_username}`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!activeConv.is_group && activeConv.peer_username && onOpenProfile) {
+                      onOpenProfile(activeConv.peer_username);
+                    }
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg py-0.5 active:opacity-80"
+                >
+                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#00a884] to-[#25d366] text-white font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
+                    {activeConv.is_group ? (
+                      <Users className="w-4 h-4" />
+                    ) : activeConv.peer_avatar ? (
+                      <img src={activeConv.peer_avatar} alt={activeConv.peer_name} className="w-full h-full object-cover" />
+                    ) : (
+                      activeConv.peer_name.slice(0, 2).toUpperCase()
+                    )}
                   </div>
-                </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-semibold leading-tight truncate">{activeConv.peer_name}</div>
+                    <div
+                      className={`text-[11px] leading-tight truncate ${
+                        !activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online"
+                          ? "text-emerald-400 font-semibold"
+                          : dark
+                          ? "text-[#8696a0]"
+                          : "text-emerald-100"
+                      }`}
+                    >
+                      {activeConv.is_group
+                        ? `${activeConv.member_count || 2} members`
+                        : formatLastSeen(activeConv.peer_last_seen) || `@${activeConv.peer_username}`}
+                    </div>
+                  </div>
+                </button>
               </div>
 
               {/* Messages List */}
@@ -388,8 +432,33 @@ export default function WhatsAppChat({
                     reactions = {};
                   }
 
+                  const swipeOffset = swipingMsg?.id === m.id ? swipingMsg.dx : 0;
+
                   return (
-                    <div key={m.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
+                    <div
+                      key={m.id}
+                      onTouchStart={(e) => {
+                        if (m.is_deleted) return;
+                        swipeStartXRef.current = e.touches[0].clientX;
+                      }}
+                      onTouchMove={(e) => {
+                        if (swipeStartXRef.current === null || m.is_deleted) return;
+                        const dx = e.touches[0].clientX - swipeStartXRef.current;
+                        if (dx > 8) {
+                          setSwipingMsg({ id: m.id, dx: Math.min(dx, 64) });
+                        }
+                      }}
+                      onTouchEnd={() => {
+                        if (swipingMsg?.id === m.id && swipingMsg.dx >= 44 && !m.is_deleted) {
+                          setReplyTo(m);
+                          inputRef.current?.focus();
+                        }
+                        swipeStartXRef.current = null;
+                        setSwipingMsg(null);
+                      }}
+                      style={swipeOffset ? { transform: `translateX(${swipeOffset}px)`, transition: "none" } : { transition: "transform 150ms ease-out" }}
+                      className={`flex flex-col ${mine ? "items-end" : "items-start"} relative`}
+                    >
                       <div
                         onClick={() => !m.is_deleted && setSelectedMsgId(selectedMsgId === m.id ? null : m.id)}
                         className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs cursor-pointer relative ${
@@ -516,6 +585,7 @@ export default function WhatsAppChat({
                   }`}
                 >
                   <input
+                    ref={inputRef}
                     value={msgText}
                     onChange={(e) => setMsgText(e.target.value)}
                     placeholder="Message"

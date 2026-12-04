@@ -7,6 +7,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const db = await getDb();
+  await db.run("UPDATE users SET last_seen_at = ? WHERE id = ?", Date.now(), user.id).catch(() => {});
   const convs = await db.all<{
     id: string;
     is_group: number;
@@ -44,8 +45,8 @@ export async function GET() {
           peer_avatar: "",
         };
       }
-      const peer = await db.get<{ id: string; username: string; display_name: string; avatar_url: string }>(
-        `SELECT u.id, u.username, u.display_name, u.avatar_url
+      const peer = await db.get<{ id: string; username: string; display_name: string; avatar_url: string; last_seen_at?: number }>(
+        `SELECT u.id, u.username, u.display_name, u.avatar_url, u.last_seen_at
          FROM conversation_members cm
          JOIN users u ON u.id = cm.user_id
          WHERE cm.conversation_id = ? AND cm.user_id != ?
@@ -59,6 +60,7 @@ export async function GET() {
         peer_username: peer?.username || "",
         peer_name: peer?.display_name || "Chat",
         peer_avatar: peer?.avatar_url || "",
+        peer_last_seen: Number(peer?.last_seen_at || 0),
       };
     })
   );

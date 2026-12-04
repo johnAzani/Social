@@ -1794,6 +1794,10 @@ export default function KoraApp() {
               onReloadConversations={loadConversations}
               onReloadMessages={loadMessages}
               onRequireLogin={() => setAuthModal("login")}
+              onOpenProfile={(username) => {
+                setActiveConvId(null);
+                void openProfile(username);
+              }}
               showToast={showToast}
             />
           )}
