@@ -119,6 +119,8 @@ export interface Conversation {
   title?: string;
   member_count?: number;
   unread_count?: number;
+  only_admins_send?: number;
+  i_am_admin?: number;
   peer_id: string;
   peer_username: string;
   peer_name: string;
@@ -135,6 +137,9 @@ export interface Message {
   sender_id: string;
   sender_username: string;
   sender_name: string;
+  sender_avatar?: string;
+  sender_is_admin?: number;
+  sender_is_owner?: number;
   content: string;
   media_url: string;
   media_mime?: string;

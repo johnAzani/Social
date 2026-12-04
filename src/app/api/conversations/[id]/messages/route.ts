@@ -15,9 +15,14 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
 
   const messages = await db.all(
     `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
+            COALESCE(u.avatar_url, '') as sender_avatar,
+            COALESCE(cm.is_admin, 0) as sender_is_admin,
+            CASE WHEN COALESCE(c.created_by, '') = m.sender_id THEN 1 ELSE 0 END as sender_is_owner,
             rm.content as reply_to_content, ru.display_name as reply_to_sender
      FROM messages m
      JOIN users u ON u.id = m.sender_id
+     JOIN conversations c ON c.id = m.conversation_id
+     LEFT JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = m.sender_id
      LEFT JOIN messages rm ON rm.id = m.reply_to_id
      LEFT JOIN users ru ON ru.id = rm.sender_id
      WHERE m.conversation_id = ?
@@ -53,8 +58,20 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   const { id } = await context.params;
   const db = await getDb();
-  const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
+  const isMember = await db.get<{ is_admin: number }>(
+    "SELECT COALESCE(is_admin, 0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    user.id
+  );
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const conv = await db.get<{ is_group: number; only_admins_send: number }>(
+    "SELECT COALESCE(is_group, 0) as is_group, COALESCE(only_admins_send, 0) as only_admins_send FROM conversations WHERE id = ?",
+    id
+  );
+  if (conv?.is_group && conv?.only_admins_send && !isMember.is_admin) {
+    return NextResponse.json({ error: "Only admins can send messages in this group" }, { status: 403 });
+  }
 
   const body = await req.json();
   const content = String(body.content || "").trim().slice(0, 2000);

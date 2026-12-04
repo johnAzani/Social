@@ -621,7 +621,31 @@ export default function WhatsAppChat({
                         }`}
                       >
                         {Boolean(activeConv.is_group) && !mine && (
-                          <div className="text-[10px] font-bold text-emerald-400 mb-0.5">{m.sender_name}</div>
+                          <div className="flex items-center gap-1.5 mb-1">
+                            {m.sender_avatar ? (
+                              <img
+                                src={m.sender_avatar}
+                                alt={m.sender_name}
+                                className="w-4 h-4 rounded-full object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-4 h-4 rounded-full bg-emerald-600/30 text-emerald-300 text-[9px] font-bold flex items-center justify-center shrink-0">
+                                {(m.sender_name || "U").slice(0, 1).toUpperCase()}
+                              </div>
+                            )}
+                            <span className="text-[11px] font-bold text-emerald-400 truncate">
+                              {m.sender_name}
+                            </span>
+                            {Number(m.sender_is_owner) === 1 ? (
+                              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                                Owner
+                              </span>
+                            ) : Number(m.sender_is_admin) === 1 ? (
+                              <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                                Admin
+                              </span>
+                            ) : null}
+                          </div>
                         )}
 
                         {m.reply_to_content && !m.is_deleted && (
@@ -728,6 +752,15 @@ export default function WhatsAppChat({
               )}
 
               {/* Authentic WhatsApp Bottom Input Bar */}
+              {Boolean(activeConv.is_group) && Boolean(activeConv.only_admins_send) && !Boolean(activeConv.i_am_admin) ? (
+                <div
+                  className={`px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-xs border-t shrink-0 ${
+                    dark ? "bg-[#0b141a] border-[#222e35] text-zinc-400" : "bg-[#efeae2] border-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  Only <span className="font-semibold text-emerald-500">admins</span> can send messages
+                </div>
+              ) : (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -810,6 +843,7 @@ export default function WhatsAppChat({
                   </button>
                 )}
               </form>
+              )}
             </>
           )}
         </div>

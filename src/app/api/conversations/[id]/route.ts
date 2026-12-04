@@ -41,6 +41,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     updates.push("description = ?");
     params.push(String(body.description || "").trim().slice(0, 300));
   }
+  if (Object.prototype.hasOwnProperty.call(body, "only_admins_send")) {
+    updates.push("only_admins_send = ?");
+    params.push(body.only_admins_send ? 1 : 0);
+  }
   if (updates.length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
 
   updates.push("updated_at = ?");
@@ -49,7 +53,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   await db.run(`UPDATE conversations SET ${updates.join(", ")} WHERE id = ?`, ...params);
 
   const updated = await db.get(
-    "SELECT id, COALESCE(title,'') as title, COALESCE(description,'') as description FROM conversations WHERE id = ?",
+    "SELECT id, COALESCE(title,'') as title, COALESCE(description,'') as description, COALESCE(only_admins_send,0) as only_admins_send FROM conversations WHERE id = ?",
     id
   );
   return NextResponse.json({ conversation: updated });

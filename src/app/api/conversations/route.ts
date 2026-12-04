@@ -21,6 +21,8 @@ export async function GET() {
     unread_count: number;
   }>(
     `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
+            COALESCE(c.only_admins_send, 0) as only_admins_send,
+            COALESCE(cm_me.is_admin, 0) as i_am_admin,
             c.updated_at, cm_me.last_read_at,
             (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) as member_count,
             (SELECT CASE WHEN m.is_deleted = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
