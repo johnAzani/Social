@@ -150,6 +150,7 @@ export default function KoraApp() {
   const [savingPostEdit, setSavingPostEdit] = useState(false);
   const [sharePost, setSharePost] = useState<Post | null>(null);
   const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -158,6 +159,45 @@ export default function KoraApp() {
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+
+  // Keep latest values in refs so the Back-button guard is registered exactly once per signed-in user
+  const viewRef = useRef<NavView>(view);
+  viewRef.current = view;
+  const activeConvIdRef = useRef<string | null>(activeConvId);
+  activeConvIdRef.current = activeConvId;
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+
+  // Android hardware Back button guard: while signed in, Back never leaves Kora
+  // (previously it bounced the user from Home back to the Google login page).
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    // Park one guard entry on top of the login/redirect page so Back can never reveal it
+    try {
+      window.history.pushState({ koraGuard: true }, "");
+    } catch {
+      return;
+    }
+    const onPopState = () => {
+      // Re-arm instantly: falling back to login is impossible while signed in
+      try {
+        window.history.pushState({ koraGuard: true }, "");
+      } catch {
+        /* ignore */
+      }
+      if (activeConvIdRef.current) {
+        setActiveConvId(null); // Back closes the open chat first
+        return;
+      }
+      if (viewRef.current !== "home") {
+        goBackRef.current(); // Back walks back through in-app pages
+        return;
+      }
+      // Already on Home -> Back is deactivated (no-op)
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [me?.id]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [msgText, setMsgText] = useState("");
 
@@ -208,6 +248,20 @@ export default function KoraApp() {
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 3200);
   }, []);
+
+  // Log out only after the user confirms in the dialog (avoids accidental taps)
+  const doLogout = useCallback(async () => {
+    setLogoutConfirmOpen(false);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // offline: still clear the local session so the phone shows the logged-out state
+    }
+    cacheSet("me", null);
+    setMe(null);
+    setView("home");
+    showToast("Signed out");
+  }, [showToast]);
 
   // Load current user (offline-first: hydrate cached user immediately so 0MB SIM data never shows logged out)
   const loadMe = useCallback(async () => {
@@ -1432,11 +1486,7 @@ export default function KoraApp() {
 
           {me && (
             <button
-              onClick={async () => {
-                await fetch("/api/auth/logout", { method: "POST" });
-                setMe(null);
-                showToast("Signed out");
-              }}
+              onClick={() => setLogoutConfirmOpen(true)}
               className={`mt-4 flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium ${subtleText} hover:text-rose-400`}
             >
               <LogOut className="w-4 h-4" />
@@ -2005,19 +2055,6 @@ export default function KoraApp() {
                           >
                             <Settings className="w-3.5 h-3.5" /> Settings
                           </button>
-                          <button
-                            onClick={async () => {
-                              await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-                              cacheSet("me", null);
-                              cacheSet("wallet_bal", 0);
-                              setMe(null);
-                              setView("home");
-                              showToast("Signed out");
-                            }}
-                            className="px-3.5 py-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-400 text-xs font-semibold flex items-center gap-1"
-                          >
-                            <LogOut className="w-3.5 h-3.5" /> Log out
-                          </button>
                         </>
                       ) : (
                         <>
@@ -2358,18 +2395,18 @@ export default function KoraApp() {
                         Open Admin Console
                       </button>
                     )}
-                    <button
-                      onClick={async () => {
-                        await fetch("/api/auth/logout", { method: "POST" });
-                        setMe(null);
-                        setView("home");
-                        showToast("Signed out");
-                      }}
-                      className="px-3.5 py-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold text-left"
-                    >
-                      Sign Out
-                    </button>
                   </div>
+                  {/* Last item in Settings: log out (guarded by a confirmation dialog so a mis-tap can be cancelled) */}
+                  <button
+                    type="button"
+                    onClick={() => setLogoutConfirmOpen(true)}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold text-left active:scale-[0.99] transition"
+                  >
+                    <span className="flex items-center gap-2">
+                      <LogOut className="w-4 h-4" /> Log out
+                    </span>
+                    <span className="text-[10px] font-medium text-rose-300/70">Asks for confirmation</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -3019,6 +3056,48 @@ export default function KoraApp() {
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
           />
+        </div>
+      )}
+
+      {logoutConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setLogoutConfirmOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="shrink-0 w-10 h-10 rounded-full bg-rose-500/15 flex items-center justify-center">
+                <LogOut className="w-5 h-5 text-rose-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold">Log out of Kora?</h3>
+                <p className={`text-xs mt-1 ${subtleText}`}>
+                  You can tap Cancel to stay signed in. You&apos;ll need to sign in with Google again next time.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(false)}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void doLogout()}
+                className={`flex-1 py-2.5 rounded-xl border text-xs font-bold ${
+                  dark ? "border-rose-500/40 text-rose-400 hover:bg-rose-500/10" : "border-rose-300 text-rose-600 hover:bg-rose-50"
+                }`}
+              >
+                Log out
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
