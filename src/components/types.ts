@@ -145,4 +145,7 @@ export interface NotificationItem {
   message: string;
   is_read: number;
   created_at: number;
+  actor_username?: string | null;
+  actor_name?: string | null;
+  actor_avatar?: string | null;
 }

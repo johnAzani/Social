@@ -64,20 +64,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, id);
   await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", now, id, user.id);
 
-  const peers = await db.all<{ user_id: string }>(
-    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?",
-    id,
-    user.id
-  );
-  for (const peer of peers) {
-    await createNotification({
-      userId: peer.user_id,
-      actorId: user.id,
-      type: "message",
-      entityId: id,
-      message: `${user.display_name} sent a message`,
-    });
-  }
+  // Chat messages use the Chat tab unread badge & mobile device notifications — never spam the social Bell feed.
 
   const msg = await db.get(
     `SELECT m.*, u.username as sender_username, u.display_name as sender_name,

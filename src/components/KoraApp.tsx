@@ -1636,36 +1636,105 @@ export default function KoraApp() {
 
           {/* NOTIFICATIONS VIEW */}
           {view === "notifications" && (
-            <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-              <div className="flex items-center justify-between">
-                <h2 className="font-bold text-base">Notifications</h2>
+            <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
+              <div className={`px-4 py-3.5 border-b flex items-center justify-between ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-emerald-400" />
+                  <h2 className="font-bold text-base">Activity</h2>
+                  {unreadCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-bold">
+                      {unreadCount} new
+                    </span>
+                  )}
+                </div>
                 {unreadCount > 0 && (
                   <button
                     onClick={async () => {
                       await fetch("/api/notifications", { method: "PATCH" });
                       void loadNotifications();
                     }}
-                    className="text-xs text-emerald-400 hover:underline"
+                    className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
                   >
                     Mark all read
                   </button>
                 )}
               </div>
+
               {notifications.length === 0 ? (
-                <p className={`text-sm py-6 text-center ${subtleText}`}>You&apos;re all caught up!</p>
+                <div className="py-14 px-6 text-center space-y-2">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/10 flex items-center justify-center">
+                    <Bell className="w-6 h-6 text-emerald-400" />
+                  </div>
+                  <div className="text-sm font-semibold">You&apos;re all caught up</div>
+                  <p className={`text-xs ${subtleText}`}>Likes, comments, follows, and tips will show up here.</p>
+                </div>
               ) : (
-                <div className="space-y-2">
-                  {notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      className={`p-3 rounded-xl text-xs flex justify-between items-center ${
-                        n.is_read ? (dark ? "bg-zinc-900" : "bg-zinc-50") : "bg-emerald-500/15 border border-emerald-500/30"
-                      }`}
-                    >
-                      <span>{n.message}</span>
-                      <span className={subtleText}>{timeAgo(n.created_at)}</span>
-                    </div>
-                  ))}
+                <div className={`divide-y ${dark ? "divide-[#222e35]" : "divide-zinc-100"}`}>
+                  {notifications.map((n) => {
+                    const badge =
+                      n.type === "like"
+                        ? { bg: "bg-rose-500", icon: <Heart className="w-2.5 h-2.5 text-white fill-white" /> }
+                        : n.type === "comment"
+                        ? { bg: "bg-sky-500", icon: <MessageCircle className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "follow"
+                        ? { bg: "bg-emerald-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "repost"
+                        ? { bg: "bg-teal-500", icon: <Repeat2 className="w-2.5 h-2.5 text-white" /> }
+                        : { bg: "bg-amber-500", icon: <Sparkles className="w-2.5 h-2.5 text-white" /> };
+
+                    const actorName = n.actor_name || "";
+                    const bodyText =
+                      actorName && n.message.startsWith(actorName)
+                        ? n.message.slice(actorName.length).trim()
+                        : n.message;
+
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          if (n.actor_username) void openProfile(n.actor_username);
+                        }}
+                        className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition ${
+                          !n.is_read
+                            ? dark
+                              ? "bg-emerald-500/[0.07] hover:bg-emerald-500/[0.12]"
+                              : "bg-emerald-50/70 hover:bg-emerald-50"
+                            : dark
+                            ? "hover:bg-white/[0.03]"
+                            : "hover:bg-zinc-50"
+                        }`}
+                      >
+                        <div className="relative shrink-0">
+                          <img
+                            src={
+                              n.actor_avatar ||
+                              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(n.actor_username || "kora")}`
+                            }
+                            alt={actorName || "Kora"}
+                            className="w-11 h-11 rounded-full object-cover bg-zinc-800"
+                          />
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full ${badge.bg} flex items-center justify-center ring-2 ${
+                              dark ? "ring-[#111b21]" : "ring-white"
+                            }`}
+                          >
+                            {badge.icon}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] leading-snug">
+                            {actorName && <span className="font-bold mr-1">{actorName}</span>}
+                            <span className={dark ? "text-zinc-300" : "text-zinc-700"}>{bodyText}</span>
+                          </p>
+                          <div className={`text-[11px] mt-0.5 ${subtleText}`}>{timeAgo(n.created_at)}</div>
+                        </div>
+
+                        {!n.is_read && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
