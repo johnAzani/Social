@@ -1321,7 +1321,7 @@ export default function KoraApp() {
             {me ? (
               <button
                 onClick={() => openProfile(me.username)}
-                className="flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-xs font-semibold whitespace-nowrap"
+                className="flex items-center gap-2 p-0.5 sm:pl-1 sm:pr-2.5 sm:py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 <Avatar name={me.display_name} url={me.avatar_url} size="sm" />
                 <span className="hidden sm:inline">@{me.username}</span>
@@ -1972,7 +1972,7 @@ export default function KoraApp() {
                   </button>
                 </div>
                 <div className="p-4 -mt-10 relative z-10">
-                  <div className="flex items-end justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => {
@@ -1981,11 +1981,11 @@ export default function KoraApp() {
                         }
                       }}
                       title={profileData.avatar_url ? "View full profile photo" : undefined}
-                      className="rounded-full ring-4 ring-[#111b21] cursor-pointer active:scale-95 transition"
+                      className="w-fit rounded-full ring-4 ring-[#111b21] overflow-hidden shrink-0 aspect-square cursor-pointer active:scale-95 transition"
                     >
                       <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
                     </button>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2 pt-1 sm:pt-0">
                       {me?.id === profileData.id ? (
                         <>
                           <button
