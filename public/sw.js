@@ -1,5 +1,5 @@
 // Kora Offline-First PWA Service Worker
-const CACHE_NAME = "kora-offline-v9";
+const CACHE_NAME = "kora-offline-v10";
 const SHELL_URLS = ["/", "/manifest.json"];
 
 self.addEventListener("notificationclick", (event) => {

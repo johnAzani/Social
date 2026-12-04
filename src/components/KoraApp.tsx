@@ -585,7 +585,29 @@ export default function KoraApp() {
       window.addEventListener("online", onOnline);
       window.addEventListener("offline", onOffline);
       if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
+        // Always pick up new deployments: check for an updated SW on load and whenever Kora is
+        // brought back to the foreground, then swap to the new bundle once it activates.
+        navigator.serviceWorker
+          .register("/sw.js", { updateViaCache: "none" })
+          .then((reg) => {
+            const checkUpdate = () => {
+              reg.update().catch(() => {});
+            };
+            checkUpdate();
+            document.addEventListener("visibilitychange", () => {
+              if (document.visibilityState === "visible") checkUpdate();
+            });
+          })
+          .catch(() => {});
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          const el = document.activeElement;
+          const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+          if (typing) return; // never yank the page out from under the keyboard
+          if (sessionStorage.getItem("kora_sw_reloaded") === "1") return;
+          sessionStorage.setItem("kora_sw_reloaded", "1");
+          window.location.reload();
+        });
+        sessionStorage.removeItem("kora_sw_reloaded");
       }
       return () => {
         window.removeEventListener("online", onOnline);
