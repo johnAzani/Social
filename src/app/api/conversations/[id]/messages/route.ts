@@ -49,7 +49,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     return { ...m, status };
   });
 
-  return NextResponse.json({ messages: enriched });
+  return NextResponse.json({ messages: enriched, prev_last_read_at: prevLastReadAt });
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
