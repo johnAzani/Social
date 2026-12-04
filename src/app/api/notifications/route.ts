@@ -8,11 +8,16 @@ export async function GET() {
 
   const db = await getDb();
   const notifications = await db.all(
-    `SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`,
+    `SELECT n.*, u.username as actor_username, u.display_name as actor_name, u.avatar_url as actor_avatar
+     FROM notifications n
+     LEFT JOIN users u ON u.id = n.actor_id
+     WHERE n.user_id = ? AND n.type != 'message'
+     ORDER BY n.created_at DESC
+     LIMIT 50`,
     user.id
   );
   const unreadRow = await db.get<{ c: number }>(
-    "SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND is_read = 0",
+    "SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND type != 'message' AND is_read = 0",
     user.id
   );
 
