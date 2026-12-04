@@ -66,13 +66,31 @@ export default function WhatsAppChat({
   const [contactFilter, setContactFilter] = useState("");
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
 
+  const [followingLoading, setFollowingLoading] = useState(false);
+  const [followingError, setFollowingError] = useState("");
+  const [followingReloadKey, setFollowingReloadKey] = useState(0);
+
   useEffect(() => {
     if (!newChatModal) return;
-    fetch("/api/users/me/following")
-      .then((r) => (r.ok ? r.json() : { following: [] }))
-      .then((d) => setFollowingList(d.following || []))
-      .catch(() => {});
-  }, [newChatModal]);
+    let cancelled = false;
+    setFollowingLoading(true);
+    setFollowingError("");
+    fetch("/api/users/me/following", { cache: "no-store", credentials: "same-origin" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`Could not load people you follow (${r.status})`);
+        const d = await r.json();
+        if (!cancelled) setFollowingList(Array.isArray(d.following) ? d.following : []);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setFollowingError(err.message || "Could not load people you follow");
+      })
+      .finally(() => {
+        if (!cancelled) setFollowingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [newChatModal, followingReloadKey]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -805,7 +823,22 @@ export default function WhatsAppChat({
                     </button>
                   );
                 })}
-              {followingList.length === 0 && (
+              {followingLoading && followingList.length === 0 && (
+                <div className="text-xs text-zinc-400 text-center py-6">Loading people you follow…</div>
+              )}
+              {!followingLoading && followingError && (
+                <div className="text-xs text-rose-400 text-center py-6 space-y-2">
+                  <div>{followingError}</div>
+                  <button
+                    type="button"
+                    onClick={() => setFollowingReloadKey((k) => k + 1)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+              {!followingLoading && !followingError && followingList.length === 0 && (
                 <div className="text-xs text-zinc-400 text-center py-6">
                   You&apos;re not following anyone yet. Follow people from the feed or Discover to chat with them!
                 </div>

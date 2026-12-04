@@ -52,6 +52,15 @@ async function run() {
   assert.equal(flw.status, 200);
   assert.equal(flw.data.following, true);
 
+  // 4b. People I follow must come back from the picker endpoint used by Chat (regression: u.verified column)
+  const following = await api("/api/users/me/following", {}, cookie);
+  assert.equal(following.status, 200, `Following list failed: ${JSON.stringify(following.data)}`);
+  assert.ok(Array.isArray(following.data.following), "following must be an array");
+  assert.ok(
+    following.data.following.some((u) => u.username === "amara_dev"),
+    "followed user missing from /api/users/me/following"
+  );
+
   // 5. Create post with hashtag & poll
   const post = await api(
     "/api/posts",
