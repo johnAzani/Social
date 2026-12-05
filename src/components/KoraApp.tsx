@@ -54,6 +54,13 @@ import type {
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
+import {
+  UPLOAD_CATEGORIES,
+  UPLOAD_TYPE_CATEGORIES,
+  UPLOAD_SURFACE_CATEGORIES,
+  UPLOAD_CATEGORY_LABELS,
+  type UploadCategoryKey,
+} from "@/lib/upload-categories";
 import WhatsAppChat from "./WhatsAppChat";
 import CommentsSheet from "./CommentsSheet";
 
@@ -263,7 +270,7 @@ export default function KoraApp() {
     users: Array<Record<string, unknown>>;
     auditLogs: Array<Record<string, unknown>>;
     backups: Array<Record<string, unknown>>;
-    settings?: { media_uploads_enabled?: boolean };
+    settings?: { media_uploads_enabled?: boolean } & Partial<Record<UploadCategoryKey, boolean>>;
     media?: {
       assets: number;
       bytes: number;
@@ -873,12 +880,74 @@ export default function KoraApp() {
     }
   }, []);
 
+  const [userCategoryOpen, setUserCategoryOpen] = useState<string | null>(null);
+
   const loadAdmin = useCallback(async () => {
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
     }
   }, []);
+
+  const flipSetting = useCallback(
+    async (key: UploadCategoryKey, next: boolean) => {
+      const label = UPLOAD_CATEGORY_LABELS[key] || key;
+      setAdminData((cur) => (cur ? { ...cur, settings: { ...cur.settings, [key]: next } } : cur));
+      try {
+        const res = await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "toggle_upload_category", key, enabled: next }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setAdminData((cur) => (cur ? { ...cur, settings: { ...cur.settings, [key]: !next } } : cur));
+          showToast(d.error || `Could not update ${label}`);
+          return;
+        }
+        showToast(`${label} ${next ? "enabled" : "disabled"} platform-wide`);
+        void loadAdmin();
+      } catch {
+        setAdminData((cur) => (cur ? { ...cur, settings: { ...cur.settings, [key]: !next } } : cur));
+        showToast("Network error — setting not changed");
+      }
+    },
+    [loadAdmin]
+  );
+
+  const flipUserSetting = useCallback(
+    async (userId: string, key: UploadCategoryKey, next: boolean) => {
+      const label = UPLOAD_CATEGORY_LABELS[key] || key;
+      const patch = (v: boolean | number) =>
+        (cur: typeof adminData) =>
+          cur
+            ? {
+                ...cur,
+                users: cur.users.map((x) => (String(x.id) === userId ? { ...x, [key]: v } : x)),
+              }
+            : cur;
+      setAdminData(patch(next ? 1 : 0));
+      try {
+        const res = await fetch("/api/admin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "toggle_user_upload_category", user_id: userId, key, enabled: next }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setAdminData(patch(next ? 0 : 1));
+          showToast(d.error || `Could not update ${label}`);
+          return;
+        }
+        showToast(`${label} ${next ? "enabled" : "disabled"} for user`);
+        void loadAdmin();
+      } catch {
+        setAdminData(patch(next ? 0 : 1));
+        showToast("Network error — setting not changed");
+      }
+    },
+    [loadAdmin]
+  );
 
   useEffect(() => {
     void loadMe();
@@ -1084,6 +1153,7 @@ export default function KoraApp() {
     const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("purpose", "post");
     const res = await fetch("/api/media/upload", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
@@ -1118,6 +1188,7 @@ export default function KoraApp() {
         const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
         const fd = new FormData();
         fd.append("file", file);
+        fd.append("purpose", "voice");
         const res = await fetch("/api/media/upload", { method: "POST", body: fd });
         const data = await res.json();
         if (res.ok) {
@@ -2842,9 +2913,65 @@ export default function KoraApp() {
                     />
                   </button>
                 </div>
-                <p className={`text-[11px] leading-relaxed ${subtleText}`}>
-                  When off, uploads (posts, stories, avatars, covers, chat photos, voice notes) are rejected for every
-                  account until you turn them back on — useful for incident response or abuse containment.
+                <div className="border-t border-zinc-800/60 pt-3 space-y-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">By media type</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1.5">
+                      {UPLOAD_TYPE_CATEGORIES.map((c) => {
+                        const on = adminData.settings?.[c.key] !== false;
+                        return (
+                          <div key={c.key} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/70 px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-semibold leading-tight">{c.label}</p>
+                              <p className={`text-[9px] leading-tight ${subtleText}`}>{c.hint}</p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={on}
+                              aria-label={`Toggle ${c.label} uploads platform-wide`}
+                              onClick={() => void flipSetting(c.key, !on)}
+                              className={`relative w-9 h-5 rounded-full transition shrink-0 ${on ? "bg-emerald-600" : "bg-zinc-700"}`}
+                            >
+                              <span className={`absolute top-[3px] w-3.5 h-3.5 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-[3px]"}`} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className={`text-[9px] mt-1 ${subtleText}`}>Disabling Audio files also blocks voice notes (voice notes are audio).</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">By where it&apos;s used</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5">
+                      {UPLOAD_SURFACE_CATEGORIES.map((c) => {
+                        const on = adminData.settings?.[c.key] !== false;
+                        return (
+                          <div key={c.key} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/70 px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-semibold leading-tight">{c.label}</p>
+                              <p className={`text-[9px] leading-tight ${subtleText}`}>{c.hint}</p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={on}
+                              aria-label={`Toggle ${c.label} uploads platform-wide`}
+                              onClick={() => void flipSetting(c.key, !on)}
+                              className={`relative w-9 h-5 rounded-full transition shrink-0 ${on ? "bg-emerald-600" : "bg-zinc-700"}`}
+                            >
+                              <span className={`absolute top-[3px] w-3.5 h-3.5 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-[3px]"}`} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <p className={`text-[10px] leading-relaxed ${subtleText}`}>
+                  The master switch above blocks everything at once. Each switch here blocks just its category, for
+                  everyone, until turned back on — an upload must pass its type switch and its where-used switch.
+                  Useful for incident response or abuse containment. Per-user overrides live in Users Management.
                 </p>
               </div>
 
@@ -2972,14 +3099,30 @@ export default function KoraApp() {
                 <h3 className="text-xs font-bold uppercase text-emerald-400">Users Management</h3>
                 {adminData.users.map((u) => {
                   const mediaOff = Number(u.media_uploads_enabled ?? 1) === 0;
+                  const uid = String(u.id);
+                  const expanded = userCategoryOpen === uid;
+                  const offCount = UPLOAD_CATEGORIES.filter((c) => Number(u[c.key] ?? 1) === 0).length;
                   return (
-                  <div key={String(u.id)} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-zinc-800/50 last:border-0">
-                    <div className="min-w-0">
-                      <span className="font-semibold">@{String(u.username)}</span> ({String(u.role)})
-                      {u.is_suspended ? <span className="ml-2 text-rose-400">SUSPENDED</span> : null}
-                      {mediaOff ? <span className="ml-2 text-amber-400">MEDIA OFF</span> : null}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                  <div key={uid} className="py-1.5 border-b border-zinc-800/50 last:border-0">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-semibold">@{String(u.username)}</span> ({String(u.role)})
+                        {u.is_suspended ? <span className="ml-2 text-rose-400">SUSPENDED</span> : null}
+                        {mediaOff ? <span className="ml-2 text-amber-400">MEDIA OFF</span> : null}
+                        {offCount > 0 && u.role !== "admin" ? <span className="ml-2 text-amber-400/80">{offCount} CATEGOR{offCount === 1 ? "Y" : "IES"} OFF</span> : null}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {u.role !== "admin" && (
+                          <button
+                            onClick={() => setUserCategoryOpen(expanded ? null : uid)}
+                            title="Per-category media switches for this user"
+                            aria-expanded={expanded}
+                            aria-label={`Toggle media categories panel for @${String(u.username)}`}
+                            className={`p-1.5 rounded-lg border transition-colors ${expanded ? "border-emerald-500/40 text-emerald-400" : "border-zinc-700 text-zinc-400"}`}
+                          >
+                            <ChevronRight className={`w-3.5 h-3.5 transition-transform ${expanded ? "rotate-90" : ""}`} />
+                          </button>
+                        )}
                       {u.role !== "admin" && (
                         <button
                           onClick={async () => {
@@ -3016,7 +3159,35 @@ export default function KoraApp() {
                           {u.is_suspended ? "Unsuspend" : "Suspend"}
                         </button>
                       )}
+                      </div>
                     </div>
+                    {expanded && u.role !== "admin" && (
+                      <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {UPLOAD_CATEGORIES.map((c) => {
+                            const on = Number(u[c.key] ?? 1) !== 0;
+                            return (
+                              <div key={c.key} className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-800/70 px-2 py-1.5">
+                                <span className="text-[10px] font-medium leading-tight">{c.label}</span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={on}
+                                  aria-label={`Toggle ${c.label} uploads for @${String(u.username)}`}
+                                  onClick={() => void flipUserSetting(uid, c.key, !on)}
+                                  className={`relative w-8 h-[18px] rounded-full transition shrink-0 ${on ? "bg-emerald-600" : "bg-zinc-700"}`}
+                                >
+                                  <span className={`absolute top-[2px] w-3 h-3 rounded-full bg-white shadow transition-all ${on ? "left-[17px]" : "left-[2px]"}`} />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-1.5 text-[9px] text-zinc-500">
+                          Category off here blocks @{String(u.username)} only. Platform-wide switches above still apply.
+                        </p>
+                      </div>
+                    )}
                   </div>
                   );
                 })}
@@ -4208,6 +4379,7 @@ function StoryCreateModal({
       const ready = await compressImageFile(file);
       const fd = new FormData();
       fd.append("file", ready);
+      fd.append("purpose", "story");
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       if (res.ok) {
         const d = await res.json();
@@ -4449,6 +4621,7 @@ function EditProfileModal({
       const compressed = await compressImageFile(file, kind === "cover" ? 1280 : 512, 0.82);
       const fd = new FormData();
       fd.append("file", compressed);
+      fd.append("purpose", kind);
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.url) {

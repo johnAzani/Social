@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { isTelegramConfigured, sendTelegramArchive } from "@/lib/telegram";
+import { UPLOAD_CATEGORY_KEYS } from "@/lib/upload-categories";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -28,17 +29,22 @@ export async function GET() {
   const users = await db.all(
     `SELECT id, username, email, display_name, role, is_verified, is_suspended,
             COALESCE(media_uploads_enabled, 1) as media_uploads_enabled,
+            ${UPLOAD_CATEGORY_KEYS.map((k) => `COALESCE(${k}, 1) as ${k}`).join(", ")},
             created_at
      FROM users ORDER BY created_at DESC LIMIT 50`
   );
 
-  // Media upload settings (global platform switch)
-  const mediaFlagRow = await db.get<{ value: string }>(
-    "SELECT value FROM app_settings WHERE key = 'media_uploads_enabled'"
+  // Media upload settings (global master switch + granular category switches)
+  const settingRows = await db.all<{ key: string; value: string }>(
+    `SELECT key, value FROM app_settings WHERE key LIKE 'upload_%_enabled' OR key = 'media_uploads_enabled'`
   );
-  const settings = {
-    media_uploads_enabled: !mediaFlagRow || String(mediaFlagRow.value) !== "0",
+  const flagMap = new Map(settingRows.map((r) => [r.key, String(r.value) !== "0"]));
+  const settings: Record<string, boolean> = {
+    media_uploads_enabled: flagMap.get("media_uploads_enabled") ?? true,
   };
+  for (const key of UPLOAD_CATEGORY_KEYS) {
+    settings[key] = flagMap.get(key) ?? true;
+  }
 
   // Storage monitor (media held by Kora; page views billed from the same R2 free tier)
   const storage = await db.get<{ assets: number; bytes: number }>(
@@ -102,6 +108,43 @@ export async function POST(req: Request) {
     );
     await logAudit(user.id, enabled ? "admin.media_uploads_enabled" : "admin.media_uploads_disabled", "system", "media_uploads_enabled");
     return NextResponse.json({ media_uploads_enabled: enabled });
+  }
+
+  if (action === "toggle_upload_category") {
+    const key = String(body.key || "");
+    if (!UPLOAD_CATEGORY_KEYS.includes(key)) {
+      return NextResponse.json({ error: `Unknown media category: ${key}` }, { status: 400 });
+    }
+    const enabled = body.enabled === true || body.enabled === 1 || body.enabled === "1";
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_by, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      key,
+      enabled ? "1" : "0",
+      user.id,
+      Date.now()
+    );
+    const short = key.replace(/^upload_/, "").replace(/_enabled$/, "");
+    await logAudit(user.id, enabled ? `admin.${short}_enabled` : `admin.${short}_disabled`, "system", key);
+    return NextResponse.json({ key, enabled });
+  }
+
+  if (action === "toggle_user_upload_category") {
+    const targetId = String(body.user_id || "");
+    if (!targetId) return NextResponse.json({ error: "Missing user_id" }, { status: 400 });
+    const key = String(body.key || "");
+    if (!UPLOAD_CATEGORY_KEYS.includes(key)) {
+      return NextResponse.json({ error: `Unknown media category: ${key}` }, { status: 400 });
+    }
+    const enabled = body.enabled === true || body.enabled === 1 || body.enabled === "1";
+    const row = await db.get<{ id: string }>("SELECT id FROM users WHERE id = ?", targetId);
+    if (!row) return NextResponse.json({ error: "User not found" }, { status: 404 });
+    // key is whitelisted to known column names — never raw user input
+    await db.run(`UPDATE users SET ${key} = ? WHERE id = ?`, enabled ? 1 : 0, targetId);
+    const short = key.replace(/^upload_/, "").replace(/_enabled$/, "");
+    await logAudit(user.id, enabled ? `admin.user_${short}_enabled` : `admin.user_${short}_disabled`, "user", targetId);
+    return NextResponse.json({ key, enabled });
   }
 
   if (action === "toggle_user_media_uploads") {

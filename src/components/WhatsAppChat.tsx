@@ -276,6 +276,7 @@ export default function WhatsAppChat({
     const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("purpose", "chat");
     const res = await fetch("/api/media/upload", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
@@ -305,6 +306,7 @@ export default function WhatsAppChat({
         const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
         const fd = new FormData();
         fd.append("file", file);
+        fd.append("purpose", "voice");
         const res = await fetch("/api/media/upload", { method: "POST", body: fd });
         const data = await res.json();
         if (res.ok) {

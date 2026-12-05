@@ -13,6 +13,10 @@ const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "imag
   "audio/wav": { ext: ".wav", maxBytes: 5 * 1024 * 1024, kind: "audio" },
 };
 
+export function mediaKindForMime(mime: string): "image" | "video" | "audio" | null {
+  return ALLOWED_TYPES[mime]?.kind ?? null;
+}
+
 function verifyMagicBytes(buf: Buffer, mime: string): boolean {
   if (buf.length < 4) return false;
   if (mime === "image/jpeg") return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
