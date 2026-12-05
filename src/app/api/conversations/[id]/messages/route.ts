@@ -11,6 +11,13 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
+  const prevRow = await db.get<{ last_read_at: number | null }>(
+    "SELECT last_read_at FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    user.id
+  );
+  const prevLastReadAt = Number(prevRow?.last_read_at || 0);
+
   await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
 
   const messages = await db.all(

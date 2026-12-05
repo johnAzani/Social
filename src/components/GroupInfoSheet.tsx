@@ -227,7 +227,7 @@ export default function GroupInfoSheet({
         return;
       }
       showToast("Group deleted");
-      onLeft();
+      onExited();
       onClose();
     } finally {
       setBusy(false);
