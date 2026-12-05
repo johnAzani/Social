@@ -179,8 +179,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const messageId = String(body.message_id || "");
   const action = String(body.action || "");
 
-  const msg = await db.get<{ id: string; sender_id: string; reactions: string }>(
-    "SELECT id, sender_id, COALESCE(reactions, '{}') as reactions FROM messages WHERE id = ? AND conversation_id = ?",
+  const msg = await db.get<{ id: string; sender_id: string; reactions: string; is_deleted: number }>(
+    "SELECT id, sender_id, COALESCE(reactions, '{}') as reactions, COALESCE(is_deleted, 0) as is_deleted FROM messages WHERE id = ? AND conversation_id = ?",
     messageId,
     id
   );
@@ -195,6 +195,41 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       messageId
     );
     return NextResponse.json({ ok: true });
+  }
+
+  if (action === "pin" || action === "unpin") {
+    const conv = await db.get<{ is_group: number }>(
+      "SELECT COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
+      id
+    );
+    if (!conv || Number(conv.is_group) !== 1) {
+      return NextResponse.json({ error: "Pinning is only available in group chats" }, { status: 400 });
+    }
+    const mem = await db.get<{ is_admin: number }>(
+      "SELECT COALESCE(is_admin, 0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+      id,
+      user.id
+    );
+    const isGroupAdmin = Number(mem?.is_admin || 0) === 1 || user.role === "admin";
+    if (!isGroupAdmin) {
+      return NextResponse.json({ error: "Only group admins can pin messages" }, { status: 403 });
+    }
+    if (action === "pin") {
+      if (Number(msg.is_deleted) === 1) {
+        return NextResponse.json({ error: "Cannot pin a deleted message" }, { status: 400 });
+      }
+      const count = await db.get<{ c: number }>(
+        "SELECT COUNT(*) as c FROM messages WHERE conversation_id = ? AND pinned_at > 0",
+        id
+      );
+      if (Number(count?.c || 0) >= 3) {
+        return NextResponse.json({ error: "Only 3 pinned messages per group — unpin one first" }, { status: 400 });
+      }
+      await db.run("UPDATE messages SET pinned_at = ?, pinned_by = ? WHERE id = ?", Date.now(), user.id, messageId);
+      return NextResponse.json({ ok: true, pinned: true });
+    }
+    await db.run("UPDATE messages SET pinned_at = 0, pinned_by = '' WHERE id = ?", messageId);
+    return NextResponse.json({ ok: true, pinned: false });
   }
 
   if (action === "react") {
