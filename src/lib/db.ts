@@ -405,6 +405,12 @@ const SCHEMA_STATEMENTS = [
     summary TEXT DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_by TEXT DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0
+  )`,
   `CREATE TABLE IF NOT EXISTS push_tokens (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -444,6 +450,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN wallet_balance_ngn INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN media_uploads_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE posts ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversations ADD COLUMN title TEXT DEFAULT ''",

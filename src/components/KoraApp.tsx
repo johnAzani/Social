@@ -39,6 +39,7 @@ import {
   Lock,
   Sparkles,
   Database,
+  HardDrive,
 } from "lucide-react";
 import type {
   User,
@@ -262,7 +263,23 @@ export default function KoraApp() {
     users: Array<Record<string, unknown>>;
     auditLogs: Array<Record<string, unknown>>;
     backups: Array<Record<string, unknown>>;
+    settings?: { media_uploads_enabled?: boolean };
+    media?: {
+      assets: number;
+      bytes: number;
+      limit_bytes: number;
+      by_kind: Array<{ kind: string; assets: number; bytes: number }>;
+      largest: Array<Record<string, unknown>>;
+    };
   } | null>(null);
+
+  const fmtBytes = (n: number) => {
+    const v = Number(n || 0);
+    if (v < 1024) return `${v} B`;
+    if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+    if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -2765,6 +2782,147 @@ export default function KoraApp() {
                 </button>
               </div>
 
+              {/* Media upload controls + storage monitor */}
+              <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                      <ImageIcon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold uppercase text-emerald-400">Media Uploads</h3>
+                      <p className={`text-[11px] ${subtleText}`}>
+                        {adminData.settings?.media_uploads_enabled !== false
+                          ? "Enabled platform-wide"
+                          : "Disabled platform-wide"}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={adminData.settings?.media_uploads_enabled !== false}
+                    aria-label="Toggle media uploads platform-wide"
+                    onClick={async () => {
+                      const next = !(adminData.settings?.media_uploads_enabled !== false);
+                      setAdminData((cur) =>
+                        cur ? { ...cur, settings: { ...cur.settings, media_uploads_enabled: next } } : cur
+                      );
+                      try {
+                        const res = await fetch("/api/admin", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ action: "toggle_media_uploads", enabled: next }),
+                        });
+                        const d = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          setAdminData((cur) =>
+                            cur ? { ...cur, settings: { ...cur.settings, media_uploads_enabled: !next } } : cur
+                          );
+                          showToast(d.error || "Could not update media upload setting");
+                          return;
+                        }
+                        showToast(next ? "Media uploads enabled platform-wide" : "Media uploads disabled platform-wide");
+                        void loadAdmin();
+                      } catch {
+                        setAdminData((cur) =>
+                          cur ? { ...cur, settings: { ...cur.settings, media_uploads_enabled: !next } } : cur
+                        );
+                        showToast("Network error — setting not changed");
+                      }
+                    }}
+                    className={`relative w-12 h-7 rounded-full transition shrink-0 ${
+                      adminData.settings?.media_uploads_enabled !== false ? "bg-emerald-600" : "bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                        adminData.settings?.media_uploads_enabled !== false ? "left-6" : "left-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+                <p className={`text-[11px] leading-relaxed ${subtleText}`}>
+                  When off, uploads (posts, stories, avatars, covers, chat photos, voice notes) are rejected for every
+                  account until you turn them back on — useful for incident response or abuse containment.
+                </p>
+              </div>
+
+              {adminData.media && (
+                <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase text-sky-400 flex items-center gap-1.5">
+                      <HardDrive className="w-4 h-4" /> Storage Monitor · R2 Free Tier
+                    </h3>
+                    <span className={`text-[11px] ${subtleText}`}>{adminData.media.assets} files stored</span>
+                  </div>
+                  {(() => {
+                    const used = Number(adminData.media?.bytes || 0);
+                    const limit = Number(adminData.media?.limit_bytes || 1);
+                    const pct = Math.min(100, (used / limit) * 100);
+                    const barColor = pct < 60 ? "bg-emerald-500" : pct < 80 ? "bg-amber-500" : "bg-rose-500";
+                    const remaining = Math.max(0, limit - used);
+                    return (
+                      <>
+                        <div className="flex items-end justify-between gap-2">
+                          <div>
+                            <div className="text-2xl font-black leading-none">{fmtBytes(used)}</div>
+                            <div className={`text-[11px] mt-1 ${subtleText}`}>
+                              used of {fmtBytes(limit)} free · {fmtBytes(remaining)} remaining
+                            </div>
+                          </div>
+                          <div
+                            className={`text-sm font-bold ${
+                              pct < 60 ? "text-emerald-400" : pct < 80 ? "text-amber-400" : "text-rose-400"
+                            }`}
+                          >
+                            {pct.toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="h-2.5 rounded-full bg-zinc-800 overflow-hidden" aria-hidden="true">
+                          <div
+                            style={{ width: `${Math.max(pct, 1.5)}%` }}
+                            className={`h-full rounded-full transition-all ${barColor}`}
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          {adminData.media.by_kind.length === 0 && (
+                            <div className={`col-span-3 text-[11px] ${subtleText}`}>No media uploaded yet.</div>
+                          )}
+                          {adminData.media.by_kind.map((k) => (
+                            <div key={k.kind} className="rounded-xl border border-zinc-800/60 p-2 text-center">
+                              <div className="text-[10px] uppercase font-bold text-zinc-400">{k.kind}</div>
+                              <div className="text-sm font-black mt-0.5">{fmtBytes(Number(k.bytes))}</div>
+                              <div className={`text-[10px] ${subtleText}`}>{k.assets} file{k.assets === 1 ? "" : "s"}</div>
+                            </div>
+                          ))}
+                        </div>
+                        {adminData.media.largest.length > 0 && (
+                          <div>
+                            <div className="text-[10px] uppercase font-bold text-zinc-400 mb-1">Largest files</div>
+                            <div className="space-y-1">
+                              {adminData.media.largest.map((f) => (
+                                <div
+                                  key={String(f.id)}
+                                  className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-zinc-800/40 last:border-0"
+                                >
+                                  <span className="truncate text-zinc-300" title={String(f.filename)}>
+                                    {String(f.filename)}
+                                  </span>
+                                  <span className={`shrink-0 ${subtleText}`}>
+                                    @{String(f.username)} · {fmtBytes(Number(f.size_bytes || 0))}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
                   { label: "Users", val: adminData.stats.users },
@@ -2812,29 +2970,56 @@ export default function KoraApp() {
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <h3 className="text-xs font-bold uppercase text-emerald-400">Users Management</h3>
-                {adminData.users.map((u) => (
-                  <div key={String(u.id)} className="flex items-center justify-between text-xs py-1.5 border-b border-zinc-800/50 last:border-0">
-                    <div>
+                {adminData.users.map((u) => {
+                  const mediaOff = Number(u.media_uploads_enabled ?? 1) === 0;
+                  return (
+                  <div key={String(u.id)} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-zinc-800/50 last:border-0">
+                    <div className="min-w-0">
                       <span className="font-semibold">@{String(u.username)}</span> ({String(u.role)})
                       {u.is_suspended ? <span className="ml-2 text-rose-400">SUSPENDED</span> : null}
+                      {mediaOff ? <span className="ml-2 text-amber-400">MEDIA OFF</span> : null}
                     </div>
-                    {u.role !== "admin" && (
-                      <button
-                        onClick={async () => {
-                          await fetch("/api/admin", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ action: "toggle_suspend", user_id: u.id }),
-                          });
-                          void loadAdmin();
-                        }}
-                        className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400"
-                      >
-                        {u.is_suspended ? "Unsuspend" : "Suspend"}
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {u.role !== "admin" && (
+                        <button
+                          onClick={async () => {
+                            const next = !mediaOff;
+                            await fetch("/api/admin", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "toggle_user_media_uploads", user_id: u.id, enabled: next }),
+                            });
+                            void loadAdmin();
+                          }}
+                          title={mediaOff ? "Re-enable media uploads for this user" : "Disable media uploads for this user"}
+                          className={`px-2.5 py-1 rounded-lg border ${
+                            mediaOff
+                              ? "border-emerald-500/40 text-emerald-400"
+                              : "border-amber-500/40 text-amber-400"
+                          }`}
+                        >
+                          {mediaOff ? "Media on" : "Media off"}
+                        </button>
+                      )}
+                      {u.role !== "admin" && (
+                        <button
+                          onClick={async () => {
+                            await fetch("/api/admin", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ action: "toggle_suspend", user_id: u.id }),
+                            });
+                            void loadAdmin();
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400"
+                        >
+                          {u.is_suspended ? "Unsuspend" : "Suspend"}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
