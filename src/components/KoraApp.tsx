@@ -496,35 +496,47 @@ export default function KoraApp() {
     activeChatStateRef.current = { view, activeConvId };
   }, [view, activeConvId]);
 
-  const sendPhoneNotification = useCallback((title: string, body: string, tag = "kora-notif") => {
-    try {
-      if (typeof window === "undefined" || !("Notification" in window)) return;
-      if (Notification.permission !== "granted") return;
-      if ("serviceWorker" in navigator) {
-        navigator.serviceWorker
-          .getRegistration()
-          .then((reg) => {
-            if (reg) {
-              void reg.showNotification(title, {
+  const sendPhoneNotification = useCallback(
+    (title: string, body: string, tag = "kora-notif", opts: { image?: string; url?: string; senderAvatar?: string } = {}) => {
+      try {
+        if (typeof window === "undefined" || !("Notification" in window)) return;
+        if (Notification.permission !== "granted") return;
+        const richOptions: Record<string, unknown> = {
+          body,
+          icon: opts.senderAvatar || "/icons/icon-192.png",
+          badge: "/icons/badge-96.png",
+          tag,
+          vibrate: [120, 60, 180],
+          timestamp: Date.now(),
+          renotify: true,
+          data: { url: opts.url || "/" },
+        };
+        if (opts.image) richOptions.image = opts.image;
+        const post = (target: ServiceWorkerRegistration | null) => {
+          if (target) {
+            void target.showNotification(title, richOptions as unknown as NotificationOptions);
+          } else {
+            try {
+              new Notification(title, {
                 body,
-                icon: "/icons/icon-192.png",
-                badge: "/icons/icon-192.png",
+                icon: opts.senderAvatar || "/icons/icon-192.png",
                 tag,
               });
-            } else {
-              new Notification(title, { body, icon: "/icons/icon-192.png", tag });
-            }
-          })
-          .catch(() => {
-            try {
-              new Notification(title, { body, icon: "/icons/icon-192.png", tag });
             } catch {}
-          });
-      } else {
-        new Notification(title, { body, icon: "/icons/icon-192.png", tag });
-      }
-    } catch {}
-  }, []);
+          }
+        };
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker
+            .getRegistration()
+            .then((reg) => post(reg || null))
+            .catch(() => post(null));
+        } else {
+          post(null);
+        }
+      } catch {}
+    },
+    []
+  );
 
   // Handle ?invite=<code> group invite links
   useEffect(() => {
@@ -597,9 +609,10 @@ export default function KoraApp() {
           if (perm === "granted") {
             notifPromptedRef.current = true;
             sendPhoneNotification(
-              "Kora Notifications Active",
-              "You will now receive chat & activity alerts on your phone.",
-              "kora-welcome"
+              "Welcome to Kora 🔔",
+              "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+              "kora-welcome",
+              { image: "/icons/notif-hero.jpg", url: "/" }
             );
           }
         })
@@ -614,9 +627,10 @@ export default function KoraApp() {
             setNotifPerm(perm);
             if (perm === "granted") {
               sendPhoneNotification(
-                "Kora Notifications Active",
-                "You will now receive chat & activity alerts on your phone.",
-                "kora-welcome"
+                "Welcome to Kora 🔔",
+                "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                "kora-welcome",
+                { image: "/icons/notif-hero.jpg", url: "/" }
               );
             }
           })
@@ -649,7 +663,11 @@ export default function KoraApp() {
         const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
         if (freshUnread.length > 0) {
           const newest = freshUnread[0];
-          sendPhoneNotification("Kora", newest.message, `kora-act-${newest.id}`);
+          const actor = newest.actor_name || newest.actor_username || "";
+          sendPhoneNotification(actor ? `Kora · ${actor}` : "Kora Activity", newest.message, `kora-act-${newest.id}`, {
+            senderAvatar: newest.actor_avatar || undefined,
+            url: "/",
+          });
         }
       }
       list.forEach((n) => seenNotifIdsRef.current.add(n.id));
@@ -681,7 +699,8 @@ export default function KoraApp() {
               sendPhoneNotification(
                 c.peer_name || "New Message",
                 c.last_message || "Sent you a message",
-                `kora-chat-${c.id}`
+                `kora-chat-${c.id}`,
+                { senderAvatar: c.peer_avatar || undefined, url: "/" }
               );
             }
           }
@@ -3770,9 +3789,10 @@ export default function KoraApp() {
                   if (perm === "granted") {
                     setNotifHint("");
                     sendPhoneNotification(
-                      "Kora Notifications Active",
-                      "You will now receive chat & activity alerts on your phone.",
-                      "kora-welcome"
+                      "Welcome to Kora 🔔",
+                      "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                      "kora-welcome",
+                      { image: "/icons/notif-hero.jpg", url: "/" }
                     );
                   } else if (perm === "denied") {
                     setNotifHint(
@@ -3800,9 +3820,10 @@ export default function KoraApp() {
                   if (perm === "granted") {
                     setNotifHint("");
                     sendPhoneNotification(
-                      "Kora Notifications Active",
-                      "You will now receive chat & activity alerts on your phone.",
-                      "kora-welcome"
+                      "Welcome to Kora 🔔",
+                      "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                      "kora-welcome",
+                      { image: "/icons/notif-hero.jpg", url: "/" }
                     );
                   } else {
                     setNotifHint("Still blocked or not granted yet. Enable notifications for this site in Site Settings, then tap this again.");
