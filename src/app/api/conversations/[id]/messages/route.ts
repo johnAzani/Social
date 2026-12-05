@@ -119,6 +119,43 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mid
   );
 
+  // Best-effort native push to other conversation members (no-op until FCM_SERVICE_ACCOUNT is configured)
+  try {
+    const others = await db.all<{ user_id: string }>(
+      "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?",
+      id,
+      user.id
+    );
+    if (others.length) {
+      const conv = await db.get<{ title: string; is_group: number }>(
+        "SELECT COALESCE(title, '') as title, COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
+        id
+      );
+      const senderName = String((msg as { sender_name?: string })?.sender_name || user.username || "Kora");
+      const preview = content
+        ? content.slice(0, 140)
+        : mediaMime.startsWith("image/")
+        ? "📷 Photo"
+        : mediaMime.startsWith("video/")
+        ? "🎬 Video"
+        : mediaMime.startsWith("audio/")
+        ? "🎤 Voice note"
+        : "Sent you a message";
+      const isGroup = Number(conv?.is_group || 0) === 1;
+      const title = isGroup && conv?.title ? `${conv.title}`.slice(0, 80) : senderName;
+      const body = isGroup ? `${senderName}: ${preview}` : preview;
+      const { sendFcmPush } = await import("@/lib/fcm");
+      await sendFcmPush(
+        others.map((o) => o.user_id),
+        title,
+        body,
+        { tag: `kora-chat-${id}`, url: "/" }
+      );
+    }
+  } catch {
+    // never let push delivery break messaging
+  }
+
   return NextResponse.json({ message: msg }, { status: 201 });
 }
 

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -25,6 +26,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.parseColor("#0b141a"));
         getWindow().setNavigationBarColor(Color.parseColor("#0b141a"));
+        ensureNotificationChannel();
+        requestNotificationPermissionIfNeeded();
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0b141a"));
@@ -65,7 +68,29 @@ public class MainActivity extends Activity {
         });
 
         setContentView(webView);
+        webView.addJavascriptInterface(new AndroidPushBridge(this), "AndroidPush");
         webView.loadUrl(APP_URL);
+    }
+
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.NotificationChannel channel = new android.app.NotificationChannel(
+                    KoraMessagingService.CHANNEL_ID,
+                    KoraMessagingService.CHANNEL_NAME,
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Chat messages, likes, comments and other Kora alerts");
+            channel.enableVibration(true);
+            channel.setLightColor(Color.parseColor("#00a884"));
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(channel);
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 42);
+        }
     }
 
     @Override

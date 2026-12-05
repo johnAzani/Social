@@ -580,6 +580,38 @@ export default function KoraApp() {
     notifPromptedRef.current = false;
   }, [me?.id]);
 
+  // Register the native Android FCM token (when running inside the Kora APK) with the server
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    let lastToken = "";
+    const sync = () => {
+      try {
+        const bridge = (window as unknown as { AndroidPush?: { getFcmToken?: () => string } }).AndroidPush;
+        const token = bridge?.getFcmToken?.() || "";
+        if (!token || token === lastToken) return;
+        lastToken = token;
+        fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fcmToken: token }),
+        }).catch(() => {
+          lastToken = "";
+        });
+      } catch {
+        // not running inside the APK — ignore
+      }
+    };
+    sync();
+    const id = window.setInterval(sync, 30000);
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [me?.id]);
+
   // Continuously sync notification permission for already-logged-in users
   useEffect(() => {
     if (!me || typeof window === "undefined" || !("Notification" in window)) return;
