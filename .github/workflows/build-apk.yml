@@ -58,6 +58,18 @@ jobs:
           path: ${{ runner.temp }}/gradle-build.log
           if-no-files-found: ignore
 
+      - name: Surface Gradle error as annotations
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/gradle-build.log" ]; then
+            echo "::error::last lines of gradle-build.log:"
+            tail -25 "$RUNNER_TEMP/gradle-build.log" | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{ gsub(/\\/, "\\\\"); printf "::error::%s\\n", $0 }'
+            grep -n -iE "what went wrong|error|exception|cannot|missing|failed" "$RUNNER_TEMP/gradle-build.log" | head -8 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{ gsub(/\\/, "\\\\"); printf "::error::%s\\n", $0 }'
+          else
+            echo "::error::gradle-build.log not found"
+          fi
+
       - name: Publish Kora-Android.apk to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
