@@ -597,7 +597,15 @@ export default function WhatsAppChat({
               {/* Messages List */}
               <div
                 ref={messagesContainerRef}
-                className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto overscroll-contain sm:max-h-[460px] ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
+                style={{
+                  backgroundImage: dark ? "url('/chat-bg-dark.jpg')" : "url('/chat-bg-light.jpg')",
+                  backgroundSize: "cover",
+                  backgroundPosition: "center",
+                  backgroundColor: dark ? "#0b141a" : "#efeae2",
+                }}
+                className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto overscroll-contain sm:max-h-[460px] ${
+                  dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
+                }`}
               >
                 {(() => {
                   let firstUnreadIdx = -1;
@@ -630,10 +638,10 @@ export default function WhatsAppChat({
                   return (
                     <React.Fragment key={m.id}>
                       {showUnreadSep && (
-                        <div className="flex justify-center my-2">
+                        <div className="flex justify-center my-2.5">
                           <span
-                            className={`px-3.5 py-1 rounded-full text-xs font-medium shadow-sm ${
-                              dark ? "bg-[#182229] text-zinc-100" : "bg-white text-zinc-700 border border-zinc-200"
+                            className={`px-4 py-[7px] rounded-xl text-[13px] font-bold shadow-md tracking-wide ${
+                              dark ? "bg-[#182229] text-zinc-100 border border-white/5" : "bg-white text-zinc-800 border border-zinc-200"
                             }`}
                           >
                             {initialUnreadCount} {initialUnreadCount === 1 ? "unread message" : "unread messages"}
@@ -641,10 +649,10 @@ export default function WhatsAppChat({
                         </div>
                       )}
                       {showDateSep && (
-                        <div className="flex justify-center my-2">
+                        <div className="flex justify-center my-2.5">
                           <span
-                            className={`px-3 py-1 rounded-lg text-[11px] font-medium shadow-sm ${
-                              dark ? "bg-[#182229] text-zinc-400" : "bg-white/90 text-zinc-600 border border-zinc-200"
+                            className={`px-4 py-[7px] rounded-xl text-[13px] font-bold shadow-md tracking-wide ${
+                              dark ? "bg-[#182229] text-zinc-100 border border-white/5" : "bg-white text-zinc-800 border border-zinc-200"
                             }`}
                           >
                             {fmtDateLabel(m.created_at)}
