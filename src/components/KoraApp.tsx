@@ -176,6 +176,7 @@ export default function KoraApp() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifPerm, setNotifPerm] = useState<string>("default");
+  const [notifHint, setNotifHint] = useState("");
   const lastNotifIdRef = useRef<string | null>(null);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -3751,42 +3752,71 @@ export default function KoraApp() {
               <h3 className="text-base font-bold">Notifications Required</h3>
               <p className={`text-xs leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-600"}`}>
                 {notifPerm === "denied"
-                  ? "Notifications are currently blocked. Please enable them in your browser or phone Site Settings (Notifications → Allow) to continue using Kora."
+                  ? "Notifications are blocked for Kora. Turn them on in your browser or phone Site Settings (Notifications → Allow), or tap Enable below and allow the prompt if your browser shows one."
                   : "Kora requires notifications to be enabled so you never miss likes, comments, or direct messages."}
               </p>
             </div>
-            {notifPerm === "denied" ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if ("Notification" in window) setNotifPerm(Notification.permission);
-                }}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
-              >
-                I&apos;ve Enabled It — Check Again
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  Notification.requestPermission()
-                    .then((perm) => {
-                      setNotifPerm(perm);
-                      if (perm === "granted") {
-                        sendPhoneNotification(
-                          "Kora Notifications Active",
-                          "You will now receive chat & activity alerts on your phone.",
-                          "kora-welcome"
-                        );
-                      }
-                    })
-                    .catch(() => {});
-                }}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
-              >
-                Enable Notifications
-              </button>
+            {notifHint && (
+              <p className="text-[11px] leading-relaxed text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                {notifHint}
+              </p>
             )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const perm = await Notification.requestPermission();
+                  setNotifPerm(perm);
+                  if (perm === "granted") {
+                    setNotifHint("");
+                    sendPhoneNotification(
+                      "Kora Notifications Active",
+                      "You will now receive chat & activity alerts on your phone.",
+                      "kora-welcome"
+                    );
+                  } else if (perm === "denied") {
+                    setNotifHint(
+                      "The browser blocked the prompt. Tap the lock/tune icon next to the address bar → Site settings → Notifications → Allow, then tap “I've Enabled It — Check Again”."
+                    );
+                  } else {
+                    setNotifHint("Permission not granted yet. Tap Enable Notifications to try again.");
+                  }
+                } catch {
+                  setNotifHint(
+                    "Couldn't open the permission prompt. Open Site Settings → Notifications → Allow, then tap “I've Enabled It — Check Again”."
+                  );
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+            >
+              Enable Notifications
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if ("Notification" in window) {
+                  const perm = Notification.permission;
+                  setNotifPerm(perm);
+                  if (perm === "granted") {
+                    setNotifHint("");
+                    sendPhoneNotification(
+                      "Kora Notifications Active",
+                      "You will now receive chat & activity alerts on your phone.",
+                      "kora-welcome"
+                    );
+                  } else {
+                    setNotifHint("Still blocked or not granted yet. Enable notifications for this site in Site Settings, then tap this again.");
+                  }
+                }
+              }}
+              className={`w-full py-2 rounded-xl text-[11px] font-semibold transition ${
+                dark
+                  ? "border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                  : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100"
+              }`}
+            >
+              I&apos;ve Enabled It — Check Again
+            </button>
           </div>
         </div>
       )}
