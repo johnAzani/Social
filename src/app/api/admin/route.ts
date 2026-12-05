@@ -26,14 +26,58 @@ export async function GET() {
   );
 
   const users = await db.all(
-    `SELECT id, username, email, display_name, role, is_verified, is_suspended, created_at
+    `SELECT id, username, email, display_name, role, is_verified, is_suspended,
+            COALESCE(media_uploads_enabled, 1) as media_uploads_enabled,
+            created_at
      FROM users ORDER BY created_at DESC LIMIT 50`
   );
+
+  // Media upload settings (global platform switch)
+  const mediaFlagRow = await db.get<{ value: string }>(
+    "SELECT value FROM app_settings WHERE key = 'media_uploads_enabled'"
+  );
+  const settings = {
+    media_uploads_enabled: !mediaFlagRow || String(mediaFlagRow.value) !== "0",
+  };
+
+  // Storage monitor (media held by Kora; page views billed from the same R2 free tier)
+  const storage = await db.get<{ assets: number; bytes: number }>(
+    "SELECT COUNT(*) as assets, COALESCE(SUM(size_bytes), 0) as bytes FROM media_assets"
+  );
+  const byKind = await db.all<{ kind: string; assets: number; bytes: number }>(
+    `SELECT
+       CASE
+         WHEN mime_type LIKE 'image/%' THEN 'image'
+         WHEN mime_type LIKE 'video/%' THEN 'video'
+         WHEN mime_type LIKE 'audio/%' THEN 'audio'
+         ELSE 'other'
+       END as kind,
+       COUNT(*) as assets,
+       COALESCE(SUM(size_bytes), 0) as bytes
+     FROM media_assets
+     GROUP BY kind`
+  );
+  const largest = await db.all<{ id: string; filename: string; mime_type: string; size_bytes: number; created_at: number; username: string }>(
+    `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.created_at,
+            COALESCE(u.username, 'unknown') as username
+     FROM media_assets m
+     LEFT JOIN users u ON u.id = m.uploader_id
+     ORDER BY m.size_bytes DESC
+     LIMIT 6`
+  );
+  const R2_FREE_LIMIT_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB/month R2 free tier
+  const media = {
+    assets: Number(storage?.assets || 0),
+    bytes: Number(storage?.bytes || 0),
+    limit_bytes: R2_FREE_LIMIT_BYTES,
+    by_kind: byKind.map((k) => ({ kind: k.kind, assets: Number(k.assets || 0), bytes: Number(k.bytes || 0) })),
+    largest,
+  };
 
   const auditLogs = await db.all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 30");
   const backups = await db.all("SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 15");
 
-  return NextResponse.json({ stats, reports, users, auditLogs, backups });
+  return NextResponse.json({ stats, reports, users, auditLogs, backups, settings, media });
 }
 
 export async function POST(req: Request) {
@@ -45,6 +89,31 @@ export async function POST(req: Request) {
   const body = await req.json();
   const action = String(body.action || "");
   const db = await getDb();
+
+  if (action === "toggle_media_uploads") {
+    const enabled = body.enabled === true || body.enabled === 1 || body.enabled === "1";
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_by, updated_at)
+       VALUES ('media_uploads_enabled', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      enabled ? "1" : "0",
+      user.id,
+      Date.now()
+    );
+    await logAudit(user.id, enabled ? "admin.media_uploads_enabled" : "admin.media_uploads_disabled", "system", "media_uploads_enabled");
+    return NextResponse.json({ media_uploads_enabled: enabled });
+  }
+
+  if (action === "toggle_user_media_uploads") {
+    const targetId = String(body.user_id || "");
+    if (!targetId) return NextResponse.json({ error: "Missing user_id" }, { status: 400 });
+    const enabled = body.enabled === true || body.enabled === 1 || body.enabled === "1";
+    const row = await db.get<{ id: string }>("SELECT id FROM users WHERE id = ?", targetId);
+    if (!row) return NextResponse.json({ error: "User not found" }, { status: 404 });
+    await db.run("UPDATE users SET media_uploads_enabled = ? WHERE id = ?", enabled ? 1 : 0, targetId);
+    await logAudit(user.id, enabled ? "admin.user_media_enabled" : "admin.user_media_disabled", "user", targetId);
+    return NextResponse.json({ media_uploads_enabled: enabled });
+  }
 
   if (action === "toggle_suspend") {
     const targetId = String(body.user_id || "");
