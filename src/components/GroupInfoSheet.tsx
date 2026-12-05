@@ -71,6 +71,7 @@ export default function GroupInfoSheet({
   const [busy, setBusy] = useState(false);
 
   const [adding, setAdding] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [following, setFollowing] = useState<Member[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [contactFilter, setContactFilter] = useState("");
@@ -189,6 +190,48 @@ export default function GroupInfoSheet({
       } catch {}
     }
     await copyInviteLink(code);
+  };
+
+  const toggleMemberAdmin = async (m: Member) => {
+    if (busy) return;
+    const nextAdmin = !Number(m.is_admin);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/members/${m.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_admin: nextAdmin }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not update admin role");
+        return;
+      }
+      showToast(nextAdmin ? `${m.display_name} is now an admin` : `${m.display_name} is no longer an admin`);
+      await load();
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteGroup = async () => {
+    if (busy) return;
+    if (!window.confirm(`Permanently delete "${info?.conversation.title || "this group"}" for everyone? This cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not delete group");
+        return;
+      }
+      showToast("Group deleted");
+      onLeft();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const toggleOnlyAdminsSend = async () => {
@@ -549,9 +592,14 @@ export default function GroupInfoSheet({
                     <div key={m.id} className="flex items-center gap-3 px-5 py-2">
                       <Avatar name={m.display_name} url={m.avatar_url} size="sm" />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                        <div className="text-xs font-semibold truncate flex items-center gap-1.5 flex-wrap">
                           {m.display_name}
                           {isMe && <span className={`text-[10px] font-normal ${subtle}`}>(You)</span>}
+                          {m.id === info.conversation.created_by && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-bold">
+                              creator
+                            </span>
+                          )}
                           {Number(m.is_admin) ? (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center gap-0.5">
                               <ShieldCheck className="w-2.5 h-2.5" /> admin
@@ -563,13 +611,25 @@ export default function GroupInfoSheet({
                         </div>
                       </div>
                       {isAdmin && !isMe && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRemove(m)}
-                          className="text-[11px] font-bold text-rose-400 px-2 py-1 rounded-lg hover:bg-rose-500/10 shrink-0"
-                        >
-                          Remove
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {m.id !== info.conversation.created_by && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void toggleMemberAdmin(m)}
+                              className="text-[11px] font-semibold text-emerald-400 px-2 py-1 rounded-lg hover:bg-emerald-500/10"
+                            >
+                              {Number(m.is_admin) ? "Dismiss" : "Make admin"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemove(m)}
+                            className="text-[11px] font-bold text-rose-400 px-2 py-1 rounded-lg hover:bg-rose-500/10"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
@@ -617,18 +677,41 @@ export default function GroupInfoSheet({
           </div>
         )}
 
-        {/* Exit group */}
-        {!confirmExit && (
-          <button
-            type="button"
-            onClick={() => setConfirmExit(true)}
-            className={`shrink-0 w-full flex items-center gap-3 px-5 py-3.5 text-left border-t font-bold text-rose-400 hover:bg-rose-500/10 ${
-              dark ? "border-[#222e35]" : "border-zinc-200"
-            }`}
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="text-sm">Exit group</span>
-          </button>
+        {/* Group settings (tucked away so Exit / Delete aren't tapped accidentally) */}
+        {!confirmExit && info && (
+          <div className={`shrink-0 border-t ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((v) => !v)}
+              className={`w-full flex items-center justify-between px-5 py-3 text-left text-xs font-semibold ${subtle} hover:bg-white/5`}
+            >
+              <span>Group settings</span>
+              <span>{settingsOpen ? "▲" : "▼"}</span>
+            </button>
+            {settingsOpen && (
+              <div className="px-5 pb-3 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmExit(true)}
+                  className="w-full flex items-center gap-3 py-2 text-left text-xs font-bold text-rose-400 hover:bg-rose-500/10 rounded-lg px-2"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Exit group</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void deleteGroup()}
+                    className="w-full flex items-center gap-3 py-2 text-left text-xs font-bold text-rose-500 hover:bg-rose-500/10 rounded-lg px-2"
+                  >
+                    <X className="w-4 h-4" />
+                    <span>Delete group permanently</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
