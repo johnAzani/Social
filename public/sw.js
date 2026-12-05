@@ -1,18 +1,6 @@
 // Kora Offline-First PWA Service Worker
-const CACHE_NAME = "kora-offline-v10";
-const SHELL_URLS = ["/", "/manifest.json"];
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ("focus" in client) return client.focus();
-      }
-      if (self.clients.openWindow) return self.clients.openWindow("/");
-    })
-  );
-});
+const CACHE_NAME = "kora-offline-v11";
+const SHELL_URLS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -80,16 +68,19 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || "Kora", {
       body: payload.body || "New activity on Kora",
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      icon: payload.icon || "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
       tag: payload.tag || "kora-push",
       vibrate: [120, 60, 120],
+      timestamp: Date.now(),
+      image: payload.image,
+      renotify: true,
       data: { url: payload.url || "/" },
     })
   );
 });
 
-// Handle tapping a device notification — focus or open Kora
+// Handle tapping a device notification — focus an open Kora window or open one at the target URL
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
