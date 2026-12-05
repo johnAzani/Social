@@ -1,0 +1,45 @@
+name: Deploy to Cloudflare Workers
+
+# Builds the OpenNext bundle and deploys to the kora-social Worker on every
+# push to main (and can be triggered manually from the Actions tab).
+# Requires repo secrets: CLOUDFLARE_API_TOKEN (scoped Workers edit token)
+# and CLOUDFLARE_ACCOUNT_ID (32-char hex from the Cloudflare dashboard).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Build for Cloudflare
+        run: npm run build:cf
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
