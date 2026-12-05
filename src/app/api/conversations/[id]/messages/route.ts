@@ -151,6 +151,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         body,
         { tag: `kora-chat-${id}`, url: "/" }
       );
+      const { sendWebPush } = await import("@/lib/webpush");
+      await sendWebPush(
+        others.map((o) => o.user_id),
+        title,
+        body,
+        { tag: `kora-chat-${id}`, url: "/" }
+      );
     }
   } catch {
     // never let push delivery break messaging

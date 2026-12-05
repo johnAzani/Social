@@ -580,6 +580,55 @@ export default function KoraApp() {
     notifPromptedRef.current = false;
   }, [me?.id]);
 
+  // Subscribe the browser to Web Push (VAPID) so Chrome can notify even when Kora is closed
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    let cancelled = false;
+    const urlBase64ToUint8Array = (base64String: string) => {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    };
+    (async () => {
+      try {
+        const res = await fetch("/api/push/subscribe", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) return;
+        const { vapidPublicKey } = await res.json();
+        if (!vapidPublicKey) return;
+        const registration = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+        if (cancelled) return;
+        let subscription = await registration.pushManager.getSubscription();
+        if (!subscription) {
+          if (Notification.permission !== "granted") return; // permission is handled by the mandatory gate
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as any,
+          });
+        }
+        const json = subscription.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+        if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+        await fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+        });
+      } catch {
+        // push not available in this browser — fail silently
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [me?.id]);
+
   // Register the native Android FCM token (when running inside the Kora APK) with the server
   useEffect(() => {
     if (!me || typeof window === "undefined") return;
