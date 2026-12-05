@@ -236,20 +236,28 @@ export default function GroupInfoSheet({
 
   const toggleOnlyAdminsSend = async () => {
     if (!info || busy) return;
-    const nextVal = !Number(info.conversation.only_admins_send);
+    const prevVal = Number(info.conversation.only_admins_send || 0);
+    const nextVal = prevVal ? 0 : 1;
+    setInfo({
+      ...info,
+      conversation: { ...info.conversation, only_admins_send: nextVal },
+    });
     setBusy(true);
     try {
       const res = await fetch(`/api/conversations/${conversationId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ only_admins_send: nextVal ? 1 : 0 }),
+        body: JSON.stringify({ only_admins_send: nextVal }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setInfo((cur) =>
+          cur ? { ...cur, conversation: { ...cur.conversation, only_admins_send: prevVal } } : cur
+        );
         showToast(d.error || "Could not update group settings");
         return;
       }
-      await load();
+      showToast(nextVal ? "Only admins can send messages" : "All participants can send messages");
       onChanged();
     } finally {
       setBusy(false);
