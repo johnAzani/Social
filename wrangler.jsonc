@@ -14,5 +14,11 @@
       "database_name": "kora-db",
       "database_id": "bc59a9cd-905a-45af-81e2-6d02522f8fe9"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "kora-media"
+    }
   ]
 }
