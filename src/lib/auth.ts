@@ -123,10 +123,14 @@ export async function createNotification(params: {
     params.message,
     Date.now()
   );
-  // Best-effort native push (no-op until FCM_SERVICE_ACCOUNT is configured on the Worker)
+  // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
     await sendFcmPush([params.userId], "Kora", params.message, { type: params.type, url: "/" });
+  } catch {}
+  try {
+    const { sendWebPush } = await import("./webpush");
+    await sendWebPush([params.userId], "Kora", params.message, { tag: `kora-act-${params.type}`, url: "/" });
   } catch {}
 }
 
