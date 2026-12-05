@@ -87,3 +87,43 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   return NextResponse.json({ ok: true, left: leaving, deleted: false, member_count: remaining.length });
 }
+
+// PATCH /api/conversations/[id]/members/[userId] — make or dismiss admin (admins only)
+export async function PATCH(req: Request, context: { params: Promise<{ id: string; userId: string }> }) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id, userId } = await context.params;
+  const db = await getDb();
+
+  const conv = await db.get<{ id: string; is_group: number; created_by: string }>(
+    "SELECT id, COALESCE(is_group,0) as is_group, COALESCE(created_by,'') as created_by FROM conversations WHERE id = ?",
+    id
+  );
+  if (!conv || !Number(conv.is_group)) return NextResponse.json({ error: "Group not found" }, { status: 404 });
+
+  const myRow = await db.get<{ is_admin?: number }>(
+    "SELECT COALESCE(is_admin,0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    me.id
+  );
+  if (!myRow || !Number(myRow.is_admin)) {
+    return NextResponse.json({ error: "Only group admins can change admin roles" }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const makeAdmin = Boolean(body?.is_admin);
+
+  if (!makeAdmin && conv.created_by === userId) {
+    return NextResponse.json({ error: "Cannot remove admin from the group creator" }, { status: 400 });
+  }
+
+  await db.run(
+    "UPDATE conversation_members SET is_admin = ? WHERE conversation_id = ? AND user_id = ?",
+    makeAdmin ? 1 : 0,
+    id,
+    userId
+  );
+
+  return NextResponse.json({ ok: true, is_admin: makeAdmin ? 1 : 0 });
+}

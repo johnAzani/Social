@@ -58,3 +58,33 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   );
   return NextResponse.json({ conversation: updated });
 }
+
+// DELETE /api/conversations/[id] — permanently delete a group (admins only)
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+
+  const conv = await db.get<{ id: string; is_group: number }>(
+    "SELECT id, COALESCE(is_group,0) as is_group FROM conversations WHERE id = ?",
+    id
+  );
+  if (!conv) return NextResponse.json({ error: "Chat not found" }, { status: 404 });
+  if (!Number(conv.is_group)) return NextResponse.json({ error: "This is not a group" }, { status: 400 });
+
+  const myRow = await db.get<{ is_admin?: number }>(
+    "SELECT COALESCE(is_admin,0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    me.id
+  );
+  if (!myRow || !Number(myRow.is_admin)) {
+    return NextResponse.json({ error: "Only group admins can delete the group" }, { status: 403 });
+  }
+
+  await db.run("DELETE FROM messages WHERE conversation_id = ?", id);
+  await db.run("DELETE FROM conversation_members WHERE conversation_id = ?", id);
+  await db.run("DELETE FROM conversations WHERE id = ?", id);
+  return NextResponse.json({ ok: true });
+}
