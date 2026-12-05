@@ -13,6 +13,36 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
+  const db = await getDb();
+
+  // Native Android FCM registration token (from the Kora Android APK)
+  const fcmToken = String(body.fcmToken || "").trim();
+  if (fcmToken) {
+    if (fcmToken.length > 4096) {
+      return NextResponse.json({ error: "Invalid FCM token" }, { status: 400 });
+    }
+    await db.run(
+      `CREATE TABLE IF NOT EXISTS push_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        platform TEXT NOT NULL DEFAULT 'android',
+        created_at INTEGER NOT NULL
+      )`
+    );
+    await db.run(
+      `INSERT INTO push_tokens (id, user_id, token, platform, created_at)
+       VALUES (?, ?, ?, 'android', ?)
+       ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = 'android'`,
+      newId("ptok"),
+      user.id,
+      fcmToken,
+      Date.now()
+    );
+    return NextResponse.json({ ok: true });
+  }
+
+  // Browser Web Push subscription (VAPID)
   const endpoint = String(body.endpoint || "").trim();
   const p256dh = String(body.keys?.p256dh || "").trim();
   const auth = String(body.keys?.auth || "").trim();
@@ -20,7 +50,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
   }
 
-  const db = await getDb();
   await db.run(
     `CREATE TABLE IF NOT EXISTS push_subscriptions (
       id TEXT PRIMARY KEY,

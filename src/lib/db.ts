@@ -405,7 +405,15 @@ const SCHEMA_STATEMENTS = [
     summary TEXT DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS push_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    platform TEXT NOT NULL DEFAULT 'android',
+    created_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS otp_codes (
+
     id TEXT PRIMARY KEY,
     target TEXT NOT NULL,
     code_hash TEXT NOT NULL,

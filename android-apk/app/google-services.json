@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "736866066575",
+    "project_id": "kora-69440",
+    "storage_bucket": "kora-69440.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:736866066575:android:a4fdbe0787f2b85d4d50fa",
+        "android_client_info": {
+          "package_name": "social.kora.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAhvgQn9QCmFFSQTzX7-Vfly6RcAcxHB1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
