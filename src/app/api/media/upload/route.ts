@@ -1,34 +1,91 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, getCurrentUser } from "@/lib/auth";
-import { saveUploadedMedia } from "@/lib/media";
+import { mediaKindForMime, saveUploadedMedia } from "@/lib/media";
 import { getDb } from "@/lib/db";
+import {
+  UPLOAD_CATEGORY_KEYS,
+  UPLOAD_CATEGORY_LABELS,
+  UPLOAD_PURPOSES,
+  uploadKeyForKind,
+  uploadKeyForPurpose,
+} from "@/lib/upload-categories";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { getDb } = await import("@/lib/db");
   const db = await getDb();
 
-  // Admin media-upload controls: global switch + per-user switch
-  const globalFlag = await db.get<{ value: string }>(
-    "SELECT value FROM app_settings WHERE key = 'media_uploads_enabled'"
+  // Parse the form first: gate decisions need the declared purpose and the MIME kind
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return NextResponse.json({ error: "Invalid upload form" }, { status: 400 });
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    return NextResponse.json({ error: "Missing file field" }, { status: 400 });
+  }
+  const purpose = String(form.get("purpose") || "").trim().toLowerCase();
+  if (purpose && !UPLOAD_PURPOSES.includes(purpose)) {
+    return NextResponse.json({ error: `Unknown upload purpose: ${purpose}` }, { status: 400 });
+  }
+
+  // Admin media-upload controls: platform-wide switches + per-user switches
+  // (master switch, per-type switch, per-surface switch — all must allow the upload)
+  const inKeys = ["media_uploads_enabled", ...UPLOAD_CATEGORY_KEYS];
+  const settingRows = await db.all<{ key: string; value: string }>(
+    `SELECT key, value FROM app_settings WHERE key IN (${inKeys.map(() => "?").join(", ")})`,
+    ...inKeys
   );
-  if (globalFlag && String(globalFlag.value) === "0") {
+  const globalFlags = new Map(settingRows.map((r) => [r.key, String(r.value) !== "0"]));
+  const globalOn = (key: string) => globalFlags.get(key) ?? true;
+
+  const catCols = UPLOAD_CATEGORY_KEYS.map((k) => `COALESCE(${k}, 1) as ${k}`).join(", ");
+  const userRow = await db.get<Record<string, number>>(
+    `SELECT media_uploads_enabled, ${catCols} FROM users WHERE id = ?`,
+    user.id
+  );
+  const userOn = (key: string) => (userRow ? Number(userRow[key] ?? 1) !== 0 : true);
+
+  if (!globalOn("media_uploads_enabled")) {
     return NextResponse.json(
       { error: "Media uploads are temporarily disabled platform-wide by the administrator." },
       { status: 403 }
     );
   }
-  const userFlag = await db.get<{ media_uploads_enabled: number }>(
-    "SELECT COALESCE(media_uploads_enabled, 1) as media_uploads_enabled FROM users WHERE id = ?",
-    user.id
-  );
-  if (userFlag && Number(userFlag.media_uploads_enabled) === 0) {
+  if (userRow && Number(userRow.media_uploads_enabled) === 0) {
     return NextResponse.json(
       { error: "Media upload is disabled for your account by the administrator." },
       { status: 403 }
     );
+  }
+
+  // Type axis (derived from the file's MIME type, e.g. Photos / Videos / Audio)
+  const checks: string[] = [];
+  const kind = mediaKindForMime(file.type);
+  if (kind) checks.push(uploadKeyForKind(kind));
+  // Surface axis (declared by the client, e.g. Posts / Stories / Avatars / …)
+  if (purpose) {
+    const purposeKey = uploadKeyForPurpose(purpose);
+    if (purposeKey) checks.push(purposeKey);
+  }
+
+  for (const key of checks) {
+    const label = UPLOAD_CATEGORY_LABELS[key] || key;
+    if (!globalOn(key)) {
+      return NextResponse.json(
+        { error: `${label} uploads are temporarily disabled platform-wide by the administrator.` },
+        { status: 403 }
+      );
+    }
+    if (!userOn(key)) {
+      return NextResponse.json(
+        { error: `${label} uploads are disabled for your account by the administrator.` },
+        { status: 403 }
+      );
+    }
   }
 
   if (!checkRateLimit(`upload:${user.id}`, 20, 60_000)) {
@@ -36,12 +93,6 @@ export async function POST(req: Request) {
   }
 
   try {
-    const form = await req.formData();
-    const file = form.get("file");
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "Missing file field" }, { status: 400 });
-    }
-
     const asset = await saveUploadedMedia(user.id, file);
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err: unknown) {
