@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -44,9 +44,19 @@ jobs:
 
       - name: Build signed APK
         working-directory: android-apk
+        shell: bash
         run: |
-          gradle assembleDebug --no-daemon
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
           cp app/build/outputs/apk/debug/app-debug.apk ../Kora-Android.apk
+
+      - name: Upload Gradle build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: ${{ runner.temp }}/gradle-build.log
+          if-no-files-found: ignore
 
       - name: Publish Kora-Android.apk to GitHub Release
         uses: softprops/action-gh-release@v2
