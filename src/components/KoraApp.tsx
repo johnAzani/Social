@@ -551,7 +551,7 @@ export default function KoraApp() {
           return;
         }
         await loadConversations();
-        setView("chat");
+        setView("messages");
         setActiveConvId(d.conversation_id);
         showToast(d.joined ? `Joined ${d.title}` : `Opened ${d.title}`);
       })
