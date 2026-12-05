@@ -6,6 +6,14 @@ export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  // Advance any due group games (reminder → live → ended) — polled by every active client
+  try {
+    const { sweepGroupGames } = await import("@/lib/group-games");
+    await sweepGroupGames();
+  } catch {
+    // game lifecycle is best-effort; never block the chats list
+  }
+
   const db = await getDb();
   await db.run("UPDATE users SET last_seen_at = ? WHERE id = ?", Date.now(), user.id).catch(() => {});
   const convs = await db.all<{

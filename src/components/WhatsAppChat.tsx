@@ -15,11 +15,31 @@ import {
   Check,
   CheckCheck,
   Lock,
+  Pin,
+  PinOff,
+  ChevronRight,
+  Trophy,
+  Brain,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { queueOfflineMessage } from "@/lib/offlineCache";
 import GroupInfoSheet from "./GroupInfoSheet";
+import QuizGameModal from "./QuizGameModal";
+
+interface ListedGame {
+  id: string;
+  title: string;
+  mode: string;
+  status: string;
+  start_time: number;
+  ended_at: number;
+  questions_count: number;
+  player_count: number;
+  winner_username: string;
+  my_joined: boolean;
+  my_score: number;
+}
 
 const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
 
@@ -79,6 +99,11 @@ export default function WhatsAppChat({
   const [contactFilter, setContactFilter] = useState("");
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [pinnedIdx, setPinnedIdx] = useState(0);
+  const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
+  const [gameBanner, setGameBanner] = useState<ListedGame | null>(null);
+  const [gameBannerDismissed, setGameBannerDismissed] = useState<string | null>(null);
+  const [quizOpen, setQuizOpen] = useState(false);
   const [initialUnreadCount, setInitialUnreadCount] = useState(0);
 
   useEffect(() => {
@@ -181,6 +206,89 @@ export default function WhatsAppChat({
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const isGroupAdmin = Boolean(activeConv?.is_group) && (Boolean(activeConv?.i_am_admin) || me?.role === "admin");
+
+  // Poll the group's quiz games so the banner reflects live / starting soon / just ended
+  useEffect(() => {
+    if (!activeConvId || !activeConv?.is_group || !me) {
+      setGameBanner(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/group-games?conversation_id=${encodeURIComponent(activeConvId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = (data.games || []) as ListedGame[];
+        const live = list.find((g) => g.status === "live");
+        const sched = list.filter((g) => g.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
+        const ended = list.filter((g) => g.status === "ended" && Date.now() - Number(g.ended_at || 0) < 60 * 60 * 1000)[0];
+        const pick = live || sched || ended || null;
+        if (!cancelled) setGameBanner(pick);
+      } catch {
+        // offline
+      }
+    };
+    void load();
+    const t = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [activeConvId, activeConv?.is_group, me]);
+
+  const pinnedMessages = React.useMemo(
+    () =>
+      Boolean(activeConv?.is_group)
+        ? messages
+            .filter((m) => Number(m.pinned_at) > 0 && !m.is_deleted)
+            .sort((a, b) => Number(b.pinned_at) - Number(a.pinned_at))
+        : [],
+    [messages, activeConv?.is_group]
+  );
+  const currentPin = pinnedMessages[Math.min(pinnedIdx, Math.max(0, pinnedMessages.length - 1))] || null;
+
+  const togglePin = async (messageId: string, currentlyPinned: boolean) => {
+    if (!activeConvId) return;
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: currentlyPinned ? "unpin" : "pin", message_id: messageId }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || "Could not update pin");
+        return;
+      }
+      showToast(currentlyPinned ? "Message unpinned" : "Message pinned");
+      onReloadMessages(activeConvId);
+    } catch {
+      showToast("Network error — pin not changed");
+    }
+  };
+
+  const scrollToMessage = (mid: string) => {
+    const el = document.getElementById(`msg-${mid}`);
+    if (!el) {
+      showToast("Pinned message is older than what is loaded");
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightMsgId(mid);
+    window.setTimeout(() => setHighlightMsgId(null), 1800);
+  };
+
+  const joinAndPlay = async () => {
+    if (!gameBanner) return;
+    try {
+      await fetch(`/api/group-games/${gameBanner.id}/join`, { method: "POST" });
+    } catch {
+      // open the modal anyway — it shows the live state either way
+    }
+    setQuizOpen(true);
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -596,6 +704,114 @@ export default function WhatsAppChat({
                 </button>
               </div>
 
+              {/* Pinned messages banner (group chats; pinned by group admins, max 3) */}
+              {currentPin && (
+                <div
+                  className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
+                    dark ? "bg-[#1c2b33] border-[#2a3942]" : "bg-amber-50 border-amber-200"
+                  }`}
+                >
+                  <Pin className="w-4 h-4 text-amber-500 shrink-0" />
+                  <button type="button" onClick={() => scrollToMessage(currentPin.id)} className="min-w-0 flex-1 text-left">
+                    <div className="text-[9px] font-bold uppercase tracking-wide text-amber-500">
+                      Pinned message{pinnedMessages.length > 1 ? ` · ${Math.min(pinnedIdx + 1, pinnedMessages.length)}/${pinnedMessages.length}` : ""}
+                    </div>
+                    <div className={`text-[11px] truncate ${dark ? "text-zinc-100" : "text-zinc-800"}`}>
+                      <span className="font-semibold">{currentPin.sender_name}: </span>
+                      {currentPin.content || (currentPin.media_url ? "📷 Media" : "Pinned message")}
+                    </div>
+                  </button>
+                  {pinnedMessages.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setPinnedIdx((i) => (i + 1) % pinnedMessages.length)}
+                      className="p-1 text-amber-500 hover:text-amber-400"
+                      aria-label="Next pinned message"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  {isGroupAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => togglePin(currentPin.id, true)}
+                      className="p-1 text-zinc-400 hover:text-rose-400"
+                      title="Unpin message"
+                      aria-label="Unpin message"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Group quiz game banner */}
+              {gameBanner && gameBanner.id !== gameBannerDismissed && (
+                <div
+                  className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
+                    dark ? "bg-violet-950/70 border-violet-800/50" : "bg-violet-50 border-violet-200"
+                  }`}
+                >
+                  {gameBanner.status === "live" ? (
+                    <span className="relative flex h-2.5 w-2.5 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                    </span>
+                  ) : gameBanner.status === "scheduled" ? (
+                    <Brain className="w-4 h-4 text-violet-400 shrink-0" />
+                  ) : (
+                    <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className={`text-[9px] font-bold uppercase tracking-wide ${gameBanner.status === "live" ? "text-emerald-400" : "text-violet-400"}`}>
+                      {gameBanner.status === "live" ? "Quiz live now" : gameBanner.status === "scheduled" ? "Quiz scheduled" : "Quiz ended"}
+                    </div>
+                    <div className={`text-[11px] truncate ${dark ? "text-zinc-100" : "text-zinc-800"}`}>
+                      <span className="font-semibold">{gameBanner.title}</span>
+                      <span className="opacity-80">
+                        {" "}
+                        · {gameBanner.questions_count} question{gameBanner.questions_count === 1 ? "" : "s"} · {gameBanner.player_count} joined
+                      </span>
+                    </div>
+                    {gameBanner.status === "scheduled" && (
+                      <div className="text-[9.5px] text-violet-300/90">
+                        {new Date(gameBanner.start_time).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                        {gameBanner.my_joined ? " · you're in ✓" : ""}
+                      </div>
+                    )}
+                    {gameBanner.status === "ended" && gameBanner.winner_username && (
+                      <div className="text-[9.5px] text-amber-300/90">🏆 @{gameBanner.winner_username} won</div>
+                    )}
+                  </div>
+                  {gameBanner.status === "live" ? (
+                    <button
+                      type="button"
+                      onClick={() => void joinAndPlay()}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-extrabold uppercase tracking-wide shrink-0 active:scale-95 transition"
+                    >
+                      Join
+                    </button>
+                  ) : gameBanner.status === "scheduled" ? (
+                    <button
+                      type="button"
+                      onClick={() => void joinAndPlay()}
+                      className="px-3 py-1.5 rounded-lg border border-violet-500/50 text-violet-300 text-[11px] font-bold shrink-0 active:scale-95 transition"
+                    >
+                      {gameBanner.my_joined ? "View" : "I'm in"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setGameBannerDismissed(gameBanner.id)}
+                      className="p-1 text-zinc-400 hover:text-zinc-200"
+                      aria-label="Dismiss result"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Messages List */}
               <div
                 ref={messagesContainerRef}
@@ -662,6 +878,7 @@ export default function WhatsAppChat({
                         </div>
                       )}
                     <div
+                      id={`msg-${m.id}`}
                       onTouchStart={(e) => {
                         if (m.is_deleted) return;
                         swipeStartXRef.current = e.touches[0].clientX;
@@ -686,7 +903,9 @@ export default function WhatsAppChat({
                     >
                       <div
                         onClick={() => !m.is_deleted && setSelectedMsgId(selectedMsgId === m.id ? null : m.id)}
-                        className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs cursor-pointer relative ${
+                        className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs cursor-pointer relative transition-shadow ${
+                          highlightMsgId === m.id ? "ring-2 ring-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.35)]" : ""
+                        } ${
                           mine
                             ? "bg-emerald-600 text-white rounded-br-sm"
                             : dark
@@ -797,6 +1016,19 @@ export default function WhatsAppChat({
                           >
                             <Reply className="w-3.5 h-3.5" />
                           </button>
+                          {isGroupAdmin && (
+                            <button
+                              onClick={() => {
+                                void togglePin(m.id, Number(m.pinned_at) > 0);
+                                setSelectedMsgId(null);
+                              }}
+                              title={Number(m.pinned_at) > 0 ? "Unpin message" : "Pin message"}
+                              aria-label={Number(m.pinned_at) > 0 ? "Unpin message" : "Pin message"}
+                              className="p-1 text-amber-400"
+                            >
+                              {Number(m.pinned_at) > 0 ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                            </button>
+                          )}
                           {mine && (
                             <button
                               onClick={() => reactOrDelete(m.id, "delete")}
@@ -937,6 +1169,21 @@ export default function WhatsAppChat({
             setGroupInfoOpen(false);
             setActiveConvId(null);
             onReloadConversations();
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Quiz game (opened from the group banner) */}
+      {quizOpen && gameBanner && activeConvId && (
+        <QuizGameModal
+          gameId={gameBanner.id}
+          me={me}
+          dark={dark}
+          onClose={() => {
+            setQuizOpen(false);
+            // banner poll refreshes within ~5s; force an immediate conversation refresh too
+            onReloadMessages(activeConvId);
           }}
           showToast={showToast}
         />

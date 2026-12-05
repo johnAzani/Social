@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw } from "lucide-react";
 import type { User } from "./types";
+import GroupQuizManager from "./GroupQuizManager";
 
 type Member = {
   id: string;
@@ -587,6 +588,18 @@ export default function GroupInfoSheet({
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Group Quiz Games */}
+              {info && (
+                <GroupQuizManager
+                  conversationId={conversationId}
+                  isAdmin={isAdmin}
+                  dark={dark}
+                  subtle={subtle}
+                  inputBg={inputBg}
+                  showToast={showToast}
+                />
               )}
 
               {/* Participants */}
