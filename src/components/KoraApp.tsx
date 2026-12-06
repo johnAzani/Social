@@ -651,7 +651,8 @@ export default function KoraApp() {
     return () => {
       cancelled = true;
     };
-  }, [me?.id]);
+    // Re-run when permission flips to 'granted' so the very first Allow subscribes this browser immediately (previously required a full reload, silently missing first-time subscribers)
+  }, [me?.id, notifPerm]);
 
   // Register the native Android FCM token (when running inside the Kora APK) with the server
   useEffect(() => {

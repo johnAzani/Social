@@ -1,14 +1,16 @@
 import { getCloudflareBindings, getDb } from "./db";
+import { parseSecretJson } from "./secret";
+import { logPushEvent, type PushConfigStatus } from "./pushLog";
 
 /**
  * Browser Web Push (RFC 8030) with RFC 8291 aes128gcm payload encryption and
  * VAPID (RFC 8292) ES256 authentication, implemented on WebCrypto so it runs
  * on Cloudflare Workers (and in Node 18+ for local dev).
  * No-op until VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are set on the Worker
- * (VAPID_PRIVATE_KEY is the base64url JWK of a P-256 private key).
+ * (VAPID_PRIVATE_KEY is the JSON JWK of a P-256 private key).
  */
 
-type SubscriptionRow = { id: string; endpoint: string; p256dh: string; auth: string };
+type SubscriptionRow = { id: string; user_id: string; endpoint: string; p256dh: string; auth: string };
 
 function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
   const clean = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -32,15 +34,31 @@ async function hmacSha256(key: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBu
   return new Uint8Array(sig);
 }
 
+async function readVapidSecrets(): Promise<{ pub: string; privRaw: string }> {
+  const bindings = (await getCloudflareBindings()) as Record<string, unknown>;
+  const pub = String((bindings.VAPID_PUBLIC_KEY as string) || process.env.VAPID_PUBLIC_KEY || "").trim();
+  const privRaw = String((bindings.VAPID_PRIVATE_KEY as string) || process.env.VAPID_PRIVATE_KEY || "").trim();
+  return { pub, privRaw };
+}
+
+function isP256Jwk(parsed: (JsonWebKey & { d?: string; x?: string; y?: string; crv?: string }) | null): boolean {
+  return Boolean(parsed && parsed.d && parsed.x && parsed.y && parsed.crv === "P-256");
+}
+
+export async function vapidStatus(): Promise<PushConfigStatus> {
+  const { pub, privRaw } = await readVapidSecrets();
+  if (!pub && !privRaw) return "missing";
+  const parsed = privRaw ? parseSecretJson<JsonWebKey & { d?: string; x?: string; y?: string; crv?: string }>(privRaw) : null;
+  return pub && isP256Jwk(parsed) ? "configured" : "invalid";
+}
+
 async function getVapid(): Promise<{ publicKey: string; privateJwk: JsonWebKey } | null> {
   try {
-    const bindings = (await getCloudflareBindings()) as Record<string, unknown>;
-    const pub = (bindings.VAPID_PUBLIC_KEY as string) || process.env.VAPID_PUBLIC_KEY || "";
-    const privRaw = (bindings.VAPID_PRIVATE_KEY as string) || process.env.VAPID_PRIVATE_KEY || "";
+    const { pub, privRaw } = await readVapidSecrets();
     if (!pub || !privRaw) return null;
-    const parsed = JSON.parse(privRaw);
-    if (!parsed.d || !parsed.x || !parsed.y || parsed.crv !== "P-256") return null;
-    return { publicKey: pub, privateJwk: parsed };
+    const parsed = parseSecretJson<JsonWebKey & { d?: string; x?: string; y?: string; crv?: string }>(privRaw);
+    if (!isP256Jwk(parsed)) return null;
+    return { publicKey: pub, privateJwk: parsed as JsonWebKey };
   } catch {
     return null;
   }
@@ -205,14 +223,21 @@ export async function sendWebPush(
     const ids = Array.from(new Set(userIds.filter(Boolean)));
     if (ids.length === 0) return;
     const vapid = await getVapid();
-    if (!vapid) return;
+    if (!vapid) {
+      await logPushEvent("web", ids, 0, "vapid_not_configured");
+      return;
+    }
 
     const db = await getDb();
     const placeholders = ids.map(() => "?").join(", ");
     const rows = await db.all<SubscriptionRow>(
-      `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${placeholders})`,
+      `SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN (${placeholders})`,
       ...ids
     );
+    if (!rows.length) {
+      await logPushEvent("web", ids, 0, "no_subscriptions");
+      return;
+    }
     for (const row of rows) {
       const status = await sendWebPushToSubscription(row, {
         title,
@@ -221,6 +246,7 @@ export async function sendWebPush(
         url: data.url || "/",
         image: data.image,
       });
+      await logPushEvent("web", row.user_id, status, `endpoint=${row.endpoint.split("/")[2] || "unknown"}`);
       if (status === 404 || status === 410) {
         await db.run("DELETE FROM push_subscriptions WHERE id = ?", row.id);
       }

@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, newId } from "@/lib/db";
+import { getDb, newId, getCloudflareBindings } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
 export async function GET() {
-  const vapidPublicKey =
-    process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
+  const bindings = (await getCloudflareBindings()) as Record<string, unknown>;
+  const vapidPublicKey = String(
+    bindings.VAPID_PUBLIC_KEY ||
+      bindings.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+      process.env.VAPID_PUBLIC_KEY ||
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+      ""
+  );
   return NextResponse.json({
     vapidPublicKey,
   });
