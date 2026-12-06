@@ -12,11 +12,12 @@ export async function POST(req: NextRequest) {
   const bankName = String(body.bank_name || "").trim();
   const accountNumber = String(body.account_number || "").replace(/\D/g, "");
   const accountName = String(body.account_name || "").trim().slice(0, 80);
+  const saveBank = body.save_bank === true;
 
-  if (amount < 1000) {
+  if (!Number.isFinite(amount) || amount < 1000) {
     return NextResponse.json({ error: "Minimum withdrawal is ₦1,000." }, { status: 400 });
   }
-  if (!bankCode || accountNumber.length !== 10 || !accountName) {
+  if (accountNumber.length !== 10 || !bankCode || !accountName) {
     return NextResponse.json(
       { error: "Please enter a valid bank, 10-digit account number, and account name." },
       { status: 400 }
@@ -24,30 +25,38 @@ export async function POST(req: NextRequest) {
   }
 
   const db = await getDb();
-  const row = await db.get<{ wallet_balance_ngn?: number }>(
-    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
-    user.id
+
+  // Atomically deduct first — the WHERE guard is the source of truth.
+  const deduction = await db.run(
+    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ?, updated_at = ? WHERE id = ? AND wallet_balance_ngn >= ?",
+    amount,
+    Date.now(),
+    user.id,
+    amount
   );
-  const currentBal = Number(row?.wallet_balance_ngn || 0);
-  if (currentBal < amount) {
+  if (deduction.changes < 1) {
+    const row = await db.get<{ wallet_balance_ngn?: number }>(
+      "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+      user.id
+    );
     return NextResponse.json(
-      { error: `Insufficient balance. Available: ₦${currentBal.toLocaleString()}` },
+      { error: `Insufficient balance. Available: ₦${Number(row?.wallet_balance_ngn || 0).toLocaleString()}` },
       { status: 400 }
     );
   }
 
-  // Atomically deduct from wallet first
-  await db.run(
-    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ? WHERE id = ? AND wallet_balance_ngn >= ?",
-    amount,
-    user.id,
-    amount
-  );
+  const refund = async () => {
+    await db.run(
+      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ? WHERE id = ?",
+      amount,
+      user.id
+    );
+  };
 
   const txId = newId("wd");
   const flwKey = process.env.FLUTTERWAVE_SECRET_KEY;
   let status = "pending_payout";
-  let message = `Withdrawal of ₦${amount.toLocaleString()} queued for ${bankName || bankCode} (${accountNumber}).`;
+  let message = `Withdrawal of ₦${amount.toLocaleString()} queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`;
 
   if (flwKey) {
     try {
@@ -69,12 +78,7 @@ export async function POST(req: NextRequest) {
       });
       const flwData = (await flwRes.json().catch(() => ({}))) as { status?: string; message?: string };
       if (!flwRes.ok || flwData.status !== "success") {
-        // Refund wallet if Flutterwave rejected the transfer
-        await db.run(
-          "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ? WHERE id = ?",
-          amount,
-          user.id
-        );
+        await refund();
         return NextResponse.json(
           { error: flwData.message || "Bank transfer failed. Your wallet was refunded." },
           { status: 502 }
@@ -83,11 +87,7 @@ export async function POST(req: NextRequest) {
       status = "completed";
       message = `₦${amount.toLocaleString()} sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`;
     } catch {
-      await db.run(
-        "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ? WHERE id = ?",
-        amount,
-        user.id
-      );
+      await refund();
       return NextResponse.json(
         { error: "Could not reach Flutterwave. Your wallet was refunded." },
         { status: 502 }
@@ -95,16 +95,39 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, status, metadata_json)
-     VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, ?, ?)`,
-    txId,
-    txId,
-    user.id,
-    amount,
-    status,
-    JSON.stringify({ bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName })
-  );
+  // Record the transaction — metadata_json exists (additive migration), never throws on it now.
+  try {
+    await db.run(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, metadata_json, created_at)
+       VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, 'NGN', ?, ?, ?)`,
+      txId,
+      txId,
+      user.id,
+      amount,
+      status,
+      JSON.stringify({ bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName }),
+      Date.now()
+    );
+  } catch (err) {
+    // The money already moved or is queued — log loudly but don't lose the user's funds.
+    console.error("Withdrawal transaction record failed", err);
+  }
+
+  if (saveBank) {
+    // Persist the payout destination so the next withdrawal is one tap. Best-effort.
+    try {
+      await db.run(
+        "UPDATE users SET withdraw_bank_code = ?, withdraw_bank_name = ?, withdraw_account_number = ?, withdraw_account_name = ? WHERE id = ?",
+        bankCode,
+        bankName,
+        accountNumber,
+        accountName,
+        user.id
+      );
+    } catch {
+      // columns may not exist yet on a very old deploy — ignore
+    }
+  }
 
   await db.run(
     "INSERT INTO notifications (id, user_id, actor_id, type, message) VALUES (?, ?, ?, 'system', ?)",
@@ -114,10 +137,18 @@ export async function POST(req: NextRequest) {
     message
   );
 
+  const after = await db.get<{ wallet_balance_ngn?: number }>(
+    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+    user.id
+  );
+
   return NextResponse.json({
     ok: true,
     status,
     message,
-    new_balance_ngn: currentBal - amount,
+    new_balance_ngn: Number(after?.wallet_balance_ngn ?? 0),
+    saved_bank: saveBank
+      ? { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName }
+      : undefined,
   });
 }

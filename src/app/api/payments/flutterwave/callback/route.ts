@@ -101,6 +101,14 @@ export async function GET(req: NextRequest) {
     const boostUntil = now + 72 * 60 * 60 * 1000; // 72 hours boost
     await db.run("UPDATE posts SET boosted_until = ? WHERE id = ?", boostUntil, tx.post_id);
   } else if (tx.type === "tip" && tx.recipient_id) {
+    // Credit the creator's wallet the net (creator) portion — previously missing, so
+    // Flutterwave-paid tips never reached the creator's balance.
+    await db.run(
+      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+      tx.creator_earning_ngn,
+      now,
+      tx.recipient_id
+    );
     const sender = await db.get<{ username: string }>("SELECT username FROM users WHERE id = ?", tx.user_id);
     await db.run(
       `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)

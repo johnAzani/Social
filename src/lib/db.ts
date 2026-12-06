@@ -6,7 +6,7 @@ export type SqlParam = string | number | null;
 export interface DbClient {
   get<T = Record<string, unknown>>(sql: string, ...params: SqlParam[]): Promise<T | undefined>;
   all<T = Record<string, unknown>>(sql: string, ...params: SqlParam[]): Promise<T[]>;
-  run(sql: string, ...params: SqlParam[]): Promise<void>;
+  run(sql: string, ...params: SqlParam[]): Promise<{ changes: number }>;
   exec(sql: string): Promise<void>;
 }
 
@@ -14,7 +14,7 @@ interface D1PreparedStatement {
   bind(...values: SqlParam[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-  run(): Promise<unknown>;
+  run(): Promise<{ meta?: { changes?: number } } | unknown>;
 }
 
 interface D1Database {
@@ -92,8 +92,10 @@ function wrapD1(d1: D1Database): DbClient {
       const res = await d1.prepare(sql).bind(...params).all<T>();
       return res.results || [];
     },
-    async run(sql: string, ...params: SqlParam[]): Promise<void> {
-      await d1.prepare(sql).bind(...params).run();
+    async run(sql: string, ...params: SqlParam[]): Promise<{ changes: number }> {
+      const res: unknown = await d1.prepare(sql).bind(...params).run();
+      const meta = (res as { meta?: { changes?: number } } | null | undefined)?.meta;
+      return { changes: Number(meta?.changes ?? 0) };
     },
     async exec(sql: string): Promise<void> {
       await d1.exec(sql);
@@ -123,8 +125,9 @@ async function getLocalSqliteClient(): Promise<DbClient> {
     async all<T>(sql: string, ...params: SqlParam[]): Promise<T[]> {
       return rawDb.prepare(sql).all(...params) as T[];
     },
-    async run(sql: string, ...params: SqlParam[]): Promise<void> {
-      rawDb.prepare(sql).run(...params);
+    async run(sql: string, ...params: SqlParam[]): Promise<{ changes: number }> {
+      const info = rawDb.prepare(sql).run(...params) as { changes?: number | bigint };
+      return { changes: Number(info?.changes ?? 0) };
     },
     async exec(sql: string): Promise<void> {
       rawDb.exec(sql);
@@ -503,6 +506,11 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN boosted_until INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE transactions ADD COLUMN metadata_json TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN withdraw_bank_code TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN withdraw_bank_name TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN withdraw_account_number TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN withdraw_account_name TEXT NOT NULL DEFAULT ''",
     `CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
       tx_ref TEXT UNIQUE NOT NULL,
