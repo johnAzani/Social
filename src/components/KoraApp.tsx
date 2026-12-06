@@ -520,10 +520,16 @@ export default function KoraApp() {
     feedAbortRef.current = controller;
 
     const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
-    const cached = cacheGet<Post[]>(cacheKey, []);
-    if (cached.length > 0) {
+    // Instant tab switch: render this tab's cached posts immediately (even an empty
+    // array — a known-empty tab shows its empty state instantly), never the previous
+    // tab's posts. Cold cache → skeleton, not someone else's feed.
+    const cached = cacheGet<Post[] | null>(cacheKey, null);
+    if (cached) {
       setPosts(cached);
       setLoadingPosts(false);
+    } else {
+      setPosts([]);
+      setLoadingPosts(true);
     }
 
     try {
@@ -563,6 +569,43 @@ export default function KoraApp() {
       }
     }
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag]);
+
+  // Background-prefetch the other home tabs so the first tap into them is instant
+  // (cache read in loadFeed) instead of waiting on the network. Writes through the
+  // same cache keys loadFeed reads; never touches UI state directly.
+  const prefetchFeeds = useCallback(async () => {
+    if (typeof window === "undefined" || document.visibilityState !== "visible") return;
+    const tabs: Array<"foryou" | "trending" | "bookmarks"> = ["foryou", "trending", "bookmarks"];
+    await Promise.allSettled(
+      tabs
+        .filter((t) => t !== feedTab || view !== "home")
+        .map(async (t) => {
+          const key = `feed_${view}_${t}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
+          if (cacheGet<Post[] | null>(key, null)) return; // already warm (even if empty)
+          const params = new URLSearchParams();
+          params.set("tab", t);
+          if (t === "trending") {
+            params.set("range", trendRange);
+            params.set("country", trendCountry);
+          }
+          if (activeHashtag) params.set("hashtag", activeHashtag);
+          try {
+            const res = await fetch(`/api/feed?${params.toString()}`, { credentials: "same-origin" });
+            if (!res.ok) return;
+            const data = await res.json();
+            cacheSet(key, Array.isArray(data.posts) ? data.posts : []);
+          } catch {
+            // offline — skip
+          }
+        })
+    );
+  }, [view, feedTab, trendRange, trendCountry, activeHashtag]);
+
+  useEffect(() => {
+    if (view !== "home") return;
+    const id = window.setTimeout(() => void prefetchFeeds(), 600);
+    return () => window.clearTimeout(id);
+  }, [view, feedTab, trendRange, trendCountry, activeHashtag, prefetchFeeds]);
 
   const loadStories = useCallback(async () => {
     const cached = cacheGet<Story[]>("stories", []);
