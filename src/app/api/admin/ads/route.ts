@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
@@ -29,11 +28,13 @@ export async function GET() {
   const db = await getDb();
   const campaigns = await db.all(
     `SELECT c.*,
+            u.username AS owner_username,
             (SELECT COUNT(*) FROM ad_impressions i WHERE i.campaign_id = c.id) AS impressions,
             (SELECT COUNT(*) FROM ad_clicks k WHERE k.campaign_id = c.id) AS clicks,
             (SELECT COALESCE(SUM(creator_share_ngn), 0) FROM ad_impressions i WHERE i.campaign_id = c.id) AS creator_payouts_ngn
      FROM ad_campaigns c
-     ORDER BY c.created_at DESC`
+     LEFT JOIN users u ON u.id = c.created_by_user_id
+     ORDER BY (CASE WHEN c.status = 'pending' THEN 0 ELSE 1 END), c.created_at DESC`
   );
   return NextResponse.json({ campaigns });
 }
@@ -102,8 +103,8 @@ export async function POST(req: Request) {
       );
     }
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at)
-       VALUES (?, ?, ?, 'sponsored_poll', 'active', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?, ?)`,
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+       VALUES (?, ?, ?, 'sponsored_poll', 'active', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?, ?, NULL)`,
       campaignId,
       advertiser,
       contact,
@@ -132,8 +133,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, starts_at, ends_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)`,
     campaignId,
     advertiser,
     contact,

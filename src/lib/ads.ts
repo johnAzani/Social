@@ -114,7 +114,7 @@ export async function recordImpression(
   }
 
   const cost = Math.max(0, Math.floor(camp.cpv_ngn));
-  const share = payCreator ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
+  const share = payCreator && postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
   const fee = cost - share;
 
   await db.run("UPDATE ad_campaigns SET spent_ngn = spent_ngn + ?, updated_at = ? WHERE id = ?", cost, now, camp.id);
@@ -196,4 +196,47 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   );
   if (!camp) return false;
   return recordImpression(camp, "sponsored_poll", postId, viewerKey, me?.id || null, false);
+}
+
+export const MIN_USER_BUDGET_NGN = 500;
+export const MIN_CPV_NGN = 1;
+
+export interface CampaignFundingRow {
+  id: string;
+  budget_ngn: number;
+  spent_ngn: number;
+  refunded_ngn: number;
+  created_by_user_id: string | null;
+}
+
+/**
+ * Refund the unspent portion of a user-funded (owner) campaign's escrow back to the
+ * owner's wallet. House campaigns (no owner) refund nothing. Idempotent across repeat
+ * calls thanks to refunded_ngn accounting. Returns the refunded amount.
+ */
+export async function refundCampaignUnspent(camp: CampaignFundingRow): Promise<number> {
+  const db = await getDb();
+  const now = Date.now();
+  const refund = Math.max(0, Math.floor(camp.budget_ngn) - Math.floor(camp.spent_ngn) - Math.floor(camp.refunded_ngn));
+  if (refund <= 0) return 0;
+  await db.run("UPDATE ad_campaigns SET refunded_ngn = refunded_ngn + ?, updated_at = ? WHERE id = ?", refund, now, camp.id);
+  if (!camp.created_by_user_id) return refund; // house budget — ledger only, no wallet payout
+  await db.run(
+    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+    refund,
+    now,
+    camp.created_by_user_id
+  );
+  await db.run(
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
+     VALUES (?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'NGN', 'completed', ?)`,
+    newId("tx"),
+    `adr_${crypto.randomBytes(12).toString("hex")}`,
+    camp.created_by_user_id,
+    camp.created_by_user_id,
+    refund,
+    refund,
+    now
+  );
+  return refund;
 }

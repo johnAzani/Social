@@ -563,6 +563,9 @@ async function initSchema(db: DbClient) {
       used INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     )`,
+    "ALTER TABLE ad_campaigns ADD COLUMN created_by_user_id TEXT",
+    "ALTER TABLE ad_campaigns ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_campaigns ADD COLUMN refunded_ngn INTEGER NOT NULL DEFAULT 0",
     `CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
       tx_ref TEXT UNIQUE NOT NULL,

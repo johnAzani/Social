@@ -26,6 +26,7 @@ import {
   Image as ImageIcon,
   Film,
   Mic,
+  Megaphone,
   MoreHorizontal,
   Eye,
   EyeOff,
@@ -233,6 +234,23 @@ export default function KoraApp() {
   const [fundAmount, setFundAmount] = useState<number>(2500);
   const [fundCustom, setFundCustom] = useState<string>("");
   const [showWithdraw, setShowWithdraw] = useState(false);
+  const [createAdOpen, setCreateAdOpen] = useState(false);
+  const [myAds, setMyAds] = useState<Array<{
+    id: string; advertiser_name: string; format: string; status: string; headline: string;
+    budget_ngn: number; spent_ngn: number; refunded_ngn: number; cpv_ngn: number;
+    creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
+    post_id: string | null; created_at: number;
+  }>>([]);
+  const [myAdsBalance, setMyAdsBalance] = useState<number>(0);
+  const [myAdsLoading, setMyAdsLoading] = useState(false);
+  const [myAdForm, setMyAdForm] = useState({
+    advertiser_name: "", format: "video_preroll", creative_type: "video", creative_url: "",
+    headline: "", cta_url: "", cta_text: "Visit", budget_ngn: "1000", cpv_ngn: "2", creator_share_pct: "50",
+    brand_logo_url: "", question: "", options: "Yes,No", content: "",
+  });
+  const [myAdSaving, setMyAdSaving] = useState(false);
+  const [myAdUploading, setMyAdUploading] = useState(false);
+  const [myAdInsufficient, setMyAdInsufficient] = useState<{ needed: number; balance: number } | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState<string>("1000");
   const [walletTxs, setWalletTxs] = useState<WalletTxItem[]>([]);
   const [walletStats, setWalletStats] = useState<WalletStats | null>(null);
@@ -388,6 +406,12 @@ export default function KoraApp() {
     }
     if (tx.type === "ad_revenue") {
       return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+₦${n(tx.creator_earning_ngn ?? tx.amount_ngn)}`, amountClass: "text-emerald-400" };
+    }
+    if (tx.type === "ad_spend") {
+      return { label: "Ad campaign spend", icon: <Megaphone className="w-4 h-4 text-amber-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-amber-300" };
+    }
+    if (tx.type === "ad_refund") {
+      return { label: "Ad budget refund", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+₦${n(tx.amount_ngn)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "pro_subscription") {
       return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-sky-300" };
@@ -1013,6 +1037,9 @@ export default function KoraApp() {
     creator_payouts_ngn: number;
     cta_url: string;
     created_at: number;
+    owner_username?: string | null;
+    rejection_reason?: string;
+    refunded_ngn?: number;
   }
   const [adminAds, setAdminAds] = useState<AdminAdCampaign[]>([]);
   const [adForm, setAdForm] = useState({
@@ -1093,19 +1120,178 @@ export default function KoraApp() {
     }
   }, [adForm, loadAdmin]);
 
-  const flipAdStatus = useCallback(async (id: string, status: string) => {
+  const flipAdStatus = useCallback(async (id: string, status: string, reason?: string) => {
     const res = await fetch(`/api/admin/ads/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(reason !== undefined ? { status, reason } : { status }),
     });
     if (!res.ok) {
       showToast("Could not update campaign");
       return;
     }
-    showToast(status === "active" ? "Campaign resumed" : status === "paused" ? "Campaign paused" : "Campaign ended");
+    showToast(
+      status === "active" ? "Campaign approved — now live"
+      : status === "rejected" ? "Campaign rejected — unspent budget refunded"
+      : status === "paused" ? "Campaign paused"
+      : "Campaign ended"
+    );
     void loadAdmin();
   }, [loadAdmin]);
+
+  const loadWallet = useCallback(async () => {
+    const cachedBal = cacheGet<number>("wallet_bal", 0);
+    if (cachedBal > 0) setWalletBalance(cachedBal);
+    try {
+      const res = await fetch("/api/wallet", { cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        const bal = Number(d.balance_ngn || 0);
+        setWalletBalance(bal);
+        cacheSet("wallet_bal", bal);
+        setWalletTxs(Array.isArray(d.transactions) ? d.transactions : []);
+        setWalletStats(d.stats || null);
+        const sb: SavedBank | null = d.saved_bank || null;
+        setSavedBank(sb);
+        if (sb) {
+          setResolvedBankName(sb.account_name);
+          setWithdrawBank((prev) => (prev && prev !== "058|GTBank" ? prev : `${sb.bank_code}|${sb.bank_name}`));
+          setWithdrawAcctNum((prev) => prev || sb.account_number);
+          setWithdrawAcctName((prev) => prev || sb.account_name);
+        }
+      }
+    } catch {
+      // Offline: keep cached balance
+    }
+  }, []);
+
+  // ---- User self-serve ads ----
+  const loadMyAds = useCallback(async () => {
+    setMyAdsLoading(true);
+    try {
+      const res = await fetch("/api/ads/mine", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { campaigns: typeof myAds; wallet_balance_ngn: number };
+        setMyAds(d.campaigns || []);
+        setMyAdsBalance(Number(d.wallet_balance_ngn || 0));
+      }
+    } finally {
+      setMyAdsLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openCreateAd = useCallback(() => {
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    setMyAdForm((f) => ({ ...f, advertiser_name: f.advertiser_name || me.display_name || me.username }));
+    setMyAdInsufficient(null);
+    setCreateAdOpen(true);
+    void loadMyAds();
+  }, [me, loadMyAds]);
+
+  const uploadAdCreative = useCallback(
+    async (file: File, kind: "image" | "video" | "audio") => {
+      setMyAdUploading(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("purpose", kind === "audio" ? "voice" : "post");
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const d = (await res.json().catch(() => ({}))) as { asset?: { url?: string; mimeType?: string }; error?: string };
+        if (!res.ok || !d.asset?.url) {
+          showToast(d.error || "Upload failed");
+          return;
+        }
+        setMyAdForm((f) => ({ ...f, creative_url: d.asset!.url!, creative_type: kind }));
+        showToast("Creative uploaded");
+      } finally {
+        setMyAdUploading(false);
+      }
+    },
+    []
+  );
+
+  const submitMyAd = useCallback(async () => {
+    setMyAdSaving(true);
+    setMyAdInsufficient(null);
+    try {
+      const f = myAdForm;
+      const payload: Record<string, unknown> = {
+        advertiser_name: f.advertiser_name,
+        format: f.format,
+        creative_type: f.creative_type,
+        creative_url: f.creative_url,
+        headline: f.headline,
+        cta_url: f.cta_url,
+        cta_text: f.cta_text,
+        budget_ngn: Number(f.budget_ngn || 0),
+        cpv_ngn: Number(f.cpv_ngn || 0),
+        creator_share_pct: Number(f.creator_share_pct || 0),
+        brand_logo_url: f.brand_logo_url,
+      };
+      if (f.format === "sponsored_poll") {
+        payload.question = f.question;
+        payload.options = f.options.split(",").map((o) => o.trim()).filter(Boolean);
+        payload.content = f.content;
+      }
+      const res = await fetch("/api/ads/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        wallet_balance_ngn?: number;
+        needed_ngn?: number;
+      };
+      if (res.status === 402) {
+        setMyAdInsufficient({ needed: Number(d.needed_ngn || 0), balance: Number(d.wallet_balance_ngn || 0) });
+        return;
+      }
+      if (!res.ok) {
+        showToast(d.error || "Could not create your ad");
+        return;
+      }
+      showToast("Ad submitted — it goes live once an admin approves it");
+      setMyAdForm((cur) => ({
+        ...cur,
+        advertiser_name: cur.advertiser_name,
+        creative_url: "",
+        headline: "",
+        cta_url: "",
+        question: "",
+        content: "",
+      }));
+      void loadMyAds();
+      void loadWallet();
+    } finally {
+      setMyAdSaving(false);
+    }
+  }, [myAdForm, loadMyAds, loadWallet]);
+
+  const endMyAd = useCallback(
+    async (id: string) => {
+      if (!window.confirm("End this campaign? The unspent budget goes back to your wallet.")) return;
+      const res = await fetch(`/api/ads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "end" }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string; refunded_ngn?: number };
+      if (!res.ok) {
+        showToast(d.error || "Could not end the campaign");
+        return;
+      }
+      showToast(d.refunded_ngn ? `Ended — ₦${Number(d.refunded_ngn).toLocaleString()} refunded to your wallet` : "Campaign ended");
+      void loadMyAds();
+      void loadWallet();
+    },
+    [loadMyAds, loadWallet]
+  );
+
 
   const flipSetting = useCallback(
     async (key: UploadCategoryKey, next: boolean) => {
@@ -1263,31 +1449,6 @@ export default function KoraApp() {
     return () => clearInterval(timer);
   }, [view, activeConvId, loadMessages]);
 
-  const loadWallet = useCallback(async () => {
-    const cachedBal = cacheGet<number>("wallet_bal", 0);
-    if (cachedBal > 0) setWalletBalance(cachedBal);
-    try {
-      const res = await fetch("/api/wallet", { cache: "no-store" });
-      if (res.ok) {
-        const d = await res.json();
-        const bal = Number(d.balance_ngn || 0);
-        setWalletBalance(bal);
-        cacheSet("wallet_bal", bal);
-        setWalletTxs(Array.isArray(d.transactions) ? d.transactions : []);
-        setWalletStats(d.stats || null);
-        const sb: SavedBank | null = d.saved_bank || null;
-        setSavedBank(sb);
-        if (sb) {
-          setResolvedBankName(sb.account_name);
-          setWithdrawBank((prev) => (prev && prev !== "058|GTBank" ? prev : `${sb.bank_code}|${sb.bank_name}`));
-          setWithdrawAcctNum((prev) => prev || sb.account_number);
-          setWithdrawAcctName((prev) => prev || sb.account_name);
-        }
-      }
-    } catch {
-      // Offline: keep cached balance
-    }
-  }, []);
 
   const spendFromWallet = async (payload: {
     type: "pro_subscription" | "tip" | "boost";
@@ -2978,6 +3139,13 @@ export default function KoraApp() {
                           {showWithdraw ? "Close" : "Withdraw"}
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => openCreateAd()}
+                        className="mt-2 w-full py-3 rounded-xl border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition flex items-center justify-center gap-2"
+                      >
+                        <Megaphone className="w-4 h-4" /> Create an Ad — promote your brand or post
+                      </button>
                     </div>
                   </div>
 
@@ -3737,6 +3905,10 @@ export default function KoraApp() {
                       const statusCls =
                         c.status === "active"
                           ? "bg-emerald-500/15 text-emerald-400"
+                          : c.status === "pending"
+                          ? "bg-amber-500/15 text-amber-400"
+                          : c.status === "rejected"
+                          ? "bg-rose-500/15 text-rose-400"
                           : c.status === "paused"
                           ? "bg-amber-500/15 text-amber-400"
                           : "bg-zinc-700/40 text-zinc-400";
@@ -3752,8 +3924,13 @@ export default function KoraApp() {
                                 {c.format.replace(/_/g, " ")}
                               </span>
                               <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold ${statusCls}`}>
-                                {c.status}
+                                {c.status === "pending" ? "in review" : c.status}
                               </span>
+                              {c.owner_username && (
+                                <span className="text-[9px] rounded px-1.5 py-0.5 font-bold bg-sky-500/15 text-sky-400">
+                                  by @{c.owner_username}
+                                </span>
+                              )}
                             </div>
                             {c.headline ? <div className="text-[10px] text-zinc-500 mt-0.5 truncate">{c.headline}</div> : null}
                             <div className="text-[10px] text-zinc-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
@@ -3768,9 +3945,35 @@ export default function KoraApp() {
                               <span>
                                 ₦{c.cpv_ngn}/view · {c.creator_share_pct}% to creator
                               </span>
+                              {Number(c.refunded_ngn || 0) > 0 && (
+                                <span className="text-emerald-400">Refunded ₦{Number(c.refunded_ngn).toLocaleString()}</span>
+                              )}
                             </div>
+                            {c.status === "rejected" && c.rejection_reason && (
+                              <div className="text-[10px] text-rose-300 mt-0.5">Rejected: {c.rejection_reason}</div>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {c.status === "pending" && (
+                              <>
+                                <button
+                                  onClick={() => void flipAdStatus(c.id, "active")}
+                                  className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-400 font-bold"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    const reason = window.prompt("Rejection reason (shown to the advertiser)", "") ?? "";
+                                    if (reason === null) return;
+                                    void flipAdStatus(c.id, "rejected", reason.trim());
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
                             {c.status === "active" && (
                               <button
                                 onClick={() => void flipAdStatus(c.id, "paused")}
@@ -4902,6 +5105,232 @@ export default function KoraApp() {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* User self-serve ads */}
+      {createAdOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-4 overflow-y-auto" onClick={() => setCreateAdOpen(false)}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md my-4 rounded-2xl border p-5 space-y-4 ${cardBg}`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2"><Megaphone className="w-4 h-4 text-amber-400" /> Create an Ad</h3>
+                <p className={`text-[10px] mt-0.5 ${subtleText}`}>
+                  Paid from your wallet (escrow) · goes live after a quick review · unspent budget is always refundable.
+                </p>
+              </div>
+              <button onClick={() => setCreateAdOpen(false)} aria-label="Close" className="p-1.5 rounded-lg hover:bg-zinc-800/50"><X className="w-4 h-4" /></button>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 flex items-center justify-between gap-2">
+              <div className="text-[11px] text-amber-200/90">Wallet balance</div>
+              <div className="text-sm font-black tabular-nums text-amber-300">{fmtNaira(myAdsBalance)}</div>
+            </div>
+
+            {myAdInsufficient && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 space-y-2">
+                <p className="text-[11px] text-rose-200">
+                  You need <b>{fmtNaira(myAdInsufficient.needed - myAdInsufficient.balance)}</b> more in your wallet for that budget.
+                </p>
+                <button
+                  onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: Math.max(500, myAdInsufficient.needed - myAdInsufficient.balance) })}
+                  className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
+                >
+                  Top up {fmtNaira(Math.max(500, myAdInsufficient.needed - myAdInsufficient.balance))} with Flutterwave
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <input
+                value={myAdForm.advertiser_name}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, advertiser_name: e.target.value }))}
+                placeholder="Your brand / business name"
+                className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              <select
+                value={myAdForm.format}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, format: e.target.value }))}
+                aria-label="Ad format"
+                className={`col-span-2 rounded-lg border px-2 py-2 outline-none ${inputBg}`}
+              >
+                <option value="video_preroll">Video pre-roll ad (plays before videos)</option>
+                <option value="audio_preroll">Voice-note pre-roll (plays before voice notes)</option>
+                <option value="image_banner">Image banner (small ad under image posts)</option>
+                <option value="sponsored_poll">Sponsored poll (your poll in the feed)</option>
+              </select>
+
+              {myAdForm.format !== "sponsored_poll" && (
+                <>
+                  <label className="col-span-2 flex items-center justify-center gap-2 rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-[11px] font-semibold text-amber-300 cursor-pointer hover:bg-amber-500/10">
+                    {myAdUploading ? "Uploading…" : "⬆ Upload creative (video / image / audio)"}
+                    <input
+                      type="file"
+                      accept="video/*,image/*,audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const kind = file.type.startsWith("video") ? "video" : file.type.startsWith("audio") ? "audio" : "image";
+                        void uploadAdCreative(file, kind);
+                      }}
+                    />
+                  </label>
+                  <input
+                    value={myAdForm.creative_url}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, creative_url: e.target.value }))}
+                    placeholder="…or paste creative URL (https://)"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                </>
+              )}
+
+              {myAdForm.format === "sponsored_poll" && (
+                <>
+                  <input
+                    value={myAdForm.question}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, question: e.target.value }))}
+                    placeholder="Poll question"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                  <input
+                    value={myAdForm.options}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, options: e.target.value }))}
+                    placeholder="Options, comma separated (2–4)"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                  <input
+                    value={myAdForm.content}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, content: e.target.value }))}
+                    placeholder="Post text above the poll (optional)"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                </>
+              )}
+
+              <input
+                value={myAdForm.headline}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, headline: e.target.value }))}
+                placeholder="Headline (what should people see?)"
+                className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              <input
+                value={myAdForm.brand_logo_url}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, brand_logo_url: e.target.value }))}
+                placeholder="Brand logo URL (optional)"
+                className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              {myAdForm.format !== "sponsored_poll" && (
+                <>
+                  <input
+                    value={myAdForm.cta_url}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, cta_url: e.target.value }))}
+                    placeholder="Where the ad tap goes (https://…)"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                  <input
+                    value={myAdForm.cta_text}
+                    onChange={(e) => setMyAdForm((f) => ({ ...f, cta_text: e.target.value }))}
+                    placeholder="Button text (e.g. Order)"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                  />
+                </>
+              )}
+              <input
+                value={myAdForm.budget_ngn}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, budget_ngn: e.target.value }))}
+                inputMode="numeric"
+                placeholder="Budget ₦ (min 500)"
+                className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              <input
+                value={myAdForm.cpv_ngn}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, cpv_ngn: e.target.value }))}
+                inputMode="numeric"
+                placeholder="₦ per view"
+                className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              <input
+                value={myAdForm.creator_share_pct}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, creator_share_pct: e.target.value }))}
+                inputMode="numeric"
+                placeholder="Creator share %"
+                className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              />
+              <button
+                onClick={() => void submitMyAd()}
+                disabled={myAdSaving || myAdUploading}
+                className="rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 font-black px-3 py-2"
+              >
+                {myAdSaving ? "Submitting…" : "Submit for review"}
+              </button>
+            </div>
+
+            <p className={`text-[9px] ${subtleText}`}>
+              Ads are reviewed before going live. No scams, malware, adult content or impersonation — rejected ads are
+              refunded in full. The 50/50 split means half of each view fee supports the creator whose content shows the ad.
+            </p>
+
+            {/* My campaigns */}
+            <div className="space-y-2 border-t border-zinc-800/60 pt-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-amber-400">My campaigns</h4>
+                {myAdsLoading && <span className="text-[10px] text-zinc-500">Loading…</span>}
+              </div>
+              {myAds.length === 0 && !myAdsLoading && (
+                <p className={`text-[11px] ${subtleText}`}>No campaigns yet.</p>
+              )}
+              {myAds.map((c) => {
+                const budget = Number(c.budget_ngn || 0);
+                const spent = Number(c.spent_ngn || 0);
+                const pct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
+                const imps = Number(c.impressions || 0);
+                const clicks = Number(c.clicks || 0);
+                const statusCls =
+                  c.status === "active" ? "bg-emerald-500/15 text-emerald-400"
+                  : c.status === "pending" ? "bg-amber-500/15 text-amber-400"
+                  : c.status === "rejected" ? "bg-rose-500/15 text-rose-400"
+                  : "bg-zinc-700/40 text-zinc-400";
+                const statusLabel = c.status === "pending" ? "In review" : c.status === "active" ? "Live" : c.status;
+                return (
+                  <div key={c.id} className="rounded-xl border border-zinc-800/60 p-2.5 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold truncate">{c.advertiser_name}</span>
+                        <span className="text-[9px] uppercase bg-zinc-800 rounded px-1.5 py-0.5 text-zinc-300 shrink-0">
+                          {c.format.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                      <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold shrink-0 ${statusCls}`}>{statusLabel}</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                      <div className="h-full bg-amber-500" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="text-[10px] text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span>Spent ₦{spent.toLocaleString()} / ₦{budget.toLocaleString()}</span>
+                      <span>👁 {imps.toLocaleString()}</span>
+                      <span>👆 {clicks.toLocaleString()}{imps > 0 ? ` (${((clicks / imps) * 100).toFixed(1)}%)` : ""}</span>
+                      {Number(c.refunded_ngn || 0) > 0 && <span className="text-emerald-400">Refunded ₦{Number(c.refunded_ngn).toLocaleString()}</span>}
+                    </div>
+                    {c.status === "rejected" && c.rejection_reason && (
+                      <p className="text-[10px] text-rose-300">Rejected: {c.rejection_reason}</p>
+                    )}
+                    {(c.status === "active" || c.status === "paused" || c.status === "pending") && (
+                      <button
+                        onClick={() => void endMyAd(c.id)}
+                        className="text-[10px] font-bold text-rose-300 border border-rose-500/40 rounded-lg px-2.5 py-1"
+                      >
+                        End &amp; refund unspent
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
