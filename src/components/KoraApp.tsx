@@ -257,7 +257,10 @@ export default function KoraApp() {
   const [myAdUploading, setMyAdUploading] = useState(false);
   const [myAdInsufficient, setMyAdInsufficient] = useState<{ needed: number; balance: number } | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState<string>("5");
-  const [payoutMethod, setPayoutMethod] = useState<"ng_bank" | "intl_bank">("ng_bank");
+  const [payoutMethod, setPayoutMethod] = useState<"ng_bank" | "intl_bank" | "ng_dom_usd">("ng_bank");
+  const [domBank, setDomBank] = useState("058|GTBank");
+  const [domAcctNum, setDomAcctNum] = useState("");
+  const [domAcctName, setDomAcctName] = useState("");
   const [intlAccountName, setIntlAccountName] = useState("");
   const [intlBankName, setIntlBankName] = useState("");
   const [intlSwift, setIntlSwift] = useState("");
@@ -3245,8 +3248,9 @@ export default function KoraApp() {
                       </div>
                       <div className="flex gap-1 rounded-xl bg-black/20 p-1" role="tablist" aria-label="Payout destination">
                         {([
-                          { id: "ng_bank", label: "🇳🇬 Nigerian bank (₦)" },
-                          { id: "intl_bank", label: "🌍 International (SWIFT, $)" },
+                          { id: "ng_bank", label: "🇳🇬 Naira bank" },
+                          { id: "ng_dom_usd", label: "🇳🇬 Domiciliary ($)" },
+                          { id: "intl_bank", label: "🌍 International" },
                         ] as const).map((opt) => (
                           <button
                             key={opt.id}
@@ -3276,15 +3280,15 @@ export default function KoraApp() {
 
                       <input
                         type="number"
-                        min={payoutMethod === "intl_bank" ? 10 : 2}
+                        min={payoutMethod === "ng_bank" ? 2 : 10}
                         value={withdrawAmount}
                         onChange={(e) => setWithdrawAmount(e.target.value)}
-                        placeholder={payoutMethod === "intl_bank" ? "Amount in $ (min $10)" : "Amount in $ (USD)"}
+                        placeholder={payoutMethod === "ng_bank" ? "Amount in $ (USD)" : "Amount in $ (min $10)"}
                         aria-label="Withdrawal amount in dollars"
                         className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
                       />
                       <div className="flex gap-1.5">
-                        {(payoutMethod === "intl_bank"
+                        {(payoutMethod !== "ng_bank"
                           ? [
                               { label: "$10", value: "10" },
                               { label: "$25", value: "25" },
@@ -3315,7 +3319,38 @@ export default function KoraApp() {
                         ))}
                       </div>
 
-                      {payoutMethod === "intl_bank" ? (
+                      {payoutMethod === "ng_dom_usd" ? (
+                        <div className="space-y-2">
+                          <select
+                            value={domBank}
+                            onChange={(e) => setDomBank(e.target.value)}
+                            aria-label="Bank"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                          >
+                            {BANKS.map((b) => (
+                              <option key={b.code} value={`${b.code}|${b.name}`}>{b.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            maxLength={10}
+                            inputMode="numeric"
+                            value={domAcctNum}
+                            onChange={(e) => setDomAcctNum(e.target.value.replace(/\D/g, ""))}
+                            placeholder="10-digit USD domiciliary account number"
+                            aria-label="Domiciliary account number"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <input
+                            value={domAcctName}
+                            onChange={(e) => setDomAcctName(e.target.value)}
+                            placeholder="Name on the domiciliary account"
+                            aria-label="Account name"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <p className="text-[9px] text-amber-200/80">USD is paid directly — no conversion. If your bank or Flutterwave rejects USD-to-domiciliary transfers, your wallet is refunded automatically.</p>
+                        </div>
+                      ) : payoutMethod === "intl_bank" ? (
                         <div className="space-y-2">
                           <input
                             value={intlAccountName}
@@ -3449,12 +3484,17 @@ export default function KoraApp() {
 
                       {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
                         <p className="text-[10px] text-zinc-400 tabular-nums">
-                          You'll receive ≈ ₦{Math.floor(Number(withdrawAmount) * (fxRates()["NGN"] || 1500)).toLocaleString()} (bank pays out naira; Kora takes nothing)
+                          ≈ ₦{Math.floor(Number(withdrawAmount) * (fxRates()["NGN"] || 1500)).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes (shown rate is a guide); Kora takes no spread
                         </p>
                       )}
                       {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
                         <p className="text-[10px] text-zinc-400 tabular-nums">
                           You'll receive ≈ ${Number(withdrawAmount).toFixed(2)} USD via SWIFT — your bank may deduct correspondent fees
+                        </p>
+                      )}
+                      {payoutMethod === "ng_dom_usd" && Number(withdrawAmount) > 0 && (
+                        <p className="text-[10px] text-zinc-400 tabular-nums">
+                          You'll receive ${Number(withdrawAmount).toFixed(2)} USD — no conversion, your bank credits your domiciliary account
                         </p>
                       )}
 
@@ -3464,16 +3504,20 @@ export default function KoraApp() {
                           withdrawing ||
                           (payoutMethod === "ng_bank"
                             ? Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()
-                            : Number(withdrawAmount) < 10 ||
-                              !intlAccountName.trim() ||
-                              !intlBankName.trim() ||
-                              !/^[A-Z]{2}$/.test(intlCountry) ||
-                              !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(intlSwift) ||
-                              intlAccount.replace(/\s+/g, "").length < 6)
+                            : payoutMethod === "ng_dom_usd"
+                              ? Number(withdrawAmount) < 10 || domAcctNum.length !== 10 || !domAcctName.trim()
+                              : Number(withdrawAmount) < 10 ||
+                                !intlAccountName.trim() ||
+                                !intlBankName.trim() ||
+                                !/^[A-Z]{2}$/.test(intlCountry) ||
+                                !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(intlSwift) ||
+                                intlAccount.replace(/\s+/g, "").length < 6)
                         }
                         onClick={async () => {
                           const isIntl = payoutMethod === "intl_bank";
+                          const isDomUSD = payoutMethod === "ng_dom_usd";
                           const [bank_code, ngBankName] = withdrawBank.split("|");
+                          const [domBankCode, domBankName] = domBank.split("|");
                           setWithdrawing(true);
                           try {
                             const res = await fetch("/api/wallet/withdraw", {
@@ -3491,7 +3535,16 @@ export default function KoraApp() {
                                       account_name: intlAccountName.trim(),
                                       routing_number: intlRouting || undefined,
                                     }
-                                  : {
+                                  : isDomUSD
+                                    ? {
+                                        payout_method: "ng_dom_usd",
+                                        amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                        bank_code: domBankCode,
+                                        bank_name: domBankName,
+                                        account_number: domAcctNum,
+                                        account_name: domAcctName.trim(),
+                                      }
+                                    : {
                                       payout_method: "ng_bank",
                                       amount_cents: Math.round(Number(withdrawAmount) * 100),
                                       bank_code,
@@ -3525,9 +3578,11 @@ export default function KoraApp() {
                           ? "Processing…"
                           : payoutMethod === "intl_bank"
                           ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} via SWIFT`
+                          : payoutMethod === "ng_dom_usd"
+                          ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to domiciliary account`
                           : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                       </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at the rate shown (₦{(fxRates()["NGN"] || 1500).toLocaleString()} per $1, fixed at checkout — naira and dollars drift daily, so what you see here is exactly what leaves your account), instant to T+1. International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
+                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution (our shown ₦{(fxRates()["NGN"] || 1500).toLocaleString()}/$ is a guide); instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
                     </div>
                   )}
 

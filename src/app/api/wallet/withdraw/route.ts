@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { localPerUsd } from "@/lib/fx";
+import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 
 const SWIFT_RE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
 
@@ -21,11 +22,10 @@ export async function POST(req: NextRequest) {
   const saveBank = body.save_bank === true;
 
   const isIntl = method === "intl_bank";
+  const isDomUSD = method === "ng_dom_usd"; // Nigerian domiciliary (USD) account
   const bankCode = String(body.bank_code || "").trim(); // NG: Flutterwave bank code
   const bankName = String(body.bank_name || "").trim().slice(0, 80);
   const accountName = String(body.account_name || "").trim().slice(0, 80);
-  const ngnRate = localPerUsd("NGN");
-  const ngnAmount = Math.floor((amount / 100) * ngnRate); // wallet holds USD cents
 
   // ---- Per-rail input validation (before touching money) ----
   if (isIntl) {
@@ -72,7 +72,53 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // ---- Nigeria: USD to a 10-digit domiciliary (USD) account ----
+  // Settles USD→USD at the Flutterwave level; no FX step. Note: Flutterwave docs
+  // state IMTO domiciliary transfers can auto-fail unless enabled on the account,
+  // and some banks demand sender KYC meta — Kora doesn't collect sender IDs, so
+  // if the account rejects these, the wallet is auto-refunded and we revisit KYC.
+  if (isDomUSD) {
+    const domAccount = String(body.account_number || "").replace(/\D/g, "");
+    const domBank = String(body.bank_code || "").trim();
+    const domBankName = String(body.bank_name || "").trim().slice(0, 80);
+    if (!Number.isFinite(amount) || amount < 1000) {
+      return NextResponse.json({ error: "Minimum domiciliary withdrawal is $10.00." }, { status: 400 });
+    }
+    if (domAccount.length !== 10 || !domBank || !/^[A-Za-z0-9]{2,6}$/.test(domBank) || !accountName) {
+      return NextResponse.json(
+        { error: "Please enter a valid bank, 10-digit domiciliary account number, and account name." },
+        { status: 400 }
+      );
+    }
+    return executePayout(user, {
+      amount,
+      method,
+      narration: `Kora Creator Withdrawal - @${user.username}`,
+      payload: {
+        account_bank: domBank,
+        account_number: domAccount,
+        amount: amount / 100, // USD major units
+        currency: "USD",
+        debit_currency: "USD",
+      },
+      ledger: { bank_code: domBank, bank_name: domBankName, account_number: domAccount, account_name: accountName, rail: "ng_dom_usd" },
+      okMessage: `$${(amount / 100).toFixed(2)} sent to ${accountName} (${domBankName || domBank}) domiciliary account via Flutterwave!`,
+      queuedMessage: `Withdrawal of $${(amount / 100).toFixed(2)} USD to domiciliary account ${domAccount} queued. We'll process it shortly.`,
+      saveBank: false,
+      saveFields: null,
+    });
+  }
+
   // ---- Nigeria: NGN to a 10-digit local account ----
+  // FX: debit the USD wallet via debit_currency=USD and let Flutterwave convert at
+  // ITS live rate — we quote the creator with the same transfers/rates endpoint,
+  // falling back to the static table. No hidden Kora spread either way.
+  const usdMajor = amount / 100;
+  const live = await getFlutterwaveTransferRate({ sourceCurrency: "NGN", destinationCurrency: "USD", destinationAmount: usdMajor });
+  const ngnRate = live ? live.rate : localPerUsd("NGN");
+  const rateSource = live ? "flutterwave_live" : "static_fallback";
+  const ngnAmount = live ? Math.round(live.sourceAmount * 100) / 100 : Math.floor(usdMajor * ngnRate);
+
   const accountNumber = String(body.account_number || "").replace(/\D/g, "");
   if (!Number.isFinite(amount) || amount < 200) {
     return NextResponse.json({ error: "Minimum withdrawal is $2.00." }, { status: 400 });
@@ -95,9 +141,9 @@ export async function POST(req: NextRequest) {
       account_number: accountNumber,
       amount: ngnAmount,
       currency: "NGN",
-      debit_currency: "NGN",
+      debit_currency: "USD",
     },
-    ledger: { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName, ngn_sent: ngnAmount, fx_rate: ngnRate, rail: "ng_ngn" },
+    ledger: { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName, ngn_sent: ngnAmount, fx_rate: ngnRate, rate_source: rateSource, rail: "ng_ngn" },
     okMessage: `₦${ngnAmount.toLocaleString()} ($${(amount / 100).toFixed(2)}) sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`,
     queuedMessage: `Withdrawal of $${(amount / 100).toFixed(2)} (≈ ₦${ngnAmount.toLocaleString()}) queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`,
     saveBank,

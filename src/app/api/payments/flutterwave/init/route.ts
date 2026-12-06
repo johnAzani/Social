@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { FUND_CURRENCIES, isSupportedFundCurrency, localPerUsd, usdCentsToLocal } from "@/lib/fx";
+import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 
 // Flutterwave ONLY funds the Kora Wallet. Every other transaction
 // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
@@ -28,7 +29,6 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  const rate = localPerUsd(currency);
   const localAmount = Math.floor(Number(body.amount) || 0);
   const minLocal = Math.max(1, usdCentsToLocal(200, currency)); // ≥ $2.00
   const maxLocal = usdCentsToLocal(100000000, currency); // ≤ $1,000,000.00
@@ -38,7 +38,12 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  const usdCents = Math.round((localAmount / rate) * 100);
+  // FX: prefer Flutterwave's live transfer rate (updated 3–4× daily) over the
+  // static table so the wallet credit tracks what Flutterwave will actually settle.
+  const live = await getFlutterwaveTransferRate({ sourceCurrency: "USD", destinationCurrency: currency, destinationAmount: localAmount });
+  const rate = live ? live.rate : localPerUsd(currency);
+  const usdCents = live ? Math.round(live.sourceAmount * 100) : Math.round((localAmount / rate) * 100);
+  const rateSource = live ? "flutterwave_live" : "static_fallback";
 
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
   if (!secretKey) {
@@ -70,7 +75,7 @@ export async function POST(req: NextRequest) {
     type,
     usdCents,
     currency,
-    JSON.stringify({ local_amount: localAmount, local_currency: currency, fx_rate: rate, usd_cents: usdCents }),
+    JSON.stringify({ local_amount: localAmount, local_currency: currency, fx_rate: rate, usd_cents: usdCents, rate_source: rateSource }),
     Date.now()
   );
 

@@ -4,10 +4,11 @@
  *  - convert the verified charged amount back to USD cents for the wallet.
  *
  * Kora settles in USD, so there is exactly ONE FX step: local → USD at credit
- * time. Rates drift; override at runtime with the KORA_FX_RATES_JSON env var
- * (e.g. {"NGN":1520,"GHS":15.1}) without a redeploy. For production accuracy,
- * replace this with the settlement data from the PSP's webhook or a live FX
- * feed — see PR notes.
+ * time. This static table is a LAST-RESORT fallback only — both server money
+ * paths (withdraw and wallet_fund) first query Flutterwave's live
+ * transfers/rates endpoint (see src/lib/fx-live.ts) and only use this table
+ * when it is unreachable. Rates here also drift; override at runtime with the
+ * KORA_FX_RATES_JSON env var (e.g. {"NGN":1520,"GHS":15.1}) without a redeploy.
  */
 export const DEFAULT_FX_RATES: Record<string, number> = {
   USD: 1,
