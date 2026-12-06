@@ -54,10 +54,11 @@ jobs:
           set -o pipefail
           if [ -n "$KORA_KEYSTORE_BASE64" ]; then
             echo "Signing secrets found — building a release-signed APK (stable signature across builds)"
-            echo "$KORA_KEYSTORE_BASE64" | base64 -d > release.p12
+            echo "$KORA_KEYSTORE_BASE64" | base64 -d > app/release.p12
+            openssl pkcs12 -in app/release.p12 -passin pass:"$KORA_KEYSTORE_PASSWORD" -nokeys -info >/dev/null
             KORA_KEYSTORE_B64=1 gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
             cp app/build/outputs/apk/release/app-release.apk ../Kora-Android.apk
-            rm -f release.p12
+            rm -f app/release.p12
           else
             echo "::warning::ANDROID_KEYSTORE_* secrets not set — building a DEBUG-signed APK. Existing installs will NOT be able to update in place (package conflict)."
             gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
