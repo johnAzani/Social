@@ -79,6 +79,7 @@ import {
 import WhatsAppChat from "./WhatsAppChat";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
+import ApkUpdateDialog from "./ApkUpdateDialog";
 
 interface WalletTxItem {
   id: string;
@@ -4564,6 +4565,9 @@ export default function KoraApp() {
           </div>
         </div>
       )}
+
+      {/* Android APK: update dialog (self-guards — browsers never see it) */}
+      <ApkUpdateDialog />
 
       {tipModal && (
         <div className="fixed inset-0 z-50 bg-black/70  flex items-center justify-center p-4">
