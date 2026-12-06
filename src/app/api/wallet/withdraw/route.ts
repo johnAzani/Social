@@ -3,20 +3,77 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { localPerUsd } from "@/lib/fx";
 
+const SWIFT_RE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
+
+/**
+ * Wallet withdrawals — two rails, both through Flutterwave (the ONLY payout PSP on Kora):
+ *  - ng_bank:   Nigerian 10-digit account, paid in NGN at the static USD→NGN rate.
+ *  - intl_bank: International bank via SWIFT, paid in USD (wallet's native unit).
+ * Every failure after the atomic deduction refunds the wallet automatically.
+ */
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
+  const method = String(body.payout_method || "ng_bank");
   const amount = Math.floor(Number(body.amount_cents || 0));
-  const bankCode = String(body.bank_code || "").trim();
-  const bankName = String(body.bank_name || "").trim();
-  const accountNumber = String(body.account_number || "").replace(/\D/g, "");
-  const accountName = String(body.account_name || "").trim().slice(0, 80);
   const saveBank = body.save_bank === true;
 
+  const isIntl = method === "intl_bank";
+  const bankCode = String(body.bank_code || "").trim(); // NG: Flutterwave bank code
+  const bankName = String(body.bank_name || "").trim().slice(0, 80);
+  const accountName = String(body.account_name || "").trim().slice(0, 80);
   const ngnRate = localPerUsd("NGN");
-  const ngnAmount = Math.floor((amount / 100) * ngnRate); // wallet holds USD cents → payout in naira
+  const ngnAmount = Math.floor((amount / 100) * ngnRate); // wallet holds USD cents
+
+  // ---- Per-rail input validation (before touching money) ----
+  if (isIntl) {
+    const accountNumber = String(body.account_number || "").trim().toUpperCase().replace(/\s+/g, "");
+    const swift = String(body.swift_bic || "").trim().toUpperCase();
+    const country = String(body.bank_country || "").trim().toUpperCase();
+    const routing = String(body.routing_number || "").trim();
+    if (!Number.isFinite(amount) || amount < 1000) {
+      return NextResponse.json({ error: "Minimum international withdrawal is $10.00 (SWIFT fees apply)." }, { status: 400 });
+    }
+    if (!accountName || !bankName) {
+      return NextResponse.json({ error: "Enter your account holder name and bank name." }, { status: 400 });
+    }
+    if (!/^[A-Z0-9]{6,34}$/.test(accountNumber)) {
+      return NextResponse.json({ error: "Enter a valid international account number / IBAN (6–34 letters or digits)." }, { status: 400 });
+    }
+    if (!SWIFT_RE.test(swift)) {
+      return NextResponse.json({ error: "Enter a valid SWIFT/BIC (8 or 11 characters, e.g. GTBINGLAXXX)." }, { status: 400 });
+    }
+    if (!/^[A-Z]{2}$/.test(country)) {
+      return NextResponse.json({ error: "Enter the bank's ISO-2 country code (e.g. US, GB, DE)." }, { status: 400 });
+    }
+    return executePayout(user, {
+      amount,
+      method,
+      narration: `Kora Creator Withdrawal - @${user.username}`,
+      payload: {
+        account_bank: swift,
+        account_number: accountNumber,
+        amount: amount / 100, // USD major units
+        currency: "USD",
+        debit_currency: "USD",
+        swift_bic: swift,
+        bank_name: bankName,
+        bank_country: country,
+        ...(routing ? { routing_number: routing.replace(/\D/g, "") } : {}),
+        beneficiary: { account_name: accountName, bank_name: bankName, country, swift_bic: swift },
+      },
+      ledger: { bank_name: bankName, account_number: accountNumber, account_name: accountName, swift_bic: swift, bank_country: country, rail: "swift_usd" },
+      okMessage: `$${(amount / 100).toFixed(2)} sent to ${accountName} at ${bankName} via SWIFT. 2–5 business days; your bank may deduct its own fees.`,
+      queuedMessage: `Withdrawal of $${(amount / 100).toFixed(2)} queued for ${bankName} (${country}) via SWIFT. We'll process it shortly.`,
+      saveBank: false, // saved-account shortcut is Nigeria-only for now
+      saveFields: null,
+    });
+  }
+
+  // ---- Nigeria: NGN to a 10-digit local account ----
+  const accountNumber = String(body.account_number || "").replace(/\D/g, "");
   if (!Number.isFinite(amount) || amount < 200) {
     return NextResponse.json({ error: "Minimum withdrawal is $2.00." }, { status: 400 });
   }
@@ -29,6 +86,39 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  return executePayout(user, {
+    amount,
+    method,
+    narration: `Kora Creator Withdrawal - @${user.username}`,
+    payload: {
+      account_bank: bankCode,
+      account_number: accountNumber,
+      amount: ngnAmount,
+      currency: "NGN",
+      debit_currency: "NGN",
+    },
+    ledger: { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName, ngn_sent: ngnAmount, fx_rate: ngnRate, rail: "ng_ngn" },
+    okMessage: `₦${ngnAmount.toLocaleString()} ($${(amount / 100).toFixed(2)}) sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`,
+    queuedMessage: `Withdrawal of $${(amount / 100).toFixed(2)} (≈ ₦${ngnAmount.toLocaleString()}) queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`,
+    saveBank,
+    saveFields: { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName },
+  });
+}
+
+interface PayoutPlan {
+  amount: number;
+  method: string;
+  narration: string;
+  payload: Record<string, unknown>;
+  ledger: Record<string, unknown>;
+  okMessage: string;
+  queuedMessage: string;
+  saveBank: boolean;
+  saveFields: { bank_code: string; bank_name: string; account_number: string; account_name: string } | null;
+}
+
+async function executePayout(user: { id: string; username: string }, plan: PayoutPlan) {
+  const { amount } = plan;
 
   const db = await getDb();
 
@@ -62,7 +152,7 @@ export async function POST(req: NextRequest) {
   const txId = newId("wd");
   const flwKey = process.env.FLUTTERWAVE_SECRET_KEY;
   let status = "pending_payout";
-  let message = `Withdrawal of $${(amount / 100).toFixed(2)} (≈ ₦${ngnAmount.toLocaleString()}) queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`;
+  let message = plan.queuedMessage;
 
   if (flwKey) {
     try {
@@ -73,13 +163,9 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          account_bank: bankCode,
-          account_number: accountNumber,
-          amount: ngnAmount,
-          currency: "NGN",
-          narration: `Kora Creator Withdrawal - @${user.username}`,
+          ...plan.payload,
+          narration: plan.narration,
           reference: txId,
-          debit_currency: "NGN",
         }),
       });
       const flwData = (await flwRes.json().catch(() => ({}))) as { status?: string; message?: string };
@@ -91,7 +177,7 @@ export async function POST(req: NextRequest) {
         );
       }
       status = "completed";
-      message = `₦${ngnAmount.toLocaleString()} ($${(amount / 100).toFixed(2)}) sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`;
+      message = plan.okMessage;
     } catch {
       await refund();
       return NextResponse.json(
@@ -111,7 +197,7 @@ export async function POST(req: NextRequest) {
       user.id,
       amount,
       status,
-      JSON.stringify({ bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName, ngn_sent: ngnAmount, fx_rate: ngnRate }),
+      JSON.stringify(plan.ledger),
       Date.now()
     );
   } catch (err) {
@@ -119,15 +205,14 @@ export async function POST(req: NextRequest) {
     console.error("Withdrawal transaction record failed", err);
   }
 
-  if (saveBank) {
-    // Persist the payout destination so the next withdrawal is one tap. Best-effort.
+  if (plan.saveBank && plan.saveFields) {
     try {
       await db.run(
         "UPDATE users SET withdraw_bank_code = ?, withdraw_bank_name = ?, withdraw_account_number = ?, withdraw_account_name = ? WHERE id = ?",
-        bankCode,
-        bankName,
-        accountNumber,
-        accountName,
+        plan.saveFields.bank_code,
+        plan.saveFields.bank_name,
+        plan.saveFields.account_number,
+        plan.saveFields.account_name,
         user.id
       );
     } catch {
@@ -153,8 +238,6 @@ export async function POST(req: NextRequest) {
     status,
     message,
     new_balance_cents: Number(after?.wallet_balance_cents ?? 0),
-    saved_bank: saveBank
-      ? { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName }
-      : undefined,
+    saved_bank: plan.saveBank && plan.saveFields ? plan.saveFields : undefined,
   });
 }

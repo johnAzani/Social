@@ -257,6 +257,13 @@ export default function KoraApp() {
   const [myAdUploading, setMyAdUploading] = useState(false);
   const [myAdInsufficient, setMyAdInsufficient] = useState<{ needed: number; balance: number } | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState<string>("5");
+  const [payoutMethod, setPayoutMethod] = useState<"ng_bank" | "intl_bank">("ng_bank");
+  const [intlAccountName, setIntlAccountName] = useState("");
+  const [intlBankName, setIntlBankName] = useState("");
+  const [intlSwift, setIntlSwift] = useState("");
+  const [intlRouting, setIntlRouting] = useState("");
+  const [intlCountry, setIntlCountry] = useState("");
+  const [intlAccount, setIntlAccount] = useState("");
   const [walletTxs, setWalletTxs] = useState<WalletTxItem[]>([]);
   const [walletStats, setWalletStats] = useState<WalletStats | null>(null);
   const [savedBank, setSavedBank] = useState<SavedBank | null>(null);
@@ -3234,10 +3241,29 @@ export default function KoraApp() {
                         <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
                           <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
                         </div>
-                        <span className="text-[9px] font-bold text-emerald-600/80">Free · min $2 · Nigerian banks only</span>
+                        <span className="text-[9px] font-bold text-emerald-600/80">Free · Kora takes no cut</span>
+                      </div>
+                      <div className="flex gap-1 rounded-xl bg-black/20 p-1" role="tablist" aria-label="Payout destination">
+                        {([
+                          { id: "ng_bank", label: "🇳🇬 Nigerian bank (₦)" },
+                          { id: "intl_bank", label: "🌍 International (SWIFT, $)" },
+                        ] as const).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={payoutMethod === opt.id}
+                            onClick={() => setPayoutMethod(opt.id)}
+                            className={`flex-1 rounded-lg px-2 py-1.5 text-[10px] font-bold transition ${
+                              payoutMethod === opt.id ? "bg-emerald-600 text-white shadow" : "text-emerald-200/70 hover:text-emerald-100"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
 
-                      {savedBank && (
+                      {payoutMethod === "ng_bank" && savedBank && (
                         <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
                           <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
                           <div className="min-w-0 flex-1">
@@ -3250,20 +3276,28 @@ export default function KoraApp() {
 
                       <input
                         type="number"
-                        min={2}
+                        min={payoutMethod === "intl_bank" ? 10 : 2}
                         value={withdrawAmount}
                         onChange={(e) => setWithdrawAmount(e.target.value)}
-                        placeholder="Amount in $ (USD)"
+                        placeholder={payoutMethod === "intl_bank" ? "Amount in $ (min $10)" : "Amount in $ (USD)"}
                         aria-label="Withdrawal amount in dollars"
                         className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
                       />
                       <div className="flex gap-1.5">
-                        {[
-                          { label: "$2", value: "2" },
-                          { label: "$5", value: "5" },
-                          { label: "$10", value: "10" },
-                          { label: "Max", value: String(walletBalance / 100) },
-                        ].map((chip) => (
+                        {(payoutMethod === "intl_bank"
+                          ? [
+                              { label: "$10", value: "10" },
+                              { label: "$25", value: "25" },
+                              { label: "$50", value: "50" },
+                              { label: "Max", value: String(walletBalance / 100) },
+                            ]
+                          : [
+                              { label: "$2", value: "2" },
+                              { label: "$5", value: "5" },
+                              { label: "$10", value: "10" },
+                              { label: "Max", value: String(walletBalance / 100) },
+                            ]
+                        ).map((chip) => (
                           <button
                             key={chip.label}
                             type="button"
@@ -3281,6 +3315,59 @@ export default function KoraApp() {
                         ))}
                       </div>
 
+                      {payoutMethod === "intl_bank" ? (
+                        <div className="space-y-2">
+                          <input
+                            value={intlAccountName}
+                            onChange={(e) => setIntlAccountName(e.target.value)}
+                            placeholder="Account holder's full name (as on the account)"
+                            aria-label="Account holder name"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <input
+                            value={intlBankName}
+                            onChange={(e) => setIntlBankName(e.target.value)}
+                            placeholder="Bank name (e.g. Chase Bank, Deutsche Bank)"
+                            aria-label="Bank name"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <div className="grid grid-cols-[1fr_1.4fr] gap-2">
+                            <input
+                              value={intlCountry}
+                              onChange={(e) => setIntlCountry(e.target.value.toUpperCase().slice(0, 2))}
+                              placeholder="Country (US, GB, DE…)"
+                              aria-label="Bank country ISO-2 code"
+                              maxLength={2}
+                              className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            />
+                            <input
+                              value={intlSwift}
+                              onChange={(e) => setIntlSwift(e.target.value.toUpperCase().replace(/[^A-Za-z0-9]/g, ""))}
+                              placeholder="SWIFT / BIC (8 or 11 chars)"
+                              aria-label="SWIFT or BIC code"
+                              maxLength={11}
+                              className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            />
+                          </div>
+                          <input
+                            value={intlAccount}
+                            onChange={(e) => setIntlAccount(e.target.value.toUpperCase().replace(/\s+/g, ""))}
+                            placeholder="Account number / IBAN"
+                            aria-label="Account number or IBAN"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <input
+                            value={intlRouting}
+                            onChange={(e) => setIntlRouting(e.target.value.replace(/\D/g, ""))}
+                            placeholder="Routing / ABA / sort code (US & UK only, optional)"
+                            aria-label="Routing number (optional)"
+                            inputMode="numeric"
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Kora's cut — Kora takes none). Your account must be able to receive USD wires.</p>
+                        </div>
+                      ) : (
+                      <>
                       <select
                         value={withdrawBank}
                         onChange={(e) => { setWithdrawBank(e.target.value); setResolvedBankName(""); setBankError(""); }}
@@ -3357,25 +3444,52 @@ export default function KoraApp() {
                         <input type="checkbox" checked={saveBank} onChange={(e) => setSaveBank(e.target.checked)} className="accent-emerald-600 w-3.5 h-3.5" />
                         Save this account for next time
                       </label>
+                      </>
+                      )}
 
                       <button
                         type="button"
-                        disabled={withdrawing || Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()}
+                        disabled={
+                          withdrawing ||
+                          (payoutMethod === "ng_bank"
+                            ? Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()
+                            : Number(withdrawAmount) < 10 ||
+                              !intlAccountName.trim() ||
+                              !intlBankName.trim() ||
+                              !/^[A-Z]{2}$/.test(intlCountry) ||
+                              !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(intlSwift) ||
+                              intlAccount.replace(/\s+/g, "").length < 6)
+                        }
                         onClick={async () => {
-                          const [bank_code, bank_name] = withdrawBank.split("|");
+                          const isIntl = payoutMethod === "intl_bank";
+                          const [bank_code, ngBankName] = withdrawBank.split("|");
                           setWithdrawing(true);
                           try {
                             const res = await fetch("/api/wallet/withdraw", {
                               method: "POST",
                               headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                amount_cents: Math.round(Number(withdrawAmount) * 100),
-                                bank_code,
-                                bank_name,
-                                account_number: withdrawAcctNum,
-                                account_name: withdrawAcctName.trim(),
-                                save_bank: saveBank,
-                              }),
+                              body: JSON.stringify(
+                                isIntl
+                                  ? {
+                                      payout_method: "intl_bank",
+                                      amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                      bank_name: intlBankName.trim(),
+                                      swift_bic: intlSwift.trim().toUpperCase(),
+                                      bank_country: intlCountry.trim().toUpperCase(),
+                                      account_number: intlAccount.trim().toUpperCase(),
+                                      account_name: intlAccountName.trim(),
+                                      routing_number: intlRouting || undefined,
+                                    }
+                                  : {
+                                      payout_method: "ng_bank",
+                                      amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                      bank_code,
+                                      bank_name: ngBankName,
+                                      account_number: withdrawAcctNum,
+                                      account_name: withdrawAcctName.trim(),
+                                      save_bank: saveBank,
+                                    }
+                              ),
                             });
                             const data = await res.json();
                             if (!res.ok) {
@@ -3396,9 +3510,13 @@ export default function KoraApp() {
                         }}
                         className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-40 text-emerald-950 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition"
                       >
-                        {withdrawing ? "Processing…" : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
+                        {withdrawing
+                          ? "Processing…"
+                          : payoutMethod === "intl_bank"
+                          ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} via SWIFT`
+                          : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                       </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut. Withdrawals pay out to Nigerian bank accounts in naira at the current rate; international payout rails are coming soon — until then, spend your balance on Kora (tips, boosts, ads, Kora Pro). Funds leave your wallet now and arrive via Flutterwave; if the transfer fails, your wallet is refunded automatically.</p>
+                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at the current rate, instant to T+1. International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
                     </div>
                   )}
 
