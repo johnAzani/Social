@@ -70,10 +70,25 @@ jobs:
             echo "::error::gradle-build.log not found"
           fi
 
+      - name: Read APK version from build.gradle
+        run: |
+          echo "APK_VERSION=$(grep -oP 'versionName "\K[^"]+' android-apk/app/build.gradle)" >> "$GITHUB_ENV"
+          grep -n 'versionCode\|versionName' android-apk/app/build.gradle
+
       - name: Publish Kora-Android.apk to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: Kora Android APK
           body: Official Kora Android APK (auto-built from main).
+          files: Kora-Android.apk
+
+      # Versioned release — the web app checks THIS asset is downloadable before it ever
+      # shows the "update available" dialog, so users never download a stale APK.
+      - name: Publish versioned release (android-v<versionName>)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ env.APK_VERSION }}
+          name: Kora Android APK ${{ env.APK_VERSION }}
+          body: Official Kora Android APK ${{ env.APK_VERSION }} (auto-built from main).
           files: Kora-Android.apk
