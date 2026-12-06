@@ -170,6 +170,10 @@ export default function KoraApp() {
   const [dataSaver, setDataSaver] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [me, setMe] = useState<User | null>(null);
+  // True once the first /api/auth/me round-trip settles. Until then the header shows a
+  // neutral placeholder instead of the logged-out "Sign in" button — a refresh must never
+  // flash "signed out" at an already signed-in user.
+  const [meResolved, setMeResolved] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -431,6 +435,8 @@ export default function KoraApp() {
       }
     } catch {
       // Offline / no SIM data: keep cached signed-in user
+    } finally {
+      setMeResolved(true);
     }
   }, []);
 
@@ -1960,13 +1966,18 @@ export default function KoraApp() {
                 <Avatar name={me.display_name} url={me.avatar_url} size="sm" />
                 <span className="hidden sm:inline">@{me.username}</span>
               </button>
-            ) : (
+            ) : meResolved ? (
               <button
                 onClick={() => setAuthModal("login")}
                 className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap shrink-0"
               >
                 Sign in
               </button>
+            ) : (
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-zinc-200/80 dark:bg-zinc-800 animate-pulse"
+              />
             )}
           </div>
         </div>
