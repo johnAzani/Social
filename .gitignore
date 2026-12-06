@@ -22,3 +22,8 @@ data/
 .DS_Store
 Thumbs.db
 tsconfig.tsbuildinfo
+
+# Android signing material — NEVER commit (CI injects it from GitHub secrets)
+android-apk/release.p12
+android-apk/*.p12
+android-apk/*.jks
