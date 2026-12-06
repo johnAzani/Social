@@ -202,7 +202,27 @@ export default function KoraApp() {
   }, [view]);
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
-  const [trendCountry, setTrendCountry] = useState<string>("auto");
+  const [trendCountry, setTrendCountryRaw] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const stored = window.localStorage.getItem("kora_trend_ccy");
+        if (stored) return stored;
+      } catch {
+        // ignore storage issues
+      }
+    }
+    return "auto";
+  });
+  // Persist every country selection (detection result OR manual choice) so the
+  // trending tab never oscillates worldwide → user country between loads.
+  const setTrendCountry = useCallback((c: string) => {
+    setTrendCountryRaw(c);
+    try {
+      if (typeof window !== "undefined") window.localStorage.setItem("kora_trend_ccy", c);
+    } catch {
+      // ignore storage issues
+    }
+  }, []);
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
   const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number; kind?: "hashtag" | "keyword" }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
@@ -554,7 +574,9 @@ export default function KoraApp() {
         const fresh: Post[] = data.posts || [];
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (trendCountry === "auto" && data.meta?.activeCountry) {
-          setTrendCountry(data.meta.activeCountry);
+          const resolved = String(data.meta.activeCountry).toUpperCase();
+          cacheSet(`feed_${view}_trending_${trendRange}_${resolved}_${activeHashtag || "all"}`, fresh);
+          setTrendCountry(resolved);
         }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
