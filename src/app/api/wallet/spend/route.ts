@@ -27,6 +27,8 @@ export async function POST(req: NextRequest) {
     amountNgn = Math.max(100, Math.min(500000, Math.round(Number(body.amount) || 500)));
     if (!recipientId) return NextResponse.json({ error: "recipientId required" }, { status: 400 });
     if (recipientId === user.id) return NextResponse.json({ error: "You cannot tip yourself" }, { status: 400 });
+    const recipient = await getDb().then((d) => d.get("SELECT id FROM users WHERE id = ? AND is_suspended = 0", recipientId));
+    if (!recipient) return NextResponse.json({ error: "That creator no longer exists." }, { status: 404 });
   }
 
   const db = await getDb();
@@ -48,14 +50,21 @@ export async function POST(req: NextRequest) {
   const txId = newId("tx");
   const txRef = `wallet_${type}_${now}_${Math.random().toString(36).slice(2, 7)}`;
 
-  // Deduct from sender's wallet
-  await db.run(
+  // Atomically deduct — the WHERE guard is the source of truth, not the balance read above.
+  // If a concurrent spend already drained the wallet, bail out before crediting anyone.
+  const deduction = await db.run(
     "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ?, updated_at = ? WHERE id = ? AND wallet_balance_ngn >= ?",
     amountNgn,
     now,
     user.id,
     amountNgn
   );
+  if (deduction.changes < 1) {
+    return NextResponse.json(
+      { error: "Insufficient wallet balance. Please fund your wallet first." },
+      { status: 402 }
+    );
+  }
 
   await db.run(
     `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, flw_tx_id, created_at)
@@ -96,8 +105,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const after = await db.get<{ wallet_balance_ngn?: number }>(
+    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+    user.id
+  );
+
   return NextResponse.json({
     ok: true,
-    new_balance_ngn: balance - amountNgn,
+    new_balance_ngn: Number(after?.wallet_balance_ngn ?? balance - amountNgn),
   });
 }
