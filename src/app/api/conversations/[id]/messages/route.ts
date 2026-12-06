@@ -85,14 +85,15 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
+  const isForwarded = body.is_forwarded === true || body.is_forwarded === 1 || body.is_forwarded === "1" ? 1 : 0;
 
   if (!content && !mediaUrl) return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
 
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, is_forwarded, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)`,
     mid,
     id,
     user.id,
@@ -100,6 +101,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mediaUrl,
     mediaMime,
     replyToId,
+    isForwarded,
     now
   );
 

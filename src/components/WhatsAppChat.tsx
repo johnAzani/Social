@@ -20,6 +20,8 @@ import {
   ChevronRight,
   Trophy,
   Brain,
+  Forward,
+  Loader2,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
@@ -90,6 +92,10 @@ export default function WhatsAppChat({
   const [msgText, setMsgText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
+  const [forwardTargets, setForwardTargets] = useState<string[]>([]);
+  const [forwardFilter, setForwardFilter] = useState("");
+  const [forwarding, setForwarding] = useState(false);
   const [recording, setRecording] = useState(false);
   const [newChatModal, setNewChatModal] = useState<"dm" | "group" | null>(null);
   const [targetUsername, setTargetUsername] = useState("");
@@ -430,6 +436,44 @@ export default function WhatsAppChat({
     } catch {
       showToast("Microphone permission denied");
     }
+  };
+
+  const forwardToConversations = async () => {
+    if (!forwardMsg || forwardTargets.length === 0 || forwarding) return;
+    setForwarding(true);
+    const targetList = [...forwardTargets];
+    const payload = {
+      content: forwardMsg.content || "",
+      media_url: forwardMsg.media_url || "",
+      media_mime: forwardMsg.media_mime || "",
+      is_forwarded: true,
+    };
+    let ok = 0;
+    let failed = 0;
+    for (const targetId of targetList) {
+      try {
+        const res = await fetch(`/api/conversations/${targetId}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) ok += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setForwarding(false);
+    setForwardMsg(null);
+    setForwardTargets([]);
+    setForwardFilter("");
+    showToast(
+      failed === 0
+        ? `Forwarded to ${ok} ${ok === 1 ? "chat" : "chats"}`
+        : `Forwarded to ${ok} of ${targetList.length} chats (${failed} blocked or failed)`
+    );
+    onReloadConversations();
+    if (activeConvId && targetList.includes(activeConvId)) onReloadMessages(activeConvId);
   };
 
   const reactOrDelete = async (messageId: string, action: "react" | "delete", emoji?: string) => {
@@ -941,6 +985,12 @@ export default function WhatsAppChat({
                           </div>
                         )}
 
+                        {Number(m.is_forwarded) === 1 && !m.is_deleted && (
+                          <div className="flex items-center gap-1 mb-1 text-[9px] font-bold uppercase tracking-wider opacity-70">
+                            <Forward className="w-3 h-3" /> Forwarded
+                          </div>
+                        )}
+
                         {m.reply_to_content && !m.is_deleted && (
                           <div className="mb-1.5 px-2 py-1 rounded-lg bg-black/20 border-l-2 border-emerald-300 text-[11px] opacity-90">
                             <div className="font-semibold">{m.reply_to_sender}</div>
@@ -1015,6 +1065,19 @@ export default function WhatsAppChat({
                             className="p-1 text-emerald-400"
                           >
                             <Reply className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              setForwardMsg(m);
+                              setForwardTargets([]);
+                              setForwardFilter("");
+                              setSelectedMsgId(null);
+                            }}
+                            title="Forward"
+                            aria-label="Forward message"
+                            className="p-1 text-sky-400"
+                          >
+                            <Forward className="w-3.5 h-3.5" />
                           </button>
                           {isGroupAdmin && (
                             <button
@@ -1305,6 +1368,119 @@ export default function WhatsAppChat({
           </form>
         </div>
       )}
+      {/* Forward Message Picker */}
+      {forwardMsg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center"
+          onClick={() => !forwarding && setForwardMsg(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-t-3xl sm:rounded-3xl border p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-3 max-h-[84vh] ${cardBg}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Forward message"
+          >
+            <div className="flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Forward className="w-4 h-4 text-sky-400" /> Forward message
+              </h3>
+              <button type="button" onClick={() => setForwardMsg(null)} disabled={forwarding} aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Preview of what is being forwarded */}
+            <div className={`shrink-0 px-3 py-2 rounded-xl text-[11px] border ${dark ? "border-zinc-800 bg-zinc-950 text-zinc-300" : "border-zinc-200 bg-zinc-50 text-zinc-600"}`}>
+              <span className="font-bold block mb-0.5 opacity-70">{forwardMsg.sender_name || "Unknown"}</span>
+              <span className="block truncate">
+                {forwardMsg.content
+                  ? forwardMsg.content
+                  : forwardMsg.media_mime?.startsWith("image/")
+                    ? "📷 Photo"
+                    : forwardMsg.media_mime?.startsWith("video/")
+                      ? "🎬 Video"
+                      : forwardMsg.media_mime?.startsWith("audio/")
+                        ? "🎤 Voice note"
+                        : "Attachment"}
+              </span>
+            </div>
+
+            <input
+              value={forwardFilter}
+              onChange={(e) => setForwardFilter(e.target.value)}
+              placeholder="Search chats or groups…"
+              autoFocus
+              className="shrink-0 w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm outline-none"
+            />
+
+            <div className="overflow-y-auto space-y-1.5 pr-0.5 min-h-0">
+              {conversations
+                .filter((c) => {
+                  const q = forwardFilter.trim().toLowerCase();
+                  if (!q) return true;
+                  return (c.peer_name || "").toLowerCase().includes(q) || (c.peer_username || "").toLowerCase().includes(q);
+                })
+                .map((c) => {
+                  const picked = forwardTargets.includes(c.id);
+                  const name = c.peer_name || "Chat";
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setForwardTargets((prev) => (picked ? prev.filter((x) => x !== c.id) : [...prev, c.id]))
+                      }
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition ${
+                        picked ? "border-sky-500 bg-sky-500/15" : "border-transparent hover:bg-white/5"
+                      }`}
+                      aria-pressed={picked}
+                    >
+                      <div className="w-10 h-10 rounded-full overflow-hidden bg-emerald-700/60 flex items-center justify-center text-xs font-bold text-emerald-100 shrink-0">
+                        {c.is_group ? (
+                          <Users className="w-5 h-5" />
+                        ) : c.peer_avatar ? (
+                          <img src={c.peer_avatar} alt={name} className="w-full h-full object-cover" />
+                        ) : (
+                          (name || "C").slice(0, 2).toUpperCase()
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold truncate">{name}</div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {c.is_group ? `Group · ${c.member_count || 0} members` : c.peer_username ? `@${c.peer_username}` : "Direct message"}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                          picked ? "bg-sky-500 border-sky-500 text-white" : "border-zinc-600"
+                        }`}
+                      >
+                        {picked && <Check className="w-3 h-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              {conversations.length === 0 && (
+                <div className="text-xs text-zinc-400 text-center py-8">No chats yet — start a conversation first.</div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void forwardToConversations()}
+              disabled={forwardTargets.length === 0 || forwarding}
+              className="shrink-0 w-full py-3 rounded-2xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-sm font-bold flex items-center justify-center gap-2"
+            >
+              {forwarding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Forward className="w-4 h-4" />}
+              {forwarding
+                ? "Forwarding…"
+                : `Forward${forwardTargets.length > 0 ? ` (${forwardTargets.length})` : ""}`}
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
