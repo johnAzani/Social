@@ -473,6 +473,49 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories(expires_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
+  `CREATE TABLE IF NOT EXISTS ad_campaigns (
+    id TEXT PRIMARY KEY,
+    advertiser_name TEXT NOT NULL,
+    contact TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL, -- 'video_preroll' | 'audio_preroll' | 'image_banner' | 'sponsored_poll'
+    status TEXT NOT NULL DEFAULT 'draft', -- 'draft' | 'active' | 'paused' | 'ended'
+    creative_type TEXT NOT NULL DEFAULT 'image', -- 'image' | 'video' | 'audio'
+    creative_url TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    brand_logo_url TEXT NOT NULL DEFAULT '',
+    cta_text TEXT NOT NULL DEFAULT 'Visit',
+    cta_url TEXT NOT NULL DEFAULT '',
+    budget_ngn INTEGER NOT NULL DEFAULT 0,
+    spent_ngn INTEGER NOT NULL DEFAULT 0,
+    cpv_ngn INTEGER NOT NULL DEFAULT 2, -- naira charged per monetized view
+    creator_share_pct INTEGER NOT NULL DEFAULT 50,
+    post_id TEXT,
+    starts_at INTEGER NOT NULL DEFAULT 0,
+    ends_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ad_impressions (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    user_id TEXT,
+    post_id TEXT,
+    format TEXT NOT NULL,
+    cost_ngn INTEGER NOT NULL DEFAULT 0,
+    creator_share_ngn INTEGER NOT NULL DEFAULT 0,
+    viewer_key TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_ad_imp_campaign ON ad_impressions(campaign_id, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_ad_imp_recent ON ad_impressions(campaign_id, post_id, viewer_key, created_at DESC)",
+  `CREATE TABLE IF NOT EXISTS ad_clicks (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    user_id TEXT,
+    post_id TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_ad_clicks_campaign ON ad_clicks(campaign_id, created_at DESC)",
 ];
 
 async function initSchema(db: DbClient) {
@@ -506,6 +549,8 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN boosted_until INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN is_ad INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN ad_campaign_id TEXT",
     "ALTER TABLE transactions ADD COLUMN metadata_json TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN withdraw_bank_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN withdraw_bank_name TEXT NOT NULL DEFAULT ''",
