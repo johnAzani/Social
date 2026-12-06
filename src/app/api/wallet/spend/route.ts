@@ -14,17 +14,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid spend type" }, { status: 400 });
   }
 
-  let amountNgn = 2500;
+  let amountCents = 200; // $2.00 — Kora Verified badge
   const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
   const postId: string | null = body.postId ? String(body.postId) : null;
 
   if (type === "pro_subscription") {
-    amountNgn = 2500;
+    amountCents = 200; // $2.00 — Kora Verified badge
   } else if (type === "boost") {
-    amountNgn = 1500;
+    amountCents = 100; // $1.00 — 72h boost
     if (!postId) return NextResponse.json({ error: "postId required" }, { status: 400 });
   } else if (type === "tip") {
-    amountNgn = Math.max(100, Math.min(500000, Math.round(Number(body.amount) || 500)));
+    amountCents = Math.max(100, Math.min(50000000, Math.round(Number(body.amount) || 100)));
     if (!recipientId) return NextResponse.json({ error: "recipientId required" }, { status: 400 });
     if (recipientId === user.id) return NextResponse.json({ error: "You cannot tip yourself" }, { status: 400 });
     const recipient = await getDb().then((d) => d.get("SELECT id FROM users WHERE id = ? AND is_suspended = 0", recipientId));
@@ -32,32 +32,41 @@ export async function POST(req: NextRequest) {
   }
 
   const db = await getDb();
-  const uRow = await db.get<{ wallet_balance_ngn?: number }>(
-    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+  const uRow = await db.get<{ wallet_balance_cents?: number }>(
+    "SELECT wallet_balance_cents FROM users WHERE id = ?",
     user.id
   );
-  const balance = Number(uRow?.wallet_balance_ngn || 0);
-  if (balance < amountNgn) {
+  const balance = Number(uRow?.wallet_balance_cents || 0);
+  if (balance < amountCents) {
     return NextResponse.json(
-      { error: `Insufficient wallet balance (₦${balance.toLocaleString()}). Please fund your wallet first.` },
+      { error: `Insufficient wallet balance ($${(balance / 100).toFixed(2)}). Please fund your wallet first.` },
       { status: 402 }
     );
   }
 
-  const platformFee = type === "tip" ? Math.round(amountNgn * PLATFORM_FEE_RATE) : amountNgn;
-  const creatorEarning = type === "tip" ? amountNgn - platformFee : 0;
+  const platformFee = type === "tip" ? Math.round(amountCents * PLATFORM_FEE_RATE) : amountCents;
+  const creatorEarning = type === "tip" ? amountCents - platformFee : 0;
   const now = Date.now();
   const txId = newId("tx");
   const txRef = `wallet_${type}_${now}_${Math.random().toString(36).slice(2, 7)}`;
 
   // Atomically deduct — the WHERE guard is the source of truth, not the balance read above.
   // If a concurrent spend already drained the wallet, bail out before crediting anyone.
+  const refund = async () => {
+    await db.run(
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
+      amountCents,
+      Date.now(),
+      user.id
+    );
+  };
+
   const deduction = await db.run(
-    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ?, updated_at = ? WHERE id = ? AND wallet_balance_ngn >= ?",
-    amountNgn,
+    "UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ? WHERE id = ? AND wallet_balance_cents >= ?",
+    amountCents,
     now,
     user.id,
-    amountNgn
+    amountCents
   );
   if (deduction.changes < 1) {
     return NextResponse.json(
@@ -66,16 +75,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, flw_tx_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NGN', 'completed', 'wallet', ?)`,
+  try {
+    await db.run(
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', 'completed', 'wallet', ?)`,
     txId,
     txRef,
     user.id,
     recipientId,
     postId,
     type,
-    amountNgn,
+    amountCents,
     platformFee,
     creatorEarning,
     now
@@ -88,30 +98,43 @@ export async function POST(req: NextRequest) {
     await db.run("UPDATE posts SET boosted_until = ? WHERE id = ?", now + 72 * 60 * 60 * 1000, postId);
   } else if (type === "tip" && recipientId) {
     await db.run(
-      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
       creatorEarning,
       now,
       recipientId
     );
-    await db.run(
-      `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-       VALUES (?, ?, ?, 'tip', ?, ?, ?)`,
-      newId("ntf"),
-      recipientId,
-      user.id,
-      postId || txId,
-      `@${user.username} tipped you ₦${amountNgn.toLocaleString()}! ₦${creatorEarning.toLocaleString()} added to your Kora Wallet.`,
-      now
+    try {
+      await db.run(
+        `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
+         VALUES (?, ?, ?, 'tip', ?, ?, ?)`,
+        newId("ntf"),
+        recipientId,
+        user.id,
+        postId || txId,
+        `@${user.username} tipped you $${(amountCents / 100).toFixed(2)}! $${(creatorEarning / 100).toFixed(2)} added to your Kora Wallet.`,
+        now
+      );
+    } catch (notifyErr) {
+      console.error("tip notification failed (non-fatal)", notifyErr);
+    }
+  }
+
+  } catch (err) {
+    console.error("wallet/spend fulfillment failed — refunding deduction", err);
+    await refund();
+    return NextResponse.json(
+      { error: "Something went wrong — your wallet was refunded. Please try again." },
+      { status: 500 }
     );
   }
 
-  const after = await db.get<{ wallet_balance_ngn?: number }>(
-    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+  const after = await db.get<{ wallet_balance_cents?: number }>(
+    "SELECT wallet_balance_cents FROM users WHERE id = ?",
     user.id
   );
 
   return NextResponse.json({
     ok: true,
-    new_balance_ngn: Number(after?.wallet_balance_ngn ?? balance - amountNgn),
+    new_balance_cents: Number(after?.wallet_balance_cents ?? balance - amountCents),
   });
 }

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
-import { AD_FORMATS, MIN_CPV_NGN, MIN_USER_BUDGET_NGN, type AdFormat } from "@/lib/ads";
+import { AD_FORMATS, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
 
 export const dynamic = "force-dynamic";
 
@@ -23,19 +23,19 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const format = String(body.format || "").trim() as AdFormat;
   const advertiser = String(body.advertiser_name || me.display_name || me.username).trim().slice(0, MAX_NAME);
-  const budget = Math.floor(Number(body.budget_ngn || 0));
-  const cpv = Math.floor(Number(body.cpv_ngn ?? 2));
+  const budget = Math.floor(Number(body.budget_cents || 0));
+  const cpv = Math.floor(Number(body.cpv_cents ?? 2));
   const sharePct = Math.max(0, Math.min(100, Math.floor(Number(body.creator_share_pct ?? 50))));
   const headline = String(body.headline || "").trim().slice(0, MAX_HEADLINE);
   const brandLogo = cleanUrl(body.brand_logo_url);
   const ctaText = String(body.cta_text || "Visit").trim().slice(0, 24) || "Visit";
 
   if (!AD_FORMATS.includes(format)) return NextResponse.json({ error: "Unknown format" }, { status: 400 });
-  if (!Number.isFinite(budget) || budget < MIN_USER_BUDGET_NGN) {
-    return NextResponse.json({ error: `Minimum ad budget is ₦${MIN_USER_BUDGET_NGN}` }, { status: 400 });
+  if (!Number.isFinite(budget) || budget < MIN_USER_BUDGET_CENTS) {
+    return NextResponse.json({ error: `Minimum ad budget is $${(MIN_USER_BUDGET_CENTS / 100).toFixed(2)}` }, { status: 400 });
   }
-  if (!Number.isFinite(cpv) || cpv < MIN_CPV_NGN) {
-    return NextResponse.json({ error: `₦${MIN_CPV_NGN} per view minimum` }, { status: 400 });
+  if (!Number.isFinite(cpv) || cpv < MIN_CPV_CENTS) {
+    return NextResponse.json({ error: `$${(MIN_CPV_CENTS / 100).toFixed(2)} per view minimum (2¢)` }, { status: 400 });
   }
   if (!advertiser) return NextResponse.json({ error: "advertiser_name is required" }, { status: 400 });
 
@@ -72,28 +72,38 @@ export async function POST(req: Request) {
   // Escrow: debit the full budget from the wallet up front (atomic).
   // Per-view charges draw it down; the unspent remainder is refundable on end/reject.
   const debit = await db.run(
-    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ?, updated_at = ? WHERE id = ? AND wallet_balance_ngn >= ?",
+    "UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ? WHERE id = ? AND wallet_balance_cents >= ?",
     budget,
     now,
     me.id,
     budget
   );
   if (debit.changes < 1) {
-    const row = await db.get<{ wallet_balance_ngn: number }>("SELECT wallet_balance_ngn FROM users WHERE id = ?", me.id);
+    const row = await db.get<{ wallet_balance_cents: number }>("SELECT wallet_balance_cents FROM users WHERE id = ?", me.id);
     return NextResponse.json(
       {
         error: "insufficient_wallet",
-        wallet_balance_ngn: Number(row?.wallet_balance_ngn || 0),
-        needed_ngn: budget,
+        wallet_balance_cents: Number(row?.wallet_balance_cents || 0),
+        needed_cents: budget,
       },
       { status: 402 }
     );
   }
 
+  const refundEscrow = async () => {
+    await db.run(
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
+      budget,
+      Date.now(),
+      me.id
+    );
+  };
+
+  try {
   const insertSpendTx = (postId: string | null) =>
     db.run(
-      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
-       VALUES (?, ?, ?, ?, ?, 'ad_spend', ?, 0, 0, 'NGN', 'completed', ?)`,
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'ad_spend', ?, 0, 0, 'USD', 'completed', ?)`,
       newId("tx"),
       `ads_${crypto.randomBytes(12).toString("hex")}`,
       me.id,
@@ -133,7 +143,7 @@ export async function POST(req: Request) {
       );
     }
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
        VALUES (?, ?, ?, 'sponsored_poll', 'pending', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?, ?, ?)`,
       campaignId,
       advertiser,
@@ -151,10 +161,10 @@ export async function POST(req: Request) {
       me.id
     );
     await insertSpendTx(postId);
-    await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user sponsored_poll by ${advertiser} (₦${budget} funded)`);
+    await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user sponsored_poll by ${advertiser} ($${(budget / 100).toFixed(2)} funded)`);
   } else {
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, ?, ?, ?)`,
       campaignId,
       advertiser,
@@ -174,20 +184,32 @@ export async function POST(req: Request) {
       me.id
     );
     await insertSpendTx(null);
-    await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user ${format} by ${advertiser} (₦${budget} funded)`);
+    await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user ${format} by ${advertiser} ($${(budget / 100).toFixed(2)} funded)`);
   }
 
-  // Nudge admins that a campaign awaits review (best effort)
-  const admins = await db.all<{ id: string }>("SELECT id FROM users WHERE role = 'admin' AND is_suspended = 0");
-  for (const admin of admins) {
-    await createNotification({
-      userId: admin.id,
-      actorId: me.id,
-      type: "ad_pending_review",
-      entityId: campaignId,
-      message: `@${me.username} submitted “${advertiser}” (${format.replace(/_/g, " ")}) for ad review`,
-    });
+  // Nudge admins that a campaign awaits review (best effort — never fail the request over a notification)
+  try {
+    const admins = await db.all<{ id: string }>("SELECT id FROM users WHERE role = 'admin' AND is_suspended = 0");
+    for (const admin of admins) {
+      await createNotification({
+        userId: admin.id,
+        actorId: me.id,
+        type: "ad_pending_review",
+        entityId: campaignId,
+        message: `@${me.username} submitted “${advertiser}” (${format.replace(/_/g, " ")}) for ad review`,
+      });
+    }
+  } catch (notifyErr) {
+    console.error("ad_pending_review notification failed (non-fatal)", notifyErr);
   }
 
-  return NextResponse.json({ ok: true, campaignId, status: "pending", funded_ngn: budget });
+  return NextResponse.json({ ok: true, campaignId, status: "pending", funded_cents: budget });
+  } catch (err) {
+    console.error("ads/create fulfillment failed — refunding escrow", err);
+    await refundEscrow();
+    return NextResponse.json(
+      { error: "Something went wrong — your escrow was refunded. Please try again." },
+      { status: 500 }
+    );
+  }
 }

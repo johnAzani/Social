@@ -27,7 +27,7 @@ interface CampaignRow {
   brand_logo_url: string;
   cta_text: string;
   cta_url: string;
-  cpv_ngn: number;
+  cpv_cents: number;
   creator_share_pct: number;
 }
 
@@ -54,12 +54,12 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   }
 
   const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_ngn, creator_share_pct
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct
      FROM ad_campaigns
      WHERE format = ? AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_ngn - spent_ngn) >= cpv_ngn
+       AND (budget_cents - spent_cents) >= cpv_cents
      ORDER BY RANDOM()
      LIMIT 1`,
     format,
@@ -113,13 +113,13 @@ export async function recordImpression(
     if (recent) return false;
   }
 
-  const cost = Math.max(0, Math.floor(camp.cpv_ngn));
+  const cost = Math.max(0, Math.floor(camp.cpv_cents));
   const share = payCreator && postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
   const fee = cost - share;
 
-  await db.run("UPDATE ad_campaigns SET spent_ngn = spent_ngn + ?, updated_at = ? WHERE id = ?", cost, now, camp.id);
+  await db.run("UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ?", cost, now, camp.id);
   await db.run(
-    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_ngn, creator_share_ngn, viewer_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     newId("adi"),
     camp.id,
     viewerId,
@@ -136,14 +136,14 @@ export async function recordImpression(
     const creatorId = postRow?.author_id || null;
     if (creatorId) {
       await db.run(
-        "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+        "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
         share,
         now,
         creatorId
       );
       await db.run(
-        `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
-         VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'NGN', 'completed', ?)`,
+        `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'USD', 'completed', ?)`,
         newId("tx"),
         `adv_${crypto.randomBytes(12).toString("hex")}`,
         viewerId || creatorId,
@@ -158,7 +158,7 @@ export async function recordImpression(
   }
 
   // Auto-end campaigns whose budget is now exhausted
-  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_ngn >= budget_ngn", now, camp.id);
+  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
   return true;
 }
 
@@ -184,12 +184,12 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   }
 
   const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_ngn, creator_share_pct
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct
      FROM ad_campaigns
      WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_ngn - spent_ngn) >= cpv_ngn`,
+       AND (budget_cents - spent_cents) >= cpv_cents`,
     campaignId,
     now,
     now
@@ -198,38 +198,38 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   return recordImpression(camp, "sponsored_poll", postId, viewerKey, me?.id || null, false);
 }
 
-export const MIN_USER_BUDGET_NGN = 500;
-export const MIN_CPV_NGN = 1;
+export const MIN_USER_BUDGET_CENTS = 250; // $2.50
+export const MIN_CPV_CENTS = 2; // $0.02 per view (50/50 share → 1¢ to the creator)
 
 export interface CampaignFundingRow {
   id: string;
-  budget_ngn: number;
-  spent_ngn: number;
-  refunded_ngn: number;
+  budget_cents: number;
+  spent_cents: number;
+  refunded_cents: number;
   created_by_user_id: string | null;
 }
 
 /**
  * Refund the unspent portion of a user-funded (owner) campaign's escrow back to the
  * owner's wallet. House campaigns (no owner) refund nothing. Idempotent across repeat
- * calls thanks to refunded_ngn accounting. Returns the refunded amount.
+ * calls thanks to refunded_cents accounting. Returns the refunded amount.
  */
 export async function refundCampaignUnspent(camp: CampaignFundingRow): Promise<number> {
   const db = await getDb();
   const now = Date.now();
-  const refund = Math.max(0, Math.floor(camp.budget_ngn) - Math.floor(camp.spent_ngn) - Math.floor(camp.refunded_ngn));
+  const refund = Math.max(0, Math.floor(camp.budget_cents) - Math.floor(camp.spent_cents) - Math.floor(camp.refunded_cents));
   if (refund <= 0) return 0;
-  await db.run("UPDATE ad_campaigns SET refunded_ngn = refunded_ngn + ?, updated_at = ? WHERE id = ?", refund, now, camp.id);
+  await db.run("UPDATE ad_campaigns SET refunded_cents = refunded_cents + ?, updated_at = ? WHERE id = ?", refund, now, camp.id);
   if (!camp.created_by_user_id) return refund; // house budget — ledger only, no wallet payout
   await db.run(
-    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+    "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
     refund,
     now,
     camp.created_by_user_id
   );
   await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
-     VALUES (?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'NGN', 'completed', ?)`,
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
+     VALUES (?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'USD', 'completed', ?)`,
     newId("tx"),
     `adr_${crypto.randomBytes(12).toString("hex")}`,
     camp.created_by_user_id,

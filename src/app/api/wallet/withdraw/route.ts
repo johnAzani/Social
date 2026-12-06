@@ -1,21 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { localPerUsd } from "@/lib/fx";
 
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
-  const amount = Math.floor(Number(body.amount_ngn || 0));
+  const amount = Math.floor(Number(body.amount_cents || 0));
   const bankCode = String(body.bank_code || "").trim();
   const bankName = String(body.bank_name || "").trim();
   const accountNumber = String(body.account_number || "").replace(/\D/g, "");
   const accountName = String(body.account_name || "").trim().slice(0, 80);
   const saveBank = body.save_bank === true;
 
-  if (!Number.isFinite(amount) || amount < 1000) {
-    return NextResponse.json({ error: "Minimum withdrawal is ₦1,000." }, { status: 400 });
+  const ngnRate = localPerUsd("NGN");
+  const ngnAmount = Math.floor((amount / 100) * ngnRate); // wallet holds USD cents → payout in naira
+  if (!Number.isFinite(amount) || amount < 200) {
+    return NextResponse.json({ error: "Minimum withdrawal is $2.00." }, { status: 400 });
+  }
+  if (!Number.isFinite(ngnAmount) || ngnAmount < 1000) {
+    return NextResponse.json({ error: "Amount is too small to pay out (minimum ₦1,000 via bank transfer)." }, { status: 400 });
   }
   if (accountNumber.length !== 10 || !bankCode || !accountName) {
     return NextResponse.json(
@@ -28,26 +34,26 @@ export async function POST(req: NextRequest) {
 
   // Atomically deduct first — the WHERE guard is the source of truth.
   const deduction = await db.run(
-    "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn - ?, updated_at = ? WHERE id = ? AND wallet_balance_ngn >= ?",
+    "UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ? WHERE id = ? AND wallet_balance_cents >= ?",
     amount,
     Date.now(),
     user.id,
     amount
   );
   if (deduction.changes < 1) {
-    const row = await db.get<{ wallet_balance_ngn?: number }>(
-      "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+    const row = await db.get<{ wallet_balance_cents?: number }>(
+      "SELECT wallet_balance_cents FROM users WHERE id = ?",
       user.id
     );
     return NextResponse.json(
-      { error: `Insufficient balance. Available: ₦${Number(row?.wallet_balance_ngn || 0).toLocaleString()}` },
+      { error: `Insufficient balance. Available: $${(Number(row?.wallet_balance_cents || 0) / 100).toFixed(2)}` },
       { status: 400 }
     );
   }
 
   const refund = async () => {
     await db.run(
-      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ? WHERE id = ?",
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ? WHERE id = ?",
       amount,
       user.id
     );
@@ -56,7 +62,7 @@ export async function POST(req: NextRequest) {
   const txId = newId("wd");
   const flwKey = process.env.FLUTTERWAVE_SECRET_KEY;
   let status = "pending_payout";
-  let message = `Withdrawal of ₦${amount.toLocaleString()} queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`;
+  let message = `Withdrawal of $${(amount / 100).toFixed(2)} (≈ ₦${ngnAmount.toLocaleString()}) queued for ${bankName || bankCode} (${accountNumber}). We'll process it shortly.`;
 
   if (flwKey) {
     try {
@@ -69,7 +75,7 @@ export async function POST(req: NextRequest) {
         body: JSON.stringify({
           account_bank: bankCode,
           account_number: accountNumber,
-          amount,
+          amount: ngnAmount,
           currency: "NGN",
           narration: `Kora Creator Withdrawal - @${user.username}`,
           reference: txId,
@@ -85,7 +91,7 @@ export async function POST(req: NextRequest) {
         );
       }
       status = "completed";
-      message = `₦${amount.toLocaleString()} sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`;
+      message = `₦${ngnAmount.toLocaleString()} ($${(amount / 100).toFixed(2)}) sent to ${accountName} (${bankName || bankCode}) via Flutterwave!`;
     } catch {
       await refund();
       return NextResponse.json(
@@ -98,14 +104,14 @@ export async function POST(req: NextRequest) {
   // Record the transaction — metadata_json exists (additive migration), never throws on it now.
   try {
     await db.run(
-      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, metadata_json, created_at)
-       VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, 'NGN', ?, ?, ?)`,
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, metadata_json, created_at)
+       VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, 'USD', ?, ?, ?)`,
       txId,
       txId,
       user.id,
       amount,
       status,
-      JSON.stringify({ bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName }),
+      JSON.stringify({ bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName, ngn_sent: ngnAmount, fx_rate: ngnRate }),
       Date.now()
     );
   } catch (err) {
@@ -137,8 +143,8 @@ export async function POST(req: NextRequest) {
     message
   );
 
-  const after = await db.get<{ wallet_balance_ngn?: number }>(
-    "SELECT wallet_balance_ngn FROM users WHERE id = ?",
+  const after = await db.get<{ wallet_balance_cents?: number }>(
+    "SELECT wallet_balance_cents FROM users WHERE id = ?",
     user.id
   );
 
@@ -146,7 +152,7 @@ export async function POST(req: NextRequest) {
     ok: true,
     status,
     message,
-    new_balance_ngn: Number(after?.wallet_balance_ngn ?? 0),
+    new_balance_cents: Number(after?.wallet_balance_cents ?? 0),
     saved_bank: saveBank
       ? { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, account_name: accountName }
       : undefined,

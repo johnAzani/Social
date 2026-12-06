@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import { FUND_CURRENCIES, fxRates } from "@/lib/fx";
 import {
   Home,
   ArrowLeft,
@@ -86,9 +87,9 @@ import ApkUpdateDialog from "./ApkUpdateDialog";
 interface WalletTxItem {
   id: string;
   type: string;
-  amount_ngn: number;
-  platform_fee_ngn: number;
-  creator_earning_ngn: number;
+  amount_cents: number;
+  platform_fee_cents: number;
+  creator_earning_cents: number;
   status: string;
   created_at: number;
   user_id: string;
@@ -97,13 +98,13 @@ interface WalletTxItem {
 }
 
 interface WalletStats {
-  total_earned_ngn: number;
+  total_earned_cents: number;
   tips_received_count: number;
-  total_spent_ngn: number;
+  total_spent_cents: number;
   tips_sent_count: number;
   boosts_bought: number;
-  total_funded_ngn: number;
-  total_withdrawn_ngn: number;
+  total_funded_cents: number;
+  total_withdrawn_cents: number;
 }
 
 interface SavedBank {
@@ -231,13 +232,17 @@ export default function KoraApp() {
   const [tipAmount, setTipAmount] = useState(500);
   const [paying, setPaying] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
-  const [fundAmount, setFundAmount] = useState<number>(2500);
+  const [fundAmount, setFundAmount] = useState<number>(5); // in local currency units
   const [fundCustom, setFundCustom] = useState<string>("");
+  const [fundCurrency, setFundCurrency] = useState<string>(() => {
+    if (typeof window !== "undefined") return window.localStorage.getItem("kora_fund_ccy") || "USD";
+    return "USD";
+  });
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [createAdOpen, setCreateAdOpen] = useState(false);
   const [myAds, setMyAds] = useState<Array<{
     id: string; advertiser_name: string; format: string; status: string; headline: string;
-    budget_ngn: number; spent_ngn: number; refunded_ngn: number; cpv_ngn: number;
+    budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
     post_id: string | null; created_at: number;
   }>>([]);
@@ -245,13 +250,13 @@ export default function KoraApp() {
   const [myAdsLoading, setMyAdsLoading] = useState(false);
   const [myAdForm, setMyAdForm] = useState({
     advertiser_name: "", format: "video_preroll", creative_type: "video", creative_url: "",
-    headline: "", cta_url: "", cta_text: "Visit", budget_ngn: "1000", cpv_ngn: "2", creator_share_pct: "50",
+    headline: "", cta_url: "", cta_text: "Visit", budget_usd: "10", cpv_usd: "0.02", creator_share_pct: "50",
     brand_logo_url: "", question: "", options: "Yes,No", content: "",
   });
   const [myAdSaving, setMyAdSaving] = useState(false);
   const [myAdUploading, setMyAdUploading] = useState(false);
   const [myAdInsufficient, setMyAdInsufficient] = useState<{ needed: number; balance: number } | null>(null);
-  const [withdrawAmount, setWithdrawAmount] = useState<string>("1000");
+  const [withdrawAmount, setWithdrawAmount] = useState<string>("5");
   const [walletTxs, setWalletTxs] = useState<WalletTxItem[]>([]);
   const [walletStats, setWalletStats] = useState<WalletStats | null>(null);
   const [savedBank, setSavedBank] = useState<SavedBank | null>(null);
@@ -383,40 +388,45 @@ export default function KoraApp() {
     return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   };
 
-  const fmtNaira = (n: number) => `₦${Math.round(Number(n) || 0).toLocaleString()}`;
+  const fmtUsd = (cents: number) =>
+    `$${(Number(cents || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fundSymbol = (code: string) => FUND_CURRENCIES.find((c) => c.code === code)?.symbol || "$";
 
   const walletEffectiveFund = Math.max(0, Math.round(Number(fundCustom) || fundAmount || 0));
+  const fundRate = fxRates()[fundCurrency] || 1;
+  const fundMinLocal = Math.max(1, Math.ceil(2 * fundRate));
+  const fundUsdCents = Math.round((walletEffectiveFund / fundRate) * 100);
+  const fundQuickAmounts = [2, 5, 10, 25].map((u) => Math.max(1, Math.round(u * fundRate)));
 
   const walletTxView = (tx: WalletTxItem) => {
     const mine = tx.user_id === me?.id;
-    const n = (v: number) => Math.round(Number(v) || 0).toLocaleString();
     if (tx.type === "tip") {
       return mine
-        ? { label: "Tip sent", icon: <ArrowUpRight className="w-4 h-4 text-amber-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-amber-400" }
-        : { label: "Tip received", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+₦${n(tx.creator_earning_ngn || tx.amount_ngn)}`, amountClass: "text-emerald-400" };
+        ? { label: "Tip sent", icon: <ArrowUpRight className="w-4 h-4 text-amber-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-amber-400" }
+        : { label: "Tip received", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.creator_earning_cents || tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "wallet_fund") {
-      return { label: "Wallet funded", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+₦${n(tx.amount_ngn)}`, amountClass: "text-emerald-400" };
+      return { label: "Wallet funded", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "withdrawal") {
-      return { label: "Withdrawal to bank", icon: <Landmark className="w-4 h-4 text-rose-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-rose-400" };
+      return { label: "Withdrawal to bank", icon: <Landmark className="w-4 h-4 text-rose-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-rose-400" };
     }
     if (tx.type === "boost") {
-      return { label: "Post boost · 72h", icon: <Zap className="w-4 h-4 text-violet-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-violet-300" };
+      return { label: "Post boost · 72h", icon: <Zap className="w-4 h-4 text-violet-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-violet-300" };
     }
     if (tx.type === "ad_revenue") {
-      return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+₦${n(tx.creator_earning_ngn ?? tx.amount_ngn)}`, amountClass: "text-emerald-400" };
+      return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "ad_spend") {
-      return { label: "Ad campaign spend", icon: <Megaphone className="w-4 h-4 text-amber-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-amber-300" };
+      return { label: "Ad campaign spend", icon: <Megaphone className="w-4 h-4 text-amber-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-amber-300" };
     }
     if (tx.type === "ad_refund") {
-      return { label: "Ad budget refund", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+₦${n(tx.amount_ngn)}`, amountClass: "text-emerald-400" };
+      return { label: "Ad budget refund", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "pro_subscription") {
-      return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-sky-300" };
+      return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-sky-300" };
     }
-    return { label: tx.type.replace(/_/g, " "), icon: <Sparkles className="w-4 h-4 text-zinc-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-zinc-300" };
+    return { label: tx.type.replace(/_/g, " "), icon: <Sparkles className="w-4 h-4 text-zinc-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-zinc-300" };
   };
 
   const fmtVoiceTime = (totalSeconds: number) => {
@@ -1028,18 +1038,18 @@ export default function KoraApp() {
     format: string;
     status: string;
     headline: string;
-    budget_ngn: number;
-    spent_ngn: number;
-    cpv_ngn: number;
+    budget_cents: number;
+    spent_cents: number;
+    cpv_cents: number;
     creator_share_pct: number;
     impressions: number;
     clicks: number;
-    creator_payouts_ngn: number;
+    creator_payouts_cents: number;
     cta_url: string;
     created_at: number;
     owner_username?: string | null;
     rejection_reason?: string;
-    refunded_ngn?: number;
+    refunded_cents?: number;
   }
   const [adminAds, setAdminAds] = useState<AdminAdCampaign[]>([]);
   const [adForm, setAdForm] = useState({
@@ -1050,8 +1060,8 @@ export default function KoraApp() {
     headline: "",
     cta_url: "",
     cta_text: "Visit",
-    budget_ngn: "5000",
-    cpv_ngn: "2",
+    budget_usd: "50",
+    cpv_usd: "0.02",
     creator_share_pct: "50",
     brand_logo_url: "",
     question: "",
@@ -1084,8 +1094,8 @@ export default function KoraApp() {
         headline: f.headline,
         cta_url: f.cta_url,
         cta_text: f.cta_text,
-        budget_ngn: Number(f.budget_ngn || 0),
-        cpv_ngn: Number(f.cpv_ngn || 0),
+        budget_cents: Math.round((parseFloat(f.budget_usd) || 0) * 100),
+        cpv_cents: Math.max(1, Math.round((parseFloat(f.cpv_usd) || 0) * 100)),
         creator_share_pct: Number(f.creator_share_pct || 0),
         brand_logo_url: f.brand_logo_url,
       };
@@ -1146,7 +1156,7 @@ export default function KoraApp() {
       const res = await fetch("/api/wallet", { cache: "no-store" });
       if (res.ok) {
         const d = await res.json();
-        const bal = Number(d.balance_ngn || 0);
+        const bal = Number(d.balance_cents || 0);
         setWalletBalance(bal);
         cacheSet("wallet_bal", bal);
         setWalletTxs(Array.isArray(d.transactions) ? d.transactions : []);
@@ -1171,9 +1181,9 @@ export default function KoraApp() {
     try {
       const res = await fetch("/api/ads/mine", { cache: "no-store" });
       if (res.ok) {
-        const d = (await res.json()) as { campaigns: typeof myAds; wallet_balance_ngn: number };
+        const d = (await res.json()) as { campaigns: typeof myAds; wallet_balance_cents: number };
         setMyAds(d.campaigns || []);
-        setMyAdsBalance(Number(d.wallet_balance_ngn || 0));
+        setMyAdsBalance(Number(d.wallet_balance_cents || 0));
       }
     } finally {
       setMyAdsLoading(false);
@@ -1227,8 +1237,8 @@ export default function KoraApp() {
         headline: f.headline,
         cta_url: f.cta_url,
         cta_text: f.cta_text,
-        budget_ngn: Number(f.budget_ngn || 0),
-        cpv_ngn: Number(f.cpv_ngn || 0),
+        budget_cents: Math.round((parseFloat(f.budget_usd) || 0) * 100),
+        cpv_cents: Math.max(1, Math.round((parseFloat(f.cpv_usd) || 0) * 100)),
         creator_share_pct: Number(f.creator_share_pct || 0),
         brand_logo_url: f.brand_logo_url,
       };
@@ -1244,11 +1254,11 @@ export default function KoraApp() {
       });
       const d = (await res.json().catch(() => ({}))) as {
         error?: string;
-        wallet_balance_ngn?: number;
-        needed_ngn?: number;
+        wallet_balance_cents?: number;
+        needed_cents?: number;
       };
       if (res.status === 402) {
-        setMyAdInsufficient({ needed: Number(d.needed_ngn || 0), balance: Number(d.wallet_balance_ngn || 0) });
+        setMyAdInsufficient({ needed: Number(d.needed_cents || 0), balance: Number(d.wallet_balance_cents || 0) });
         return;
       }
       if (!res.ok) {
@@ -1280,12 +1290,12 @@ export default function KoraApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "end" }),
       });
-      const d = (await res.json().catch(() => ({}))) as { error?: string; refunded_ngn?: number };
+      const d = (await res.json().catch(() => ({}))) as { error?: string; refunded_cents?: number };
       if (!res.ok) {
         showToast(d.error || "Could not end the campaign");
         return;
       }
-      showToast(d.refunded_ngn ? `Ended — ₦${Number(d.refunded_ngn).toLocaleString()} refunded to your wallet` : "Campaign ended");
+      showToast(d.refunded_cents ? `Ended — ${fmtUsd(Number(d.refunded_cents))} refunded to your wallet` : "Campaign ended");
       void loadMyAds();
       void loadWallet();
     },
@@ -1467,7 +1477,7 @@ export default function KoraApp() {
       if (!res.ok) {
         showToast(d.error || "Could not spend from wallet");
       } else {
-        setWalletBalance(Number(d.new_balance_ngn ?? walletBalance));
+        setWalletBalance(Number(d.new_balance_cents ?? walletBalance));
         setTipModal(null);
         await loadMe();
         showToast(
@@ -1488,6 +1498,7 @@ export default function KoraApp() {
   const startFlutterwaveCheckout = async (payload: {
     type: "wallet_fund";
     amount?: number;
+    currency?: string;
   }) => {
     if (!me) {
       setAuthModal("login");
@@ -1925,7 +1936,7 @@ export default function KoraApp() {
                   }}
                   className="w-full px-3 py-2 text-left text-emerald-400 hover:bg-emerald-500/15 flex items-center gap-2"
                 >
-                  💸 Tip creator (₦)
+                  💸 Tip creator ($)
                 </button>
               )}
               {me?.id !== post.author_id && (
@@ -2137,7 +2148,7 @@ export default function KoraApp() {
             className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition disabled:opacity-60"
             title="Boost for 72h from your Kora Wallet"
           >
-            Boost ₦1.5k
+            Boost $1
           </button>
         )}
 
@@ -2330,7 +2341,7 @@ export default function KoraApp() {
               className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Get Verified (₦2,500)
+              Get Verified ($2)
             </button>
           )}
 
@@ -3101,7 +3112,7 @@ export default function KoraApp() {
                       </div>
 
                       <div className="mt-4 text-[38px] leading-none font-black tracking-tight tabular-nums text-white">
-                        {hideBalance ? "₦ • • • • •" : fmtNaira(walletBalance)}
+                        {hideBalance ? "$ • • • • •" : fmtUsd(walletBalance)}
                       </div>
                       <div className="mt-1.5 text-[10px] text-emerald-200/60">
                         Available · spend on tips, boosts &amp; Kora Pro
@@ -3113,7 +3124,7 @@ export default function KoraApp() {
                           <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
                             <TrendingUp className="w-3 h-3" /> Total earned
                           </div>
-                          <div className="mt-0.5 text-sm font-extrabold tabular-nums">{fmtNaira(walletStats?.total_earned_ngn || 0)}</div>
+                          <div className="mt-0.5 text-sm font-extrabold tabular-nums">{fmtUsd(walletStats?.total_earned_cents || 0)}</div>
                         </div>
                         <div className="rounded-xl bg-black/35 border border-white/5 px-3 py-2 backdrop-blur-sm">
                           <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
@@ -3128,11 +3139,11 @@ export default function KoraApp() {
                       <div className="mt-4 flex gap-2">
                         <button
                           type="button"
-                          disabled={paying || walletEffectiveFund < 500}
-                          onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: walletEffectiveFund })}
+                          disabled={paying || walletEffectiveFund < fundMinLocal}
+                          onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: walletEffectiveFund, currency: fundCurrency })}
                           className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 text-emerald-950 text-xs font-black uppercase tracking-wider hover:from-emerald-300 hover:to-teal-200 disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_8px_24px_-8px_rgba(52,211,153,0.7)] active:scale-[0.98] transition"
                         >
-                          {paying ? "Opening…" : `Fund ${fmtNaira(walletEffectiveFund)}`}
+                          {paying ? "Opening…" : `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} (≈ $${(fundUsdCents / 100).toFixed(2)})`}
                         </button>
                         <button
                           type="button"
@@ -3159,8 +3170,27 @@ export default function KoraApp() {
                       <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Top up your wallet</div>
                       <span className="text-[9px] text-zinc-500">Secure checkout · Flutterwave</span>
                     </div>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <label className={`text-[10px] font-bold ${subtleText}`} htmlFor="fund-currency">Your currency</label>
+                      <select
+                        id="fund-currency"
+                        value={fundCurrency}
+                        onChange={(e) => {
+                          const c = e.target.value;
+                          setFundCurrency(c);
+                          if (typeof window !== "undefined") window.localStorage.setItem("kora_fund_ccy", c);
+                          setFundCustom("");
+                          setFundAmount(Math.max(1, Math.round(5 * (fxRates()[c] || 1))));
+                        }}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${dark ? "bg-[#0b141a] border-[#222e35] text-zinc-200" : "bg-white border-zinc-300"}`}
+                      >
+                        {FUND_CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>{c.label}</option>
+                        ))}
+                      </select>
+                    </div>
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {[1000, 2500, 5000, 10000, 25000].map((amt) => {
+                      {fundQuickAmounts.map((amt) => {
                         const active = !fundCustom && fundAmount === amt;
                         return (
                           <button
@@ -3175,24 +3205,26 @@ export default function KoraApp() {
                                   : "border-zinc-300 text-zinc-700 hover:border-emerald-500 hover:text-emerald-700"
                             }`}
                           >
-                            ₦{amt.toLocaleString()}
+                            {fundSymbol(fundCurrency)}{amt.toLocaleString()}
                           </button>
                         );
                       })}
                       <div className="relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">₦</span>
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">{fundSymbol(fundCurrency)}</span>
                         <input
                           type="number"
-                          min={500}
+                          min={fundMinLocal}
                           value={fundCustom}
                           onChange={(e) => setFundCustom(e.target.value)}
                           placeholder="Custom"
                           aria-label="Custom fund amount"
-                          className={`w-24 pl-6 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          className={`w-24 pl-7 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
                         />
                       </div>
                     </div>
-                    <p className="mt-2 text-[9px] text-zinc-500">Minimum ₦500 · credited instantly after payment confirms · no card details touch Kora</p>
+                    <p className="mt-2 text-[9px] text-zinc-500">
+                      Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD · no card details touch Kora · users everywhere can pay in their local currency
+                    </p>
                   </div>
 
                   {/* Withdraw sheet */}
@@ -3202,7 +3234,7 @@ export default function KoraApp() {
                         <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
                           <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
                         </div>
-                        <span className="text-[9px] font-bold text-emerald-600/80">Free · min ₦1,000</span>
+                        <span className="text-[9px] font-bold text-emerald-600/80">Free · min $2 · Nigerian banks only</span>
                       </div>
 
                       {savedBank && (
@@ -3218,19 +3250,19 @@ export default function KoraApp() {
 
                       <input
                         type="number"
-                        min={1000}
+                        min={2}
                         value={withdrawAmount}
                         onChange={(e) => setWithdrawAmount(e.target.value)}
-                        placeholder="Amount in ₦"
-                        aria-label="Withdrawal amount"
+                        placeholder="Amount in $ (USD)"
+                        aria-label="Withdrawal amount in dollars"
                         className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
                       />
                       <div className="flex gap-1.5">
                         {[
-                          { label: "₦1,000", value: "1000" },
-                          { label: "₦5,000", value: "5000" },
-                          { label: "₦10,000", value: "10000" },
-                          { label: "Max", value: String(walletBalance) },
+                          { label: "$2", value: "2" },
+                          { label: "$5", value: "5" },
+                          { label: "$10", value: "10" },
+                          { label: "Max", value: String(walletBalance / 100) },
                         ].map((chip) => (
                           <button
                             key={chip.label}
@@ -3328,7 +3360,7 @@ export default function KoraApp() {
 
                       <button
                         type="button"
-                        disabled={withdrawing || Number(withdrawAmount) < 1000 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()}
+                        disabled={withdrawing || Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()}
                         onClick={async () => {
                           const [bank_code, bank_name] = withdrawBank.split("|");
                           setWithdrawing(true);
@@ -3337,7 +3369,7 @@ export default function KoraApp() {
                               method: "POST",
                               headers: { "Content-Type": "application/json" },
                               body: JSON.stringify({
-                                amount_ngn: Number(withdrawAmount),
+                                amount_cents: Math.round(Number(withdrawAmount) * 100),
                                 bank_code,
                                 bank_name,
                                 account_number: withdrawAcctNum,
@@ -3349,8 +3381,8 @@ export default function KoraApp() {
                             if (!res.ok) {
                               showToast(data.error || "Withdrawal failed");
                             } else {
-                              setWalletBalance(Number(data.new_balance_ngn ?? walletBalance));
-                              cacheSet("wallet_bal", Number(data.new_balance_ngn ?? walletBalance));
+                              setWalletBalance(Number(data.new_balance_cents ?? walletBalance));
+                              cacheSet("wallet_bal", Number(data.new_balance_cents ?? walletBalance));
                               if (data.saved_bank) setSavedBank(data.saved_bank);
                               setShowWithdraw(false);
                               showToast(data.message || "Withdrawal submitted!");
@@ -3364,9 +3396,9 @@ export default function KoraApp() {
                         }}
                         className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-40 text-emerald-950 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition"
                       >
-                        {withdrawing ? "Processing…" : `Withdraw ${fmtNaira(Number(withdrawAmount) || 0)} to bank`}
+                        {withdrawing ? "Processing…" : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                       </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut of withdrawals. Funds leave your wallet now and arrive from Flutterwave; if the transfer fails, your wallet is refunded automatically.</p>
+                      <p className="text-[9px] text-zinc-500">Kora takes no cut. Withdrawals pay out to Nigerian bank accounts in naira at the current rate; international payout rails are coming soon — until then, spend your balance on Kora (tips, boosts, ads, Kora Pro). Funds leave your wallet now and arrive via Flutterwave; if the transfer fails, your wallet is refunded automatically.</p>
                     </div>
                   )}
 
@@ -3765,8 +3797,8 @@ export default function KoraApp() {
                 <div>
                   <h3 className="text-xs font-bold uppercase text-amber-400">Kora Ads — House Ads</h3>
                   <p className={`text-[10px] mt-0.5 ${subtleText}`}>
-                    Advertisers are charged per monetized view (₦ below); the creator earns their share straight
-                    to wallet. No external ad network attached — this page is the whole system. Set ₦/view = 0 for
+                    Advertisers are charged per monetized view ($ below); the creator earns their share straight
+                    wallet. No external ad network attached — this page is the whole system. Set $/view = 0 for
                     free house promos. Every ad surface is labeled “Ad”.
                   </p>
                 </div>
@@ -3862,19 +3894,19 @@ export default function KoraApp() {
                     </>
                   )}
                   <input
-                    value={adForm.budget_ngn}
-                    onChange={(e) => setAdForm((f) => ({ ...f, budget_ngn: e.target.value }))}
-                    inputMode="numeric"
-                    placeholder="Budget ₦"
-                    aria-label="Budget in naira"
+                    value={adForm.budget_usd}
+                    onChange={(e) => setAdForm((f) => ({ ...f, budget_usd: e.target.value }))}
+                    inputMode="decimal"
+                    placeholder="Budget $"
+                    aria-label="Budget in dollars"
                     className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
                   />
                   <input
-                    value={adForm.cpv_ngn}
-                    onChange={(e) => setAdForm((f) => ({ ...f, cpv_ngn: e.target.value }))}
-                    inputMode="numeric"
-                    placeholder="₦ per monetized view"
-                    aria-label="Naira per monetized view"
+                    value={adForm.cpv_usd}
+                    onChange={(e) => setAdForm((f) => ({ ...f, cpv_usd: e.target.value }))}
+                    inputMode="decimal"
+                    placeholder="$ per monetized view (min 0.02)"
+                    aria-label="Dollars per monetized view"
                     className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
                   />
                   <input
@@ -3901,8 +3933,8 @@ export default function KoraApp() {
                     </p>
                   ) : (
                     adminAds.map((c) => {
-                      const spent = Number(c.spent_ngn || 0);
-                      const budget = Number(c.budget_ngn || 0);
+                      const spent = Number(c.spent_cents || 0);
+                      const budget = Number(c.budget_cents || 0);
                       const clicks = Number(c.clicks || 0);
                       const imps = Number(c.impressions || 0);
                       const ctr = imps > 0 ? ((clicks / imps) * 100).toFixed(1) : "0.0";
@@ -3939,18 +3971,18 @@ export default function KoraApp() {
                             {c.headline ? <div className="text-[10px] text-zinc-500 mt-0.5 truncate">{c.headline}</div> : null}
                             <div className="text-[10px] text-zinc-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                               <span>
-                                Spent ₦{spent.toLocaleString()} / ₦{budget.toLocaleString()}
+                                Spent {fmtUsd(spent)} / {fmtUsd(budget)}
                               </span>
                               <span>👁 {imps.toLocaleString()}</span>
                               <span>
                                 👆 {clicks.toLocaleString()} ({ctr}% CTR)
                               </span>
-                              <span>Creator payouts ₦{Number(c.creator_payouts_ngn || 0).toLocaleString()}</span>
+                              <span>Creator payouts {fmtUsd(Number(c.creator_payouts_cents || 0))}</span>
                               <span>
-                                ₦{c.cpv_ngn}/view · {c.creator_share_pct}% to creator
+                                ${(Number(c.cpv_cents || 0) / 100).toFixed(2)}/view · {c.creator_share_pct}% to creator
                               </span>
-                              {Number(c.refunded_ngn || 0) > 0 && (
-                                <span className="text-emerald-400">Refunded ₦{Number(c.refunded_ngn).toLocaleString()}</span>
+                              {Number(c.refunded_cents || 0) > 0 && (
+                                <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>
                               )}
                             </div>
                             {c.status === "rejected" && c.rejection_reason && (
@@ -5133,19 +5165,24 @@ export default function KoraApp() {
 
             <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 flex items-center justify-between gap-2">
               <div className="text-[11px] text-amber-200/90">Wallet balance</div>
-              <div className="text-sm font-black tabular-nums text-amber-300">{fmtNaira(myAdsBalance)}</div>
+              <div className="text-sm font-black tabular-nums text-amber-300">{fmtUsd(myAdsBalance)}</div>
             </div>
 
             {myAdInsufficient && (
               <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 space-y-2">
                 <p className="text-[11px] text-rose-200">
-                  You need <b>{fmtNaira(myAdInsufficient.needed - myAdInsufficient.balance)}</b> more in your wallet for that budget.
+                  You need <b>{fmtUsd(myAdInsufficient.needed - myAdInsufficient.balance)}</b> more in your wallet for that budget.
                 </p>
                 <button
-                  onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: Math.max(500, myAdInsufficient.needed - myAdInsufficient.balance) })}
+                  onClick={() => {
+                    const shortUsd = Math.max(2, (myAdInsufficient.needed - myAdInsufficient.balance) / 100);
+                    const ccy = window.localStorage.getItem("kora_fund_ccy") || "USD";
+                    const rate = fxRates()[ccy] || 1;
+                    startFlutterwaveCheckout({ type: "wallet_fund", amount: Math.max(Math.ceil(2 * rate), Math.ceil(shortUsd * rate)), currency: ccy });
+                  }}
                   className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
                 >
-                  Top up {fmtNaira(Math.max(500, myAdInsufficient.needed - myAdInsufficient.balance))} with Flutterwave
+                  Top up ≈ {fmtUsd(myAdInsufficient.needed - myAdInsufficient.balance)} with Flutterwave
                 </button>
               </div>
             )}
@@ -5246,17 +5283,17 @@ export default function KoraApp() {
                 </>
               )}
               <input
-                value={myAdForm.budget_ngn}
-                onChange={(e) => setMyAdForm((f) => ({ ...f, budget_ngn: e.target.value }))}
-                inputMode="numeric"
-                placeholder="Budget ₦ (min 500)"
+                value={myAdForm.budget_usd}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, budget_usd: e.target.value }))}
+                inputMode="decimal"
+                placeholder="Budget $ (min 2.50)"
                 className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
               />
               <input
-                value={myAdForm.cpv_ngn}
-                onChange={(e) => setMyAdForm((f) => ({ ...f, cpv_ngn: e.target.value }))}
-                inputMode="numeric"
-                placeholder="₦ per view"
+                value={myAdForm.cpv_usd}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, cpv_usd: e.target.value }))}
+                inputMode="decimal"
+                placeholder="$ per view (min 0.02)"
                 className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
               />
               <input
@@ -5290,8 +5327,8 @@ export default function KoraApp() {
                 <p className={`text-[11px] ${subtleText}`}>No campaigns yet.</p>
               )}
               {myAds.map((c) => {
-                const budget = Number(c.budget_ngn || 0);
-                const spent = Number(c.spent_ngn || 0);
+                const budget = Number(c.budget_cents || 0);
+                const spent = Number(c.spent_cents || 0);
                 const pct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
                 const imps = Number(c.impressions || 0);
                 const clicks = Number(c.clicks || 0);
@@ -5316,10 +5353,10 @@ export default function KoraApp() {
                       <div className="h-full bg-amber-500" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="text-[10px] text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
-                      <span>Spent ₦{spent.toLocaleString()} / ₦{budget.toLocaleString()}</span>
+                      <span>Spent {fmtUsd(spent)} / {fmtUsd(budget)}</span>
                       <span>👁 {imps.toLocaleString()}</span>
                       <span>👆 {clicks.toLocaleString()}{imps > 0 ? ` (${((clicks / imps) * 100).toFixed(1)}%)` : ""}</span>
-                      {Number(c.refunded_ngn || 0) > 0 && <span className="text-emerald-400">Refunded ₦{Number(c.refunded_ngn).toLocaleString()}</span>}
+                      {Number(c.refunded_cents || 0) > 0 && <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>}
                     </div>
                     {c.status === "rejected" && c.rejection_reason && (
                       <p className="text-[10px] text-rose-300">Rejected: {c.rejection_reason}</p>
@@ -5356,7 +5393,7 @@ export default function KoraApp() {
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {[500, 1000, 2500, 5000].map((amt) => (
+              {[100, 500, 1000, 2500].map((amt) => (
                 <button
                   key={amt}
                   type="button"
@@ -5369,7 +5406,7 @@ export default function KoraApp() {
                       : "border-zinc-200 hover:bg-zinc-100"
                   }`}
                 >
-                  ₦{amt.toLocaleString()}
+                  ${(amt / 100).toFixed(amt % 100 === 0 ? 0 : 2)}
                 </button>
               ))}
             </div>
@@ -5390,8 +5427,8 @@ export default function KoraApp() {
                 {paying
                   ? "Sending..."
                   : walletBalance >= tipAmount
-                  ? `Pay ₦${tipAmount.toLocaleString()} from Wallet (Bal: ₦${walletBalance.toLocaleString()})`
-                  : `Insufficient wallet balance (₦${walletBalance.toLocaleString()}) — fund your wallet first`}
+                  ? `Pay ${fmtUsd(tipAmount)} from Wallet (Bal: ${fmtUsd(walletBalance)})`
+                  : `Insufficient wallet balance (${fmtUsd(walletBalance)}) — fund your wallet first`}
               </button>
               {walletBalance < tipAmount && (
                 <button

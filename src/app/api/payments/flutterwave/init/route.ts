@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { FUND_CURRENCIES, isSupportedFundCurrency, localPerUsd, usdCentsToLocal } from "@/lib/fx";
 
+// Flutterwave ONLY funds the Kora Wallet. Every other transaction
+// (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
+// Users pay in their LOCAL currency; we quote server-side from the static FX
+// table and settle in USD — see src/lib/fx.ts.
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
 
-  // Flutterwave ONLY funds the Kora Wallet. Every other transaction
-  // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
   const body = await req.json().catch(() => ({}));
   const type = String(body.type || "");
   if (type !== "wallet_fund") {
@@ -16,6 +19,26 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  // Local-currency funding: { amount: <local major units>, currency: "GHS" }
+  const currency = String(body.currency || "NGN").trim().toUpperCase();
+  if (!isSupportedFundCurrency(currency)) {
+    return NextResponse.json(
+      { error: `Unsupported currency '${currency}'. Supported: ${FUND_CURRENCIES.map((c) => c.code).join(", ")}` },
+      { status: 400 }
+    );
+  }
+  const rate = localPerUsd(currency);
+  const localAmount = Math.floor(Number(body.amount) || 0);
+  const minLocal = Math.max(1, usdCentsToLocal(200, currency)); // ≥ $2.00
+  const maxLocal = usdCentsToLocal(100000000, currency); // ≤ $1,000,000.00
+  if (!Number.isFinite(localAmount) || localAmount < minLocal || localAmount > maxLocal) {
+    return NextResponse.json(
+      { error: `Amount must be between ${minLocal.toLocaleString()} and ${maxLocal.toLocaleString()} ${currency} (about $2–$1,000,000).` },
+      { status: 400 }
+    );
+  }
+  const usdCents = Math.round((localAmount / rate) * 100);
 
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
   if (!secretKey) {
@@ -30,35 +53,33 @@ export async function POST(req: NextRequest) {
 
   const recipientId: string | null = null;
   const postId: string | null = null;
-  const amountNgn = Math.max(500, Math.min(1000000, Math.round(Number(body.amount) || 2000)));
-  const description = `Fund Kora Wallet (₦${amountNgn.toLocaleString()})`;
-
-  const platformFee = 0;
-  const creatorEarning = 0;
+  const description = `Fund Kora Wallet ($${(usdCents / 100).toFixed(2)} ≈ ${localAmount.toLocaleString()} ${currency})`;
 
   const db = await getDb();
   const id = newId("tx");
   const txRef = `kora_${type}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NGN', 'pending', ?)`,
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, metadata_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 'pending', ?, ?)`,
     id,
     txRef,
     user.id,
     recipientId,
     postId,
     type,
-    amountNgn,
-    platformFee,
-    creatorEarning,
+    usdCents,
+    currency,
+    JSON.stringify({ local_amount: localAmount, local_currency: currency, fx_rate: rate, usd_cents: usdCents }),
     Date.now()
   );
 
   const origin = req.nextUrl.origin;
   const redirectUrl = `${origin}/api/payments/flutterwave/callback`;
 
-  const flwRes = await fetch("https://api.flutterwave.com/v3/payments", {
+  let flwRes: Response;
+  try {
+    flwRes = await fetch("https://api.flutterwave.com/v3/payments", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -66,8 +87,8 @@ export async function POST(req: NextRequest) {
     },
     body: JSON.stringify({
       tx_ref: txRef,
-      amount: amountNgn,
-      currency: "NGN",
+      amount: localAmount,
+      currency,
       redirect_url: redirectUrl,
       customer: {
         email: user.email || `${user.username}@kora.social`,
@@ -82,9 +103,17 @@ export async function POST(req: NextRequest) {
         user_id: user.id,
         recipient_id: recipientId || "",
         post_id: postId || "",
+        usd_cents: String(usdCents),
       },
     }),
-  });
+    });
+  } catch {
+    await db.run("UPDATE transactions SET status = 'failed' WHERE id = ?", id);
+    return NextResponse.json(
+      { error: "Could not reach Flutterwave. Your payment was not started — please try again." },
+      { status: 502 }
+    );
+  }
 
   const flwData = (await flwRes.json().catch(() => ({}))) as {
     status?: string;
@@ -100,5 +129,5 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ link: flwData.data.link, tx_ref: txRef });
+  return NextResponse.json({ link: flwData.data.link, tx_ref: txRef, usd_cents: usdCents });
 }

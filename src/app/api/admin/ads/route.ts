@@ -31,7 +31,7 @@ export async function GET() {
             u.username AS owner_username,
             (SELECT COUNT(*) FROM ad_impressions i WHERE i.campaign_id = c.id) AS impressions,
             (SELECT COUNT(*) FROM ad_clicks k WHERE k.campaign_id = c.id) AS clicks,
-            (SELECT COALESCE(SUM(creator_share_ngn), 0) FROM ad_impressions i WHERE i.campaign_id = c.id) AS creator_payouts_ngn
+            (SELECT COALESCE(SUM(creator_share_cents), 0) FROM ad_impressions i WHERE i.campaign_id = c.id) AS creator_payouts_cents
      FROM ad_campaigns c
      LEFT JOIN users u ON u.id = c.created_by_user_id
      ORDER BY (CASE WHEN c.status = 'pending' THEN 0 ELSE 1 END), c.created_at DESC`
@@ -47,8 +47,8 @@ export async function POST(req: Request) {
   const advertiser = String(body.advertiser_name || "").trim().slice(0, MAX_NAME);
   const format = String(body.format || "").trim() as AdFormat;
   const ctaUrl = cleanUrl(body.cta_url);
-  const budget = Math.max(0, Math.floor(Number(body.budget_ngn || 0)));
-  const cpv = Math.max(0, Math.floor(Number(body.cpv_ngn ?? 2)));
+  const budget = Math.max(0, Math.floor(Number(body.budget_cents || 0)));
+  const cpv = Math.max(0, Math.floor(Number(body.cpv_cents ?? 2)));
   const sharePct = Math.max(0, Math.min(100, Math.floor(Number(body.creator_share_pct ?? 50))));
   const headline = String(body.headline || "").trim().slice(0, MAX_HEADLINE);
   const contact = String(body.contact || "").trim().slice(0, 120);
@@ -103,7 +103,7 @@ export async function POST(req: Request) {
       );
     }
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
        VALUES (?, ?, ?, 'sponsored_poll', 'active', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?, ?, NULL)`,
       campaignId,
       advertiser,
@@ -133,7 +133,7 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_ngn, spent_ngn, cpv_ngn, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
      VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)`,
     campaignId,
     advertiser,

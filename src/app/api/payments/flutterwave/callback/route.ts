@@ -8,9 +8,11 @@ interface TxRow {
   recipient_id: string | null;
   post_id: string | null;
   type: string;
-  amount_ngn: number;
-  creator_earning_ngn: number;
+  amount_cents: number;
+  creator_earning_cents: number;
   status: string;
+  currency: string;
+  metadata_json: string | null;
 }
 
 export async function GET(req: NextRequest) {
@@ -49,12 +51,22 @@ export async function GET(req: NextRequest) {
     data?: { status?: string; tx_ref?: string; amount?: number; currency?: string };
   };
 
+  const chargedCurrency = String(verifyData.data?.currency || "").toUpperCase();
+  const chargedAmount = Number(verifyData.data?.amount || 0);
+  const meta = JSON.parse(tx.metadata_json || "{}") as { local_amount?: number; usd_cents?: number };
+  const expectedLocal = Number(meta.local_amount || 0);
+  // New rows (multi-currency checkout): the Flutterwave charge is in the local
+  // currency we quoted — compare in that currency. Legacy rows (pre-migration,
+  // currency='NGN', amount_cents = NGN/15): compare in naira.
+  const amountOk = expectedLocal > 0
+    ? chargedAmount >= expectedLocal && chargedCurrency === tx.currency
+    : chargedCurrency === tx.currency && chargedAmount + 1 >= tx.amount_cents * 15;
   if (
     !verifyRes.ok ||
     verifyData.status !== "success" ||
     verifyData.data?.status !== "successful" ||
     verifyData.data?.tx_ref !== txRef ||
-    Number(verifyData.data?.amount) < tx.amount_ngn
+    !amountOk
   ) {
     await db.run("UPDATE transactions SET status = 'failed', flw_tx_id = ? WHERE id = ?", transactionId, tx.id);
     return NextResponse.redirect(`${origin}/?payment=failed`);
@@ -70,8 +82,8 @@ export async function GET(req: NextRequest) {
   // Fulfill the purchase
   if (tx.type === "wallet_fund") {
     await db.run(
-      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
-      tx.amount_ngn,
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
+      tx.amount_cents,
       now,
       tx.user_id
     );
@@ -82,7 +94,7 @@ export async function GET(req: NextRequest) {
       tx.user_id,
       tx.user_id,
       tx.id,
-      `Your Kora Wallet was funded with ₦${tx.amount_ngn.toLocaleString()}!`,
+      `Your Kora Wallet was funded with $${(tx.amount_cents / 100).toFixed(2)}!`,
       now
     );
   } else if (tx.type === "pro_subscription") {
@@ -104,8 +116,8 @@ export async function GET(req: NextRequest) {
     // Credit the creator's wallet the net (creator) portion — previously missing, so
     // Flutterwave-paid tips never reached the creator's balance.
     await db.run(
-      "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
-      tx.creator_earning_ngn,
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
+      tx.creator_earning_cents,
       now,
       tx.recipient_id
     );
@@ -117,7 +129,7 @@ export async function GET(req: NextRequest) {
       tx.recipient_id,
       tx.user_id,
       tx.post_id || tx.id,
-      `@${sender?.username || "someone"} sent you a ₦${tx.amount_ngn.toLocaleString()} tip! (You earned ₦${tx.creator_earning_ngn.toLocaleString()})`,
+      `@${sender?.username || "someone"} sent you a $${(tx.amount_cents / 100).toFixed(2)} tip! (You earned $${(tx.creator_earning_cents / 100).toFixed(2)})`,
       now
     );
   }

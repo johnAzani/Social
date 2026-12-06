@@ -16,7 +16,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   const db = await getDb();
   const camp = await db.get<CampaignFundingRow & { status: string }>(
-    "SELECT id, budget_ngn, spent_ngn, refunded_ngn, created_by_user_id, status FROM ad_campaigns WHERE id = ?",
+    "SELECT id, budget_cents, spent_cents, refunded_cents, created_by_user_id, status FROM ad_campaigns WHERE id = ?",
     id
   );
   if (!camp) return NextResponse.json({ error: "Unknown campaign" }, { status: 404 });
@@ -24,10 +24,10 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (camp.created_by_user_id !== me.id) return NextResponse.json({ error: "You can only end your own campaigns" }, { status: 403 });
 
   if (camp.status === "ended") {
-    return NextResponse.json({ ok: true, already: "ended", refunded_ngn: 0 });
+    return NextResponse.json({ ok: true, already: "ended", refunded_cents: 0 });
   }
   const refund = await refundCampaignUnspent(camp);
   await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ?", Date.now(), id);
-  await logAudit(me.id, "ads.end", "ad_campaign", id, `owner ended; refunded ₦${refund}`);
-  return NextResponse.json({ ok: true, status: "ended", refunded_ngn: refund });
+  await logAudit(me.id, "ads.end", "ad_campaign", id, `owner ended; refunded $${(refund / 100).toFixed(2)}`);
+  return NextResponse.json({ ok: true, status: "ended", refunded_cents: refund });
 }
