@@ -24,6 +24,7 @@ export async function GET(req: Request) {
   if (!expectedState || expectedState !== state) {
     return NextResponse.redirect(`${origin}/?auth_error=invalid_state`);
   }
+  const isApk = state.endsWith(".apk");
 
   try {
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -138,6 +139,36 @@ export async function GET(req: Request) {
       maxAge: Math.floor(SESSION_TTL_MS / 1000),
       secure: origin.startsWith("https://"),
     });
+
+    // APK flow: also issue a single-use exchange code and bounce to the app via deep link.
+    // The APK's WebView then trades the code for its own session cookie at /api/auth/google/complete.
+    if (isApk) {
+      try {
+        const code = crypto.randomBytes(32).toString("hex");
+        const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+        await db.run(
+          "INSERT INTO auth_exchanges (code_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+          codeHash,
+          user.id,
+          now + 10 * 60 * 1000,
+          now
+        );
+        const apkRes = NextResponse.redirect(`kora://auth/complete?code=${code}`);
+        apkRes.cookies.delete("kora_oauth_state");
+        // Chrome's jar gets a session too (useful when the phone browser is used later)
+        apkRes.cookies.set(SESSION_COOKIE, rawToken, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: Math.floor(SESSION_TTL_MS / 1000),
+          secure: origin.startsWith("https://"),
+        });
+        return apkRes;
+      } catch {
+        // If the exchange can't be issued, fall back to the normal web redirect (user stays signed in on web)
+        return res;
+      }
+    }
     return res;
   } catch (err) {
     const msg = err instanceof Error ? err.message : "google_error";

@@ -9,7 +9,8 @@ export async function GET(req: Request) {
 
   const origin = new URL(req.url).origin;
   const redirectUri = `${origin}/api/auth/google/callback`;
-  const state = crypto.randomBytes(16).toString("hex");
+  const apk = new URL(req.url).searchParams.get("apk") === "1";
+  const state = `${crypto.randomBytes(16).toString("hex")}${apk ? ".apk" : ""}`;
 
   const params = new URLSearchParams({
     client_id: clientId,
