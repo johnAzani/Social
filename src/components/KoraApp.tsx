@@ -201,7 +201,7 @@ export default function KoraApp() {
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountry] = useState<string>("auto");
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
-  const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number }>>([]);
+  const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number; kind?: "hashtag" | "keyword" }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
 
@@ -2221,6 +2221,7 @@ export default function KoraApp() {
                     aria-label="Trending country"
                     className={`rounded-lg border px-2 py-1 text-[11px] font-semibold outline-none ${inputBg}`}
                   >
+                    {trendCountry === "auto" && <option value="auto" disabled>📍 Detecting country…</option>}
                     <option value="GLOBAL">🌍 Global</option>
                     {availableCountries.map((code) => {
                       const label =
@@ -2249,7 +2250,7 @@ export default function KoraApp() {
                               : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
                           }`}
                         >
-                          #{t.tag} · {t.post_count}
+                          {t.kind === "keyword" ? "" : "#"}{t.tag} · {t.post_count}
                         </button>
                       ))}
                     </div>
@@ -3744,7 +3745,7 @@ export default function KoraApp() {
               const partialQuery = partialMatch ? partialMatch[1].toLowerCase() : "";
               const pool = Array.from(
                 new Set([
-                  ...trendingTopics.map((t) => t.tag),
+                  ...trendingTopics.filter((t) => t.kind !== "keyword" && /^[a-z0-9_]+$/.test(t.tag)).map((t) => t.tag),
                   ...searchRes.hashtags.map((h) => h.tag),
                   "kora",
                   "nigeria",

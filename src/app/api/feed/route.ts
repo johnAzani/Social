@@ -33,12 +33,16 @@ export async function GET(req: Request) {
     params.push(communityId);
   }
   if (hashtag) {
-    where += ` AND p.id IN (
+    const tag = hashtag.toLowerCase().replace(/^#/, "").replace(/[%_]/g, "").trim();
+    // Match either the hashtag table or the raw words in the post content — this lets
+    // keyword/phrase "topic" chips (which are not real hashtags) filter the feed too.
+    const words = tag.split(/\s+/).filter(Boolean);
+    where += ` AND (p.id IN (
       SELECT ph.post_id FROM post_hashtags ph
       JOIN hashtags h ON h.id = ph.hashtag_id
       WHERE h.tag = ?
-    )`;
-    params.push(hashtag.toLowerCase().replace(/^#/, ""));
+    ) OR (${words.map(() => "lower(p.content) LIKE ?").join(" AND ") || "0=1"}))`;
+    params.push(tag, ...words.map((w) => `%${w}%`));
   }
   if (tab === "shorts") {
     where += " AND p.post_type IN ('short', 'video')";
@@ -79,9 +83,23 @@ export async function GET(req: Request) {
     );
   }
 
-  // Dynamically discover ONLY countries that actually have real posts on Kora
+  // Resolve the signed-in user's real country (the backfill above fills it from CF headers).
+  // The trending default must be deterministic from the very first load — never "worldwide first,
+  // then your country".
+  const meCountry = me
+    ? (((
+        await db.get<{ country_code: string | null }>("SELECT country_code FROM users WHERE id = ?", me.id)
+      )?.country_code || "")
+        .toUpperCase()
+        .replace(/[^A-Z]/g, "")
+        .slice(0, 2))
+    : "";
+  const fallbackCountry = meCountry || detectedCountry;
+
+  // Dynamically discover countries that have real posts on Kora — always union in the
+  // viewer's own/detected country so the dropdown and the default are always valid.
   let availableCountries: string[] = [];
-  let activeCountry = countryParam === "AUTO" ? detectedCountry || "GLOBAL" : countryParam;
+  let activeCountry = countryParam === "AUTO" ? fallbackCountry || "GLOBAL" : countryParam;
   if (tab === "trending") {
     const cRows = await db.all<{ code: string }>(
       `SELECT DISTINCT COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) as code
@@ -89,10 +107,8 @@ export async function GET(req: Request) {
        JOIN users u ON u.id = p.author_id
        WHERE u.is_suspended = 0 AND COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) IS NOT NULL`
     );
-    availableCountries = cRows.map((r) => String(r.code).toUpperCase()).filter((c) => c.length === 2);
-    if (activeCountry !== "GLOBAL" && !availableCountries.includes(activeCountry)) {
-      activeCountry = "GLOBAL";
-    }
+    const fromPosts = cRows.map((r) => String(r.code).toUpperCase()).filter((c) => c.length === 2);
+    availableCountries = Array.from(new Set([...fromPosts, meCountry, detectedCountry].filter((c) => c.length === 2))).sort();
     if (activeCountry !== "GLOBAL") {
       where += " AND COALESCE(NULLIF(p.country_code, ''), NULLIF(u.country_code, '')) = ?";
       params.push(activeCountry);
@@ -233,23 +249,79 @@ export async function GET(req: Request) {
     };
     enriched.sort((a, b) => trendScore(b as Record<string, unknown>) - trendScore(a as Record<string, unknown>));
 
-    // Compute trending hashtags/topics directly from the exact filtered trending posts
-    const topicMap = new Map<string, { tag: string; post_count: number; score: number }>();
+    // Compute trending topics from the exact filtered trending posts:
+    //   - hashtags as written (#afrobeats)
+    //   - recurring keywords & 2-word phrases (minus stopwords), requiring cross-post recurrence
+    // (Heuristic on Kora's own data — no external X/Google Trends feed is available from here.)
+    const STOPWORDS = new Set([
+      "the","and","for","that","this","with","you","your","are","was","were","been","have","has","had",
+      "not","but","they","them","their","there","here","what","when","where","which","who","whom","how",
+      "why","all","any","both","each","few","more","most","other","some","such","only","own","same","than",
+      "too","very","just","about","into","onto","over","under","again","once","can","could","should","would",
+      "will","shall","may","might","must","now","then","out","off","down","up","back","get","got","getting",
+      "gotten","let","its","it's","i'm","you're","we're","they're","don't","didn't","isn't","aren't","won't",
+      "can't","what's","there's","that's","going","gone","went","come","came","also","like","really","much",
+      "many","even","still","way","thing","things","something","everything","nothing","people","one","two",
+      "first","new","good","best","great","love","see","know","think","make","want","need","feel","look",
+      "day","today","tonight","week","yeah","okay","sure","right","actually","pretty","quite","http","https",
+    ]);
+    const extractKeywords = (content: string): string[] => {
+      const clean = content
+        .toLowerCase()
+        .replace(/https?:\/\/\S+/g, " ")
+        .replace(/#[a-z0-9_]+/g, " ")
+        .replace(/@[a-z0-9_]+/g, " ")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const tokens = clean.split(" ").filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !STOPWORDS.has(t));
+      const unique = Array.from(new Set(tokens));
+      const bigrams = new Set<string>();
+      for (let i = 0; i + 1 < tokens.length; i++) {
+        bigrams.add(`${tokens[i]} ${tokens[i + 1]}`);
+      }
+      return [...unique, ...bigrams];
+    };
+
+    const topicMap = new Map<string, { tag: string; post_count: number; score: number; kind: "hashtag" | "keyword" }>();
     for (const item of enriched) {
       const rec = item as Record<string, unknown>;
       const content = String(rec.content || "");
-      const tags = Array.from(new Set((content.match(/#[a-zA-Z0-9_]+/g) || []).map((t) => t.slice(1).toLowerCase())));
       const s = trendScore(rec);
+      const tags = Array.from(new Set((content.match(/#[a-zA-Z0-9_]+/g) || []).map((t) => t.slice(1).toLowerCase())));
       for (const tag of tags) {
-        const cur = topicMap.get(tag) || { tag, post_count: 0, score: 0 };
+        const cur = topicMap.get(tag) || { tag, post_count: 0, score: 0, kind: "hashtag" as const };
         cur.post_count += 1;
         cur.score += s;
         topicMap.set(tag, cur);
       }
+      for (const kw of new Set(extractKeywords(content))) {
+        const isBigram = kw.includes(" ");
+        const key = `kw:${kw}`;
+        const cur = topicMap.get(key) || { tag: kw, post_count: 0, score: 0, kind: "keyword" as const };
+        cur.post_count += 1;
+        cur.score += s * (isBigram ? 1.5 : 1);
+        topicMap.set(key, cur);
+      }
     }
-    const trendingTopics = Array.from(topicMap.values())
-      .sort((a, b) => b.score - a.score || b.post_count - a.post_count)
-      .slice(0, 10);
+    // Hashtags stand alone; keyword topics must recur across at least 2 posts
+    const candidates = Array.from(topicMap.values())
+      .filter((t) => t.kind === "hashtag" || t.post_count >= 2)
+      .sort((a, b) => b.score - a.score || b.post_count - a.post_count);
+    // A single word already carried by a chosen phrase topic is dropped in favour of the phrase
+    const chosen: typeof candidates = [];
+    for (const c of candidates) {
+      if (
+        c.kind === "keyword" &&
+        !c.tag.includes(" ") &&
+        chosen.some((o) => o.kind === "keyword" && o.tag.includes(" ") && o.tag.split(" ").includes(c.tag))
+      ) {
+        continue;
+      }
+      chosen.push(c);
+      if (chosen.length >= 10) break;
+    }
+    const trendingTopics = chosen;
 
     return NextResponse.json({
       posts: enriched.slice(0, limit),
