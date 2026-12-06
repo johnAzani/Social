@@ -42,13 +42,27 @@ jobs:
           open('android-apk/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png','wb').write(png(192,192,0,168,132))
           "
 
-      - name: Build signed APK
+      - name: Build (release if signing secrets present, else debug)
         working-directory: android-apk
         shell: bash
+        env:
+          KORA_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KORA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
-          cp app/build/outputs/apk/debug/app-debug.apk ../Kora-Android.apk
+          if [ -n "$KORA_KEYSTORE_BASE64" ]; then
+            echo "Signing secrets found — building a release-signed APK (stable signature across builds)"
+            echo "$KORA_KEYSTORE_BASE64" | base64 -d > release.p12
+            KORA_KEYSTORE_B64=1 gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+            cp app/build/outputs/apk/release/app-release.apk ../Kora-Android.apk
+            rm -f release.p12
+          else
+            echo "::warning::ANDROID_KEYSTORE_* secrets not set — building a DEBUG-signed APK. Existing installs will NOT be able to update in place (package conflict)."
+            gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+            cp app/build/outputs/apk/debug/app-debug.apk ../Kora-Android.apk
+          fi
 
       - name: Upload Gradle build log
         if: failure()

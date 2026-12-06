@@ -7,6 +7,21 @@ android {
     namespace 'social.kora.app'
     compileSdk 34
 
+    // Release signing is active only when the CI decodes a keystore from GitHub
+    // Actions secrets (KORA_KEYSTORE_B64). Otherwise the workflow builds a debug APK
+    // exactly as before. Never commit the keystore itself — see .gitignore.
+    signingConfigs {
+        release {
+            if (System.getenv('KORA_KEYSTORE_B64')) {
+                storeFile file('release.p12')
+                storeType 'PKCS12'
+                storePassword System.getenv('KORA_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KORA_KEY_ALIAS') ?: 'kora'
+                keyPassword System.getenv('KORA_KEY_PASSWORD')
+            }
+        }
+    }
+
     defaultConfig {
         applicationId "social.kora.app"
         minSdk 23
@@ -18,6 +33,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            if (System.getenv('KORA_KEYSTORE_B64')) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }
