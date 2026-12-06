@@ -3,9 +3,9 @@
  *
  * Flutterwave converts currencies at its own rates, updated 3–4 times daily;
  * the same rates are exposed to merchants via GET /v3/transfers/rates.
- * We use them as the FX oracle for wallet credit (fund) and NGN payout
- * (withdraw), falling back to the static table in fx.ts only when the
- * endpoint is unreachable.
+ * This is the ONLY FX oracle in the app. There is no static fallback by
+ * design: when this returns null, callers must refuse the money movement
+ * (no payment started / nothing deducted) rather than quote a wrong rate.
  *
  * Response shape (verified against Flutterwave v3 docs):
  *   GET /v3/transfers/rates?amount=<destination amount>&destination_currency=GHS&source_currency=USD
@@ -61,7 +61,7 @@ export async function getFlutterwaveTransferRate(args: {
     }
     return { rate, sourceAmount, destinationAmount: Number.isFinite(destAmount) && destAmount > 0 ? destAmount : amount };
   } catch (err) {
-    console.error("flutterwave transfers/rates unreachable — falling back to static FX table", err);
+    console.error("flutterwave transfers/rates unreachable — refusing the operation (no static FX fallback)", err);
     return null;
   }
 }

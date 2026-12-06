@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
-import { FUND_CURRENCIES, fxRates } from "@/lib/fx";
+import { FUND_CURRENCIES } from "@/lib/fx";
 import {
   Home,
   ArrowLeft,
@@ -239,6 +239,30 @@ export default function KoraApp() {
     return "USD";
   });
   const [showWithdraw, setShowWithdraw] = useState(false);
+  // Live FX quotes from Flutterwave (server-cached). null until loaded — displays
+  // degrade to "rate at execution" wording; money never moves on a stale rate.
+  const [liveRates, setLiveRates] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const load = async (ccy: string) => {
+      if (!ccy || ccy === "USD") return;
+      try {
+        const r = await fetch(`/api/fx/rate?currency=${encodeURIComponent(ccy)}`);
+        if (!r.ok) return;
+        const d = (await r.json()) as { rate?: number };
+        if (!cancelled && Number.isFinite(Number(d.rate))) {
+          setLiveRates((m) => ({ ...m, [ccy]: Number(d.rate) }));
+        }
+      } catch {
+        /* rate unavailable — server refuses the charge; client just shows no ≈ */
+      }
+    };
+    void load(fundCurrency);
+    void load("NGN");
+    return () => {
+      cancelled = true;
+    };
+  }, [fundCurrency]);
   const [createAdOpen, setCreateAdOpen] = useState(false);
   const [myAds, setMyAds] = useState<Array<{
     id: string; advertiser_name: string; format: string; status: string; headline: string;
@@ -403,10 +427,11 @@ export default function KoraApp() {
   const fundSymbol = (code: string) => FUND_CURRENCIES.find((c) => c.code === code)?.symbol || "$";
 
   const walletEffectiveFund = Math.max(0, Math.round(Number(fundCustom) || fundAmount || 0));
-  const fundRate = fxRates()[fundCurrency] || 1;
-  const fundMinLocal = Math.max(1, Math.ceil(2 * fundRate));
-  const fundUsdCents = Math.round((walletEffectiveFund / fundRate) * 100);
-  const fundQuickAmounts = [2, 5, 10, 25].map((u) => Math.max(1, Math.round(u * fundRate)));
+  const fundRate = fundCurrency === "USD" ? 1 : liveRates[fundCurrency] || null;
+  const fundMinLocal = fundRate ? Math.max(1, Math.ceil(2 * fundRate)) : 1;
+  const fundUsdCents = fundRate ? Math.round((walletEffectiveFund / fundRate) * 100) : null;
+  const fundQuickAmounts = fundRate ? [2, 5, 10, 25].map((u) => Math.max(1, Math.round(u * fundRate))) : [];
+  const ngnRate = liveRates["NGN"] || null;
 
   const walletTxView = (tx: WalletTxItem) => {
     const mine = tx.user_id === me?.id;
@@ -3149,11 +3174,15 @@ export default function KoraApp() {
                       <div className="mt-4 flex gap-2">
                         <button
                           type="button"
-                          disabled={paying || walletEffectiveFund < fundMinLocal}
+                          disabled={paying || walletEffectiveFund < fundMinLocal || fundUsdCents === null}
                           onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: walletEffectiveFund, currency: fundCurrency })}
                           className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 text-emerald-950 text-xs font-black uppercase tracking-wider hover:from-emerald-300 hover:to-teal-200 disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_8px_24px_-8px_rgba(52,211,153,0.7)] active:scale-[0.98] transition"
                         >
-                          {paying ? "Opening…" : `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} (≈ $${(fundUsdCents / 100).toFixed(2)})`}
+                          {paying
+                            ? "Opening…"
+                            : fundUsdCents === null
+                              ? `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} — fetching live rate…`
+                              : `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} (≈ $${(fundUsdCents / 100).toFixed(2)})`}
                         </button>
                         <button
                           type="button"
@@ -3190,7 +3219,7 @@ export default function KoraApp() {
                           setFundCurrency(c);
                           if (typeof window !== "undefined") window.localStorage.setItem("kora_fund_ccy", c);
                           setFundCustom("");
-                          setFundAmount(Math.max(1, Math.round(5 * (fxRates()[c] || 1))));
+                          setFundAmount(liveRates[c] ? Math.max(1, Math.round(5 * liveRates[c])) : c === "USD" ? 5 : fundAmount);
                         }}
                         className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${dark ? "bg-[#0b141a] border-[#222e35] text-zinc-200" : "bg-white border-zinc-300"}`}
                       >
@@ -3484,7 +3513,9 @@ export default function KoraApp() {
 
                       {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
                         <p className="text-[10px] text-zinc-400 tabular-nums">
-                          ≈ ₦{Math.floor(Number(withdrawAmount) * (fxRates()["NGN"] || 1500)).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes (shown rate is a guide); Kora takes no spread
+                          {ngnRate
+                            ? `≈ ₦${Math.floor(Number(withdrawAmount) * ngnRate).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes; Kora takes no spread`
+                            : "Naira amount set by Flutterwave's live rate when your withdrawal executes — Kora takes no spread"}
                         </p>
                       )}
                       {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
@@ -3582,7 +3613,7 @@ export default function KoraApp() {
                           ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to domiciliary account`
                           : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                       </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution (our shown ₦{(fxRates()["NGN"] || 1500).toLocaleString()}/$ is a guide); instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
+                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution; instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
                     </div>
                   )}
 
@@ -5361,8 +5392,16 @@ export default function KoraApp() {
                   onClick={() => {
                     const shortUsd = Math.max(2, (myAdInsufficient.needed - myAdInsufficient.balance) / 100);
                     const ccy = window.localStorage.getItem("kora_fund_ccy") || "USD";
-                    const rate = fxRates()[ccy] || 1;
-                    startFlutterwaveCheckout({ type: "wallet_fund", amount: Math.max(Math.ceil(2 * rate), Math.ceil(shortUsd * rate)), currency: ccy });
+                    void (async () => {
+                      let rate: number | null = ccy === "USD" ? 1 : null;
+                      try {
+                        const r = await fetch(`/api/fx/rate?currency=${encodeURIComponent(ccy)}`);
+                        const d = await r.json();
+                        rate = Number(d?.rate) || null;
+                      } catch { rate = null; }
+                      if (!rate) { showToast("Couldn't load today's rate — try again in a moment"); return; }
+                      startFlutterwaveCheckout({ type: "wallet_fund", amount: Math.max(Math.ceil(2 * rate), Math.ceil(shortUsd * rate)), currency: ccy });
+                    })();
                   }}
                   className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
                 >

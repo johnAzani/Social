@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { FUND_CURRENCIES, isSupportedFundCurrency, localPerUsd, usdCentsToLocal } from "@/lib/fx";
+import { FUND_CURRENCIES, isSupportedFundCurrency } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 
 // Flutterwave ONLY funds the Kora Wallet. Every other transaction
 // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
-// Users pay in their LOCAL currency; we quote server-side from the static FX
-// table and settle in USD — see src/lib/fx.ts.
+// Users pay in their LOCAL currency; the wallet credit is computed from Flutterwave's
+// live transfers/rates quote at payment-start (see src/lib/fx-live.ts) — never from a static table.
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
@@ -30,20 +30,32 @@ export async function POST(req: NextRequest) {
     );
   }
   const localAmount = Math.floor(Number(body.amount) || 0);
-  const minLocal = Math.max(1, usdCentsToLocal(200, currency)); // ≥ $2.00
-  const maxLocal = usdCentsToLocal(100000000, currency); // ≤ $1,000,000.00
-  if (!Number.isFinite(localAmount) || localAmount < minLocal || localAmount > maxLocal) {
-    return NextResponse.json(
-      { error: `Amount must be between ${minLocal.toLocaleString()} and ${maxLocal.toLocaleString()} ${currency} (about $2–$1,000,000).` },
-      { status: 400 }
-    );
+  if (!Number.isFinite(localAmount) || localAmount < 1) {
+    return NextResponse.json({ error: "Enter an amount greater than zero." }, { status: 400 });
   }
-  // FX: prefer Flutterwave's live transfer rate (updated 3–4× daily) over the
-  // static table so the wallet credit tracks what Flutterwave will actually settle.
-  const live = await getFlutterwaveTransferRate({ sourceCurrency: "USD", destinationCurrency: currency, destinationAmount: localAmount });
-  const rate = live ? live.rate : localPerUsd(currency);
-  const usdCents = live ? Math.round(live.sourceAmount * 100) : Math.round((localAmount / rate) * 100);
-  const rateSource = live ? "flutterwave_live" : "static_fallback";
+  // FX is LIVE or nothing happens — there is deliberately no static rate. If
+  // Flutterwave can't quote us right now, no payment is started and no money moves.
+  // USD→USD is definitionally 1:1 (not a static "table", just the unit) and needs no quote.
+  let rate = 1;
+  let usdCents = localAmount * 100;
+  if (currency !== "USD") {
+    const live = await getFlutterwaveTransferRate({ sourceCurrency: "USD", destinationCurrency: currency, destinationAmount: localAmount });
+    if (!live) {
+      return NextResponse.json(
+        { error: "Could not fetch today's exchange rate — no payment was started. Please try again in a moment." },
+        { status: 503 }
+      );
+    }
+    rate = live.rate;
+    usdCents = Math.round(live.sourceAmount * 100);
+  }
+  if (!Number.isFinite(usdCents) || usdCents < 200) {
+    return NextResponse.json({ error: "Amount must be worth at least $2.00 at today's rate." }, { status: 400 });
+  }
+  if (usdCents > 100000000) {
+    return NextResponse.json({ error: "Amount cannot be worth more than $1,000,000.00." }, { status: 400 });
+  }
+  const rateSource = currency === "USD" ? "usd_fixed" : "flutterwave_live";
 
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
   if (!secretKey) {

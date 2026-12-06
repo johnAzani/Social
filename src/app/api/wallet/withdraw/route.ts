@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { localPerUsd } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 
 const SWIFT_RE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
@@ -114,10 +113,17 @@ export async function POST(req: NextRequest) {
   // ITS live rate — we quote the creator with the same transfers/rates endpoint,
   // falling back to the static table. No hidden Kora spread either way.
   const usdMajor = amount / 100;
+  // FX is LIVE or the withdrawal does not happen — refuse before any deduction.
   const live = await getFlutterwaveTransferRate({ sourceCurrency: "NGN", destinationCurrency: "USD", destinationAmount: usdMajor });
-  const ngnRate = live ? live.rate : localPerUsd("NGN");
-  const rateSource = live ? "flutterwave_live" : "static_fallback";
-  const ngnAmount = live ? Math.round(live.sourceAmount * 100) / 100 : Math.floor(usdMajor * ngnRate);
+  if (!live) {
+    return NextResponse.json(
+      { error: "Could not fetch today's naira rate — your withdrawal was NOT started and no money moved. Please try again in a moment." },
+      { status: 503 }
+    );
+  }
+  const ngnRate = live.rate;
+  const rateSource = "flutterwave_live" as const;
+  const ngnAmount = Math.round(live.sourceAmount * 100) / 100;
 
   const accountNumber = String(body.account_number || "").replace(/\D/g, "");
   if (!Number.isFinite(amount) || amount < 200) {
