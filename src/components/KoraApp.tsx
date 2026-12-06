@@ -1483,11 +1483,11 @@ export default function KoraApp() {
     }
   };
 
+  // Flutterwave is ONLY for wallet funding & (via /api/wallet/withdraw) wallet withdrawals.
+  // Every other transaction is settled in-app from the Kora Wallet.
   const startFlutterwaveCheckout = async (payload: {
-    type: "pro_subscription" | "tip" | "boost" | "wallet_fund";
+    type: "wallet_fund";
     amount?: number;
-    recipientId?: string;
-    postId?: string;
   }) => {
     if (!me) {
       setAuthModal("login");
@@ -2132,8 +2132,10 @@ export default function KoraApp() {
 
         {view === "profile" && me && me.id === post.author_id && (
           <button
-            onClick={() => startFlutterwaveCheckout({ type: "boost", postId: post.id })}
-            className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition"
+            onClick={() => spendFromWallet({ type: "boost", postId: post.id })}
+            disabled={paying}
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition disabled:opacity-60"
+            title="Boost for 72h from your Kora Wallet"
           >
             Boost ₦1.5k
           </button>
@@ -2322,9 +2324,10 @@ export default function KoraApp() {
 
           {me && !me.is_verified && (
             <button
-              onClick={() => startFlutterwaveCheckout({ type: "pro_subscription" })}
+              onClick={() => spendFromWallet({ type: "pro_subscription" })}
               disabled={paying}
-              className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition"
+              title="Verified badge from your Kora Wallet"
+              className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
               Get Verified (₦2,500)
@@ -3062,9 +3065,10 @@ export default function KoraApp() {
                   </div>
                   {!me.is_verified && (
                     <button
-                      onClick={() => startFlutterwaveCheckout({ type: "pro_subscription" })}
+                      onClick={() => spendFromWallet({ type: "pro_subscription" })}
                       disabled={paying}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap"
+                      title="Verified badge from your Kora Wallet"
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap disabled:opacity-60"
                     >
                       Get Verified
                     </button>
@@ -5345,7 +5349,7 @@ export default function KoraApp() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold">Tip @{tipModal.username}</h3>
-                <p className={`text-[11px] ${subtleText}`}>90% goes to the creator · Powered by Flutterwave</p>
+                <p className={`text-[11px] ${subtleText}`}>90% goes to the creator · Paid from your Kora Wallet</p>
               </div>
               <button onClick={() => setTipModal(null)} className="p-1.5 rounded-lg hover:bg-zinc-800/50">
                 <X className="w-4 h-4" />
@@ -5370,44 +5374,38 @@ export default function KoraApp() {
               ))}
             </div>
             <div className="space-y-2">
-              {walletBalance >= tipAmount && (
-                <button
-                  type="button"
-                  disabled={paying}
-                  onClick={() =>
-                    spendFromWallet({
-                      type: "tip",
-                      amount: tipAmount,
-                      recipientId: tipModal.recipientId,
-                      postId: tipModal.postId,
-                    })
-                  }
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
-                >
-                  {paying
-                    ? "Sending..."
-                    : `Pay ₦${tipAmount.toLocaleString()} from Wallet (Bal: ₦${walletBalance.toLocaleString()})`}
-                </button>
-              )}
               <button
                 type="button"
-                disabled={paying}
+                disabled={paying || walletBalance < tipAmount}
                 onClick={() =>
-                  startFlutterwaveCheckout({
+                  spendFromWallet({
                     type: "tip",
                     amount: tipAmount,
                     recipientId: tipModal.recipientId,
                     postId: tipModal.postId,
                   })
                 }
-                className={`w-full py-3 rounded-xl text-sm font-bold disabled:opacity-50 ${
-                  walletBalance >= tipAmount
-                    ? "border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
-                    : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                }`}
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {paying ? "Opening Flutterwave..." : `Pay ₦${tipAmount.toLocaleString()} with Flutterwave`}
+                {paying
+                  ? "Sending..."
+                  : walletBalance >= tipAmount
+                  ? `Pay ₦${tipAmount.toLocaleString()} from Wallet (Bal: ₦${walletBalance.toLocaleString()})`
+                  : `Insufficient wallet balance (₦${walletBalance.toLocaleString()}) — fund your wallet first`}
               </button>
+              {walletBalance < tipAmount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTipModal(null);
+                    setView("profile");
+                    showToast("Fund your wallet to tip creators");
+                  }}
+                  className="w-full py-2.5 rounded-xl border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10 text-xs font-bold"
+                >
+                  Fund your wallet →
+                </button>
+              )}
             </div>
           </div>
         </div>

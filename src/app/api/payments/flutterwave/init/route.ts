@@ -2,11 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
-const PLATFORM_FEE_RATE = 0.1; // 10% platform commission on creator tips
-
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
+
+  // Flutterwave ONLY funds the Kora Wallet. Every other transaction
+  // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
+  const body = await req.json().catch(() => ({}));
+  const type = String(body.type || "");
+  if (type !== "wallet_fund") {
+    return NextResponse.json(
+      { error: "Flutterwave is only used to fund your Kora Wallet. For other purchases, pay from your wallet." },
+      { status: 400 }
+    );
+  }
 
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
   if (!secretKey) {
@@ -19,36 +28,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const body = await req.json().catch(() => ({}));
-  const type = String(body.type || "");
-  if (!["pro_subscription", "tip", "boost", "wallet_fund"].includes(type)) {
-    return NextResponse.json({ error: "Invalid payment type" }, { status: 400 });
-  }
+  const recipientId: string | null = null;
+  const postId: string | null = null;
+  const amountNgn = Math.max(500, Math.min(1000000, Math.round(Number(body.amount) || 2000)));
+  const description = `Fund Kora Wallet (₦${amountNgn.toLocaleString()})`;
 
-  let amountNgn = 2500;
-  let description = "Kora Pro Verified Badge (Monthly)";
-  const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
-  const postId: string | null = body.postId ? String(body.postId) : null;
-
-  if (type === "wallet_fund") {
-    amountNgn = Math.max(500, Math.min(1000000, Math.round(Number(body.amount) || 2000)));
-    description = `Fund Kora Wallet (₦${amountNgn.toLocaleString()})`;
-  } else if (type === "pro_subscription") {
-    amountNgn = 2500;
-    description = "Kora Pro Verified Badge (₦2,500)";
-  } else if (type === "boost") {
-    amountNgn = 1500;
-    description = "Boost Post on Kora Feed (₦1,500)";
-    if (!postId) return NextResponse.json({ error: "postId required" }, { status: 400 });
-  } else if (type === "tip") {
-    amountNgn = Math.max(200, Math.min(500000, Math.round(Number(body.amount) || 500)));
-    description = `Tip Creator on Kora (₦${amountNgn.toLocaleString()})`;
-    if (!recipientId) return NextResponse.json({ error: "recipientId required" }, { status: 400 });
-  }
-
-  const platformFee =
-    type === "wallet_fund" ? 0 : type === "tip" ? Math.round(amountNgn * PLATFORM_FEE_RATE) : amountNgn;
-  const creatorEarning = type === "tip" ? amountNgn - platformFee : 0;
+  const platformFee = 0;
+  const creatorEarning = 0;
 
   const db = await getDb();
   const id = newId("tx");
