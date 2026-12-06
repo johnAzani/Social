@@ -14,7 +14,7 @@ export function generateSixDigitOtp(): string {
  * Sends a 6-digit OTP via:
  * - Resend API (free 3,000 emails/mo) if RESEND_API_KEY is set and target is email
  * - Termii API (Nigeria/Global SMS) if TERMII_API_KEY is set and target is phone
- * - Otherwise returns dev_code so the flow is testable at ₦0 before adding keys.
+ * - Otherwise returns dev_code so the flow is testable at $0 before adding keys.
  */
 export async function issueOtp(target: string, channel: "phone" | "email"): Promise<{
   sent: boolean;

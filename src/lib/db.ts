@@ -485,9 +485,9 @@ const SCHEMA_STATEMENTS = [
     brand_logo_url TEXT NOT NULL DEFAULT '',
     cta_text TEXT NOT NULL DEFAULT 'Visit',
     cta_url TEXT NOT NULL DEFAULT '',
-    budget_ngn INTEGER NOT NULL DEFAULT 0,
-    spent_ngn INTEGER NOT NULL DEFAULT 0,
-    cpv_ngn INTEGER NOT NULL DEFAULT 2, -- naira charged per monetized view
+    budget_cents INTEGER NOT NULL DEFAULT 0,
+    spent_cents INTEGER NOT NULL DEFAULT 0,
+    cpv_cents INTEGER NOT NULL DEFAULT 2, -- naira charged per monetized view
     creator_share_pct INTEGER NOT NULL DEFAULT 50,
     post_id TEXT,
     starts_at INTEGER NOT NULL DEFAULT 0,
@@ -501,8 +501,8 @@ const SCHEMA_STATEMENTS = [
     user_id TEXT,
     post_id TEXT,
     format TEXT NOT NULL,
-    cost_ngn INTEGER NOT NULL DEFAULT 0,
-    creator_share_ngn INTEGER NOT NULL DEFAULT 0,
+    cost_cents INTEGER NOT NULL DEFAULT 0,
+    creator_share_cents INTEGER NOT NULL DEFAULT 0,
     viewer_key TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
   )`,
@@ -527,7 +527,6 @@ async function initSchema(db: DbClient) {
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL",
     "ALTER TABLE users ADD COLUMN username_updated_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE users ADD COLUMN wallet_balance_ngn INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN media_uploads_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE messages ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0",
@@ -563,6 +562,8 @@ async function initSchema(db: DbClient) {
       used INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     )`,
+    "ALTER TABLE ad_campaigns ADD COLUMN created_by_user_id TEXT",
+    "ALTER TABLE ad_campaigns ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''",
     `CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
       tx_ref TEXT UNIQUE NOT NULL,
@@ -570,10 +571,10 @@ async function initSchema(db: DbClient) {
       recipient_id TEXT,
       post_id TEXT,
       type TEXT NOT NULL,
-      amount_ngn INTEGER NOT NULL,
-      platform_fee_ngn INTEGER NOT NULL DEFAULT 0,
-      creator_earning_ngn INTEGER NOT NULL DEFAULT 0,
-      currency TEXT NOT NULL DEFAULT 'NGN',
+      amount_cents INTEGER NOT NULL,
+      platform_fee_cents INTEGER NOT NULL DEFAULT 0,
+      creator_earning_cents INTEGER NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'USD',
       status TEXT NOT NULL DEFAULT 'pending',
       flw_tx_id TEXT,
       created_at INTEGER NOT NULL
@@ -601,6 +602,96 @@ async function initSchema(db: DbClient) {
       // Already applied
     }
   }
+  // ── One-off data migration: NGN integer naira → USD cents (wallet in $) ──
+  // Runs exactly once (tracked in kora_migrations). Legacy databases still have
+  // the naira columns, so we RENAME them to cents columns and then divide by 15
+  // (₦1,500 = $1) in-place — every row converts, and new inserts then validate
+  // against NOT NULL constraints correctly. Fresh databases create the cents
+  // columns directly, renames no-op via catch, backfill no-ops likewise.
+  try {
+    await db.run(
+      "CREATE TABLE IF NOT EXISTS kora_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)"
+    );
+    const done = await db.get<{ id: string }>(
+      "SELECT id FROM kora_migrations WHERE id = '2026_12_usd_wallet'"
+    );
+    if (!done) {
+      // One-time conversion rate. Boot-time network calls are unsafe, so this is
+      // deliberately NOT a live quote — set KORA_MIGRATION_NGN_PER_USD at deploy
+      // to whatever the deploy-day rate is (default 1500). Everything after this
+      // moment settles at Flutterwave's live rate; this only rescales legacy rows.
+      const migrationNgnPerUsd = Number(process.env.KORA_MIGRATION_NGN_PER_USD || "1500");
+      const rateOk = Number.isFinite(migrationNgnPerUsd) && migrationNgnPerUsd > 0;
+      const effRate = rateOk ? migrationNgnPerUsd : 1500;
+      if (!rateOk) {
+        console.error(`[kora] KORA_MIGRATION_NGN_PER_USD invalid ("${process.env.KORA_MIGRATION_NGN_PER_USD}") — falling back to 1500`);
+      }
+      console.warn(`[kora] one-off USD migration: converting legacy naira balances at ₦${effRate} per $1 (set KORA_MIGRATION_NGN_PER_USD to change for this deploy)`);
+      const renameOrAdd: Array<[string, string, string, string]> = [
+        ["users", "wallet_balance_ngn", "wallet_balance_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["transactions", "amount_ngn", "amount_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["transactions", "platform_fee_ngn", "platform_fee_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["transactions", "creator_earning_ngn", "creator_earning_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["ad_campaigns", "budget_ngn", "budget_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["ad_campaigns", "spent_ngn", "spent_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["ad_campaigns", "cpv_ngn", "cpv_cents", "INTEGER NOT NULL DEFAULT 2"],
+        ["ad_campaigns", "refunded_ngn", "refunded_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["ad_impressions", "cost_ngn", "cost_cents", "INTEGER NOT NULL DEFAULT 0"],
+        ["ad_impressions", "creator_share_ngn", "creator_share_cents", "INTEGER NOT NULL DEFAULT 0"],
+      ];
+      const renamed: Array<[string, string]> = [];
+      for (const [table, oldCol, newCol, type] of renameOrAdd) {
+        try {
+          await db.run(`ALTER TABLE ${table} RENAME COLUMN ${oldCol} TO ${newCol}`);
+          renamed.push([table, newCol]);
+        } catch {
+          // Legacy column missing (fresh database already creates cents columns)
+          try {
+            await db.run(`ALTER TABLE ${table} ADD COLUMN ${newCol} ${type}`);
+          } catch {
+            // Column already exists too — nothing to do
+          }
+        }
+      }
+      // Convert naira → cents on the renamed columns (in-place, idempotent per row
+      // because it derives from the renamed column and then marks the migration done).
+      const conversions: Array<[string, string]> = [
+        ["users", "wallet_balance_cents"],
+        ["transactions", "amount_cents"],
+        ["transactions", "platform_fee_cents"],
+        ["transactions", "creator_earning_cents"],
+        ["ad_campaigns", "budget_cents"],
+        ["ad_campaigns", "spent_cents"],
+        ["ad_campaigns", "cpv_cents"],
+        ["ad_campaigns", "refunded_cents"],
+        ["ad_impressions", "cost_cents"],
+        ["ad_impressions", "creator_share_cents"],
+      ];
+      for (const [table, col] of conversions) {
+        // Only convert rows that were renamed from naira. On fresh databases this
+        // would rescale real cents, so gate on the rename list we just did.
+        if (!renamed.some(([t, c]) => t === table && c === col)) continue;
+        try {
+          // naira major units → USD cents: cents = ngn * 100 / rate
+          await db.run(`UPDATE ${table} SET ${col} = CAST(${col} * 100.0 / ? AS INTEGER)`, effRate);
+        } catch {
+          // no-op
+        }
+      }
+      try {
+        await db.run("UPDATE transactions SET currency = 'USD' WHERE currency = 'NGN'");
+      } catch {
+        // no-op
+      }
+      await db.run(
+        "INSERT INTO kora_migrations (id, applied_at) VALUES ('2026_12_usd_wallet', ?)",
+        Date.now()
+      );
+    }
+  } catch {
+    // Migration bookkeeping unavailable right now; retried next cold start
+  }
+
   // Every existing group needs at least one admin: promote its longest-standing member
   try {
     const groupsWithoutAdmin = await db.all<{ conversation_id: string }>(
