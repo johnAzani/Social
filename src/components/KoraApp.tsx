@@ -79,6 +79,7 @@ import {
 import WhatsAppChat from "./WhatsAppChat";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
+import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 
 interface WalletTxItem {
@@ -384,6 +385,9 @@ export default function KoraApp() {
     }
     if (tx.type === "boost") {
       return { label: "Post boost · 72h", icon: <Zap className="w-4 h-4 text-violet-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-violet-300" };
+    }
+    if (tx.type === "ad_revenue") {
+      return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+₦${n(tx.creator_earning_ngn ?? tx.amount_ngn)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "pro_subscription") {
       return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-₦${n(tx.amount_ngn)}`, amountClass: "text-sky-300" };
@@ -993,12 +997,115 @@ export default function KoraApp() {
 
   const [userCategoryOpen, setUserCategoryOpen] = useState<string | null>(null);
 
+  // Kora Ads admin state
+  interface AdminAdCampaign {
+    id: string;
+    advertiser_name: string;
+    format: string;
+    status: string;
+    headline: string;
+    budget_ngn: number;
+    spent_ngn: number;
+    cpv_ngn: number;
+    creator_share_pct: number;
+    impressions: number;
+    clicks: number;
+    creator_payouts_ngn: number;
+    cta_url: string;
+    created_at: number;
+  }
+  const [adminAds, setAdminAds] = useState<AdminAdCampaign[]>([]);
+  const [adForm, setAdForm] = useState({
+    advertiser_name: "",
+    format: "video_preroll",
+    creative_type: "video",
+    creative_url: "",
+    headline: "",
+    cta_url: "",
+    cta_text: "Visit",
+    budget_ngn: "5000",
+    cpv_ngn: "2",
+    creator_share_pct: "50",
+    brand_logo_url: "",
+    question: "",
+    options: "Yes,No",
+    content: "",
+  });
+  const [adSaving, setAdSaving] = useState(false);
+
   const loadAdmin = useCallback(async () => {
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
     }
+    const adsRes = await fetch("/api/admin/ads");
+    if (adsRes.ok) {
+      const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
+      setAdminAds(adsJson.campaigns || []);
+    }
   }, []);
+
+  const submitAdForm = useCallback(async (): Promise<void> => {
+    setAdSaving(true);
+    try {
+      const f = adForm;
+      const payload: Record<string, unknown> = {
+        advertiser_name: f.advertiser_name,
+        format: f.format,
+        creative_type: f.creative_type,
+        creative_url: f.creative_url,
+        headline: f.headline,
+        cta_url: f.cta_url,
+        cta_text: f.cta_text,
+        budget_ngn: Number(f.budget_ngn || 0),
+        cpv_ngn: Number(f.cpv_ngn || 0),
+        creator_share_pct: Number(f.creator_share_pct || 0),
+        brand_logo_url: f.brand_logo_url,
+      };
+      if (f.format === "sponsored_poll") {
+        payload.question = f.question;
+        payload.options = f.options.split(",").map((o) => o.trim()).filter(Boolean);
+        payload.content = f.content;
+      }
+      const res = await fetch("/api/admin/ads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showToast(d.error || "Could not create campaign");
+        return;
+      }
+      showToast("Campaign created");
+      setAdForm((cur) => ({
+        ...cur,
+        advertiser_name: "",
+        creative_url: "",
+        headline: "",
+        cta_url: "",
+        question: "",
+        content: "",
+      }));
+      void loadAdmin();
+    } finally {
+      setAdSaving(false);
+    }
+  }, [adForm, loadAdmin]);
+
+  const flipAdStatus = useCallback(async (id: string, status: string) => {
+    const res = await fetch(`/api/admin/ads/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) {
+      showToast("Could not update campaign");
+      return;
+    }
+    showToast(status === "active" ? "Campaign resumed" : status === "paused" ? "Campaign paused" : "Campaign ended");
+    void loadAdmin();
+  }, [loadAdmin]);
 
   const flipSetting = useCallback(
     async (key: UploadCategoryKey, next: boolean) => {
@@ -1758,6 +1865,14 @@ export default function KoraApp() {
         );
       })()}
 
+      {/* Sponsored (house ad) chrome for ad posts, e.g. branded polls */}
+      {post.is_ad && post.ad_campaign_id ? (
+        <>
+          <AdImpressionPing campaignId={post.ad_campaign_id} postId={post.id} />
+          <SponsoredPostStrip postId={post.id} campaignId={post.ad_campaign_id} />
+        </>
+      ) : null}
+
       {/* Media rendering (Data-Saver aware) */}
       {post.media_url && (
         <div className="mt-3 rounded-xl overflow-hidden border border-zinc-800/60">
@@ -1769,21 +1884,20 @@ export default function KoraApp() {
               className={`w-full object-cover ${dataSaver ? "max-h-56" : "max-h-[480px]"}`}
             />
           )}
+          {post.media_mime.startsWith("image/") && <ImageBannerAd postId={post.id} />}
           {post.media_mime.startsWith("video/") && (
-            <video
-              src={post.media_url}
-              controls
-              playsInline
-              preload={dataSaver ? "none" : "metadata"}
-              className="w-full max-h-[480px] bg-black"
+            <VideoAdFrame
+              postId={post.id}
+              videoProps={{
+                src: post.media_url,
+                controls: true,
+                playsInline: true,
+                preload: dataSaver ? "none" : "metadata",
+                className: "w-full max-h-[480px] bg-black",
+              }}
             />
           )}
-          {post.media_mime.startsWith("audio/") && (
-            <div className="p-3 bg-emerald-500/10 flex items-center gap-3">
-              <Mic className="w-5 h-5 text-emerald-400 shrink-0" />
-              <audio src={post.media_url} controls className="w-full h-9" />
-            </div>
-          )}
+          {post.media_mime.startsWith("audio/") && <AudioAdFrame postId={post.id} url={post.media_url} />}
         </div>
       )}
 
@@ -3472,6 +3586,221 @@ export default function KoraApp() {
                     <div className="text-2xl font-black mt-1">{String(s.val)}</div>
                   </div>
                 ))}
+              </div>
+
+              {/* ---- Kora Ads (house ads) — admin only ---- */}
+              <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                <div>
+                  <h3 className="text-xs font-bold uppercase text-amber-400">Kora Ads — House Ads</h3>
+                  <p className={`text-[10px] mt-0.5 ${subtleText}`}>
+                    Advertisers are charged per monetized view (₦ below); the creator earns their share straight
+                    to wallet. No external ad network attached — this page is the whole system. Set ₦/view = 0 for
+                    free house promos. Every ad surface is labeled “Ad”.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <input
+                    value={adForm.advertiser_name}
+                    onChange={(e) => setAdForm((f) => ({ ...f, advertiser_name: e.target.value }))}
+                    placeholder="Advertiser / brand name"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  <select
+                    value={adForm.format}
+                    onChange={(e) => setAdForm((f) => ({ ...f, format: e.target.value }))}
+                    aria-label="Ad format"
+                    className={`rounded-lg border px-2 py-2 outline-none ${inputBg}`}
+                  >
+                    <option value="video_preroll">Video pre-roll (YouTube-style)</option>
+                    <option value="audio_preroll">Voice-note pre-roll (audio sponsor)</option>
+                    <option value="image_banner">Image post banner (small)</option>
+                    <option value="sponsored_poll">Sponsored poll (feed post)</option>
+                  </select>
+                  {adForm.format !== "sponsored_poll" ? (
+                    <select
+                      value={adForm.creative_type}
+                      onChange={(e) => setAdForm((f) => ({ ...f, creative_type: e.target.value }))}
+                      aria-label="Creative type"
+                      className={`rounded-lg border px-2 py-2 outline-none ${inputBg}`}
+                    >
+                      <option value="video">Creative: video</option>
+                      <option value="image">Creative: image</option>
+                      <option value="audio">Creative: audio</option>
+                    </select>
+                  ) : (
+                    <div />
+                  )}
+                  {adForm.format !== "sponsored_poll" && (
+                    <input
+                      value={adForm.creative_url}
+                      onChange={(e) => setAdForm((f) => ({ ...f, creative_url: e.target.value }))}
+                      placeholder="Creative URL (https:// … mp4 / jpg / mp3)"
+                      className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                    />
+                  )}
+                  {adForm.format === "sponsored_poll" && (
+                    <>
+                      <input
+                        value={adForm.question}
+                        onChange={(e) => setAdForm((f) => ({ ...f, question: e.target.value }))}
+                        placeholder="Poll question (what should the audience decide?)"
+                        className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                      <input
+                        value={adForm.options}
+                        onChange={(e) => setAdForm((f) => ({ ...f, options: e.target.value }))}
+                        placeholder="Options, comma separated (2–4)"
+                        className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                      <input
+                        value={adForm.content}
+                        onChange={(e) => setAdForm((f) => ({ ...f, content: e.target.value }))}
+                        placeholder="Post text shown above the poll (optional)"
+                        className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                    </>
+                  )}
+                  <input
+                    value={adForm.headline}
+                    onChange={(e) => setAdForm((f) => ({ ...f, headline: e.target.value }))}
+                    placeholder="Headline (shown with the ad)"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  <input
+                    value={adForm.brand_logo_url}
+                    onChange={(e) => setAdForm((f) => ({ ...f, brand_logo_url: e.target.value }))}
+                    placeholder="Brand logo URL (optional)"
+                    className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  {adForm.format !== "sponsored_poll" && (
+                    <>
+                      <input
+                        value={adForm.cta_url}
+                        onChange={(e) => setAdForm((f) => ({ ...f, cta_url: e.target.value }))}
+                        placeholder="CTA URL (https://brand.com/offer)"
+                        className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                      <input
+                        value={adForm.cta_text}
+                        onChange={(e) => setAdForm((f) => ({ ...f, cta_text: e.target.value }))}
+                        placeholder="CTA text (e.g. Shop now)"
+                        className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                    </>
+                  )}
+                  <input
+                    value={adForm.budget_ngn}
+                    onChange={(e) => setAdForm((f) => ({ ...f, budget_ngn: e.target.value }))}
+                    inputMode="numeric"
+                    placeholder="Budget ₦"
+                    aria-label="Budget in naira"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  <input
+                    value={adForm.cpv_ngn}
+                    onChange={(e) => setAdForm((f) => ({ ...f, cpv_ngn: e.target.value }))}
+                    inputMode="numeric"
+                    placeholder="₦ per monetized view"
+                    aria-label="Naira per monetized view"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  <input
+                    value={adForm.creator_share_pct}
+                    onChange={(e) => setAdForm((f) => ({ ...f, creator_share_pct: e.target.value }))}
+                    inputMode="numeric"
+                    placeholder="Creator share % (0–100)"
+                    aria-label="Creator share percent"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  />
+                  <button
+                    onClick={() => void submitAdForm()}
+                    disabled={adSaving}
+                    className="rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-zinc-950 font-black px-3 py-2"
+                  >
+                    {adSaving ? "Creating…" : "Create campaign"}
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {adminAds.length === 0 ? (
+                    <p className={`text-[11px] ${subtleText}`}>
+                      No campaigns yet. Create one above — it starts serving immediately on its surface.
+                    </p>
+                  ) : (
+                    adminAds.map((c) => {
+                      const spent = Number(c.spent_ngn || 0);
+                      const budget = Number(c.budget_ngn || 0);
+                      const clicks = Number(c.clicks || 0);
+                      const imps = Number(c.impressions || 0);
+                      const ctr = imps > 0 ? ((clicks / imps) * 100).toFixed(1) : "0.0";
+                      const statusCls =
+                        c.status === "active"
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : c.status === "paused"
+                          ? "bg-amber-500/15 text-amber-400"
+                          : "bg-zinc-700/40 text-zinc-400";
+                      return (
+                        <div
+                          key={c.id}
+                          className="rounded-xl border border-zinc-800/60 p-2.5 text-xs flex flex-col sm:flex-row sm:items-center gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold">{c.advertiser_name}</span>
+                              <span className="text-[9px] uppercase bg-zinc-800 rounded px-1.5 py-0.5 text-zinc-300">
+                                {c.format.replace(/_/g, " ")}
+                              </span>
+                              <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold ${statusCls}`}>
+                                {c.status}
+                              </span>
+                            </div>
+                            {c.headline ? <div className="text-[10px] text-zinc-500 mt-0.5 truncate">{c.headline}</div> : null}
+                            <div className="text-[10px] text-zinc-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                              <span>
+                                Spent ₦{spent.toLocaleString()} / ₦{budget.toLocaleString()}
+                              </span>
+                              <span>👁 {imps.toLocaleString()}</span>
+                              <span>
+                                👆 {clicks.toLocaleString()} ({ctr}% CTR)
+                              </span>
+                              <span>Creator payouts ₦{Number(c.creator_payouts_ngn || 0).toLocaleString()}</span>
+                              <span>
+                                ₦{c.cpv_ngn}/view · {c.creator_share_pct}% to creator
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {c.status === "active" && (
+                              <button
+                                onClick={() => void flipAdStatus(c.id, "paused")}
+                                className="px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-400"
+                              >
+                                Pause
+                              </button>
+                            )}
+                            {c.status === "paused" && (
+                              <button
+                                onClick={() => void flipAdStatus(c.id, "active")}
+                                className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-400"
+                              >
+                                Resume
+                              </button>
+                            )}
+                            {c.status !== "ended" && (
+                              <button
+                                onClick={() => void flipAdStatus(c.id, "ended")}
+                                className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400"
+                              >
+                                End
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>

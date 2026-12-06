@@ -1,0 +1,199 @@
+import crypto from "node:crypto";
+import { getDb, newId } from "./db";
+import { getCurrentUser } from "./auth";
+
+export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "sponsored_poll";
+export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
+
+export interface AdCreative {
+  campaignId: string;
+  advertiser: string;
+  format: AdFormat;
+  creativeType: "image" | "video" | "audio";
+  creativeUrl: string;
+  headline: string;
+  brandLogoUrl: string;
+  ctaText: string;
+  ctaUrl: string;
+}
+
+interface CampaignRow {
+  id: string;
+  advertiser_name: string;
+  format: AdFormat;
+  creative_type: "image" | "video" | "audio";
+  creative_url: string;
+  headline: string;
+  brand_logo_url: string;
+  cta_text: string;
+  cta_url: string;
+  cpv_ngn: number;
+  creator_share_pct: number;
+}
+
+const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
+
+const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+/**
+ * Pick one eligible active campaign for a format, record a monetized impression
+ * (deduplicated per viewer+post per 30 min), charge its budget, and pay the creator
+ * the configured share of the view cost straight into their Kora wallet.
+ * Returns the creative to render, or null when nothing is eligible / viewer is the creator.
+ */
+export async function serveAd(format: AdFormat, postId: string | null, req: Request): Promise<AdCreative | null> {
+  const me = await getCurrentUser();
+  const viewerKey = adViewerKey(req, me?.id || null);
+  const db = await getDb();
+  const now = Date.now();
+
+  // Never serve an ad on the creator's own content (would fake monetized views)
+  if (me && postId) {
+    const own = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
+    if (own?.author_id === me.id) return null;
+  }
+
+  const camp = await db.get<CampaignRow>(
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_ngn, creator_share_pct
+     FROM ad_campaigns
+     WHERE format = ? AND status = 'active'
+       AND (starts_at = 0 OR starts_at <= ?)
+       AND (ends_at = 0 OR ends_at >= ?)
+       AND (budget_ngn - spent_ngn) >= cpv_ngn
+     ORDER BY RANDOM()
+     LIMIT 1`,
+    format,
+    now,
+    now
+  );
+  if (!camp) return null;
+
+  const creative: AdCreative = {
+    campaignId: camp.id,
+    advertiser: camp.advertiser_name,
+    format: camp.format,
+    creativeType: camp.creative_type,
+    creativeUrl: camp.creative_url,
+    headline: camp.headline,
+    brandLogoUrl: camp.brand_logo_url,
+    ctaText: camp.cta_text || "Visit",
+    ctaUrl: camp.cta_url,
+  };
+
+  // Dedupe: same viewer + campaign + post within 30 min — still show the ad, don't charge again
+  const charged = await recordImpression(camp, format, postId, viewerKey, me?.id || null, postId ? true : true);
+  void charged;
+  return creative;
+}
+
+/**
+ * Core spend + payout path. Deduped per viewer+campaign+post over 30 minutes by the caller's
+ * viewerKey. Returns true when a charge was recorded. `payCreator` is false for sponsored poll
+ * posts (the advertiser owns the post) — nobody but a third-party creator earns a share.
+ */
+export async function recordImpression(
+  camp: CampaignRow,
+  format: AdFormat,
+  postId: string | null,
+  viewerKey: string,
+  viewerId: string | null,
+  payCreator: boolean
+): Promise<boolean> {
+  const db = await getDb();
+  const now = Date.now();
+
+  if (postId) {
+    const recent = await db.get<{ id: string }>(
+      "SELECT id FROM ad_impressions WHERE campaign_id = ? AND post_id = ? AND viewer_key = ? AND created_at > ? LIMIT 1",
+      camp.id,
+      postId,
+      viewerKey,
+      now - DEDUPE_MS
+    );
+    if (recent) return false;
+  }
+
+  const cost = Math.max(0, Math.floor(camp.cpv_ngn));
+  const share = payCreator ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
+  const fee = cost - share;
+
+  await db.run("UPDATE ad_campaigns SET spent_ngn = spent_ngn + ?, updated_at = ? WHERE id = ?", cost, now, camp.id);
+  await db.run(
+    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_ngn, creator_share_ngn, viewer_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    newId("adi"),
+    camp.id,
+    viewerId,
+    postId || null,
+    format,
+    cost,
+    share,
+    viewerKey,
+    now
+  );
+
+  if (share > 0 && postId) {
+    const postRow = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
+    const creatorId = postRow?.author_id || null;
+    if (creatorId) {
+      await db.run(
+        "UPDATE users SET wallet_balance_ngn = wallet_balance_ngn + ?, updated_at = ? WHERE id = ?",
+        share,
+        now,
+        creatorId
+      );
+      await db.run(
+        `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_ngn, platform_fee_ngn, creator_earning_ngn, currency, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'NGN', 'completed', ?)`,
+        newId("tx"),
+        `adv_${crypto.randomBytes(12).toString("hex")}`,
+        viewerId || creatorId,
+        creatorId,
+        postId,
+        cost,
+        fee,
+        share,
+        now
+      );
+    }
+  }
+
+  // Auto-end campaigns whose budget is now exhausted
+  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_ngn >= budget_ngn", now, camp.id);
+  return true;
+}
+
+export function adViewerKey(req: Request, meId: string | null): string {
+  const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+  return meId || (ip ? `ip_${sha(ip).slice(0, 24)}` : "anon");
+}
+
+/**
+ * Impression ping for a sponsored poll post: charge the campaign budget, but never
+ * pay a creator share (the advertiser owns that post) and never charge when the
+ * post author is viewing it.
+ */
+export async function recordSponsoredPollImpression(campaignId: string, postId: string | null, req: Request): Promise<boolean> {
+  const me = await getCurrentUser();
+  const viewerKey = adViewerKey(req, me?.id || null);
+  const db = await getDb();
+  const now = Date.now();
+
+  if (postId && me) {
+    const own = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
+    if (own?.author_id === me.id) return false;
+  }
+
+  const camp = await db.get<CampaignRow>(
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_ngn, creator_share_pct
+     FROM ad_campaigns
+     WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
+       AND (starts_at = 0 OR starts_at <= ?)
+       AND (ends_at = 0 OR ends_at >= ?)
+       AND (budget_ngn - spent_ngn) >= cpv_ngn`,
+    campaignId,
+    now,
+    now
+  );
+  if (!camp) return false;
+  return recordImpression(camp, "sponsored_poll", postId, viewerKey, me?.id || null, false);
+}

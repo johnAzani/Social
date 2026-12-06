@@ -67,6 +67,8 @@ export interface Post {
   recent_likers?: string[];
   is_following_author: boolean;
   poll: Poll | null;
+  is_ad?: number;
+  ad_campaign_id?: string | null;
 }
 
 export interface Comment {
