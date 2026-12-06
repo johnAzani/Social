@@ -148,6 +148,7 @@ export interface Message {
   reply_to_sender?: string | null;
   reactions?: string;
   is_deleted?: number;
+  is_forwarded?: number;
   pinned_at?: number;
   pinned_by?: string;
   created_at: number;

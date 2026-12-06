@@ -501,6 +501,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN reply_to_id TEXT",
     "ALTER TABLE messages ADD COLUMN reactions TEXT DEFAULT '{}'",
     "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN boosted_until INTEGER NOT NULL DEFAULT 0",
     `CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
