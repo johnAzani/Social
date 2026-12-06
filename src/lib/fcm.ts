@@ -1,4 +1,6 @@
 import { getCloudflareBindings, getDb } from "./db";
+import { parseSecretJson } from "./secret";
+import { logPushEvent, type PushConfigStatus } from "./pushLog";
 
 /**
  * Server-side FCM (HTTP v1) push delivery.
@@ -13,17 +15,24 @@ type ServiceAccount = {
   private_key: string;
 };
 
+async function readServiceAccountRaw(): Promise<string> {
+  const bindings = (await getCloudflareBindings()) as Record<string, unknown>;
+  return String((bindings.FCM_SERVICE_ACCOUNT as string) || process.env.FCM_SERVICE_ACCOUNT || "").trim();
+}
+
 async function getServiceAccount(): Promise<ServiceAccount | null> {
-  try {
-    const bindings = (await getCloudflareBindings()) as Record<string, unknown>;
-    const raw = (bindings.FCM_SERVICE_ACCOUNT as string) || process.env.FCM_SERVICE_ACCOUNT || "";
-    if (!raw) return null;
-    const sa = typeof raw === "string" ? JSON.parse(raw) : (raw as ServiceAccount);
-    if (!sa.project_id || !sa.client_email || !sa.private_key) return null;
-    return sa;
-  } catch {
-    return null;
-  }
+  const raw = await readServiceAccountRaw();
+  if (!raw) return null;
+  const sa = parseSecretJson<ServiceAccount>(raw);
+  if (!sa || !sa.project_id || !sa.client_email || !sa.private_key) return null;
+  return sa;
+}
+
+export async function fcmStatus(): Promise<PushConfigStatus> {
+  const raw = await readServiceAccountRaw();
+  if (!raw) return "missing";
+  const sa = parseSecretJson<ServiceAccount>(raw);
+  return sa && sa.project_id && sa.client_email && sa.private_key ? "configured" : "invalid";
 }
 
 function base64UrlEncode(input: Uint8Array | string): string {
@@ -98,18 +107,27 @@ export async function sendFcmPush(
     const ids = Array.from(new Set(userIds.filter(Boolean)));
     if (ids.length === 0) return;
     const sa = await getServiceAccount();
-    if (!sa) return;
+    if (!sa) {
+      await logPushEvent("fcm", ids, 0, "fcm_not_configured");
+      return;
+    }
 
     const db = await getDb();
     const placeholders = ids.map(() => "?").join(", ");
-    const rows = await db.all<{ id: string; token: string }>(
-      `SELECT id, token FROM push_tokens WHERE user_id IN (${placeholders})`,
+    const rows = await db.all<{ id: string; user_id: string; token: string }>(
+      `SELECT id, user_id, token FROM push_tokens WHERE user_id IN (${placeholders})`,
       ...ids
     );
-    if (!rows.length) return;
+    if (!rows.length) {
+      await logPushEvent("fcm", ids, 0, "no_tokens");
+      return;
+    }
 
     const accessToken = await getAccessToken(sa);
-    if (!accessToken) return;
+    if (!accessToken) {
+      await logPushEvent("fcm", ids, 0, "oauth_token_failed");
+      return;
+    }
 
     const url = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
     for (const row of rows) {
@@ -132,14 +150,18 @@ export async function sendFcmPush(
             },
           }),
         });
-        if (!res.ok && (res.status === 404 || res.status === 400)) {
+        let detail = "ok";
+        if (!res.ok) {
           const text = await res.text().catch(() => "");
+          detail = text.slice(0, 120) || `http_${res.status}`;
           if (res.status === 404 || text.includes("UNREGISTERED") || text.includes("NOT_FOUND")) {
             await db.run("DELETE FROM push_tokens WHERE id = ?", row.id);
           }
         }
-      } catch {
-        // ignore individual delivery failures
+        await logPushEvent("fcm", row.user_id, res.status, detail);
+      } catch (err) {
+        // ignore individual delivery failures, but log them
+        await logPushEvent("fcm", row.user_id, -1, String(err instanceof Error ? err.message : err).slice(0, 120));
       }
     }
   } catch {
