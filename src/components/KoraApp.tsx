@@ -3230,7 +3230,7 @@ export default function KoraApp() {
                       </div>
                     </div>
                     <p className="mt-2 text-[9px] text-zinc-500">
-                      Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD · no card details touch Kora · users everywhere can pay in their local currency
+                      Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD at the rate shown above (updates daily; Kora takes no spread) · your bank or Flutterwave may deduct a small checkout fee from the local charge · no card details touch Kora
                     </p>
                   </div>
 
@@ -3447,6 +3447,17 @@ export default function KoraApp() {
                       </>
                       )}
 
+                      {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
+                        <p className="text-[10px] text-zinc-400 tabular-nums">
+                          You'll receive ≈ ₦{Math.floor(Number(withdrawAmount) * (fxRates()["NGN"] || 1500)).toLocaleString()} (bank pays out naira; Kora takes nothing)
+                        </p>
+                      )}
+                      {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
+                        <p className="text-[10px] text-zinc-400 tabular-nums">
+                          You'll receive ≈ ${Number(withdrawAmount).toFixed(2)} USD via SWIFT — your bank may deduct correspondent fees
+                        </p>
+                      )}
+
                       <button
                         type="button"
                         disabled={
@@ -3516,7 +3527,7 @@ export default function KoraApp() {
                           ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} via SWIFT`
                           : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                       </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at the current rate, instant to T+1. International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
+                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at the rate shown (₦{(fxRates()["NGN"] || 1500).toLocaleString()} per $1, fixed at checkout — naira and dollars drift daily, so what you see here is exactly what leaves your account), instant to T+1. International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
                     </div>
                   )}
 

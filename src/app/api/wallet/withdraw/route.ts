@@ -171,6 +171,7 @@ async function executePayout(user: { id: string; username: string }, plan: Payou
       const flwData = (await flwRes.json().catch(() => ({}))) as { status?: string; message?: string };
       if (!flwRes.ok || flwData.status !== "success") {
         await refund();
+        await recordLedger(txId, user.id, amount, "failed", { ...plan.ledger, flw_message: flwData.message || null, refunded: true });
         return NextResponse.json(
           { error: flwData.message || "Bank transfer failed. Your wallet was refunded." },
           { status: 502 }
@@ -180,6 +181,7 @@ async function executePayout(user: { id: string; username: string }, plan: Payou
       message = plan.okMessage;
     } catch {
       await refund();
+      await recordLedger(txId, user.id, amount, "failed", { ...plan.ledger, refunded: true });
       return NextResponse.json(
         { error: "Could not reach Flutterwave. Your wallet was refunded." },
         { status: 502 }
@@ -188,22 +190,7 @@ async function executePayout(user: { id: string; username: string }, plan: Payou
   }
 
   // Record the transaction — metadata_json exists (additive migration), never throws on it now.
-  try {
-    await db.run(
-      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, metadata_json, created_at)
-       VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, 'USD', ?, ?, ?)`,
-      txId,
-      txId,
-      user.id,
-      amount,
-      status,
-      JSON.stringify(plan.ledger),
-      Date.now()
-    );
-  } catch (err) {
-    // The money already moved or is queued — log loudly but don't lose the user's funds.
-    console.error("Withdrawal transaction record failed", err);
-  }
+  await recordLedger(txId, user.id, amount, status, plan.ledger);
 
   if (plan.saveBank && plan.saveFields) {
     try {
@@ -220,13 +207,17 @@ async function executePayout(user: { id: string; username: string }, plan: Payou
     }
   }
 
-  await db.run(
-    "INSERT INTO notifications (id, user_id, actor_id, type, message) VALUES (?, ?, ?, 'system', ?)",
-    newId("ntf"),
-    user.id,
-    user.id,
-    message
-  );
+  try {
+    await db.run(
+      "INSERT INTO notifications (id, user_id, actor_id, type, message) VALUES (?, ?, ?, 'system', ?)",
+      newId("ntf"),
+      user.id,
+      user.id,
+      message
+    );
+  } catch (notifyErr) {
+    console.error("withdraw notification failed (non-fatal)", notifyErr);
+  }
 
   const after = await db.get<{ wallet_balance_cents?: number }>(
     "SELECT wallet_balance_cents FROM users WHERE id = ?",
@@ -240,4 +231,32 @@ async function executePayout(user: { id: string; username: string }, plan: Payou
     new_balance_cents: Number(after?.wallet_balance_cents ?? 0),
     saved_bank: plan.saveBank && plan.saveFields ? plan.saveFields : undefined,
   });
+}
+
+/** Ledger write shared by the success and failure paths. Never throws — a
+ *  failure is logged, but the wallet refund (already applied) is what un-does the deduction. */
+async function recordLedger(
+  txId: string,
+  userId: string,
+  amount: number,
+  status: string,
+  ledger: Record<string, unknown>
+) {
+  const db = await getDb();
+  try {
+    await db.run(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, metadata_json, created_at)
+       VALUES (?, ?, ?, NULL, 'withdrawal', ?, 0, 0, 'USD', ?, ?, ?)`,
+      txId,
+      txId,
+      userId,
+      amount,
+      status,
+      JSON.stringify(ledger),
+      Date.now()
+    );
+  } catch (err) {
+    // The money already moved, queued, or was refunded — log loudly but don't lose the user's funds.
+    console.error("Withdrawal transaction record failed", err);
+  }
 }

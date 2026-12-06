@@ -117,7 +117,19 @@ export async function recordImpression(
   const share = payCreator && postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
   const fee = cost - share;
 
-  await db.run("UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ?", cost, now, camp.id);
+  // Budget-guarded charge: never let spent_cents exceed budget_cents, even under
+  // concurrent impressions. When the budget is exhausted the ad simply isn't charged.
+  const charge = await db.run(
+    "UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ? AND spent_cents + ? <= budget_cents",
+    cost,
+    now,
+    camp.id,
+    cost
+  );
+  if (charge.changes < 1) {
+    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+    return false;
+  }
   await db.run(
     "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     newId("adi"),
