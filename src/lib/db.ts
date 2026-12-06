@@ -616,6 +616,17 @@ async function initSchema(db: DbClient) {
       "SELECT id FROM kora_migrations WHERE id = '2026_12_usd_wallet'"
     );
     if (!done) {
+      // One-time conversion rate. Boot-time network calls are unsafe, so this is
+      // deliberately NOT a live quote — set KORA_MIGRATION_NGN_PER_USD at deploy
+      // to whatever the deploy-day rate is (default 1500). Everything after this
+      // moment settles at Flutterwave's live rate; this only rescales legacy rows.
+      const migrationNgnPerUsd = Number(process.env.KORA_MIGRATION_NGN_PER_USD || "1500");
+      const rateOk = Number.isFinite(migrationNgnPerUsd) && migrationNgnPerUsd > 0;
+      const effRate = rateOk ? migrationNgnPerUsd : 1500;
+      if (!rateOk) {
+        console.error(`[kora] KORA_MIGRATION_NGN_PER_USD invalid ("${process.env.KORA_MIGRATION_NGN_PER_USD}") — falling back to 1500`);
+      }
+      console.warn(`[kora] one-off USD migration: converting legacy naira balances at ₦${effRate} per $1 (set KORA_MIGRATION_NGN_PER_USD to change for this deploy)`);
       const renameOrAdd: Array<[string, string, string, string]> = [
         ["users", "wallet_balance_ngn", "wallet_balance_cents", "INTEGER NOT NULL DEFAULT 0"],
         ["transactions", "amount_ngn", "amount_cents", "INTEGER NOT NULL DEFAULT 0"],
@@ -658,10 +669,11 @@ async function initSchema(db: DbClient) {
       ];
       for (const [table, col] of conversions) {
         // Only convert rows that were renamed from naira. On fresh databases this
-        // would divide real cents by 15, so gate on the rename list we just did.
+        // would rescale real cents, so gate on the rename list we just did.
         if (!renamed.some(([t, c]) => t === table && c === col)) continue;
         try {
-          await db.run(`UPDATE ${table} SET ${col} = CAST(${col} / 15 AS INTEGER)`);
+          // naira major units → USD cents: cents = ngn * 100 / rate
+          await db.run(`UPDATE ${table} SET ${col} = CAST(${col} * 100.0 / ? AS INTEGER)`, effRate);
         } catch {
           // no-op
         }
