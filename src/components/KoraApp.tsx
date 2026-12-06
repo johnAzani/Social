@@ -4792,6 +4792,17 @@ function AuthModal({
 
         <a
           href="/api/auth/google"
+          onClick={(e) => {
+            // Inside the Android APK: open Google sign-in in a Custom Tab so the
+            // phone's connected Gmail accounts are offered (WebView has no Google session).
+            const bridge = (
+              window as unknown as { AndroidPush?: { openGoogleSignIn?: () => void } }
+            ).AndroidPush;
+            if (bridge?.openGoogleSignIn) {
+              e.preventDefault();
+              bridge.openGoogleSignIn();
+            }
+          }}
           className="w-full py-3.5 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition"
         >
           <span className="font-black text-base bg-gradient-to-r from-blue-600 via-red-500 to-yellow-500 bg-clip-text text-transparent">G</span>

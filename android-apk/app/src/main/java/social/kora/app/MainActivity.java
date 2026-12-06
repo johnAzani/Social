@@ -69,7 +69,33 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
         webView.addJavascriptInterface(new AndroidPushBridge(this), "AndroidPush");
-        webView.loadUrl(APP_URL);
+        if (!handleAuthIntent(getIntent())) {
+            webView.loadUrl(APP_URL);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthIntent(intent);
+    }
+
+    /**
+     * Handles kora://auth/complete?code=... deep links bounced back from Google sign-in.
+     * Loads the code-exchange endpoint inside the WebView, which sets the session cookie.
+     */
+    private boolean handleAuthIntent(Intent intent) {
+        Uri data = intent != null ? intent.getData() : null;
+        if (data == null) return false;
+        if ("kora".equals(data.getScheme()) && "auth".equals(data.getHost()) && "/complete".equals(data.getPath())) {
+            String code = data.getQueryParameter("code");
+            if (code != null && !code.isEmpty() && webView != null) {
+                webView.loadUrl(APP_URL + "/api/auth/google/complete?code=" + Uri.encode(code));
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ensureNotificationChannel() {
