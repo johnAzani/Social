@@ -32,6 +32,9 @@ import {
   ChevronRight,
   BarChart3,
   CheckCircle2,
+  Check,
+  Loader2,
+  Square,
   LogOut,
   Search,
   Settings,
@@ -63,6 +66,7 @@ import {
 } from "@/lib/upload-categories";
 import WhatsAppChat from "./WhatsAppChat";
 import CommentsSheet from "./CommentsSheet";
+import VoiceNotePlayer from "./VoiceNotePlayer";
 
 type NavView =
   | "home"
@@ -260,6 +264,10 @@ export default function KoraApp() {
   const [posting, setPosting] = useState(false);
   const [recording, setRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordStartedAtRef = useRef(0);
+  const [recordElapsed, setRecordElapsed] = useState(0);
+  const [voicePreview, setVoicePreview] = useState<{ url: string; blob: Blob; mime: string; durationSec: number } | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const audioChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -286,6 +294,11 @@ export default function KoraApp() {
     if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
     if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
     return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
+
+  const fmtVoiceTime = (totalSeconds: number) => {
+    const s = Math.max(0, Math.floor(totalSeconds));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
 
   const showToast = useCallback((msg: string) => {
@@ -1166,6 +1179,20 @@ export default function KoraApp() {
     showToast(savedKb > 20 ? `Uploaded! Compressed & saved ${savedKb}KB` : "Media uploaded!");
   };
 
+  // Live elapsed ticker while recording a voice note + preview URL cleanup
+  useEffect(() => {
+    if (!recording) return;
+    const t = window.setInterval(() => setRecordElapsed(Date.now() - recordStartedAtRef.current), 250);
+    return () => window.clearInterval(t);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => {
+      if (voicePreview?.url) URL.revokeObjectURL(voicePreview.url);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voicePreview?.url]);
+
   const toggleVoiceRecord = async () => {
     if (!me) {
       setAuthModal("login");
@@ -1176,6 +1203,11 @@ export default function KoraApp() {
       setRecording(false);
       return;
     }
+    // Starting a fresh take — discard any unattached preview
+    if (voicePreview) {
+      URL.revokeObjectURL(voicePreview.url);
+      setVoicePreview(null);
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mr = new MediaRecorder(stream);
@@ -1183,29 +1215,86 @@ export default function KoraApp() {
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
-      mr.onstop = async () => {
+      mr.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("purpose", "voice");
-        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (res.ok) {
-          setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: "audio" });
-          showToast("Voice note recorded!");
-        } else {
-          showToast(data.error || "Voice upload failed");
+        const mime = mr.mimeType || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: mime });
+        if (blob.size < 800) {
+          showToast("That recording was too short — try again");
+          return;
         }
+        const durationSec = Math.max(1, Math.round((Date.now() - recordStartedAtRef.current) / 1000));
+        // Hold the take locally — user listens first, nothing is uploaded yet
+        setVoicePreview((prev) => {
+          if (prev) URL.revokeObjectURL(prev.url);
+          return { url: URL.createObjectURL(blob), blob, mime, durationSec };
+        });
+        showToast("Recorded! Listen back, then use it or re-record");
       };
+      recordStartedAtRef.current = Date.now();
+      setRecordElapsed(0);
       mr.start();
       mediaRecorderRef.current = mr;
       setRecording(true);
-      showToast("Recording voice note... tap mic again to stop");
+      showToast("Recording voice note… tap the square to stop");
     } catch {
       showToast("Microphone permission denied or unavailable");
     }
+  };
+
+  // Uploads the current preview; returns the uploaded asset (does not touch composerMedia)
+  const uploadVoicePreview = async (): Promise<{ url: string; mime: string; kind: string } | null> => {
+    if (!voicePreview) return null;
+    setVoiceBusy(true);
+    try {
+      const mime = voicePreview.mime || "audio/webm";
+      const ext = mime.includes("ogg")
+        ? ".ogg"
+        : mime.includes("mpeg") || mime.includes("mp3")
+          ? ".mp3"
+          : mime.includes("wav")
+            ? ".wav"
+            : mime.includes("mp4") || mime.includes("m4a")
+              ? ".m4a"
+              : ".weba";
+      const file = new File([voicePreview.blob], `voice-${Date.now()}${ext}`, { type: mime });
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("purpose", "voice");
+      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Voice upload failed");
+        return null;
+      }
+      const asset = {
+        url: String(data.asset?.url || ""),
+        mime: String(data.asset?.mimeType || mime),
+        kind: "audio",
+      };
+      URL.revokeObjectURL(voicePreview.url);
+      setVoicePreview(null);
+      return asset;
+    } catch {
+      showToast("Network error uploading voice note");
+      return null;
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const confirmVoiceNote = async () => {
+    const asset = await uploadVoicePreview();
+    if (asset) {
+      setComposerMedia(asset);
+      showToast("Voice note attached 🎤");
+    }
+  };
+
+  const deleteVoiceNote = () => {
+    if (voicePreview) URL.revokeObjectURL(voicePreview.url);
+    setVoicePreview(null);
+    showToast("Recording discarded");
   };
 
   const handleCreatePost = async (e: React.FormEvent) => {
@@ -3389,12 +3478,73 @@ export default function KoraApp() {
               );
             })()}
 
-            {composerMedia && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 text-xs">
-                <span>Attached {composerMedia.kind} ({composerMedia.mime})</span>
-                <button type="button" onClick={() => setComposerMedia(null)} className="text-rose-400">
-                  Remove
+            {recording && (
+              <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30">
+                <span className="relative flex w-3 h-3 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+                  <span className="relative inline-flex rounded-full w-3 h-3 bg-rose-500" />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[11px] font-bold text-rose-400 tabular-nums">Recording… {fmtVoiceTime(recordElapsed / 1000)}</div>
+                  <div className="text-[9px] text-rose-300/70">Speak now — tap stop when you&apos;re done</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleVoiceRecord}
+                  aria-label="Stop recording"
+                  className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-bold active:scale-95 transition"
+                >
+                  <Square className="w-3 h-3" fill="currentColor" /> Stop
                 </button>
+              </div>
+            )}
+
+            {voicePreview && !recording && (
+              <div className="px-3 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-400">
+                    Preview voice note · {fmtVoiceTime(voicePreview.durationSec)}
+                  </span>
+                  <span className="text-[9px] tabular-nums text-emerald-300/60">{fmtBytes(voicePreview.blob.size)}</span>
+                </div>
+                <VoiceNotePlayer url={voicePreview.url} durationSec={voicePreview.durationSec} dark />
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={deleteVoiceNote}
+                    disabled={voiceBusy}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 disabled:opacity-50 text-[10px] font-bold transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete &amp; re-record
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmVoiceNote()}
+                    disabled={voiceBusy}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[10px] font-bold active:scale-[0.98] transition"
+                  >
+                    {voiceBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    {voiceBusy ? "Attaching…" : "Use voice note"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {composerMedia && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-500/10 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate">Attached {composerMedia.kind} ({composerMedia.mime})</span>
+                  <button type="button" onClick={() => setComposerMedia(null)} className="shrink-0 text-rose-400">
+                    Remove
+                  </button>
+                </div>
+                {composerMedia.kind === "audio" && (
+                  <audio src={composerMedia.url} controls preload="none" className="w-full h-9" aria-label="Attached voice note preview" />
+                )}
               </div>
             )}
 
@@ -3454,10 +3604,12 @@ export default function KoraApp() {
                 <button
                   type="button"
                   onClick={toggleVoiceRecord}
+                  disabled={voiceBusy}
                   title={recording ? "Stop recording" : "Record voice note"}
-                  className={`p-2 rounded-xl ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-emerald-500/15 text-emerald-400"}`}
+                  aria-label={recording ? "Stop recording" : "Record voice note"}
+                  className={`p-2 rounded-xl disabled:opacity-50 ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-emerald-500/15 text-emerald-400"}`}
                 >
-                  <Mic className="w-5 h-5" />
+                  {recording ? <Square className="w-5 h-5" fill="currentColor" /> : <Mic className="w-5 h-5" />}
                 </button>
                 <button
                   type="button"
@@ -3471,7 +3623,8 @@ export default function KoraApp() {
 
               <button
                 type="submit"
-                disabled={posting}
+                disabled={posting || recording || voiceBusy || Boolean(voicePreview)}
+                title={voicePreview ? "Use or delete the voice preview first" : recording ? "Stop recording first" : undefined}
                 className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5" />
