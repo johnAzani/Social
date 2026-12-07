@@ -102,3 +102,18 @@
 - [x] Funnel denominator is `signup_complete` (same unit as every other step), and the response reports `tracking_since` + `partial_cohort` so a window that starts before tracking did is labelled **partial** instead of quietly under-reporting. Zero-signup cohorts report 0%, not divide-by-one nonsense.
 - [x] Events older than 180 days are pruned opportunistically (0.5% of writes), so the free-tier table does not grow forever.
 - [x] New test suite `tests/analytics-legal-errors.mjs` (`npm run test:legal`) covers all three areas: anonymous legal pages, acceptance refused without a session and audited with one, crash → grouped → resolved → reopened, non-admin 403s, unknown-event 400, and server-side event rows for post/comment/story/report/pro.
+
+## Feed pagination + PR checks (December 2026)
+
+### The feed could not be scrolled past 25 posts
+- [x] **`GET /api/feed` now paginates** with a keyset cursor over `(created_at, id)`, not `OFFSET`: a post created mid-scroll cannot shift the window and silently skip a row. The cursor is opaque (`<createdAt>|<id>`), parsed defensively (malformed → ignored, never a 500), and ties on identical timestamps are broken by id.
+- [x] **The `limit * 2` over-fetch is gone.** The route used to fetch twice the page size and discard half *after* ranking; with pagination those discarded posts sat newer than the cursor and became permanently unreachable. It now fetches exactly one page and returns `cursor` + `has_more`. Verified by stashing the fix: the old route reached **5 of 23** posts before running out.
+- [x] The cursor is the **oldest** row of the page, not the last one displayed — ranking reorders a page, so "last shown" is not "oldest fetched".
+- [x] **Infinite scroll** in the UI: an `IntersectionObserver` sentinel 600px early, plus an explicit "Load older posts" button as the fallback (and the thing that tells the user where the end is). Pages append, de-duplicated by id, and a page that lands after a tab switch is discarded via the request-id guard. A finished feed shows "You're all caught up."
+- [x] `tests/feed-pagination.mjs` (`npm run test:feed`) seeds 23 posts with colliding timestamps, walks the cursor to the end and asserts every post is returned **exactly once**, that page 2 never overlaps page 1, that a page past the end is empty with `has_more: false`, and that five kinds of malformed cursor still return 200.
+
+### PRs are now tested before they merge
+- [x] New `.github/workflows/pr-checks.yml` on `pull_request` → `main`: `tsc`, `next build`, then all three API suites against a live server on a **clean** database. Nothing previously ran on a PR — the deploy workflow only fires on push to `main`, so every change was tested only after it was on production's path.
+- [x] `tests/lib/testdb.mjs` resolves the database the app is actually using (`KORA_DB_PATH`, `data/kora.db`, or the miniflare D1 file) instead of every suite hard-coding the wrangler path. That hard-coding is why the tests could only ever run on one machine shape. CI sets `KORA_DB_PATH=./data/ci.db` so runs start empty and cannot inherit a dirty local DB.
+- [x] Verified locally against a genuinely empty database: all three suites pass through `next start` (`test:api` 13/13, `test:legal`, `test:feed`).
+- [x] `npm run test:all` runs everything in one shot.

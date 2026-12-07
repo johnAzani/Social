@@ -18,11 +18,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 const BASE = "http://127.0.0.1:3000";
 const sfx = Date.now().toString().slice(-6);
-const { DatabaseSync } = await import("node:sqlite");
-const { readdirSync } = await import("node:fs");
-const dir = ".wrangler/state/v3/d1/miniflare-D1DatabaseObject";
-const dbFile = () => readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
-const open = () => new DatabaseSync(`${dir}/${dbFile()}`);
+const { openTestDb: open } = await import("./lib/testdb.mjs");
 async function mkUser(name, role = "user", accepted = "") {
   const db = open(); const now = Date.now(), id = `usr_${crypto.randomBytes(9).toString("hex")}`;
   const salt = crypto.randomBytes(16).toString("hex");

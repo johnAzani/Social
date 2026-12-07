@@ -9,7 +9,9 @@
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "lint": "next lint",
     "test:api": "node tests/api-e2e.mjs",
-    "test:legal": "node tests/analytics-legal-errors.mjs"
+    "test:legal": "node tests/analytics-legal-errors.mjs",
+    "test:feed": "node tests/feed-pagination.mjs",
+    "test:all": "npm run test:api && npm run test:legal && npm run test:feed"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

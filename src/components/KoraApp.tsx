@@ -237,6 +237,12 @@ export default function KoraApp() {
   // Core state
   const [posts, setPosts] = useState<Post[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  // Infinite scroll state. `feedCursor` is the keyset cursor returned with the
+  // last page; `hasMore` is whether another page exists.
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const feedCursorRef = useRef<string | null>(null);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const feedReqIdRef = useRef(0);
   const feedAbortRef = useRef<AbortController | null>(null);
   // Mirror of `me` so callbacks read the latest user without re-creating themselves.
@@ -623,6 +629,9 @@ export default function KoraApp() {
       setPosts([]);
       setLoadingPosts(true);
     }
+    // A tab switch must not inherit the previous tab's cursor.
+    feedCursorRef.current = null;
+    setHasMore(false);
 
     try {
       const params = new URLSearchParams();
@@ -654,6 +663,8 @@ export default function KoraApp() {
         }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
+        feedCursorRef.current = typeof data.cursor === "string" ? data.cursor : null;
+        setHasMore(Boolean(data.has_more));
         cacheSet(cacheKey, fresh);
         recordSeenIds(fresh);
       }
@@ -666,6 +677,68 @@ export default function KoraApp() {
       }
     }
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
+
+  /**
+   * Next page of the current feed. Appends, never replaces, and de-duplicates by
+   * id so a post created while scrolling cannot show up twice.
+   *
+   * Uses its own request id guard: a page that lands after the user switched tabs
+   * would otherwise append yesterday's feed onto today's.
+   */
+  const loadMoreFeed = useCallback(async () => {
+    const cursor = feedCursorRef.current;
+    if (!cursor || loadingMore) return;
+    const reqId = feedReqIdRef.current;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("tab", view === "shorts" ? "shorts" : feedTab);
+      if (feedTab === "trending") {
+        params.set("range", trendRange);
+        params.set("country", trendCountry);
+      }
+      if (activeCommunityId) params.set("communityId", activeCommunityId);
+      if (activeHashtag) params.set("hashtag", activeHashtag);
+      params.set("cursor", cursor);
+
+      const res = await fetch(`/api/feed?${params.toString()}`, { credentials: "same-origin" });
+      if (!res.ok) return;
+      if (reqId !== feedReqIdRef.current) return; // tab changed mid-request
+      const data = await res.json();
+      const more: Post[] = Array.isArray(data.posts) ? data.posts : [];
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const merged = [...prev, ...more.filter((p) => !seen.has(p.id))];
+        const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
+        cacheSet(cacheKey, merged);
+        return merged;
+      });
+      feedCursorRef.current = typeof data.cursor === "string" ? data.cursor : null;
+      setHasMore(Boolean(data.has_more));
+      recordSeenIds(more);
+    } catch {
+      // offline or aborted: the button stays, the user can retry
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [
+    loadingMore, view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, recordSeenIds,
+  ]);
+
+  // Load the next page when the sentinel at the end of the list scrolls into view.
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || !hasMore || view !== "home") return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMoreFeed();
+      },
+      { rootMargin: "600px 0px" } // start before the user hits the bottom
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, view, loadMoreFeed, posts.length]);
 
   // Background-prefetch the other home tabs so the first tap into them is instant
   // (cache read in loadFeed) instead of waiting on the network. Writes through the
@@ -3146,7 +3219,33 @@ export default function KoraApp() {
                   No posts here yet. Be the first to share something!
                 </div>
               ) : (
-                <div className="space-y-3">{posts.map(renderPostCard)}</div>
+                <>
+                  <div className="space-y-3">{posts.map(renderPostCard)}</div>
+
+                  {/* Pagination. The sentinel auto-loads on scroll; the button is
+                      the fallback for browsers/reduced-motion where IO never
+                      fires, and it is what tells the user the feed has an end. */}
+                  <div ref={loadMoreRef} className="pt-1">
+                    {hasMore ? (
+                      <button
+                        type="button"
+                        onClick={() => void loadMoreFeed()}
+                        disabled={loadingMore}
+                        className={`w-full py-2.5 rounded-xl border text-xs font-bold transition ${
+                          dark
+                            ? "border-zinc-800 text-zinc-300 hover:border-emerald-600 hover:text-emerald-400"
+                            : "border-zinc-200 text-zinc-600 hover:border-emerald-500 hover:text-emerald-600"
+                        } disabled:opacity-60`}
+                      >
+                        {loadingMore ? "Loading older posts…" : "Load older posts"}
+                      </button>
+                    ) : (
+                      posts.length > 0 && (
+                        <p className={`text-center text-[11px] py-2 ${subtleText}`}>You&apos;re all caught up.</p>
+                      )
+                    )}
+                  </div>
+                </>
               )}
             </>
           )}
