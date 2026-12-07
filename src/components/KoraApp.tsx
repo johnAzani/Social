@@ -71,6 +71,7 @@ import type {
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
+import { shouldShowNotificationPrompt, type NotificationPermissionState } from "@/lib/notificationPrompt";
 import {
   UPLOAD_CATEGORIES,
   UPLOAD_TYPE_CATEGORIES,
@@ -349,7 +350,22 @@ export default function KoraApp() {
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [notifPerm, setNotifPerm] = useState<string>("default");
+  // Read the real permission on the very first render instead of starting at
+  // "default". Starting at "default" made the mandatory notifications gate paint
+  // for one frame on every refresh for anyone who had ALREADY granted it, then
+  // disappear when the effect caught up — the flash. `null` means "not read yet",
+  // and the prompt waits for it (see shouldShowNotificationPrompt) rather than guessing.
+  const [notifPerm, setNotifPerm] = useState<string | null>(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return null;
+    try {
+      return Notification.permission;
+    } catch {
+      return null;
+    }
+  });
+  // Whether the user chose "maybe later" on the notifications prompt. Persisted per
+  // account: this is a preference, and re-asking on every refresh is nagging.
+  const [notifPromptDismissed, setNotifPromptDismissed] = useState(false);
   const [notifHint, setNotifHint] = useState("");
   const lastNotifIdRef = useRef<string | null>(null);
 
@@ -567,6 +583,11 @@ export default function KoraApp() {
       // Offline / no SIM data: keep cached signed-in user
     } finally {
       setMeResolved(true);
+      // Restore this account's "maybe later" choice for the notifications prompt.
+      // Read at the same moment we learn who is signed in, from the same offline
+      // cache the rest of the shell hydrates from.
+      const uid = (cacheGet<User | null>("me", null) || {}).id;
+      if (uid) setNotifPromptDismissed(cacheGet<boolean>(`notif_prompt_dismissed_${uid}`, false));
     }
   }, []);
 
@@ -1027,7 +1048,7 @@ export default function KoraApp() {
         if (cancelled) return;
         let subscription = await registration.pushManager.getSubscription();
         if (!subscription) {
-          if (Notification.permission !== "granted") return; // permission is handled by the mandatory gate
+          if (Notification.permission !== "granted") return; // permission is handled by the in-app prompt
           subscription = await registration.pushManager.subscribe({
             userVisibleOnly: true,
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1099,12 +1120,15 @@ export default function KoraApp() {
     };
   }, [me?.id]);
 
-  // Auto-enable phone notifications by default on first user tap after sign-in
+  // Ask for notifications once, on the first user tap after sign-in.
+  // Respects an explicit "maybe later": if the account dismissed the prompt we do
+  // not hijack the first tap with a browser permission dialog. They can still turn
+  // it on from the in-app prompt or Settings → Notifications.
   useEffect(() => {
     try {
       if (!me || typeof window === "undefined" || !("Notification" in window)) return;
       setNotifPerm(Notification.permission);
-      if (Notification.permission !== "default" || notifPromptedRef.current) return;
+      if (Notification.permission !== "default" || notifPromptedRef.current || notifPromptDismissed) return;
 
       // Try requesting immediately on sign-in; if browser requires a gesture, fall back to first tap
       Notification.requestPermission()
@@ -1155,7 +1179,7 @@ export default function KoraApp() {
     } catch {
       return;
     }
-  }, [me?.id, sendPhoneNotification]);
+  }, [me?.id, sendPhoneNotification, notifPromptDismissed]);
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -1914,6 +1938,13 @@ export default function KoraApp() {
     },
     [loadFeed, showToast]
   );
+
+  const dismissNotifPrompt = useCallback(() => {
+    const uid = meRef.current?.id;
+    setNotifPromptDismissed(true);
+    if (uid) cacheSet(`notif_prompt_dismissed_${uid}`, true);
+    showToast("You can turn notifications on any time from Settings.");
+  }, [showToast]);
 
   const dismissOnboarding = useCallback(() => {
     const uid = meRef.current?.id;
@@ -4367,6 +4398,55 @@ export default function KoraApp() {
                     </div>
                     <div className="p-3.5 flex items-center justify-between gap-3">
                       <div>
+                        <div className="text-sm font-semibold flex items-center gap-1.5">
+                          <Bell className="w-3.5 h-3.5 text-emerald-400" /> Notifications
+                        </div>
+                        <div className={`text-xs ${subtleText}`}>
+                          {notifPerm === "granted"
+                            ? "On — likes, comments and messages reach you instantly"
+                            : notifPerm === "denied"
+                              ? "Blocked in your browser's Site settings"
+                              : "Off — in-app badges still work, you just get no alerts"}
+                        </div>
+                      </div>
+                      {notifPerm === "granted" ? (
+                        <span className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600/15 text-emerald-400 whitespace-nowrap">
+                          ON
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const perm = await Notification.requestPermission();
+                              setNotifPerm(perm);
+                              setNotifPromptDismissed(false);
+                              if (me?.id) cacheSet(`notif_prompt_dismissed_${me.id}`, false);
+                              if (perm === "granted") {
+                                sendPhoneNotification(
+                                  "Welcome to Kora 🔔",
+                                  "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                                  "kora-welcome",
+                                  { image: "/icons/notif-hero.jpg", url: "/" }
+                                );
+                                showToast("Notifications enabled");
+                              } else if (perm === "denied") {
+                                showToast("Blocked — allow Kora in your browser's Site settings, then tap again");
+                              } else {
+                                showToast("Permission not granted — tap again and choose Allow");
+                              }
+                            } catch {
+                              showToast("Couldn't open the permission prompt on this browser");
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white whitespace-nowrap"
+                        >
+                          Turn on
+                        </button>
+                      )}
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-3">
+                      <div>
                         <div className="text-sm font-semibold">Private Account</div>
                         <div className={`text-xs ${subtleText}`}>Restrict who can see your posts &amp; activity</div>
                       </div>
@@ -6565,88 +6645,124 @@ export default function KoraApp() {
         />
       )}
 
-      {/* Mandatory Notifications Gate */}
-      {me && typeof window !== "undefined" && "Notification" in window && notifPerm !== "granted" && (
-        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      {/* Notifications prompt — a preference, not a wall.
+          Kora works fully without notifications (in-app badges, 5s polling), so
+          this is a dismissible strip that never blocks the app. Two rules keep
+          it from flashing on refresh:
+            1. It never renders while the permission is unread (`notifPerm === null`).
+               Treating an unread permission as "not granted" is what made a
+               full-screen panel appear for one frame and then vanish.
+            2. The dismissal is remembered per account, so someone who said
+               "maybe later" is not asked again on every refresh. */}
+      {shouldShowNotificationPrompt({
+        hasUser: Boolean(me),
+        meResolved,
+        permission: notifPerm as NotificationPermissionState | null,
+        dismissed: notifPromptDismissed,
+      }) && (
+        <div className="fixed inset-x-0 bottom-16 md:bottom-6 z-[100] px-3 flex justify-center pointer-events-none">
           <div
-            className={`w-full max-w-sm rounded-2xl border p-6 text-center space-y-4 shadow-2xl ${
-              dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+            role="dialog"
+            aria-label="Turn on notifications"
+            className={`pointer-events-auto w-full max-w-sm rounded-2xl border p-3.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)] ${
+              dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
             }`}
           >
-            <div className="w-12 h-12 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto">
-              <Bell className="w-6 h-6" />
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 shrink-0 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold">Turn on notifications?</div>
+                <p className={`mt-0.5 text-[11px] leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-600"}`}>
+                  {notifPerm === "denied"
+                    ? "They are blocked for Kora. Allow them in your browser or phone Site settings, then tap Check again."
+                    : "Get an alert when someone likes, comments or messages you. Everything still works without them."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={dismissNotifPrompt}
+                aria-label="Dismiss"
+                className={`p-1 -mt-0.5 -mr-0.5 rounded-full shrink-0 ${dark ? "hover:bg-white/10 text-zinc-500" : "hover:bg-zinc-100 text-zinc-400"}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <div className="space-y-1.5">
-              <h3 className="text-base font-bold">Notifications Required</h3>
-              <p className={`text-xs leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-600"}`}>
-                {notifPerm === "denied"
-                  ? "Notifications are blocked for Kora. Turn them on in your browser or phone Site Settings (Notifications → Allow), or tap Enable below and allow the prompt if your browser shows one."
-                  : "Kora requires notifications to be enabled so you never miss likes, comments, or direct messages."}
-              </p>
-            </div>
+
             {notifHint && (
-              <p className="text-[11px] leading-relaxed text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+              <p className="mt-2 text-[10px] leading-relaxed text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
                 {notifHint}
               </p>
             )}
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const perm = await Notification.requestPermission();
-                  setNotifPerm(perm);
-                  if (perm === "granted") {
-                    setNotifHint("");
-                    sendPhoneNotification(
-                      "Welcome to Kora 🔔",
-                      "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-                      "kora-welcome",
-                      { image: "/icons/notif-hero.jpg", url: "/" }
-                    );
-                  } else if (perm === "denied") {
-                    setNotifHint(
-                      "The browser blocked the prompt. Tap the lock/tune icon next to the address bar → Site settings → Notifications → Allow, then tap “I've Enabled It — Check Again”."
-                    );
-                  } else {
-                    setNotifHint("Permission not granted yet. Tap Enable Notifications to try again.");
+
+            <div className="mt-2.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const perm = await Notification.requestPermission();
+                    setNotifPerm(perm);
+                    if (perm === "granted") {
+                      setNotifHint("");
+                      sendPhoneNotification(
+                        "Welcome to Kora 🔔",
+                        "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                        "kora-welcome",
+                        { image: "/icons/notif-hero.jpg", url: "/" }
+                      );
+                    } else if (perm === "denied") {
+                      setNotifHint(
+                        "The browser blocked the prompt. Tap the lock/tune icon next to the address bar → Site settings → Notifications → Allow, then tap Check again."
+                      );
+                    } else {
+                      setNotifHint("Permission not granted yet. Tap Enable to try again.");
+                    }
+                  } catch {
+                    setNotifHint("Couldn't open the prompt on this browser. Allow Kora in Site settings, then tap Check again.");
                   }
-                } catch {
-                  setNotifHint(
-                    "Couldn't open the permission prompt. Open Site Settings → Notifications → Allow, then tap “I've Enabled It — Check Again”."
-                  );
-                }
-              }}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
-            >
-              Enable Notifications
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if ("Notification" in window) {
-                  const perm = Notification.permission;
-                  setNotifPerm(perm);
-                  if (perm === "granted") {
-                    setNotifHint("");
-                    sendPhoneNotification(
-                      "Welcome to Kora 🔔",
-                      "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-                      "kora-welcome",
-                      { image: "/icons/notif-hero.jpg", url: "/" }
-                    );
-                  } else {
-                    setNotifHint("Still blocked or not granted yet. Enable notifications for this site in Site Settings, then tap this again.");
+                }}
+                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+              >
+                Enable
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if ("Notification" in window) {
+                    const perm = Notification.permission;
+                    setNotifPerm(perm);
+                    if (perm === "granted") {
+                      setNotifHint("");
+                      sendPhoneNotification(
+                        "Welcome to Kora 🔔",
+                        "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                        "kora-welcome",
+                        { image: "/icons/notif-hero.jpg", url: "/" }
+                      );
+                    } else {
+                      setNotifHint("Still blocked. Allow Kora in your browser's Site settings, then tap Check again.");
+                    }
                   }
-                }
-              }}
-              className={`w-full py-2 rounded-xl text-[11px] font-semibold transition ${
-                dark
-                  ? "border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
-                  : "border border-zinc-300 text-zinc-600 hover:bg-zinc-100"
-              }`}
-            >
-              I&apos;ve Enabled It — Check Again
-            </button>
+                }}
+                className={`flex-1 py-2 rounded-xl border text-[11px] font-semibold transition ${
+                  dark
+                    ? "border-[#222e35] text-zinc-300 hover:bg-white/5"
+                    : "border-zinc-300 text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                Check again
+              </button>
+              <button
+                type="button"
+                onClick={dismissNotifPrompt}
+                className={`px-2 py-2 text-[11px] font-semibold underline underline-offset-2 shrink-0 ${
+                  dark ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-700"
+                }`}
+              >
+                Later
+              </button>
+            </div>
           </div>
         </div>
       )}

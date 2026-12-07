@@ -130,3 +130,46 @@
 - [x] `scripts/reset-test-data.mjs` removes suite fixtures from a dev database. Dry run by default; `--apply` deletes.
 - [x] Matching is deliberately narrow: known fixture prefixes **and** a trailing digit. The first version matched `pro_*`, which would have deleted a real account called `pro_max` — caught by planting lookalike accounts before running it. Demo seed accounts (`kora`, `amara_dev`, `tunde_creates`, `zara_ai`) are never touched.
 - [x] Replaces the 32-user / 10-fixture-post dev database with the four seed accounts, so the admin dashboard and the new-user funnel show real numbers locally.
+
+## Notifications gate: the flashing dialog (December 2026)
+
+**Reported:** "When I refreshed the page there is a dialogue the flashes on the screen and goes away."
+
+**Cause.** The notifications card was a mandatory wall, and its visibility was
+computed inline from `notifPerm`, which was initialised to the *string* `"default"`.
+Calling that "not granted" was fine only until a cached user hydrated — which
+happens on the very first paint — so every refresh mounted a full-screen
+`z-[100] bg-black/80` panel, then an effect read the real
+`Notification.permission` (`"granted"`), set state, and unmounted it. Granted
+users saw a black overlay with "Notifications Required" for one frame, every
+single refresh.
+
+**Fix.**
+
+- `notifPerm` now initialises from `Notification.permission` in a lazy
+  `useState`, and is `null` when the permission has not been read (or cannot be).
+  `null` is **not** "not granted": the card refuses to render until it knows.
+- The visibility rule moved into a pure, tested function —
+  `shouldShowNotificationPrompt()` in `src/lib/notificationPrompt.ts` — so the
+  "unknown permission must not paint" invariant cannot be edited away inline.
+  It also waits for `meResolved` (the first `/api/auth/me` round-trip) instead of
+  trusting the cached user.
+- The wall became a dismissible card, anchored above the tab bar instead of
+  covering the app: **Enable**, **Check again**, an `X`, and **Later**. The
+  choice is stored per account (`notif_prompt_dismissed_<uid>` in the offline
+  cache), so a deliberate "maybe later" is not re-asked on every refresh.
+- The one-time auto-request on the first tap after sign-in respects that
+  dismissal — a dismissed account does not get a browser permission dialog
+  hijacking its next tap.
+- The card is genuinely optional because nothing depends on it: `sendPhoneNotification`
+  is a no-op without permission and the app already polls notifications every 5s.
+- Notifications gained a home in **Settings → Preferences**: current state
+  (On / Off / Blocked in Site settings) and a **Turn on** button, which clears the
+  stored dismissal so the choice is reversible and discoverable.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 55/55 pages; `test:api`
+(13 workflows), `test:legal`, `test:feed`, `test:media` and the new
+`test:notif` all pass — `test:notif` asserts the regression cases directly:
+unread permission renders nothing, granted never prompts, a dismissed account
+stays dismissed, and a new signed-in user is still prompted once. `test:notif`
+was added to `test:all` and to the PR workflow.

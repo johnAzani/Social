@@ -85,6 +85,9 @@ jobs:
       - name: Media caching suite
         run: npm run test:media
 
+      - name: Notifications prompt suite
+        run: npm run test:notif
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true
