@@ -325,7 +325,7 @@ export default function StoreModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex flex-col sm:items-center sm:justify-center justify-end"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -333,7 +333,7 @@ export default function StoreModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full sm:max-w-lg h-[94vh] sm:h-[82vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${panelBg}`}
+        className={`w-full sm:max-w-lg h-[100dvh] sm:h-[82vh] pt-[env(safe-area-inset-top)] sm:pt-0 sm:rounded-2xl rounded-none border-0 sm:border flex flex-col overflow-hidden ${panelBg}`}
       >
         {/* Header */}
         <div className="shrink-0 px-4 pt-4 pb-3 border-b border-zinc-800/60 flex items-start justify-between gap-3">
