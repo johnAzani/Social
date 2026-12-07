@@ -28,6 +28,28 @@ async function getServiceAccount(): Promise<ServiceAccount | null> {
   return sa;
 }
 
+/**
+ * Where the OAuth token exchange and the FCM v1 send are pointed.
+ *
+ * Overridable only through the environment, and only when the value is a bare
+ * origin-prefixed URL. That is not an arbitrary-SSRF escape hatch: the host is
+ * fixed to loopback, which is what the test suite needs (a local stub that
+ * records what would have been sent) and what a Worker cannot reach anyway.
+ * Everything else falls back to the real Google endpoints.
+ */
+const GOOGLE_OAUTH = "https://oauth2.googleapis.com/token";
+const FCM_BASE = "https://fcm.googleapis.com";
+
+function endpointOverrides(): { oauth: string; fcmBase: string } {
+  const oauth = String(process.env.FCM_OAUTH_URL || "").trim();
+  const base = String(process.env.FCM_BASE_URL || "").trim();
+  const isLoopback = (u: string) => /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u);
+  return {
+    oauth: isLoopback(oauth) ? oauth : GOOGLE_OAUTH,
+    fcmBase: isLoopback(base) ? base.replace(/\/$/, "") : FCM_BASE,
+  };
+}
+
 export async function fcmStatus(): Promise<PushConfigStatus> {
   const raw = await readServiceAccountRaw();
   if (!raw) return "missing";
@@ -60,12 +82,13 @@ function pemToDer(pem: string): Uint8Array<ArrayBuffer> {
 
 async function getAccessToken(sa: ServiceAccount): Promise<string | null> {
   try {
+    const { oauth } = endpointOverrides();
     const now = Math.floor(Date.now() / 1000);
     const header = { alg: "RS256", typ: "JWT" };
     const claims = {
       iss: sa.client_email,
       scope: "https://www.googleapis.com/auth/firebase.messaging",
-      aud: "https://oauth2.googleapis.com/token",
+      aud: oauth,
       iat: now,
       exp: now + 3600,
     };
@@ -80,7 +103,7 @@ async function getAccessToken(sa: ServiceAccount): Promise<string | null> {
     );
     const sig = await subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
     const jwt = `${unsigned}.${base64UrlEncode(new Uint8Array(sig))}`;
-    const res = await fetch("https://oauth2.googleapis.com/token", {
+    const res = await fetch(oauth, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`,
@@ -129,7 +152,8 @@ export async function sendFcmPush(
       return;
     }
 
-    const url = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
+    const { fcmBase } = endpointOverrides();
+    const url = `${fcmBase}/v1/projects/${sa.project_id}/messages:send`;
     for (const row of rows) {
       try {
         const res = await fetch(url, {

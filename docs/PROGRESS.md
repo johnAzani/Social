@@ -281,3 +281,57 @@ left behind.
 green — `test:api` (14), `test:legal`, `test:feed`, `test:media`, `test:notif`
 (12), `test:push` (18); the render probe confirms the prompt is still absent
 from server HTML (0 occurrences), i.e. it continues to render client-side only.
+
+## Proving Android (FCM) push actually delivers (December 2026)
+
+The web path got a delivery test; the Android path had the same blind spot and
+none. `sendFcmPush` no-ops without a service account, logs `0` when the OAuth
+exchange fails, swallows a rejected send, and `/api/push/status` could still say
+`configured` — which only ever meant the JSON parsed.
+
+**A seam had to be added first.** Both Google endpoints were hardcoded, so
+nothing could observe what the app would send. `src/lib/fcm.ts` now resolves them
+through `endpointOverrides()`, reading `FCM_OAUTH_URL` and `FCM_BASE_URL`. The
+override is deliberately narrow: the value is honoured **only if it is a loopback
+origin** (`127.0.0.1` / `localhost`, optional port, optional path). Anything else
+falls back to Google, and a Worker cannot reach loopback in the first place — so
+this is a test seam, not an arbitrary-outbound-URL hatch. Production behaviour is
+unchanged: both variables are unset there.
+
+`tests/run-fcm.mjs` (`npm run test:fcm`) is a harness, not a plain suite, because
+the app reads `FCM_SERVICE_ACCOUNT` and the overrides at **boot**:
+
+1. generates a throwaway RSA service account per run;
+2. starts its own server on :3000 with that account and both endpoints pointed at
+   a local stub (and refuses to start if something else is already on the port);
+3. runs `tests/fcm-delivery.mjs`;
+4. always stops the server.
+
+What the suite asserts, driven by a real chat message:
+
+- the OAuth assertion is a real **RS256 JWT verified against the service
+  account's public key**, with the `firebase.messaging` scope and the right `aud`;
+- the send hits `/v1/projects/<project_id>/messages:send` with
+  `Authorization: Bearer <token>` from that exchange;
+- the message targets the registered device token, carries the sender and the
+  message text, uses the `kora_alerts` high-importance channel, and its `data`
+  routes the tap to `/`;
+- `/api/push/status` records the attempt as 200;
+- a `404 NOT_FOUND` reply deletes **only** the dead token — the healthy device
+  still has its row.
+
+Like the web suite it refuses a vacuous pass: against a server with no service
+account it exits 1 with `status: missing` (demonstrated), and it cleans up its
+fixtures in a `finally` either way.
+
+**One real issue found while cleaning up.** Testing the refusal path against the
+demo server wrote two `fcm_not_configured` rows into `push_delivery_log` *for the
+demo account* — because a chat message logs a row per recipient whether or not
+FCM is configured. Harmless, but it is the same habit that makes logs unreadable
+over time. Removed; noted here rather than silently wiped.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:api` (14),
+`test:legal`, `test:feed`, `test:media`, `test:notif` (12), `test:push` (18) all
+green against `npm run start`, and `test:fcm` (16 checks) green from its own
+harness. The PR workflow stops the shared server before the FCM suite and waits
+for :3000 to free up.

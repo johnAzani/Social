@@ -99,10 +99,32 @@ jobs:
       - name: Web push delivery suite
         run: npm run test:push
 
+      # The FCM suite cannot run against the server above: the app reads
+      # FCM_SERVICE_ACCOUNT and its endpoint overrides at boot. This harness
+      # stops nothing, so the server is stopped first, then it starts its own
+      # with a throwaway service account pointed at a local stub.
+      - name: Stop server for FCM suite
+        run: |
+          kill "$(cat /tmp/server.pid)" 2>/dev/null || true
+          for i in $(seq 1 30); do
+            ss -ltn 2>/dev/null | grep -q ':3000 ' || exit 0
+            sleep 1
+          done
+          echo "port 3000 still busy"; exit 1
+
+      - name: Android (FCM) push delivery suite
+        run: npm run test:fcm
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true
 
       - name: Stop server
         if: always()
-        run: kill "$(cat /tmp/server.pid)" 2>/dev/null || true
+        run: |
+          kill "$(cat /tmp/server.pid)" 2>/dev/null || true
+          # The FCM suite starts its own server; make sure nothing is left holding :3000.
+          for i in $(seq 1 20); do
+            ss -ltn 2>/dev/null | grep -q ':3000 ' || exit 0
+            sleep 1
+          done
