@@ -234,6 +234,8 @@ export default function KoraApp() {
   const [loadingPosts, setLoadingPosts] = useState(true);
   const feedReqIdRef = useRef(0);
   const feedAbortRef = useRef<AbortController | null>(null);
+  // Mirror of `me` so callbacks read the latest user without re-creating themselves.
+  const meRef = useRef<User | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
   const [storyFeed, setStoryFeed] = useState<Story[]>([]);
   const [storyIndex, setStoryIndex] = useState(0);
@@ -534,6 +536,25 @@ export default function KoraApp() {
     }
   }, []);
 
+  // Ring buffer of recently shown post ids (this device) — sent to /api/feed as
+  // `seen=` so the server can demote repeats instead of showing the identical
+  // front page every visit.
+  const getSeenIds = useCallback(
+    () => cacheGet<string[]>(`feed_seen_${meRef.current?.id || "anon"}`, []),
+    []
+  );
+  const recordSeenIds = useCallback((fresh: Post[]) => {
+    if (!fresh || fresh.length === 0) return;
+    const key = `feed_seen_${meRef.current?.id || "anon"}`;
+    const prev = cacheGet<string[]>(key, []);
+    const freshIds = fresh.map((p) => p.id);
+    const merged = Array.from(new Set([...freshIds, ...prev])).slice(0, 120);
+    cacheSet(key, merged);
+  }, []);
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
+
   const loadFeed = useCallback(async () => {
     const reqId = ++feedReqIdRef.current;
     feedAbortRef.current?.abort();
@@ -566,6 +587,8 @@ export default function KoraApp() {
       }
       if (activeCommunityId) params.set("communityId", activeCommunityId);
       if (activeHashtag) params.set("hashtag", activeHashtag);
+      const seen = getSeenIds();
+      if (seen.length > 0) params.set("seen", seen.slice(0, 100).join(","));
 
       const res = await fetch(`/api/feed?${params.toString()}`, { signal: controller.signal });
       if (reqId !== feedReqIdRef.current) return;
@@ -582,6 +605,7 @@ export default function KoraApp() {
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
         setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
         cacheSet(cacheKey, fresh);
+        recordSeenIds(fresh);
       }
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") return;
@@ -591,7 +615,7 @@ export default function KoraApp() {
         setLoadingPosts(false);
       }
     }
-  }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag]);
+  }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
 
   // Background-prefetch the other home tabs so the first tap into them is instant
   // (cache read in loadFeed) instead of waiting on the network. Writes through the
@@ -612,6 +636,8 @@ export default function KoraApp() {
             params.set("country", trendCountry);
           }
           if (activeHashtag) params.set("hashtag", activeHashtag);
+          const seen = getSeenIds();
+          if (seen.length > 0) params.set("seen", seen.slice(0, 100).join(","));
           try {
             const res = await fetch(`/api/feed?${params.toString()}`, { credentials: "same-origin" });
             if (!res.ok) return;
@@ -622,7 +648,7 @@ export default function KoraApp() {
           }
         })
     );
-  }, [view, feedTab, trendRange, trendCountry, activeHashtag]);
+  }, [view, feedTab, trendRange, trendCountry, activeHashtag, getSeenIds]);
 
   useEffect(() => {
     if (view !== "home") return;
