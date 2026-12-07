@@ -94,8 +94,12 @@ export async function POST(req: Request) {
     }
   }
 
-  if (!(await rateLimit(`upload:${user.id}`, 20, 60_000)).allowed) {
-    return NextResponse.json({ error: "Upload rate limit reached. Try again in a minute." }, { status: 429 });
+  const uploadLimit = await rateLimit(`upload:${user.id}`, 20, 60_000);
+  if (!uploadLimit.allowed) {
+    return NextResponse.json(
+      { error: "Upload rate limit reached. Try again in a minute.", retry_after: uploadLimit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(uploadLimit.retryAfterSeconds) } }
+    );
   }
 
   try {

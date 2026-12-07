@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
+import { logEvent } from "@/lib/analytics";
 
 export async function POST(_req: Request, context: { params: Promise<{ username: string }> }) {
   const me = await getCurrentUser();
@@ -30,6 +31,8 @@ export async function POST(_req: Request, context: { params: Promise<{ username:
       entityId: me.username,
       message: `${me.display_name} (@${me.username}) started following you`,
     });
+    // Funnel marker: "first follow" is the step right after signup.
+    void logEvent(me.id, "follow_created");
     return NextResponse.json({ following: true });
   }
 }

@@ -31,8 +31,12 @@ const PLATFORM_FEE_RATE = 0.1; // 10% platform commission, same as tips
 export async function POST(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
-  if (!(await rateLimit(`store_purchase:${user.id}`, 40, 60 * 60 * 1000)).allowed) {
-    return NextResponse.json({ error: "Too many purchase attempts — try again later" }, { status: 429 });
+  const purchaseLimit = await rateLimit(`store_purchase:${user.id}`, 40, 60 * 60 * 1000);
+  if (!purchaseLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many purchase attempts — try again later", retry_after: purchaseLimit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(purchaseLimit.retryAfterSeconds) } }
+    );
   }
 
   const { id } = await context.params;

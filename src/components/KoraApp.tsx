@@ -406,6 +406,26 @@ export default function KoraApp() {
   // Comments drawer
   const [commentsPost, setCommentsPost] = useState<Post | null>(null);
 
+  // First-run onboarding: shown on Home while the account follows nobody. It is
+  // the answer to "my feed is empty" — a fresh account gets a shortlist of real
+  // people instead of a blank page. Dismissal is per-account and local.
+  type OnboardingPerson = {
+    id: string;
+    username: string;
+    display_name: string;
+    bio: string;
+    avatar_url: string;
+    is_verified: number;
+    followers: number;
+  };
+  const [onboarding, setOnboarding] = useState<{
+    isNew: boolean;
+    hasPosted: boolean;
+    people: OnboardingPerson[];
+  } | null>(null);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [onboardingFollowing, setOnboardingFollowing] = useState<Record<string, "pending" | "done">>({});
+
   // Post composer
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
@@ -1236,6 +1256,19 @@ export default function KoraApp() {
   };
   const [trackedErrors, setTrackedErrors] = useState<ErrorEvent[]>([]);
 
+  // Signup → first post → first follow → first message → first purchase, for the
+  // last 30 days of accounts. Sourced from /api/admin/funnel.
+  type FunnelStep = { step: string; label: string; count: number; pct_of_signups: number; pct_of_previous: number };
+  const [funnel, setFunnel] = useState<{ cohort_days: number; signups: number; funnel: FunnelStep[] } | null>(null);
+  const loadFunnel = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/funnel?cohort_days=30", { cache: "no-store" });
+      if (res.ok) setFunnel(await res.json());
+    } catch {
+      // a stats panel must never break the console
+    }
+  }, []);
+
   const loadErrors = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/errors?limit=25", { cache: "no-store" });
@@ -1247,6 +1280,20 @@ export default function KoraApp() {
       // the error console must never break the page it lives on
     }
   }, []);
+
+  const clearErrors = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/errors", { method: "DELETE" });
+      if (res.ok) {
+        setTrackedErrors([]);
+        showToast("Error log cleared");
+      } else {
+        showToast("Could not clear the error log");
+      }
+    } catch {
+      showToast("Network error — nothing cleared");
+    }
+  }, [showToast]);
 
   const openReportContent = useCallback(async (reportId: string) => {
     setReportContent((prev) => (prev && prev.report_id === reportId && !prev.error ? null : { report_id: reportId }));
@@ -1261,6 +1308,7 @@ export default function KoraApp() {
 
   const loadAdmin = useCallback(async () => {
     void loadErrors();
+    void loadFunnel();
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
@@ -1270,7 +1318,7 @@ export default function KoraApp() {
       const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
       setAdminAds(adsJson.campaigns || []);
     }
-  }, [loadErrors]);
+  }, [loadErrors, loadFunnel]);
 
   const submitAdForm = useCallback(async (): Promise<void> => {
     setAdSaving(true);
@@ -1663,6 +1711,76 @@ export default function KoraApp() {
       keepalive: true,
     }).catch(() => {});
   }, []);
+
+  /**
+   * First-run suggestions. Only fetched for a signed-in account that has
+   * followed nobody, so an established user pays nothing for this.
+   */
+  const loadOnboarding = useCallback(async () => {
+    const uid = meRef.current?.id;
+    if (!uid) {
+      setOnboarding(null);
+      return;
+    }
+    try {
+      const res = await fetch("/api/onboarding/suggested", { cache: "no-store" });
+      if (!res.ok) return;
+      const d = (await res.json()) as { isNew?: boolean; hasPosted?: boolean; people?: OnboardingPerson[] };
+      setOnboardingDismissed(cacheGet<boolean>(`onboarding_dismissed_${uid}`, false));
+      setOnboarding({
+        isNew: Boolean(d.isNew),
+        hasPosted: Boolean(d.hasPosted),
+        people: d.people || [],
+      });
+    } catch {
+      // network hiccup: onboarding simply doesn't render
+    }
+  }, []);
+
+  const followFromOnboarding = useCallback(
+    async (username: string) => {
+      if (!meRef.current) {
+        setAuthModal("login");
+        return;
+      }
+      setOnboardingFollowing((prev) => ({ ...prev, [username]: "pending" }));
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(username)}/follow`, { method: "POST" });
+        const d = (await res.json().catch(() => ({}))) as { following?: boolean; error?: string };
+        if (!res.ok) {
+          showToast(d.error || "Could not follow");
+          setOnboardingFollowing((prev) => {
+            const next = { ...prev };
+            delete next[username];
+            return next;
+          });
+          return;
+        }
+        setOnboardingFollowing((prev) => ({ ...prev, [username]: "done" }));
+        void loadFeed();
+      } catch {
+        showToast("Network error — try again");
+        setOnboardingFollowing((prev) => {
+          const next = { ...prev };
+          delete next[username];
+          return next;
+        });
+      }
+    },
+    [loadFeed, showToast]
+  );
+
+  const dismissOnboarding = useCallback(() => {
+    const uid = meRef.current?.id;
+    setOnboardingDismissed(true);
+    if (uid) cacheSet(`onboarding_dismissed_${uid}`, true);
+  }, []);
+
+  // Signed in with nobody followed yet → fetch the follow shortlist once per account.
+  useEffect(() => {
+    if (me?.id) void loadOnboarding();
+    else setOnboarding(null);
+  }, [me?.id, loadOnboarding]);
 
   const spendFromWallet = async (payload: {
     type: "pro_subscription" | "tip" | "boost";
@@ -2592,6 +2710,89 @@ export default function KoraApp() {
           {/* HOME VIEW */}
           {view === "home" && (
             <>
+              {/* First-run onboarding: a new account has an empty feed, which is the
+                  single biggest churn point. Show real people to follow instead. */}
+              {me &&
+                onboarding?.isNew &&
+                !onboardingDismissed &&
+                onboarding.people.length > 0 && (
+                  <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`} aria-label="Getting started">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-bold flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-emerald-400" />
+                          Welcome, {me.display_name || me.username}
+                        </h2>
+                        <p className={`text-xs ${subtleText} mt-0.5`}>
+                          {onboarding.hasPosted
+                            ? "Follow a few people and your feed fills up."
+                            : "Follow a few people to fill your feed — then post your first update."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={dismissOnboarding}
+                        aria-label="Dismiss getting started"
+                        className={`shrink-0 text-[11px] font-semibold underline underline-offset-2 ${subtleText}`}
+                      >
+                        Skip
+                      </button>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {onboarding.people.map((p) => {
+                        const state = onboardingFollowing[p.username];
+                        return (
+                          <div
+                            key={p.id}
+                            className={`flex items-center gap-2 p-2 rounded-xl border ${
+                              dark ? "border-zinc-800 bg-zinc-800/40" : "border-zinc-200 bg-zinc-50"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openProfile(p.username)}
+                              className="flex items-center gap-2 min-w-0 text-left flex-1"
+                            >
+                              <Avatar name={p.display_name || p.username} url={p.avatar_url} size="sm" />
+                              <span className="min-w-0">
+                                <span className="flex items-center gap-1 text-xs font-semibold truncate">
+                                  {p.display_name || p.username}
+                                  {p.is_verified ? <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" /> : null}
+                                </span>
+                                <span className={`block text-[11px] truncate ${subtleText}`}>@{p.username}</span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={state === "pending" || state === "done"}
+                              onClick={() => void followFromOnboarding(p.username)}
+                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                state === "done"
+                                  ? "bg-zinc-700/50 text-zinc-300"
+                                  : "bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-60"
+                              }`}
+                            >
+                              {state === "done" ? "Following" : state === "pending" ? "…" : "Follow"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dismissOnboarding();
+                        setView("discover");
+                      }}
+                      className={`text-[11px] font-semibold ${subtleText} underline underline-offset-2`}
+                    >
+                      Or find people yourself in Discover
+                    </button>
+                  </div>
+                )}
+
               {/* Stories Bar (signed-in users only) */}
               {me && (
                 <div className={`rounded-2xl border p-3 ${cardBg}`}>
@@ -4223,6 +4424,49 @@ export default function KoraApp() {
                 ))}
               </div>
 
+              {/* ---- New-user funnel — admin only ---- */}
+              <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase text-emerald-400">New-user funnel</h3>
+                    <p className={`text-[10px] mt-0.5 ${subtleText}`}>
+                      Accounts created in the last {funnel?.cohort_days ?? 30} days, and what they actually did.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadFunnel()}
+                    className="text-[10px] font-semibold underline underline-offset-2 text-zinc-400 hover:text-zinc-200"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {!funnel ? (
+                  <p className={`text-xs ${subtleText}`}>Loading…</p>
+                ) : funnel.signups === 0 ? (
+                  <p className={`text-xs ${subtleText}`}>No signups in this window.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {funnel.funnel.map((f, i) => (
+                      <div key={f.step} className="flex items-center gap-2 text-[11px]">
+                        <span className={`w-28 shrink-0 ${subtleText}`}>{f.label}</span>
+                        <div className="flex-1 h-3 rounded-full bg-zinc-800/60 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-emerald-500/70"
+                            style={{ width: `${Math.max(f.pct_of_signups, f.count > 0 ? 2 : 0)}%` }}
+                          />
+                        </div>
+                        <span className="w-9 text-right font-semibold">{f.count}</span>
+                        <span className={`w-24 text-right ${subtleText}`}>
+                          {f.pct_of_signups}% of signups
+                          {i > 0 && f.count > 0 ? ` · ${f.pct_of_previous}% of prev` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* ---- Kora Ads (house ads) — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div>
@@ -4476,13 +4720,22 @@ export default function KoraApp() {
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase text-rose-400">Recent errors ({trackedErrors.length})</h3>
-                  <button
-                    type="button"
-                    onClick={() => void loadErrors()}
-                    className="text-[10px] font-semibold underline underline-offset-2 text-zinc-400 hover:text-zinc-200"
-                  >
-                    Refresh
-                  </button>
+                  <span className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void loadErrors()}
+                      className="text-[10px] font-semibold underline underline-offset-2 text-zinc-400 hover:text-zinc-200"
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void clearErrors()}
+                      className="text-[10px] font-semibold underline underline-offset-2 text-zinc-500 hover:text-rose-400"
+                    >
+                      Clear
+                    </button>
+                  </span>
                 </div>
                 {trackedErrors.length === 0 ? (
                   <p className={`text-xs ${subtleText}`}>No errors recorded. Tap Refresh.</p>
