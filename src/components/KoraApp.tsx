@@ -5900,7 +5900,6 @@ function AuthModal({
   mode,
   dark,
   onClose,
-  onSuccess,
 }: {
   mode: "login" | "register";
   dark: boolean;
@@ -5908,161 +5907,6 @@ function AuthModal({
   onSwitch: (m: "login" | "register") => void;
   onSuccess: () => void;
 }) {
-  // Inline "Backup password" recovery. Google stays the primary way in; this is
-  // the fallback for when Google sign-in is unreachable (e.g. the APK's Custom
-  // Tab failing) and the account already has a backup password set.
-  const [recover, setRecover] = useState<null | "email" | "code">(null);
-  const [recEmail, setRecEmail] = useState("");
-  const [recCode, setRecCode] = useState("");
-  const [recPass, setRecPass] = useState("");
-  const [recBusy, setRecBusy] = useState(false);
-  const [recMsg, setRecMsg] = useState("");
-  const [recDev, setRecDev] = useState("");
-
-  const sendResetCode = async () => {
-    setRecBusy(true);
-    setRecMsg("");
-    setRecDev("");
-    try {
-      const res = await fetch("/api/auth/password/forgot", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: recEmail }),
-      });
-      const d = (await res.json().catch(() => ({}))) as { error?: string; dev_code?: string };
-      if (!res.ok) {
-        setRecMsg(d.error || "Could not send the code.");
-        return;
-      }
-      if (d.dev_code) setRecDev(d.dev_code);
-      setRecover("code");
-    } finally {
-      setRecBusy(false);
-    }
-  };
-
-  const submitReset = async () => {
-    setRecBusy(true);
-    setRecMsg("");
-    try {
-      const res = await fetch("/api/auth/password/reset", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: recEmail, code: recCode, new_password: recPass }),
-      });
-      const d = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setRecMsg(d.error || "Could not set the password.");
-        return;
-      }
-      onSuccess();
-    } finally {
-      setRecBusy(false);
-    }
-  };
-
-  const inputCls = `w-full rounded-xl border px-3 py-2.5 text-sm outline-none ${dark ? "border-zinc-700 bg-transparent text-zinc-100" : "border-zinc-300 bg-white text-zinc-900"}`;
-
-  if (recover) {
-    return (
-      <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`w-full max-w-sm rounded-2xl border p-6 space-y-4 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
-        >
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                if (recover === "code") setRecover("email");
-                else setRecover(null);
-                setRecMsg("");
-              }}
-              className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center gap-1"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" /> Back
-            </button>
-            <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
-          </div>
-
-          <div className="space-y-1">
-            <h2 className="text-lg font-bold">Set a backup password</h2>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Google is still the normal way in. This lets you sign in with email + password if
-              Google is unavailable.
-            </p>
-          </div>
-
-          {recover === "email" ? (
-            <>
-              <input
-                type="email"
-                autoComplete="email"
-                value={recEmail}
-                onChange={(e) => setRecEmail(e.target.value)}
-                placeholder="Email on your Kora account"
-                className={inputCls}
-              />
-              <button
-                type="button"
-                disabled={recBusy || !recEmail.trim()}
-                onClick={sendResetCode}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold disabled:opacity-50"
-              >
-                {recBusy ? "Sending…" : "Email me a code"}
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="text-[11px] text-zinc-400">
-                Code sent to <span className="font-semibold">{recEmail}</span>
-              </p>
-              {recDev && (
-                <p className="text-[11px] text-amber-400">
-                  Dev mode (no email provider configured): code is {recDev}
-                </p>
-              )}
-              <input
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={recCode}
-                onChange={(e) => setRecCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6-digit code"
-                className={inputCls}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={recPass}
-                onChange={(e) => setRecPass(e.target.value)}
-                placeholder="New password (min 8 characters)"
-                className={inputCls}
-              />
-              <button
-                type="button"
-                disabled={recBusy || recCode.length !== 6 || recPass.length < 8}
-                onClick={submitReset}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold disabled:opacity-50"
-              >
-                {recBusy ? "Saving…" : "Set password & sign in"}
-              </button>
-              <button
-                type="button"
-                disabled={recBusy}
-                onClick={sendResetCode}
-                className="w-full text-[11px] text-zinc-400 hover:text-zinc-200"
-              >
-                Resend code
-              </button>
-            </>
-          )}
-
-          {recMsg && <p className="text-[11px] text-red-400">{recMsg}</p>}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
       <div
@@ -6110,18 +5954,6 @@ function AuthModal({
         <p className="text-[11px] text-zinc-500">
           Fast, secure &amp; free. No password to remember.
         </p>
-
-        <button
-          type="button"
-          onClick={() => {
-            setRecover("email");
-            setRecMsg("");
-            setRecDev("");
-          }}
-          className="text-[11px] text-emerald-500 hover:text-emerald-400 underline underline-offset-2"
-        >
-          Google not working? Use a backup password
-        </button>
       </div>
     </div>
   );
