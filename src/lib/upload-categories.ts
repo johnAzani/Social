@@ -20,6 +20,7 @@ export const UPLOAD_SURFACE_CATEGORIES = [
   { key: "upload_covers_enabled", purpose: "cover", label: "Covers", hint: "Profile cover images" },
   { key: "upload_chat_enabled", purpose: "chat", label: "Chat attachments", hint: "Photos/videos/files sent in chats" },
   { key: "upload_voice_enabled", purpose: "voice", label: "Voice notes", hint: "Recorded voice in posts & chats" },
+  { key: "upload_store_enabled", purpose: "store", label: "Digital products", hint: "Files sold through your Kora Store (PDF, ZIP, EPUB, media)" },
 ] as const;
 
 export const UPLOAD_CATEGORIES = [...UPLOAD_TYPE_CATEGORIES, ...UPLOAD_SURFACE_CATEGORIES] as const;
@@ -33,10 +34,11 @@ export const UPLOAD_CATEGORY_LABELS: Record<string, string> = Object.fromEntries
 );
 
 /** Map a file's MIME-derived kind to its type-axis setting key. */
-export function uploadKeyForKind(kind: "image" | "video" | "audio"): UploadCategoryKey {
+export function uploadKeyForKind(kind: "image" | "video" | "audio" | "file"): UploadCategoryKey | null {
   if (kind === "image") return "upload_images_enabled";
   if (kind === "video") return "upload_videos_enabled";
-  return "upload_audio_enabled";
+  if (kind === "audio") return "upload_audio_enabled";
+  return null; // file deliverables are gated by the purpose=store surface switch only
 }
 
 /** Map a client-declared `purpose` to its surface-axis setting key, or null if unknown/absent. */

@@ -23,6 +23,7 @@ import {
   Brain,
   Forward,
   Loader2,
+  Store,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
@@ -74,6 +75,7 @@ export default function WhatsAppChat({
   onRequireLogin,
   onOpenProfile,
   showToast,
+  onOpenStore,
 }: {
   me: User | null;
   dark: boolean;
@@ -86,6 +88,7 @@ export default function WhatsAppChat({
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
   onOpenProfile?: (username: string) => void;
+  onOpenStore?: () => void;
   showToast: (msg: string) => void;
 }) {
   const [filter, setFilter] = useState("");
@@ -557,6 +560,16 @@ export default function WhatsAppChat({
                 >
                   <Users className="w-4 h-4" />
                 </button>
+                {onOpenStore && (
+                  <button
+                    onClick={onOpenStore}
+                    title="Kora Store — sell digital products"
+                    aria-label="Open Kora Store"
+                    className="p-2 rounded-xl bg-amber-600/15 text-amber-400 hover:bg-amber-600/25"
+                  >
+                    <Store className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
             <div className="relative">

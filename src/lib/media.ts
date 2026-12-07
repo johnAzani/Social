@@ -1,6 +1,6 @@
 import { getCloudflareBindings, getDb, newId } from "./db";
 
-const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" }> = {
+const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" | "file" }> = {
   "image/jpeg": { ext: ".jpg", maxBytes: 5 * 1024 * 1024, kind: "image" },
   "image/png": { ext: ".png", maxBytes: 5 * 1024 * 1024, kind: "image" },
   "image/webp": { ext: ".webp", maxBytes: 5 * 1024 * 1024, kind: "image" },
@@ -11,9 +11,14 @@ const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "imag
   "audio/webm": { ext: ".weba", maxBytes: 5 * 1024 * 1024, kind: "audio" },
   "audio/ogg": { ext: ".ogg", maxBytes: 5 * 1024 * 1024, kind: "audio" },
   "audio/wav": { ext: ".wav", maxBytes: 5 * 1024 * 1024, kind: "audio" },
+  // Digital-store deliverables — only reachable via purpose=store uploads
+  "application/pdf": { ext: ".pdf", maxBytes: 25 * 1024 * 1024, kind: "file" },
+  "application/zip": { ext: ".zip", maxBytes: 25 * 1024 * 1024, kind: "file" },
+  "application/x-zip-compressed": { ext: ".zip", maxBytes: 25 * 1024 * 1024, kind: "file" },
+  "application/epub+zip": { ext: ".epub", maxBytes: 25 * 1024 * 1024, kind: "file" },
 };
 
-export function mediaKindForMime(mime: string): "image" | "video" | "audio" | null {
+export function mediaKindForMime(mime: string): "image" | "video" | "audio" | "file" | null {
   return ALLOWED_TYPES[mime]?.kind ?? null;
 }
 
@@ -28,6 +33,9 @@ function verifyMagicBytes(buf: Buffer, mime: string): boolean {
   if (mime === "audio/ogg") return buf.subarray(0, 4).toString("ascii") === "OggS";
   if (mime === "audio/wav") return buf.subarray(0, 4).toString("ascii") === "RIFF";
   if (mime === "audio/mpeg") return (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+  if (mime === "application/pdf") return buf.subarray(0, 5).toString("latin1") === "%PDF-";
+  if (mime === "application/zip" || mime === "application/x-zip-compressed" || mime === "application/epub+zip")
+    return buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07);
   return false;
 }
 
