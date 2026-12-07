@@ -82,7 +82,6 @@ const OWNED = [
   ["muted_users", "muted_id"],
   ["analytics_events", "user_id"],
   ["error_events", "user_id"],
-  ["otp_codes", "user_id"],
 ];
 
 const counts = {};

@@ -202,10 +202,23 @@ async function run() {
   // 12. Block user
   assert.equal((await api("/api/users/tunde_creates/block", { method: "POST" }, cookie)).data.blocked, true);
 
-  // 13. Delete Account
+  // 13. Dead sign-in surfaces stay dead.
+  // Password login was removed on purpose (one verified way in: Google), and the
+  // half-built OTP endpoints went with it — they could issue real SMS/email codes
+  // that nothing could redeem, and echoed the code back in the response whenever
+  // no provider key was configured. A 404 here is the guarantee that neither
+  // surface can quietly come back.
+  const passwordLogin = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: "x@y.z" }) });
+  assert.equal(passwordLogin.status, 410, "password login must stay closed");
+  for (const path of ["/api/auth/otp/send", "/api/auth/otp/verify"]) {
+    const res = await api(path, { method: "POST", body: JSON.stringify({ target: "a@b.co", channel: "email" }) });
+    assert.equal(res.status, 404, `${path} must not exist (got ${res.status}: ${JSON.stringify(res.data)})`);
+  }
+
+  // 14. Delete Account
   assert.equal((await api("/api/users/me", { method: "DELETE" }, cookie)).status, 200);
 
-  console.log("✅ ALL 13 END-TO-END WORKFLOWS PASSED!");
+  console.log("✅ ALL 14 END-TO-END WORKFLOWS PASSED!");
 }
 
 run().catch((err) => {

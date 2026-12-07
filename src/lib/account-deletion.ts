@@ -38,7 +38,6 @@ const OWNED_ROWS: Array<{ table: string; column: string }> = [
   { table: "community_members", column: "user_id" },
   { table: "conversation_members", column: "user_id" },
   { table: "group_game_players", column: "user_id" },
-  { table: "otp_codes", column: "target" }, // handled separately (target, not user id)
 ];
 
 export type DeletionSummary = {
@@ -97,7 +96,6 @@ export async function deleteAccountCascade(userId: string, username: string): Pr
   bump("communities", communities.changes);
 
   for (const { table, column } of OWNED_ROWS) {
-    if (table === "otp_codes") continue;
     try {
       const res = await db.run(`DELETE FROM ${table} WHERE ${column} = ?`, userId);
       if (res.changes > 0) bump(table, res.changes);

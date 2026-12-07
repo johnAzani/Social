@@ -6,8 +6,8 @@ import { getDb } from "./db";
  * The old limiter kept a `Map<string, number[]>` in module memory. On Cloudflare
  * Workers that memory belongs to a single isolate: it dies with the isolate and
  * is never shared, so a limit of "5 per 5 minutes" was really "5 per isolate
- * lifetime" — effectively no limit at all for anything that costs money (OTP
- * email/SMS, uploads) or invites abuse.
+ * lifetime" — effectively no limit at all for anything that costs money
+ * (uploads, withdrawals) or invites abuse.
  *
  * This one keeps counters in D1, which every isolate sees.
  *
