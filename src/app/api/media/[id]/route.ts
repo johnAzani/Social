@@ -15,7 +15,7 @@ import { getCurrentUser } from "@/lib/auth";
  *  - `chat` assets belong to a private conversation and require a signed-in
  *    member of a conversation where that file was actually sent.
  */
-export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   const db = await getDb();
   const asset = await db.get<{
@@ -24,8 +24,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     storage_path: string;
     purpose: string;
     filename: string;
+    content_hash: string;
   }>(
-    "SELECT uploader_id, mime_type, storage_path, purpose, filename FROM media_assets WHERE id = ?",
+    "SELECT uploader_id, mime_type, storage_path, purpose, filename, COALESCE(content_hash, '') as content_hash FROM media_assets WHERE id = ?",
     id
   );
 
@@ -81,13 +82,34 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
 
   const headers: Record<string, string> = {
     "Content-Type": asset.mime_type,
-    // Gated files stay private; public content is immutable and CDN-cached.
-    "Cache-Control": gated ? "private, no-store" : "public, max-age=31536000, immutable",
+    // Public content is immutable and CDN/browser cached for a year.
+    //
+    // Gated content can't be public, but `no-store` (the previous value) meant
+    // every scroll past a paid file or a chat photo re-downloaded the whole
+    // thing — the opposite of what a data-saver app should do. `private` scopes
+    // it to this browser (never a shared CDN), and a strong ETag makes the next
+    // request a 304 with no body. `must-revalidate` means an expired copy is
+    // always re-checked, so revoking access still takes effect.
+    "Cache-Control": gated
+      ? "private, max-age=3600, must-revalidate, no-transform"
+      : "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
     // Stored files are attachments, never active content rendered on our origin.
     "Content-Disposition": `inline; filename="${asset.filename.replace(/[^\w.\-]/g, "_")}"`,
     "Cross-Origin-Resource-Policy": "same-site",
   };
+
+  // Strong validator from the bytes themselves, so it cannot collide across
+  // re-uploads the way a timestamp can. Assets uploaded before hashes existed
+  // fall back to a stable per-asset value (weaker, but still revalidatable).
+  const etag = `"${asset.content_hash || `id-${id}`}"`;
+  headers["ETag"] = etag;
+
+  const ifNoneMatch = req.headers.get("if-none-match") || "";
+  if (ifNoneMatch && ifNoneMatch.split(",").some((tag) => tag.trim() === etag || tag.trim() === `W/${etag}`)) {
+    // Access was already decided above, so a 304 here never leaks a gated file.
+    return new NextResponse(null, { status: 304, headers });
+  }
 
   if (asset.storage_path.startsWith("r2://")) {
     const { MEDIA_BUCKET } = await getCloudflareBindings();
