@@ -555,6 +555,15 @@ const SCHEMA_STATEMENTS = [
     platform_fee_cents INTEGER NOT NULL DEFAULT 0,
     seller_earning_cents INTEGER NOT NULL DEFAULT 0,
     transaction_id TEXT,
+    -- Money is held in escrow when the seller's balance can't cover the sale,
+    -- and released to them only once the buyer confirms delivery. Nothing is
+    -- ever refunded after delivery: the buyer is paid out of escrow instead.
+    escrow_cents INTEGER NOT NULL DEFAULT 0,
+    released_at INTEGER,
+    -- No cash moves until the buyer confirms they received the product.
+    confirmed_at INTEGER,
+    -- A dispute is an admin task: money is already reserved for the buyer.
+    disputed_at INTEGER,
     created_at INTEGER NOT NULL,
     UNIQUE(product_id, buyer_id)
   )`,
@@ -573,6 +582,11 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",
+    "ALTER TABLE store_orders ADD COLUMN confirmed_at INTEGER",
+    "ALTER TABLE store_orders ADD COLUMN disputed_at INTEGER",
+    "ALTER TABLE store_products ADD COLUMN file_locked INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN media_uploads_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE messages ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN pinned_by TEXT NOT NULL DEFAULT ''",

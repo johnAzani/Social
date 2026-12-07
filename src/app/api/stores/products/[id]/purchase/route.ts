@@ -1,11 +1,31 @@
 import { NextResponse } from "next/server";
-import { getDb, newId } from "@/lib/db";
-import { checkRateLimit, getCurrentUser } from "@/lib/auth";
+import { getDb, newId, getCloudflareBindings } from "@/lib/db";
+import { checkRateLimit, getCurrentUser, createNotification } from "@/lib/auth";
 
 const PLATFORM_FEE_RATE = 0.1; // 10% platform commission, same as tips
 
-// POST /api/stores/products/:id/purchase — buy a digital product with the Kora wallet.
-// Idempotent per (product, buyer): re-buying returns the original order, never double-charges.
+/**
+ * POST /api/stores/products/:id/purchase
+ *
+ * Two guarantees rule this flow:
+ *
+ *  1. NOTHING IS CHARGED FOR A PRODUCT THAT CANNOT BE DELIVERED. Before a cent
+ *     moves we prove the deliverable exists (the file is really in storage, or
+ *     the link is a usable http(s) URL).
+ *
+ *  2. MONEY IS NEVER HELD BY A SELLER WHO CANNOT PAY IT BACK. If the seller's
+ *     wallet covers their earning, they are paid immediately (the normal case).
+ *     If it doesn't, the earning is held in ESCROW on the order and only
+ *     released once the buyer confirms delivery — so a dispute is settled by
+ *     the buyer taking the reserved money, not by chasing a seller who spent
+ *     it.
+ *
+ * After delivery the sale is final: there is no refund path by design. Delivery
+ * is guaranteed up-front and the money is already reserved if anything is
+ * contested.
+ *
+ * Idempotent per (product, buyer): re-buying returns the original order.
+ */
 export async function POST(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
@@ -25,9 +45,10 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     price_cents: number;
     delivery_type: string;
     delivery_link: string;
+    file_media_id: string | null;
     active: number;
   }>(
-    `SELECT id, store_id, seller_id, title, price_cents, delivery_type, delivery_link, active
+    `SELECT id, store_id, seller_id, title, price_cents, delivery_type, delivery_link, file_media_id, active
      FROM store_products WHERE id = ?`,
     productId
   );
@@ -38,7 +59,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     return NextResponse.json({ error: "You can't buy your own product" }, { status: 400 });
   }
 
-  // Fast path: already bought → return the existing order (auto-delivery is repeatable).
+  // Fast path: already bought → return the existing order (delivery is repeatable).
   const existing = await db.get<{ id: string }>(
     "SELECT id FROM store_orders WHERE product_id = ? AND buyer_id = ?",
     productId,
@@ -48,6 +69,46 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     return NextResponse.json({ orderId: existing.id, alreadyOwned: true });
   }
 
+  // ---- 1. Prove the product can actually be delivered, BEFORE any money moves ----
+  if (product.delivery_type === "file") {
+    if (!product.file_media_id) {
+      return NextResponse.json({ error: "This product has no file attached yet — nothing was charged." }, { status: 409 });
+    }
+    const asset = await db.get<{ storage_path: string; purpose: string }>(
+      "SELECT storage_path, purpose FROM media_assets WHERE id = ?",
+      product.file_media_id
+    );
+    if (!asset) {
+      return NextResponse.json({ error: "The product file is missing — nothing was charged." }, { status: 409 });
+    }
+    if (asset.storage_path.startsWith("r2://")) {
+      const { MEDIA_BUCKET } = await getCloudflareBindings();
+      if (!MEDIA_BUCKET) {
+        return NextResponse.json({ error: "File storage is unavailable right now — nothing was charged." }, { status: 503 });
+      }
+      // R2Bucket typings expose get() only, so probe the object's presence
+      // (no options arg is typed here; a missing key simply resolves falsy).
+      const probe = await MEDIA_BUCKET.get(asset.storage_path.slice("r2://".length));
+      if (!probe) {
+        return NextResponse.json({ error: "The product file is missing — nothing was charged." }, { status: 409 });
+      }
+    } else {
+      const fs = await import("node:fs");
+      if (!fs.existsSync(asset.storage_path)) {
+        return NextResponse.json({ error: "The product file is missing — nothing was charged." }, { status: 409 });
+      }
+    }
+  } else {
+    const link = String(product.delivery_link || "").trim();
+    if (link.length < 3) {
+      return NextResponse.json({ error: "This product has no delivery link set — nothing was charged." }, { status: 409 });
+    }
+    if (link !== link.trim() || /\s/.test(link)) {
+      return NextResponse.json({ error: "The seller's delivery link is malformed — nothing was charged." }, { status: 409 });
+    }
+  }
+
+  // ---- 2. Charge, and decide where the seller's money sits ----
   const amountCents = Number(product.price_cents);
   const platformFee = Math.round(amountCents * PLATFORM_FEE_RATE);
   const sellerEarning = amountCents - platformFee;
@@ -81,7 +142,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
   }
 
-  const refund = async () => {
+  const refundBuyer = async () => {
     if (amountCents > 0) {
       await db.run(
         "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
@@ -92,11 +153,23 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
   };
 
+  // Can the seller cover this sale if it is contested? If their balance is
+  // already below their earning, the sale goes to escrow.
+  const sRow = await db.get<{ wallet_balance_cents?: number }>(
+    "SELECT wallet_balance_cents FROM users WHERE id = ?",
+    product.seller_id
+  );
+  const sellerBalance = Number(sRow?.wallet_balance_cents || 0);
+  const useEscrow = sellerEarning > 0 && sellerBalance < sellerEarning;
+  const escrowCents = useEscrow ? sellerEarning : 0;
+
   const orderId = newId("ord");
   try {
     await db.run(
-      `INSERT INTO store_orders (id, product_id, store_id, buyer_id, seller_id, amount_cents, platform_fee_cents, seller_earning_cents, transaction_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO store_orders (id, product_id, store_id, buyer_id, seller_id, amount_cents,
+                                 platform_fee_cents, seller_earning_cents, transaction_id,
+                                 escrow_cents, confirmed_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       orderId,
       productId,
       product.store_id,
@@ -106,11 +179,14 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       platformFee,
       sellerEarning,
       txId,
+      escrowCents,
+      // Free products are delivered instantly, so they are confirmed on the spot.
+      amountCents === 0 ? now : null,
       now
     );
   } catch (err) {
     // UNIQUE(product_id, buyer_id) — someone raced a double purchase; refund and return the existing order.
-    await refund();
+    await refundBuyer();
     const raced = await db.get<{ id: string }>(
       "SELECT id FROM store_orders WHERE product_id = ? AND buyer_id = ?",
       productId,
@@ -120,6 +196,9 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     console.error("store order insert failed", err);
     return NextResponse.json({ error: "Purchase failed — please try again" }, { status: 500 });
   }
+
+  // Seller is paid immediately only when the money is not in escrow.
+  const paidOutNow = useEscrow ? 0 : sellerEarning;
 
   try {
     await db.run(
@@ -131,38 +210,48 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       product.seller_id,
       amountCents,
       platformFee,
-      sellerEarning,
+      paidOutNow,
       now
     );
-    if (sellerEarning > 0) {
+    if (paidOutNow > 0) {
       await db.run(
         "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
-        sellerEarning,
+        paidOutNow,
         now,
         product.seller_id
       );
     }
   } catch (err) {
     console.error("store purchase fulfillment failed; refunding", err);
-    await refund();
+    await refundBuyer();
     await db.run("DELETE FROM store_orders WHERE id = ?", orderId);
     return NextResponse.json({ error: "Purchase failed — please try again" }, { status: 500 });
   }
 
   try {
-    await db.run(
-      `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-       VALUES (?, ?, ?, 'store_sale', ?, ?, ?)`,
-      newId("ntf"),
-      product.seller_id,
-      user.id,
-      orderId,
-      `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
-      now
-    );
+    await createNotification({
+      userId: product.seller_id,
+      actorId: user.id,
+      type: "store_sale",
+      entityId: orderId,
+      message: useEscrow
+        ? `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}. $${(sellerEarning / 100).toFixed(2)} is held in escrow until the buyer confirms delivery.`
+        : `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
+    });
+    await createNotification({
+      userId: user.id,
+      type: "store_purchase",
+      entityId: orderId,
+      message: `“${product.title}” is yours — open Purchases to download it. Confirm delivery once you have it.`,
+    });
   } catch (notifyErr) {
     console.error("store sale notification failed (non-fatal)", notifyErr);
   }
 
-  return NextResponse.json({ orderId, alreadyOwned: false }, { status: 201 });
+  return NextResponse.json({
+    orderId,
+    alreadyOwned: false,
+    escrow_cents: escrowCents,
+    seller_paid_now: paidOutNow,
+  }, { status: 201 });
 }

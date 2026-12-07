@@ -9,7 +9,7 @@ export async function GET() {
 
   const db = await getDb();
   const orders = await db.all<Record<string, unknown>>(
-    `SELECT o.id as order_id, o.amount_cents, o.created_at,
+    `SELECT o.id as order_id, o.amount_cents, o.created_at, o.confirmed_at, o.escrow_cents,
             sp.title, sp.description, sp.delivery_type, sp.delivery_link, sp.id as product_id,
             st.name as store_name, st.handle as store_handle,
             u.username as seller_username, u.display_name as seller_name
@@ -35,6 +35,10 @@ export async function GET() {
       // link products reveal their link/key only to the buyer.
       download_url: o.delivery_type === "file" ? `/api/stores/orders/${o.order_id}/download` : null,
       delivery_link: o.delivery_type === "link" ? o.delivery_link : null,
+      confirmed_at: o.confirmed_at ?? null,
+      escrow_cents: o.escrow_cents ?? 0,
+      // Delivery stays available regardless of confirmation — a buyer can
+      // always re-download what they own.
       store_name: o.store_name,
       store_handle: o.store_handle,
       seller_username: o.seller_username,

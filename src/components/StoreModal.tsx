@@ -48,6 +48,8 @@ type MyOrder = {
   delivery_type: "file" | "link";
   download_url: string | null;
   delivery_link: string | null;
+  confirmed_at: number | null;
+  escrow_cents: number;
   store_name: string;
   seller_username: string;
 };
@@ -91,6 +93,31 @@ export default function StoreModal({
       setOrdersLoaded(true);
     }
   }, []);
+
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  const confirmDelivery = useCallback(
+    async (orderId: string, title: string) => {
+      const ok = window.confirm(
+        `Confirm you received “${title}”?\n\nThis marks the sale final — digital products can't be refunded after delivery. Make sure you have the file saved.`
+      );
+      if (!ok) return;
+      setConfirmingId(orderId);
+      try {
+        const res = await fetch(`/api/stores/orders/${orderId}/confirm`, { method: "POST" });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(d.error || "Could not confirm delivery");
+          return;
+        }
+        showToast("Delivery confirmed — thank you!");
+        await loadOrders();
+      } finally {
+        setConfirmingId(null);
+      }
+    },
+    [loadOrders, showToast]
+  );
 
   const copyLink = useCallback(
     async (orderId: string, link: string) => {
@@ -692,6 +719,22 @@ export default function StoreModal({
                         </a>
                       </div>
                     ) : null}
+
+                    {o.confirmed_at ? (
+                      <p className={`mt-2 text-[10px] ${subtleText}`}>
+                        <Check className="w-3 h-3 inline -mt-0.5 text-emerald-500" /> Delivery confirmed —{" "}
+                        {new Date(o.confirmed_at).toLocaleDateString()}
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={confirmingId === o.order_id}
+                        onClick={() => void confirmDelivery(o.order_id, o.title)}
+                        className="mt-2 text-[10px] font-semibold underline underline-offset-2 text-emerald-500 hover:text-emerald-400 disabled:opacity-50"
+                      >
+                        {confirmingId === o.order_id ? "Confirming…" : "Got it — confirm delivery"}
+                      </button>
+                    )}
                   </div>
                 ))
               )}
