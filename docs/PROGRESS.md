@@ -173,3 +173,31 @@ single refresh.
 unread permission renders nothing, granted never prompts, a dismissed account
 stays dismissed, and a new signed-in user is still prompted once. `test:notif`
 was added to `test:all` and to the PR workflow.
+
+## Removing the OTP surface (December 2026)
+
+`POST /api/auth/otp/send` was a live endpoint with no way to finish: it issued
+real 6-digit codes through Resend (email) or Termii (SMS) and wrote them to
+`otp_codes`, but there was **no verify route and nothing in the UI ever called
+it**. It also had a habit of echoing the code back as `dev_code` whenever no
+provider key was configured, so in that state it was "anyone can mint a code for
+any email address, and be told what it is".
+
+Fixing forward was not worth it. The lockout it would have solved is already
+solved by Google: the callback upserts the user **by verified Google email**, so
+a lost `kora_session` cookie or a new device is recovered by signing in again
+with the same Google account, and a deliberately unknown Google identity creates
+a fresh account. Adding email OTP would have restored a second, weaker way into
+accounts whose email never had to be proven — the exact second path the removal
+of password login was meant to eliminate.
+
+Removed: `src/app/api/auth/otp/send`, `src/lib/otp.ts` (send + verify + hashing),
+the `otp_codes` table and its index from the schema, the `otp_codes` entry in
+account deletion, and the entry in the fixture-reset script. The per-IP limiter
+stays — uploads and withdrawals still need it.
+
+`test:api` now asserts both dead surfaces stay dead: `POST /api/auth/login` → 410,
+`POST /api/auth/otp/send` and `/api/auth/otp/verify` → 404. Workflow 14 of 14.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 55/55 pages; `test:api`
+(14 workflows), `test:legal`, `test:feed`, `test:media`, `test:notif` all pass.
