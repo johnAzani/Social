@@ -15,6 +15,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid spend type" }, { status: 400 });
   }
 
+  // Idempotency: a double tap, a retry after a flaky response, or an app resumed
+  // from background must not charge twice. The client sends a key; a repeat of the
+  // same key for the same account returns the original transaction instead of
+  // spending again. Optional, so older clients keep working.
+  const idempotencyKey = String(body.idempotency_key || "").trim().slice(0, 100) || null;
+
   let amountCents = 200; // $2.00 — Kora Verified badge
   const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
   const postId: string | null = body.postId ? String(body.postId) : null;
@@ -33,6 +39,30 @@ export async function POST(req: NextRequest) {
   }
 
   const db = await getDb();
+
+  if (idempotencyKey) {
+    const prior = await db.get<{ id: string; amount_cents: number }>(
+      "SELECT id, amount_cents FROM transactions WHERE user_id = ? AND idempotency_key = ?",
+      user.id,
+      idempotencyKey
+    );
+    if (prior) {
+      // Already charged. Report success with the balance as it stands now, so a
+      // retried request is indistinguishable from the original from the client's
+      // point of view — and costs nothing.
+      const row = await db.get<{ wallet_balance_cents?: number }>(
+        "SELECT wallet_balance_cents FROM users WHERE id = ?",
+        user.id
+      );
+      return NextResponse.json({
+        ok: true,
+        replayed: true,
+        transaction_id: prior.id,
+        new_balance_cents: Number(row?.wallet_balance_cents || 0),
+      });
+    }
+  }
+
   const uRow = await db.get<{ wallet_balance_cents?: number }>(
     "SELECT wallet_balance_cents FROM users WHERE id = ?",
     user.id
@@ -78,8 +108,8 @@ export async function POST(req: NextRequest) {
 
   try {
     await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', 'completed', 'wallet', ?)`,
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, idempotency_key, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', 'completed', 'wallet', ?, ?)`,
     txId,
     txRef,
     user.id,
@@ -89,6 +119,7 @@ export async function POST(req: NextRequest) {
     amountCents,
     platformFee,
     creatorEarning,
+    idempotencyKey,
     now
   );
 

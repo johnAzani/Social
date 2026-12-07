@@ -680,8 +680,17 @@ async function initSchema(db: DbClient) {
       currency TEXT NOT NULL DEFAULT 'USD',
       status TEXT NOT NULL DEFAULT 'pending',
       flw_tx_id TEXT,
+      -- Client-supplied idempotency key. A retried request (double tap, flaky
+      -- network, app resumed) carries the same key and must not charge twice;
+      -- the UNIQUE index below is what actually enforces that, not the read.
+      idempotency_key TEXT,
       created_at INTEGER NOT NULL
     )`,
+    // Added after the table first shipped: ALTER for existing databases, index for
+    // the guarantee. NULL keys never collide, so older rows and callers that send
+    // no key keep working.
+    "ALTER TABLE transactions ADD COLUMN idempotency_key TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_idempotency ON transactions(user_id, idempotency_key)",
     "CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_tx_recipient ON transactions(recipient_id, status)",
     `CREATE TABLE IF NOT EXISTS comment_likes (
