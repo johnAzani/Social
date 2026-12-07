@@ -189,8 +189,28 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
 
   if (action === "delete") {
-    if (msg.sender_id !== user.id && user.role !== "admin") {
-      return NextResponse.json({ error: "You can only delete your own messages" }, { status: 403 });
+    if (msg.sender_id !== user.id) {
+      // Non-sender deletion allowed only for group admins, inside their own group —
+      // platform role grants nothing.
+      const conv = await db.get<{ is_group: number }>(
+        "SELECT COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
+        id
+      );
+      let allowed = false;
+      if (conv && Number(conv.is_group) === 1) {
+        const mem = await db.get<{ is_admin: number }>(
+          "SELECT COALESCE(is_admin, 0) as is_admin FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+          id,
+          user.id
+        );
+        allowed = Number(mem?.is_admin || 0) === 1;
+      }
+      if (!allowed) {
+        return NextResponse.json(
+          { error: "Only the sender or a group admin can delete this message" },
+          { status: 403 }
+        );
+      }
     }
     await db.run(
       "UPDATE messages SET content = '', media_url = '', media_mime = '', is_deleted = 1 WHERE id = ?",

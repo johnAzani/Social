@@ -46,7 +46,8 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
   const isBuyer = order.buyer_id === user.id;
   const isSeller = order.seller_id === user.id;
-  if (!isBuyer && !isSeller && user.role !== "admin") {
+  if (!isBuyer && !isSeller) {
+    // Platform role grants no access to paid deliverables
     return NextResponse.json({ error: "This order isn't yours" }, { status: 403 });
   }
 
