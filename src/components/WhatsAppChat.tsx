@@ -24,6 +24,10 @@ import {
   Forward,
   Loader2,
   Store,
+  ShieldAlert,
+  Flag,
+  Ban,
+  MoreVertical,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
@@ -109,6 +113,14 @@ export default function WhatsAppChat({
   const [contactFilter, setContactFilter] = useState("");
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<string[]>([]);
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  // Safety actions: report the chat, or block the person you're talking to.
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [safetyBusy, setSafetyBusy] = useState(false);
+  const [safetyNotice, setSafetyNotice] = useState("");
+  const [reportingMsg, setReportingMsg] = useState<Message | null>(null);
+  const [reportReason, setReportReason] = useState("");
+
+
   const [pinnedIdx, setPinnedIdx] = useState(0);
   const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
   const [gameBanner, setGameBanner] = useState<ListedGame | null>(null);
@@ -216,6 +228,57 @@ export default function WhatsAppChat({
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+
+  const submitReport = useCallback(
+    async (targetType: "message" | "conversation", targetId: string, reason: string) => {
+      setSafetyBusy(true);
+      setSafetyNotice("");
+      try {
+        const res = await fetch("/api/reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setSafetyNotice(d.error || "Could not send the report. Please try again.");
+          return false;
+        }
+        setSafetyNotice("Report sent — our team will review it. Thank you.");
+        return true;
+      } catch {
+        setSafetyNotice("Network error — the report wasn't sent.");
+        return false;
+      } finally {
+        setSafetyBusy(false);
+      }
+    },
+    []
+  );
+
+  const blockPeer = useCallback(async () => {
+    const username = activeConv?.peer_username;
+    if (!username) return;
+    setSafetyBusy(true);
+    setSafetyNotice("");
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(username)}/block`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSafetyNotice(d.error || "Could not block this user.");
+        return;
+      }
+      setSafetyNotice(
+        d.blocked
+          ? `@${username} is blocked — they can't message you and you won't see their messages.`
+          : `@${username} is unblocked.`
+      );
+    } catch {
+      setSafetyNotice("Network error — nothing changed.");
+    } finally {
+      setSafetyBusy(false);
+    }
+  }, [activeConv]);
   // Strict numeric coercion: i_am_admin is 0/1 from the API — never treat a stray
   // "0" (string) as truthy, or non-admins would see pin/unpin controls.
   const isGroupAdmin = Boolean(activeConv?.is_group) && Number(activeConv?.i_am_admin || 0) === 1;
@@ -773,6 +836,18 @@ export default function WhatsAppChat({
                     <Store className="w-5 h-5" />
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSafetyNotice("");
+                    setSafetyOpen(true);
+                  }}
+                  aria-label="Chat safety options"
+                  title="Report or block"
+                  className="p-2 rounded-full hover:bg-white/10 shrink-0 active:scale-95 transition"
+                >
+                  <MoreVertical className="w-5 h-5" />
+                </button>
               </div>
 
               {/* Pinned messages banner (group chats; pinned by group admins, max 3) */}
@@ -1132,6 +1207,20 @@ export default function WhatsAppChat({
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {!mine && !m.is_deleted && (
+                            <button
+                              onClick={() => {
+                                setReportReason("");
+                                setSafetyNotice("");
+                                setReportingMsg(m);
+                              }}
+                              title="Report message"
+                              aria-label="Report message"
+                              className="p-1 text-amber-400"
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1250,6 +1339,138 @@ export default function WhatsAppChat({
           )}
         </div>
       </div>
+
+      {/* Chat safety: report the chat, or block the person in a DM */}
+      {safetyOpen && activeConv && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center"
+          onClick={() => setSafetyOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-4 space-y-3 ${
+              dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chat safety"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-amber-400" /> Safety
+              </h3>
+              <button type="button" onClick={() => setSafetyOpen(false)} aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className={`text-[11px] leading-relaxed ${subtle}`}>
+              {activeConv.is_group
+                ? "Report this group if it's being used for spam, scams or harassment. Reports go to Kora's moderators — not to the group."
+                : `Report a message, or block @${activeConv.peer_username}. Blocking stops new messages in both directions.`}
+            </p>
+
+            <button
+              type="button"
+              disabled={safetyBusy}
+              onClick={() =>
+                void submitReport(
+                  "conversation",
+                  activeConv.id,
+                  activeConv.is_group ? "Reported group" : "Reported conversation"
+                )
+              }
+              className="w-full py-2.5 rounded-xl border border-amber-500/40 text-amber-500 text-xs font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              {activeConv.is_group ? "Report this group" : "Report this chat"}
+            </button>
+
+            {!activeConv.is_group && activeConv.peer_username && (
+              <button
+                type="button"
+                disabled={safetyBusy}
+                onClick={() => void blockPeer()}
+                className="w-full py-2.5 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                Block @{activeConv.peer_username}
+              </button>
+            )}
+
+            {safetyNotice && <p className="text-[11px] text-emerald-400">{safetyNotice}</p>}
+          </div>
+        </div>
+      )}
+
+      {/* Report a single message */}
+      {reportingMsg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center"
+          onClick={() => setReportingMsg(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-4 space-y-3 ${
+              dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Report message"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <Flag className="w-4 h-4 text-amber-400" /> Report message
+              </h3>
+              <button type="button" onClick={() => setReportingMsg(null)} aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className={`rounded-xl border p-2 text-[11px] ${dark ? "border-zinc-700 bg-zinc-800/60" : "border-zinc-200 bg-zinc-100"}`}>
+              <span className="font-semibold">{reportingMsg.sender_name}: </span>
+              <span className={subtle}>{reportingMsg.content || "Media"}</span>
+            </div>
+
+            <p className={`text-[11px] ${subtle}`}>
+              Only moderators see this report. The sender isn't told.
+            </p>
+
+            <div className="flex flex-wrap gap-1.5">
+              {["Harassment or abuse", "Spam or scam", "Sexual or violent content", "Hate speech", "Something else"].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setReportReason(r)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+                    reportReason === r
+                      ? "border-emerald-500 text-emerald-400 bg-emerald-500/10"
+                      : dark
+                      ? "border-zinc-700 text-zinc-300"
+                      : "border-zinc-300 text-zinc-700"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={safetyBusy || !reportReason}
+              onClick={async () => {
+                const ok = await submitReport("message", reportingMsg.id, reportReason);
+                if (ok) setReportingMsg(null);
+              }}
+              className="w-full py-2.5 rounded-xl bg-amber-500 text-black text-xs font-bold disabled:opacity-50"
+            >
+              {safetyBusy ? "Sending…" : "Send report"}
+            </button>
+
+            {safetyNotice && <p className="text-[11px] text-emerald-400">{safetyNotice}</p>}
+          </div>
+        </div>
+      )}
 
       {/* Group info (opened by tapping the group header) */}
       {groupInfoOpen && activeConvId && (

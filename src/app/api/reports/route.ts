@@ -17,6 +17,31 @@ export async function POST(req: Request) {
   }
 
   const db = await getDb();
+
+  // Reporting a message or a group requires that the reporter could actually
+  // see it — otherwise the endpoint becomes a way to fish for content in
+  // conversations you were never part of.
+  if (targetType === "message") {
+    const msg = await db.get<{ conversation_id: string }>(
+      "SELECT conversation_id FROM messages WHERE id = ?",
+      targetId
+    );
+    if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
+    const member = await db.get(
+      "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+      msg.conversation_id,
+      user.id
+    );
+    if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  } else if (targetType === "conversation") {
+    const member = await db.get(
+      "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+      targetId,
+      user.id
+    );
+    if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   const id = newId("rpt");
   await db.run(
     `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, created_at)

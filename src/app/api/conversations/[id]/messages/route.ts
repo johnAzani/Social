@@ -89,6 +89,34 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   if (!content && !mediaUrl) return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
 
+  // Blocking must actually stop messages in a chat that already exists —
+  // otherwise "block" only prevents starting new conversations, and someone you
+  // blocked keeps talking to you in the one you already have.
+  if (!conv?.is_group) {
+    const peer = await db.get<{ peer_id: string }>(
+      `SELECT user_id AS peer_id FROM conversation_members
+       WHERE conversation_id = ? AND user_id != ? LIMIT 1`,
+      id,
+      user.id
+    );
+    if (peer) {
+      const blocked = await db.get(
+        `SELECT 1 FROM blocked_users
+         WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)`,
+        user.id,
+        peer.peer_id,
+        peer.peer_id,
+        user.id
+      );
+      if (blocked) {
+        return NextResponse.json(
+          { error: "You can't send messages in this conversation." },
+          { status: 403 }
+        );
+      }
+    }
+  }
+
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
