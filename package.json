@@ -8,7 +8,8 @@
     "build:cf": "opennextjs-cloudflare build",
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "lint": "next lint",
-    "test:api": "node tests/api-e2e.mjs"
+    "test:api": "node tests/api-e2e.mjs",
+    "test:legal": "node tests/analytics-legal-errors.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

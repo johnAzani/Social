@@ -171,6 +171,9 @@ const SCHEMA_STATEMENTS = [
     -- Paid "Kora Pro" badge expiry (ms). 0 = never bought. Independent of
     -- is_verified, which only staff can grant for real identity checks.
     pro_until INTEGER NOT NULL DEFAULT 0,
+    -- Which version of terms+privacy this account accepted, and when. Empty = never.
+    policy_accepted_version TEXT NOT NULL DEFAULT '',
+    policy_accepted_at INTEGER NOT NULL DEFAULT 0,
     is_private INTEGER NOT NULL DEFAULT 0,
     is_suspended INTEGER NOT NULL DEFAULT 0,
     data_saver INTEGER NOT NULL DEFAULT 0,
@@ -405,7 +408,15 @@ const SCHEMA_STATEMENTS = [
     method TEXT NOT NULL DEFAULT '',
     path TEXT NOT NULL DEFAULT '',
     user_id TEXT NOT NULL DEFAULT '',
+    -- How many identical events were collapsed into this row.
     hits INTEGER NOT NULL DEFAULT 1,
+    -- Fingerprint (hash of source+message+path) so identical errors group even
+    -- when a stack head or number inside the message differs.
+    fingerprint TEXT NOT NULL DEFAULT '',
+    -- Open until somebody marks it resolved; a resolved error that happens
+    -- again is reopened by the logger.
+    status TEXT NOT NULL DEFAULT 'open',
+    last_seen_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS idx_error_events_created ON error_events(created_at DESC)",
@@ -615,6 +626,11 @@ async function initSchema(db: DbClient) {
     // Paid "Kora Pro" badge expiry. Deliberately separate from is_verified,
     // which now means "identity confirmed" only.
     "ALTER TABLE users ADD COLUMN pro_until INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE error_events ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE error_events ADD COLUMN status TEXT NOT NULL DEFAULT 'open'",
+    "ALTER TABLE error_events ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN policy_accepted_version TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN policy_accepted_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",

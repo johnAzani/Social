@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
+import { logEvent } from "@/lib/analytics";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -87,6 +88,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       message: `${user.display_name} commented: "${content.slice(0, 60)}"`,
     });
   }
+
+  // Funnel marker: a comment is a real action, recorded where the row is written.
+  void logEvent(user.id, "comment_created");
 
   const comment = await db.get(
     `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,

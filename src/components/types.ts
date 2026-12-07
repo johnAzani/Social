@@ -12,6 +12,9 @@ export interface User {
   is_verified: number;
   /** Paid Pro badge expiry (ms); 0 = not Pro. */
   pro_until?: number;
+  /** Terms+privacy version this account accepted ("" = never). */
+  policy_accepted_version?: string;
+  policy_accepted_at?: number;
   is_private: number;
   data_saver: number;
   created_at: number;

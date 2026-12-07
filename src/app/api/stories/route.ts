@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { logEvent } from "@/lib/analytics";
 
 export async function GET() {
   const me = await getCurrentUser();
@@ -57,6 +58,8 @@ export async function POST(req: Request) {
     expiresAt,
     now
   );
+
+  void logEvent(user.id, "story_created");
 
   return NextResponse.json({ id, expires_at: expiresAt }, { status: 201 });
 }

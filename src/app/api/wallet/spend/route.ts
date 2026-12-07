@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { logEvent } from "@/lib/analytics";
 
 const PLATFORM_FEE_RATE = 0.1; // 10% platform commission on creator tips
 
@@ -133,6 +134,10 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+
+  // Funnel markers, recorded server-side at the point money actually moved.
+  if (type === "pro_subscription") void logEvent(user.id, "pro_purchased");
+  else if (type === "tip") void logEvent(user.id, "tip_sent");
 
   const after = await db.get<{ wallet_balance_cents?: number }>(
     "SELECT wallet_balance_cents FROM users WHERE id = ?",

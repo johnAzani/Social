@@ -80,3 +80,25 @@
 - [x] **API**: `GET/POST /api/conversations/[id]/members`, `DELETE /api/conversations/[id]/members/[userId]`, `PATCH /api/conversations/[id]` (rename/description, admins only).
 - [x] **Schema**: `conversation_members.is_admin`, `conversations.description`, `conversations.created_by`; group creators become admin and existing groups auto-promote a member if they have none; if an admin leaves, the next member is promoted.
 - [x] Removing the last member deletes the group and its messages. E2E step 11b covers group info, rename and leave.
+
+## Legal, error visibility and analytics (December 2026)
+
+### Legal is now a consent record, not just two pages
+- [x] `src/lib/legal.ts` holds **one** version string for terms+privacy. The date shown at the top of `/legal/terms` and `/legal/privacy` is rendered from it, so the page and the stored acceptance can never disagree. Bumping the version re-asks every account once.
+- [x] **Acceptance is recorded and audited**: `POST /api/legal/accept` (session required) stores `users.policy_accepted_version` + `policy_accepted_at` and writes a `legal.accept` audit row. The version is server-generated — a client cannot claim to have accepted a version that does not exist.
+- [x] **Consent gate**: a signed-in account that has not accepted the current pair gets a blocking card with the four things that actually matter (instant delivery/no refunds, Pro ≠ verification, no E2EE claim, export/delete) plus links to both pages. A banner also appears in the header. Refusing is possible — there is a sign-out link, so nobody is trapped.
+- [x] The sign-up/sign-in screen links both policies before an account exists.
+
+### Error visibility covers the browser, and errors can be resolved
+- [x] **Client crashes are now captured** (`src/components/ClientErrorReporter.tsx` → `POST /api/client-errors`): `window.onerror` and `unhandledrejection`, sent with `sendBeacon` so a page dying mid-crash still reports. Capped at 5 reports per page load, de-duplicated client-side, rate limited per IP (20/min) and allowed while signed out.
+- [x] **Grouping by fingerprint**: ids, uuids, long numbers and quoted values are normalised out of the message before storing, so "user usr_9f2a not found" and "user usr_1c7b not found" are one row with a hit count. Stored readable (not hashed) so the console can explain a grouping.
+- [x] **Statuses**: `open` / `resolved`. `PATCH /api/admin/errors` resolves or reopens groups (single or all, audited); a resolved error that happens again is **reopened by the logger**, never duplicated.
+- [x] Admin console: filter open/resolved/all, open count, top grouped errors with occurrence counts, per-row Resolve/Reopen, expandable stack, Clear.
+- [x] Analytics write failures are no longer silent: the first failure is recorded in `error_events`.
+
+### Analytics measures the server, not client beacons
+- [x] **One whitelist** (`EVENTS` in `src/lib/analytics.ts`) shared by the API and the emitters; `POST /api/analytics` now rejects unknown names with the allowed list and requires a session.
+- [x] **Server-side events at the point of the write**: `signup_complete` (Google callback), `post_created`, `comment_created`, `story_created`, `follow_created`, `message_sent`, `store_created`, `product_created`, `purchase_completed`, `pro_purchased` / `tip_sent` (`/api/wallet/spend`), `report_created`, `client_error`. The client only sends `app_open`, once per tab session — the previous double-counted follow/purchase events were removed.
+- [x] Funnel denominator is `signup_complete` (same unit as every other step), and the response reports `tracking_since` + `partial_cohort` so a window that starts before tracking did is labelled **partial** instead of quietly under-reporting. Zero-signup cohorts report 0%, not divide-by-one nonsense.
+- [x] Events older than 180 days are pruned opportunistically (0.5% of writes), so the free-tier table does not grow forever.
+- [x] New test suite `tests/analytics-legal-errors.mjs` (`npm run test:legal`) covers all three areas: anonymous legal pages, acceptance refused without a session and audited with one, crash → grouped → resolved → reopened, non-admin 403s, unknown-event 400, and server-side event rows for post/comment/story/report/pro.

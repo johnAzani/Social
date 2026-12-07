@@ -1,9 +1,11 @@
+import { LEGAL_UPDATED_LABEL } from "@/lib/legal";
+
 export const metadata = {
   title: "Privacy Policy — Kora",
   description: "What Kora collects, why, and how to get it removed.",
 };
 
-const UPDATED = "7 December 2026";
+const UPDATED = LEGAL_UPDATED_LABEL;
 
 export default function PrivacyPage() {
   return (

@@ -1,9 +1,11 @@
+import { LEGAL_UPDATED_LABEL } from "@/lib/legal";
+
 export const metadata = {
   title: "Terms of Service — Kora",
   description: "The rules for using Kora, and what happens to money in the store.",
 };
 
-const UPDATED = "7 December 2026";
+const UPDATED = LEGAL_UPDATED_LABEL;
 
 export default function TermsPage() {
   return (
