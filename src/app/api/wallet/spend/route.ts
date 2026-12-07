@@ -15,6 +15,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid spend type" }, { status: 400 });
   }
 
+  // Idempotency: a double tap, a retry after a flaky response, or an app resumed
+  // from background must not charge twice. The client sends a key; a repeat of the
+  // same key for the same account returns the original transaction instead of
+  // spending again. Optional, so older clients keep working.
+  const idempotencyKey = String(body.idempotency_key || "").trim().slice(0, 100) || null;
+
   let amountCents = 200; // $2.00 — Kora Verified badge
   const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
   const postId: string | null = body.postId ? String(body.postId) : null;
@@ -33,6 +39,30 @@ export async function POST(req: NextRequest) {
   }
 
   const db = await getDb();
+
+  if (idempotencyKey) {
+    const prior = await db.get<{ id: string; amount_cents: number }>(
+      "SELECT id, amount_cents FROM transactions WHERE user_id = ? AND idempotency_key = ?",
+      user.id,
+      idempotencyKey
+    );
+    if (prior) {
+      // Already charged. Report success with the balance as it stands now, so a
+      // retried request is indistinguishable from the original from the client's
+      // point of view — and costs nothing.
+      const row = await db.get<{ wallet_balance_cents?: number }>(
+        "SELECT wallet_balance_cents FROM users WHERE id = ?",
+        user.id
+      );
+      return NextResponse.json({
+        ok: true,
+        replayed: true,
+        transaction_id: prior.id,
+        new_balance_cents: Number(row?.wallet_balance_cents || 0),
+      });
+    }
+  }
+
   const uRow = await db.get<{ wallet_balance_cents?: number }>(
     "SELECT wallet_balance_cents FROM users WHERE id = ?",
     user.id
@@ -76,10 +106,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // The ledger row comes first, and its UNIQUE(user_id, idempotency_key) is the
+  // real idempotency guard: two requests carrying the same key can both pass the
+  // replay check above, but only one can insert. The loser must be told "already
+  // charged" — not "something went wrong" — because from the client's point of
+  // view nothing did.
   try {
     await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', 'completed', 'wallet', ?)`,
+    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, idempotency_key, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', 'completed', 'wallet', ?, ?)`,
     txId,
     txRef,
     user.id,
@@ -89,8 +124,40 @@ export async function POST(req: NextRequest) {
     amountCents,
     platformFee,
     creatorEarning,
+    idempotencyKey,
     now
   );
+  } catch (insertErr) {
+    await refund();
+    const duplicate = idempotencyKey
+      ? await db.get<{ id: string }>(
+          "SELECT id FROM transactions WHERE user_id = ? AND idempotency_key = ?",
+          user.id,
+          idempotencyKey
+        )
+      : undefined;
+    if (duplicate) {
+      const row = await db.get<{ wallet_balance_cents?: number }>(
+        "SELECT wallet_balance_cents FROM users WHERE id = ?",
+        user.id
+      );
+      return NextResponse.json({
+        ok: true,
+        replayed: true,
+        transaction_id: duplicate.id,
+        new_balance_cents: Number(row?.wallet_balance_cents || 0),
+      });
+    }
+    console.error("wallet/spend ledger insert failed — refunding deduction", insertErr);
+    return NextResponse.json(
+      { error: "Something went wrong — your wallet was refunded. Please try again." },
+      { status: 500 }
+    );
+  }
+
+  // Fulfilment runs only once the charge is recorded, so a collision can never
+  // pay the creator twice.
+  try {
 
   // Fulfill immediately
   if (type === "pro_subscription") {

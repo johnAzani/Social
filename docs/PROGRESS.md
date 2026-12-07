@@ -405,3 +405,78 @@ checks, then passes again with the fix restored.
 `test:legal`, `test:feed`, `test:media`, `test:notif` (12), `test:push` (18) and
 `test:authz` (18) green. Fixtures and the test campaigns removed; the four real
 accounts remain.
+
+## Money moves once per intent: wallet idempotency (December 2026)
+
+The wallet routes were already careful about *balance* races. Every deduction is
+a single guarded `UPDATE ... WHERE wallet_balance_cents >= ?`, so two concurrent
+spends cannot overdraw, and every later step refunds on failure. `withdraw`
+deducts first, refunds on a Flutterwave rejection or a network failure, and writes
+a ledger row either way. `stores/.../purchase` proves the deliverable exists before
+charging, uses `UNIQUE(product_id, buyer_id)` to catch a raced double purchase, and
+refunds the loser.
+
+What none of that covers is the double charge that isn't concurrent at all:
+
+    tap "Send tip" → the wallet is charged → the response is lost (flaky network,
+    app backgrounded, tab closed) → the user taps again → charged twice.
+
+`POST /api/wallet/spend` had no idempotency key, so every retry was a fresh
+charge. Every affected action — tips, Kora Pro, boosts — is reachable from a
+button a user can press twice.
+
+**Fix.** `transactions` gains `idempotency_key`, with a
+`UNIQUE(user_id, idempotency_key)` index. The route takes an optional key from the
+body, returns the original transaction as a no-op replay when it has seen the key
+before, and passes the key into the insert so a *concurrent* duplicate loses the
+race on the index and gets refunded by the existing catch. The column is added by
+an idempotent `ALTER` (wrapped in the existing try/catch, verified to land on the
+dev database and to be a no-op on repeat boots). Keys are scoped per account, so
+two users sending the same literal key are still two independent intents, and a
+request with no key behaves exactly as before.
+
+The client generates one key per `spendFromWallet` invocation
+(`crypto.randomUUID()`, with a timestamp fallback for non-secure contexts), so an
+automatic retry inside a single call reuses it while a fresh tap is a fresh
+intent.
+
+**`tests/wallet-idempotency.mjs`** (`npm run test:wallet`, 15 checks): one charge
+per intent, creator paid once, one row; the retry reports `replayed: true` with the
+original transaction id and moves nothing; **five identical keys fired in
+parallel** charge exactly once (the index is the guard, not the read); two
+distinct keys both charge; a keyless request still works; another account reusing
+the same key is charged rather than replayed.
+
+Checked against the pre-fix route: 7 checks fail — the retry double-charges and the
+parallel burst charges five times over.
+
+**What CI caught that local runs did not.** The suite passed locally (dev server,
+existing database) and failed on the first CI run. The conditions differed in the
+way that matters: CI builds, serves with `next start`, and starts from an **empty**
+database. Reproduced exactly — fresh D1, `next start` — and three of the five
+parallel requests returned **500**.
+
+The cause was mine: the UNIQUE violation was caught by the outer try/catch, which
+refunded (money stayed correct, which is why the balance check passed) and then
+returned `500 Something went wrong — your wallet was refunded`. From the client's
+point of view that is an outright failure for an intent that actually succeeded.
+The ledger insert is now its own try/catch: on a collision it refunds and returns
+the **existing transaction as a replay**, so every loser of the race is told the
+truth. Fulfilment moved after the insert, so a collision can never pay the creator
+twice.
+
+Deliberately kept in the suite: the requirement that **all five** racing requests
+return 200, not merely that the money is right. A user retrying a dropped response
+should see success, not a refund notice.
+
+**Left as found, deliberately.** The purchase flow has the same theoretical
+exposure, but its `UNIQUE(product_id, buyer_id)` already makes a retried purchase
+idempotent by construction: the second attempt loses the insert and gets refunded,
+then returns the original order. Different route, same intent, no gap.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; all seven prior
+suites plus `test:wallet` green — this time against a **fresh** database with
+`next start`, matching CI, then the FCM harness on its own. The dev database was
+backed up before that run and restored afterwards (four accounts, zero
+transactions), so the fixture churn from a fresh-DB test did not cost the demo
+data.

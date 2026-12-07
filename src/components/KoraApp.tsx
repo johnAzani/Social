@@ -2015,13 +2015,27 @@ export default function KoraApp() {
     amount?: number;
     recipientId?: string;
     postId?: string;
+    /**
+     * Stable per-action key. The same key sent twice (a retry after a dropped
+     * response, an impatient second tap) is charged once: the server returns the
+     * original transaction. Generated once per invocation, so an automatic retry
+     * inside this call reuses it — a fresh tap is a fresh key, and a genuinely
+     * new tip.
+     */
+    idempotency_key?: string;
   }) => {
     setPaying(true);
+    const idempotencyKey =
+      payload.idempotency_key ||
+      // crypto.randomUUID needs a secure context; the fallback covers plain http.
+      (typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
     try {
       const res = await fetch("/api/wallet/spend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, idempotency_key: idempotencyKey }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
