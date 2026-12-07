@@ -131,6 +131,15 @@ jobs:
       - name: Android (FCM) push delivery suite
         run: npm run test:fcm
 
+      # Same shape as the FCM suite, for the same reason: the callback verifies the
+      # charge with Flutterwave before crediting, so the cases that matter (underpaid,
+      # wrong tx_ref, a retried payment after a failed apply) need that reply under
+      # the test's control. Its harness starts the app with FLUTTERWAVE_API_BASE
+      # pointing at a loopback stub — the app only honours that for loopback — and
+      # owns its own server, so it runs after the shared one is stopped.
+      - name: Flutterwave callback suite
+        run: npm run test:payment
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true
