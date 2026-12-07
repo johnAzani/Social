@@ -3,9 +3,10 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
 // GET /api/stores/products — browse active digital products across stores
-export async function GET() {
+export async function GET(req: Request) {
   const user = await getCurrentUser();
   const db = await getDb();
+  const storeHandle = String(new URL(req.url).searchParams.get("store") || "").toLowerCase().trim().replace(/^@/, "");
 
   const products = await db.all<Record<string, unknown>>(
     `SELECT sp.id, sp.title, sp.description, sp.price_cents, sp.delivery_type, sp.created_at,
@@ -17,10 +18,11 @@ export async function GET() {
      FROM store_products sp
      JOIN stores st ON st.id = sp.store_id
      JOIN users u ON u.id = sp.seller_id
-     WHERE sp.active = 1 AND u.is_suspended = 0
+     WHERE sp.active = 1 AND u.is_suspended = 0${storeHandle ? " AND st.handle = ?" : ""}
      ORDER BY sp.created_at DESC
      LIMIT 50`,
-    ...(user ? [user.id] : [])
+    ...(user ? [user.id] : []),
+    ...(storeHandle ? [storeHandle] : [])
   );
 
   return NextResponse.json({

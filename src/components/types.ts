@@ -128,6 +128,9 @@ export interface Conversation {
   peer_name: string;
   peer_avatar: string;
   peer_last_seen?: number;
+  store_id?: string;
+  store_handle?: string | null;
+  store_name?: string | null;
   last_message: string | null;
   last_message_mime?: string | null;
   last_message_at: number | null;

@@ -246,6 +246,7 @@ export default function KoraApp() {
   const activeStory = storyFeed[storyIndex] || null;
   const [storyModalOpen, setStoryModalOpen] = useState(false);
   const [storeOpen, setStoreOpen] = useState(false);
+  const [storeHandle, setStoreHandle] = useState<string | null>(null);
   const [editingStory, setEditingStory] = useState<Story | null>(null);
   const [deleteStoryTarget, setDeleteStoryTarget] = useState<Story | null>(null);
   const [deletingStory, setDeletingStory] = useState(false);
@@ -2940,7 +2941,7 @@ export default function KoraApp() {
               me={me}
               dark={dark}
               dataSaver={dataSaver}
-              onOpenStore={() => (me ? setStoreOpen(true) : setAuthModal("login"))}
+              onOpenStore={(handle) => (me ? (setStoreHandle(handle ?? null), setStoreOpen(true)) : setAuthModal("login"))}
               conversations={conversations}
               activeConvId={activeConvId}
               setActiveConvId={setActiveConvId}
@@ -5779,7 +5780,7 @@ export default function KoraApp() {
 
       {storeOpen && (
 
-        <StoreModal dark={dark} onClose={() => setStoreOpen(false)} showToast={showToast} />
+        <StoreModal dark={dark} onClose={() => setStoreOpen(false)} showToast={showToast} storeHandle={storeHandle} />
 
       )}
 
