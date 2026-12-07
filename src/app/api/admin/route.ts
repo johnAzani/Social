@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { isTelegramConfigured, sendTelegramArchive } from "@/lib/telegram";
 import { UPLOAD_CATEGORY_KEYS } from "@/lib/upload-categories";
+import { settleWithdrawals } from "@/lib/withdrawals";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -18,7 +19,22 @@ export async function GET() {
     open_reports: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM reports WHERE status = 'open'"))?.c || 0),
     media_assets: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM media_assets"))?.c || 0),
     telegram_configured: isTelegramConfigured(),
+    // Money we are holding but have not confirmed as paid out. Non-zero here is a
+    // to-do list, not a rounding error: each row is a creator waiting.
+    pending_withdrawals: Number(
+      (await db.get<{ c: number }>(
+        "SELECT COUNT(*) as c FROM transactions WHERE type = 'withdrawal' AND status = 'pending_payout'"
+      ))?.c || 0
+    ),
   };
+
+  const withdrawals = await db.all(
+    `SELECT t.id, t.tx_ref, t.amount_cents, t.status, t.created_at, t.metadata_json,
+            u.username
+     FROM transactions t LEFT JOIN users u ON u.id = t.user_id
+     WHERE t.type = 'withdrawal' AND t.status IN ('pending_payout', 'refunded')
+     ORDER BY t.created_at DESC LIMIT 20`
+  );
 
   const reports = await db.all(
     `SELECT r.*, u.username as reporter_username
@@ -83,7 +99,7 @@ export async function GET() {
   const auditLogs = await db.all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 30");
   const backups = await db.all("SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 15");
 
-  return NextResponse.json({ stats, reports, users, auditLogs, backups, settings, media });
+  return NextResponse.json({ stats, reports, users, auditLogs, backups, settings, media, withdrawals });
 }
 
 export async function POST(req: Request) {
