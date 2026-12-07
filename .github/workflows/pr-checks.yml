@@ -105,6 +105,9 @@ jobs:
       - name: Web push delivery suite
         run: npm run test:push
 
+      - name: Authorization suite
+        run: npm run test:authz
+
       # The FCM suite cannot run against the server above: the app reads
       # FCM_SERVICE_ACCOUNT and its endpoint overrides at boot. That harness stops
       # nothing, so the shared server is torn down here first and the harness

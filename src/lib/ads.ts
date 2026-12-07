@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getDb, newId } from "./db";
 import { getCurrentUser } from "./auth";
+import { clientIp } from "./clientIp";
 
 export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "sponsored_poll";
 export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
@@ -175,8 +176,11 @@ export async function recordImpression(
 }
 
 export function adViewerKey(req: Request, meId: string | null): string {
-  const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
-  return meId || (ip ? `ip_${sha(ip).slice(0, 24)}` : "anon");
+  // Signed-in viewers are keyed by account. Anonymous ones by IP, using the shared
+  // helper so a forged X-Forwarded-For cannot mint a fresh viewer (and so a fresh
+  // billable impression) at will.
+  const ip = clientIp(req);
+  return meId || (ip && ip !== "local" ? `ip_${sha(ip).slice(0, 24)}` : "anon");
 }
 
 /**
