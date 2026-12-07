@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { logError } from "@/lib/error-log";
 import { logEvent } from "@/lib/analytics";
+import { clientIp } from "@/lib/clientIp";
 
 /**
  * POST /api/client-errors — a crash that happened in someone's browser.
@@ -18,10 +19,7 @@ import { logEvent } from "@/lib/analytics";
  *  - the front end sends at most a handful of reports per page load.
  */
 export async function POST(req: Request) {
-  const ip =
-    req.headers.get("cf-connecting-ip") ||
-    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
-    "local";
+  const ip = clientIp(req);
 
   const limit = await rateLimit(`clienterr:${ip}`, 20, 60_000);
   if (!limit.allowed) {

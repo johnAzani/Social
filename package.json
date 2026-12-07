@@ -15,7 +15,8 @@
     "test:notif": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/notification-prompt.mjs",
     "test:push": "node tests/push-delivery.mjs",
     "test:fcm": "node tests/run-fcm.mjs",
-    "test:all": "npm run test:api && npm run test:legal && npm run test:feed && npm run test:media && npm run test:notif && npm run test:push && npm run test:fcm"
+    "test:authz": "node tests/authz.mjs",
+    "test:all": "npm run test:api && npm run test:legal && npm run test:feed && npm run test:media && npm run test:notif && npm run test:push && npm run test:fcm && npm run test:authz"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

@@ -350,3 +350,58 @@ The first fix attempt also used `pkill -f next-server`, which matched **the step
 own shell** (its command line contains that string) and terminated the step —
 visible as a `-1` exit. Removed; the socket kill alone is sufficient and cannot
 match itself.
+
+## An unauthenticated spend lever, and a real authorization suite (December 2026)
+
+First pass was a static audit: every mutating route in `src/app/api` that does not
+call `getCurrentUser()`/`requireAdmin()`. Only four came back — `auth/login` and
+`auth/register` (both deliberately closed, 410), `auth/logout`, and
+`ads/impression`. The ownership checks elsewhere are consistent when read
+(`posts`, `comments`, `stories` all compare the author id and 403 a stranger), so
+the interesting case was the endpoint that takes no session at all.
+
+**The hole.** `POST /api/ads/impression` charges an advertiser's budget and needs
+no account, which is correct — anonymous readers still see the ad. Its only bound
+was a dedupe inside `recordImpression` keyed on `(campaign, post, viewer)`. Send
+the same campaign with a *different* `postId` and you get a fresh billable
+impression every time. One caller could walk a campaign budget down in a loop.
+There was no rate limit on the route at all.
+
+**The fix.** A per-IP limit of 30 pings/minute, checked **after** validation so a
+malformed request is told what is wrong instead of burning a caller's allowance on
+a 400.
+
+**A second hole, found by writing the test.** The limit is keyed on the client IP,
+and every call site derived that IP as `(x-forwarded-for || "").split(",")[0]` —
+the *left-most* hop, which is whatever the caller typed. Sending
+`X-Forwarded-For: 1.2.3.4` picks your own rate-limit bucket, so the new limit was
+bypassable on arrival. That derivation existed in three places (`ads/impression`,
+`client-errors`, and `adViewerKey` in `lib/ads.ts`), which is how it drifted.
+They now share `src/lib/clientIp.ts`: `cf-connecting-ip` wins (the edge sets it,
+a client cannot), and otherwise the **right-most** `x-forwarded-for` hop is used —
+the one the nearest proxy appended. The suite asserts the bypass is closed by
+rotating a forged left-most address and checking the caller still gets 429.
+
+**`tests/authz.mjs`** (`npm run test:authz`, 18 checks) covers cross-account
+access — a stranger cannot delete or edit someone else's post or comment, an
+anonymous caller cannot delete a post, an admin can, profiles are only editable
+through `users/me` — plus the spend lever: one charge lands, a repeat view is
+deduped, a different post is still billable (that part is intended), a 45-request
+loop stops at 30 charges / 320¢ instead of the whole budget, the 429 carries
+`Retry-After`, and forged addresses do not reset the counter.
+
+Two test-harness bugs were worth fixing rather than working around:
+- `check(label, fn)` silently passed when given the *result* of an assertion
+  instead of a function (`assert.equal(undefined, undefined)`); it now rejects a
+  non-function outright.
+- Rate-limit buckets live for 60s, so a rerun inside that window started already
+  throttled and reported "limit hit after 0 charges". Each case now claims an IP
+  from a random /8 per run; three consecutive runs report the same 30 / 320¢.
+
+The suite was also verified to fail: checked out the pre-fix route and it fails 4
+checks, then passes again with the fix restored.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:api` (14),
+`test:legal`, `test:feed`, `test:media`, `test:notif` (12), `test:push` (18) and
+`test:authz` (18) green. Fixtures and the test campaigns removed; the four real
+accounts remain.
