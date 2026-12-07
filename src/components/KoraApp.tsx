@@ -2544,6 +2544,27 @@ export default function KoraApp() {
                 </div>
               )}
 
+              {/* Trending Topics — moved from Search to Home */}
+              {searchRes.hashtags.length > 0 && !activeHashtag && (
+                <div className={`rounded-2xl border px-3 py-2.5 ${cardBg}`} aria-label="Trending topics">
+                  <div className="flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <h3 className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 shrink-0">Trending Topics</h3>
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar pl-1">
+                      {searchRes.hashtags.slice(0, 12).map((h) => (
+                        <button
+                          key={h.tag}
+                          onClick={() => setActiveHashtag(h.tag)}
+                          className="whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                        >
+                          #{h.tag} <span className="opacity-70">{h.post_count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Active Filter Banner */}
               {(activeCommunityId || activeHashtag) && (
                 <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm">
@@ -2803,27 +2824,37 @@ export default function KoraApp() {
               )}
 
               {(searchTab === "all" || searchTab === "topics") && (
-                <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending Topics</h3>
-                  {searchRes.hashtags.length === 0 ? (
-                    <p className={`text-xs ${subtleText}`}>No hashtags yet. Post with #hashtags to start a topic!</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {searchRes.hashtags.map((h) => (
-                        <button
-                          key={h.tag}
-                          onClick={() => {
-                            setActiveHashtag(h.tag);
-                            setView("home");
-                          }}
-                          className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                        >
-                          #{h.tag} ({h.post_count})
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                searchQuery ? (
+                  <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Matching Topics</h3>
+                    {searchRes.hashtags.length === 0 ? (
+                      <p className={`text-xs ${subtleText}`}>No topics match that. Try another keyword.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {searchRes.hashtags.map((h) => (
+                          <button
+                            key={h.tag}
+                            onClick={() => {
+                              setActiveHashtag(h.tag);
+                              setView("home");
+                            }}
+                            className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                          >
+                            #{h.tag} ({h.post_count})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className={`rounded-2xl border p-4 text-center space-y-2 ${cardBg} ${subtleText}`}>
+                    <TrendingUp className="w-5 h-5 text-emerald-400 mx-auto" />
+                    <p className="text-xs">Trending Topics now live on your <b className="text-emerald-400">Home</b> feed.</p>
+                    <button onClick={() => setView("home")} className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">
+                      Go to Home
+                    </button>
+                  </div>
+                )
               )}
             </div>
           )}
@@ -4464,24 +4495,6 @@ export default function KoraApp() {
 
         {/* Right Discovery Sidebar (Desktop) */}
         <aside className="hidden md:block md:col-span-3 space-y-4 sticky top-20 h-fit">
-          <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Trending on Kora</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {searchRes.hashtags.slice(0, 8).map((h) => (
-                <button
-                  key={h.tag}
-                  onClick={() => {
-                    setActiveHashtag(h.tag);
-                    setView("home");
-                  }}
-                  className="px-2.5 py-1 rounded-full text-xs bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                >
-                  #{h.tag}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className={`rounded-2xl border p-4 text-[11px] space-y-1 ${cardBg} ${subtleText}`}>
             <div className="font-semibold text-zinc-300">Zero-Cost Edge Stack</div>
             <p>SQLite/D1 · R2 Media Ready · PWA Installable · Data-Saver Native</p>
