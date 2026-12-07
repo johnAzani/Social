@@ -60,6 +60,14 @@ jobs:
       # The server has to be running for the suites to talk to it. `next start`
       # serves the build from the step above; the schema and demo users are
       # created on the first request into an empty KORA_DB_PATH.
+      #
+      # Push delivery is only testable with a real VAPID key pair. CI mints a
+      # throwaway one per run — it signs real ES256 JWTs and encrypts real
+      # aes128gcm payloads, it just belongs to no push service, which is why the
+      # suite points the subscription at a local stub endpoint instead.
+      - name: Generate throwaway VAPID keys
+        run: node scripts/gen-vapid.mjs --github-env
+
       - name: Start server
         env:
           NODE_ENV: development
@@ -87,6 +95,9 @@ jobs:
 
       - name: Notifications prompt suite
         run: npm run test:notif
+
+      - name: Web push delivery suite
+        run: npm run test:push
 
       - name: Server log on failure
         if: failure()

@@ -201,3 +201,48 @@ stays — uploads and withdrawals still need it.
 
 **Verified.** `tsc --noEmit` clean; `npm run build` 55/55 pages; `test:api`
 (14 workflows), `test:legal`, `test:feed`, `test:media`, `test:notif` all pass.
+
+## Proving Web Push actually delivers (December 2026)
+
+Every push path in Kora was **best-effort and silent**: `sendWebPush` swallowed
+its own exceptions, `sendPhoneNotification` no-ops without permission, and an
+unset VAPID key turns the whole thing into a no-op that logs
+`vapid_not_configured` and returns. `/api/push/status` could say *configured*,
+which was never the same as *works* — nothing exercised the RFC 8291 payload
+encryption or the RFC 8292 VAPID authentication, so a broken implementation would
+have looked exactly like a quiet one.
+
+`tests/push-delivery.mjs` (`npm run test:push`) closes that gap. It runs a stub
+push service inside the test process and drives the real product path:
+
+1. asserts the server is **not** in a `missing`/`invalid` VAPID state — and
+   refuses to pass if it is, rather than reporting a vacuous green;
+2. registers a browser subscription through `POST /api/push/subscribe`, with a
+   locally generated P-256 subscriber key and auth secret;
+3. sends a **real chat message** from a second account (the actual trigger);
+4. validates what arrives at the push service: `POST`, `Content-Encoding:
+   aes128gcm`, a positive `TTL`, and an `Authorization: vapid t=…, k=…` whose
+   ES256 JWT **verifies against the advertised public key**, has `aud` equal to
+   the push service origin and a `mailto:`/`https:` `sub`;
+5. checks the body is a structurally valid aes128gcm record (`rs=4096`,
+   65-byte key id) and then **decrypts it with the subscriber's private key**,
+   asserting the plaintext is the JSON payload carrying the sender's name, the
+   message text, the deep-link URL and the per-conversation tag;
+6. confirms `/api/push/status` logs the attempt with the push service's status;
+7. re-sends after adding an endpoint that answers **410** and asserts the dead
+   subscription is deleted while the healthy one still receives.
+
+Fixtures (users, sessions, subscriptions, deliveries, conversation, messages) are
+removed in a `finally`, so even a refused run leaves nothing behind — verified by
+running the suite against a server with no VAPID keys and then confirming the
+fixture reset reports `found: 0`.
+
+CI mints a throwaway VAPID pair per run with `node scripts/gen-vapid.mjs
+--github-env` (also usable interactively to print a pair for local dev or to pipe
+into `wrangler secret put`). A fresh pair per run is fine for a test and wrong
+for production: a new key pair invalidates every existing browser subscription.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:all` green
+across `test:api` (14), `test:legal`, `test:feed`, `test:media`, `test:notif`
+(12) and `test:push` (18 checks). The no-VAPID case was exercised deliberately
+and fails with an explicit message naming the two secrets.
