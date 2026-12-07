@@ -480,3 +480,67 @@ suites plus `test:wallet` green — this time against a **fresh** database with
 backed up before that run and restored afterwards (four accounts, zero
 transactions), so the fixture churn from a fresh-DB test did not cost the demo
 data.
+
+---
+
+## Money in lands once: an atomic Flutterwave callback (December 2026)
+
+#159 made money move once per *intent* on the way out. The way in still had a
+worse version of the same bug, and unlike the spend path its damage is permanent.
+
+**The bug.** The callback marked the transaction `completed` and then credited the
+wallet as two separate statements. Two failures followed:
+
+- Two callbacks — the browser redirect and Flutterwave's own retry — both read
+  `pending`, so both credited. One payment, paid twice.
+- A crash between the two statements left a row that said `completed` with no
+  credit behind it. Every later retry took the "already done" branch and reported
+  success. The user had paid and had nothing, and no record said anything failed.
+
+Neither is fixable by reordering: the writes have to be one unit.
+
+**Fix.** `DbClient` gains `batch(statements)` — D1's `batch` on the Workers
+runtime (D1 has no interactive transactions, and its batch *is* a transaction), an
+explicit `BEGIN`/`COMMIT` around the same statements on local SQLite. The callback
+now does three things in one batch: claim `pending` → `processing`, apply the
+effects, seal `processing` → `completed`. Every effect after the claim is
+predicated on `EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status =
+'processing')`, so a duplicate callback's claim updates zero rows and everything
+behind it becomes a no-op — no second credit, no second notification, without an
+extra round trip. A batch that throws leaves the row `pending`, which is the
+honest state: the money is recoverable by the next retry, which is exactly what
+the old order destroyed.
+
+The `processing` state is visible rather than silent: another callback that
+arrives mid-apply is told `?payment=processing`.
+
+**Found on the way.** The new suite failed its second run for a reason that had
+nothing to do with payments: on a **brand-new** database, `transactions` was
+missing `metadata_json`, so the callback could not read the quoted local amount
+and every fresh install would have refused genuine payments. The ALTER adding that
+column sits *above* the `CREATE TABLE transactions` it belongs to — appended out
+of order when the column shipped. On the long-lived dev database the table already
+existed, the ALTER worked, and CI's fresh database happens not to touch the column
+in the suites that run there, so it went unseen. The additive migration list is now
+run in two passes (anything that fails with "no such table/column" is retried once
+after the rest has applied) and anything still failing is logged instead of
+swallowed. A migration that silently does nothing is worse than a noisy one.
+
+**`tests/flutterwave-callback.mjs`** (`npm run test:payment`, 22 checks), driven
+by `tests/run-payments.mjs`, which owns its own server and a loopback stub for
+Flutterwave's `/verify` — the same shape as the FCM harness, and for the same
+reason: underpaid charges and forged `tx_ref`s cannot be produced against the real
+API without taking real payments. The app only honours `FLUTTERWAVE_API_BASE` when
+it is a loopback origin, so production behaviour is unchanged.
+
+Covered: one credit and one notification per payment; a replayed callback reports
+success and moves nothing; **three concurrent callbacks credit once**; an underpaid
+charge and a verification reply for a different `tx_ref` are both refused with
+nothing credited; a stale claim reports `processing` rather than success and does
+not credit silently; and releasing the claim lets the payment land normally, so a
+failed apply is recoverable. Checked against the pre-fix route: the concurrent
+callbacks credit twice and the notification is duplicated, which is the bug.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all nine suites green
+locally on a **fresh** database with `next start`, in CI's order, including the FCM
+and payment harnesses on their own.

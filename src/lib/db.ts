@@ -8,6 +8,16 @@ export interface DbClient {
   all<T = Record<string, unknown>>(sql: string, ...params: SqlParam[]): Promise<T[]>;
   run(sql: string, ...params: SqlParam[]): Promise<{ changes: number }>;
   exec(sql: string): Promise<void>;
+  /**
+   * Run statements atomically: all of them land, or none do.
+   *
+   * D1 has no interactive transactions, so this is the only way to make money
+   * move as one unit on the Workers runtime (it maps to D1's batch). Local SQLite
+   * gets an explicit BEGIN/COMMIT around the same statements.
+   *
+   * Values are positional params for `sql`; an entry without params is plain SQL.
+   */
+  batch(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<void>;
 }
 
 interface D1PreparedStatement {
@@ -20,6 +30,7 @@ interface D1PreparedStatement {
 interface D1Database {
   prepare(query: string): D1PreparedStatement;
   exec(query: string): Promise<unknown>;
+  batch(statements: D1PreparedStatement[]): Promise<unknown>;
 }
 
 export interface R2ObjectBody {
@@ -100,6 +111,14 @@ function wrapD1(d1: D1Database): DbClient {
     async exec(sql: string): Promise<void> {
       await d1.exec(sql);
     },
+    async batch(statements) {
+      // D1's batch is itself a transaction: if one statement fails, the rest are
+      // rolled back. That is exactly the guarantee callers need here.
+      const prepared = statements.map((s) =>
+        s.params && s.params.length > 0 ? d1.prepare(s.sql).bind(...s.params) : d1.prepare(s.sql)
+      );
+      await d1.batch(prepared);
+    },
   };
 }
 
@@ -131,6 +150,20 @@ async function getLocalSqliteClient(): Promise<DbClient> {
     },
     async exec(sql: string): Promise<void> {
       rawDb.exec(sql);
+    },
+    async batch(statements) {
+      rawDb.exec("BEGIN");
+      try {
+        for (const s of statements) {
+          const stmt = rawDb.prepare(s.sql);
+          if (s.params && s.params.length > 0) stmt.run(...s.params);
+          else stmt.run();
+        }
+        rawDb.exec("COMMIT");
+      } catch (err) {
+        rawDb.exec("ROLLBACK");
+        throw err;
+      }
     },
   };
 
@@ -710,13 +743,35 @@ async function initSchema(db: DbClient) {
     // the store join supplies handle/name at read time.
     "ALTER TABLE conversations ADD COLUMN store_id TEXT NOT NULL DEFAULT ''",
   ];
-  for (const sql of additiveMigrations) {
-    try {
-      await db.run(sql);
-    } catch {
-      // Already applied
+  // Two passes, because this list is not in dependency order: statements were
+  // appended as features landed, so an ALTER can precede the CREATE TABLE it
+  // belongs to (transactions.metadata_json did exactly that). On a long-lived
+  // database the table already existed and the ALTER worked; on a brand-new one
+  // it failed with "no such table", the catch below swallowed it, and the table
+  // shipped missing that column. CI — and any fresh deployment — builds the
+  // database from empty, so that is not a hypothetical.
+  //
+  // Anything that cannot run *yet* is retried once after the rest has applied.
+  // Everything else is logged: a migration that silently does nothing is worse
+  // than a noisy one.
+  const deferred: string[] = [];
+  const runMigrations = async (statements: string[], isRetry: boolean) => {
+    for (const sql of statements) {
+      try {
+        await db.run(sql);
+      } catch (err) {
+        const msg = String((err as Error)?.message || err);
+        if (/duplicate column name/i.test(msg)) continue; // already applied
+        if (!isRetry && /no such (table|column)/i.test(msg)) {
+          deferred.push(sql); // depends on something later in the list
+          continue;
+        }
+        console.error(`[kora] migration FAILED: ${sql} :: ${msg}`);
+      }
     }
-  }
+  };
+  await runMigrations(additiveMigrations, false);
+  if (deferred.length > 0) await runMigrations(deferred, true);
   // ── One-off data migration: NGN integer naira → USD cents (wallet in $) ──
   // Runs exactly once (tracked in kora_migrations). Legacy databases still have
   // the naira columns, so we RENAME them to cents columns and then divide by 15
