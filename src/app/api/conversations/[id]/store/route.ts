@@ -3,9 +3,11 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
 // POST /api/conversations/[id]/store — connect/disconnect the group to the caller's store.
-// Only group owner (creator), group admins, or platform admins may do this.
-// { connect: true }  → link caller's store (must have created one)
-// { connect: false } → unlink (group owner/admins can always disconnect)
+// ONLY the group creator (created_by) may manage the link, and only their own store
+// can be attached — group admins and platform admins cannot bolt a store onto a group
+// they did not create.
+// { connect: true }  → link caller's own store (must have created one)
+// { connect: false } → unlink the currently connected store
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const me = await getCurrentUser();
   if (!me) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
@@ -28,9 +30,10 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     me.id
   );
   const isMember = Boolean(roleRow);
-  const isAdmin = isMember && (Number(roleRow?.is_admin || 0) === 1 || me.role === "admin" || group.created_by === me.id);
   if (!isMember) return NextResponse.json({ error: "You are not in this chat" }, { status: 403 });
-  if (!isAdmin) return NextResponse.json({ error: "Only the group owner or admins can manage the group store" }, { status: 403 });
+  if (group.created_by !== me.id) {
+    return NextResponse.json({ error: "Only the group creator can connect or disconnect a store" }, { status: 403 });
+  }
 
   if (!connect) {
     await db.run("UPDATE conversations SET store_id = '', updated_at = ? WHERE id = ?", Date.now(), id);
