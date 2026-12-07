@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId, getCloudflareBindings } from "@/lib/db";
-import { checkRateLimit, getCurrentUser, createNotification } from "@/lib/auth";
+import { getCurrentUser, createNotification } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
 
 const PLATFORM_FEE_RATE = 0.1; // 10% platform commission, same as tips
 
@@ -29,7 +30,7 @@ const PLATFORM_FEE_RATE = 0.1; // 10% platform commission, same as tips
 export async function POST(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
-  if (!checkRateLimit(`store_purchase:${user.id}`, 40, 60 * 60 * 1000)) {
+  if (!(await rateLimit(`store_purchase:${user.id}`, 40, 60 * 60 * 1000)).allowed) {
     return NextResponse.json({ error: "Too many purchase attempts — try again later" }, { status: 429 });
   }
 

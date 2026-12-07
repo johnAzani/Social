@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { normalizePhone } from "@/lib/db";
-import { checkRateLimit } from "@/lib/auth";
+
 import { issueOtp } from "@/lib/otp";
+import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "local";
-    if (!checkRateLimit(`otp:${ip}`, 5, 300_000)) {
+    if (!(await rateLimit(`otp:${ip}`, 5, 300_000)).allowed) {
       return NextResponse.json({ error: "Too many OTP requests. Please wait a few minutes." }, { status: 429 });
     }
 

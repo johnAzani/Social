@@ -89,20 +89,6 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   return row;
 }
 
-const rateBuckets = new Map<string, number[]>();
-
-export function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
-  const now = Date.now();
-  const timestamps = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
-  if (timestamps.length >= maxRequests) {
-    rateBuckets.set(key, timestamps);
-    return false;
-  }
-  timestamps.push(now);
-  rateBuckets.set(key, timestamps);
-  return true;
-}
-
 export async function createNotification(params: {
   userId: string;
   actorId?: string;
