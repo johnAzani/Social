@@ -83,6 +83,7 @@ import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
+import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 
 interface WalletTxItem {
@@ -244,6 +245,7 @@ export default function KoraApp() {
   const [storyViewersLoading, setStoryViewersLoading] = useState(false);
   const activeStory = storyFeed[storyIndex] || null;
   const [storyModalOpen, setStoryModalOpen] = useState(false);
+  const [storeOpen, setStoreOpen] = useState(false);
   const [editingStory, setEditingStory] = useState<Story | null>(null);
   const [deleteStoryTarget, setDeleteStoryTarget] = useState<Story | null>(null);
   const [deletingStory, setDeletingStory] = useState(false);
@@ -2938,6 +2940,7 @@ export default function KoraApp() {
               me={me}
               dark={dark}
               dataSaver={dataSaver}
+              onOpenStore={() => (me ? setStoreOpen(true) : setAuthModal("login"))}
               conversations={conversations}
               activeConvId={activeConvId}
               setActiveConvId={setActiveConvId}
@@ -5773,6 +5776,13 @@ export default function KoraApp() {
           </div>
         </div>
       )}
+
+      {storeOpen && (
+
+        <StoreModal dark={dark} onClose={() => setStoreOpen(false)} showToast={showToast} />
+
+      )}
+
 
       {authModal && (
         <AuthModal

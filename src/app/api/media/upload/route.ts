@@ -65,7 +65,12 @@ export async function POST(req: Request) {
   // Type axis (derived from the file's MIME type, e.g. Photos / Videos / Audio)
   const checks: string[] = [];
   const kind = mediaKindForMime(file.type);
-  if (kind) checks.push(uploadKeyForKind(kind));
+  const kindKey = kind ? uploadKeyForKind(kind) : null;
+  if (kindKey) checks.push(kindKey);
+  // 'file' deliverables (PDF/ZIP/EPUB) are gated solely by the upload_store_enabled surface switch below
+  if (kind === "file" && purpose !== "store") {
+    return NextResponse.json({ error: "Documents can only be uploaded as store products." }, { status: 403 });
+  }
   // Surface axis (declared by the client, e.g. Posts / Stories / Avatars / …)
   if (purpose) {
     const purposeKey = uploadKeyForPurpose(purpose);

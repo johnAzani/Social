@@ -516,6 +516,47 @@ const SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS idx_ad_clicks_campaign ON ad_clicks(campaign_id, created_at DESC)",
+  // ── Kora Store: creator storefronts selling digital products (auto-delivered) ──
+  `CREATE TABLE IF NOT EXISTS stores (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    handle TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS store_products (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    seller_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+    delivery_type TEXT NOT NULL DEFAULT 'file' CHECK (delivery_type IN ('file', 'link')),
+    file_media_id TEXT REFERENCES media_assets(id),
+    delivery_link TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_store_products_store ON store_products(store_id, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_store_products_active ON store_products(active, created_at DESC)",
+  `CREATE TABLE IF NOT EXISTS store_orders (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES store_products(id),
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    buyer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seller_id TEXT NOT NULL REFERENCES users(id),
+    amount_cents INTEGER NOT NULL,
+    platform_fee_cents INTEGER NOT NULL DEFAULT 0,
+    seller_earning_cents INTEGER NOT NULL DEFAULT 0,
+    transaction_id TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE(product_id, buyer_id)
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_store_orders_buyer ON store_orders(buyer_id, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_store_orders_seller ON store_orders(seller_id, created_at DESC)",
 ];
 
 async function initSchema(db: DbClient) {
@@ -540,6 +581,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN upload_covers_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN upload_chat_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN upload_voice_enabled INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN upload_store_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE posts ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN is_group INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversations ADD COLUMN title TEXT DEFAULT ''",
