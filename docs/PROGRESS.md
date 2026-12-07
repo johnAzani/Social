@@ -450,11 +450,33 @@ the same key is charged rather than replayed.
 Checked against the pre-fix route: 7 checks fail — the retry double-charges and the
 parallel burst charges five times over.
 
+**What CI caught that local runs did not.** The suite passed locally (dev server,
+existing database) and failed on the first CI run. The conditions differed in the
+way that matters: CI builds, serves with `next start`, and starts from an **empty**
+database. Reproduced exactly — fresh D1, `next start` — and three of the five
+parallel requests returned **500**.
+
+The cause was mine: the UNIQUE violation was caught by the outer try/catch, which
+refunded (money stayed correct, which is why the balance check passed) and then
+returned `500 Something went wrong — your wallet was refunded`. From the client's
+point of view that is an outright failure for an intent that actually succeeded.
+The ledger insert is now its own try/catch: on a collision it refunds and returns
+the **existing transaction as a replay**, so every loser of the race is told the
+truth. Fulfilment moved after the insert, so a collision can never pay the creator
+twice.
+
+Deliberately kept in the suite: the requirement that **all five** racing requests
+return 200, not merely that the money is right. A user retrying a dropped response
+should see success, not a refund notice.
+
 **Left as found, deliberately.** The purchase flow has the same theoretical
 exposure, but its `UNIQUE(product_id, buyer_id)` already makes a retried purchase
 idempotent by construction: the second attempt loses the insert and gets refunded,
 then returns the original order. Different route, same intent, no gap.
 
 **Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; all seven prior
-suites plus `test:wallet` green. Fixtures removed; the four real accounts remain,
-and one orphaned `transactions` row left by an earlier fixture cleanup was removed.
+suites plus `test:wallet` green — this time against a **fresh** database with
+`next start`, matching CI, then the FCM harness on its own. The dev database was
+backed up before that run and restored afterwards (four accounts, zero
+transactions), so the fixture churn from a fresh-DB test did not cost the demo
+data.
