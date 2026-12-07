@@ -212,7 +212,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       id,
       user.id
     );
-    const isGroupAdmin = Number(mem?.is_admin || 0) === 1 || user.role === "admin";
+    // Strictly the group's own admins — platform role gives no pin/unpin rights
+    const isGroupAdmin = Number(mem?.is_admin || 0) === 1;
     if (!isGroupAdmin) {
       return NextResponse.json(
         { error: action === "unpin" ? "Only group admins can unpin messages" : "Only group admins can pin messages" },

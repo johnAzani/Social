@@ -218,7 +218,7 @@ export default function WhatsAppChat({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   // Strict numeric coercion: i_am_admin is 0/1 from the API — never treat a stray
   // "0" (string) as truthy, or non-admins would see pin/unpin controls.
-  const isGroupAdmin = Boolean(activeConv?.is_group) && (Number(activeConv?.i_am_admin || 0) === 1 || me?.role === "admin");
+  const isGroupAdmin = Boolean(activeConv?.is_group) && Number(activeConv?.i_am_admin || 0) === 1;
 
   // Poll the group's quiz games so the banner reflects live / starting soon / just ended
   useEffect(() => {
