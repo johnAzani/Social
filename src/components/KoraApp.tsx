@@ -1200,6 +1200,39 @@ export default function KoraApp() {
   });
   const [adSaving, setAdSaving] = useState(false);
 
+  // Staff-only re-read of a reported message/group. Audited server-side.
+  type ReportContent = {
+    report_id: string;
+    error?: string;
+    kind?: "message" | "conversation";
+    message?: {
+      sender_username: string;
+      content: string;
+      media_url: string | null;
+      is_deleted?: boolean;
+    };
+    context?: { title?: string; is_group?: boolean };
+    conversation?: {
+      title?: string;
+      description?: string;
+      creator_username?: string | null;
+      is_group?: boolean;
+      member_count?: number;
+    };
+  };
+  const [reportContent, setReportContent] = useState<ReportContent | null>(null);
+
+  const openReportContent = useCallback(async (reportId: string) => {
+    setReportContent((prev) => (prev && prev.report_id === reportId && !prev.error ? null : { report_id: reportId }));
+    try {
+      const res = await fetch(`/api/admin/reports/${encodeURIComponent(reportId)}/content`, { cache: "no-store" });
+      const d = (await res.json().catch(() => ({}))) as ReportContent;
+      setReportContent({ ...d, report_id: reportId, ...(res.ok ? {} : { error: d.error || "Could not load the reported content." }) });
+    } catch {
+      setReportContent({ report_id: reportId, error: "Network error loading the reported content." });
+    }
+  }, []);
+
   const loadAdmin = useCallback(async () => {
     const res = await fetch("/api/admin");
     if (res.ok) {
@@ -4389,9 +4422,62 @@ export default function KoraApp() {
                 ) : (
                   adminData.reports.map((r) => (
                     <div key={String(r.id)} className="flex items-center justify-between gap-2 text-xs p-2.5 rounded-xl bg-zinc-800/40">
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-semibold">{String(r.target_type)}:{String(r.target_id)}</span> — {String(r.reason)}
                         <span className={`ml-2 px-1.5 py-0.5 rounded bg-zinc-700`}>{String(r.status)}</span>
+                        {(String(r.target_type) === "message" || String(r.target_type) === "conversation") && (
+                          <div className="mt-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void openReportContent(String(r.id))}
+                              className="text-[10px] font-semibold underline underline-offset-2 text-amber-400 hover:text-amber-300"
+                            >
+                              {reportContent && String(reportContent.report_id) === String(r.id) ? "Hide content" : "View reported content"}
+                            </button>
+                            {reportContent && String(reportContent.report_id) === String(r.id) && (
+                              <div className="mt-1.5 rounded-lg border border-zinc-700 bg-zinc-900/60 p-2 text-[11px] space-y-1">
+                                {reportContent.error ? (
+                                  <p className="text-rose-400">{reportContent.error}</p>
+                                ) : reportContent.kind === "message" ? (
+                                  <>
+                                    <p className="opacity-70">
+                                      In {reportContent.context?.is_group ? "group" : "chat"}
+                                      {reportContent.context?.title ? ` “${reportContent.context.title}”` : ""} · from @
+                                      {reportContent.message?.sender_username}
+                                    </p>
+                                    <p className="whitespace-pre-wrap break-words">
+                                      {reportContent.message?.is_deleted
+                                        ? "(message was deleted by the sender)"
+                                        : reportContent.message?.content || "(media only)"}
+                                    </p>
+                                    {reportContent.message?.media_url && (
+                                      <a
+                                        href={String(reportContent.message.media_url)}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                        className="text-emerald-400 underline underline-offset-2"
+                                      >
+                                        Open attached media
+                                      </a>
+                                    )}
+                                  </>
+                                ) : (
+                                  <>
+                                    <p className="opacity-70">
+                                      {reportContent.conversation?.is_group ? "Group" : "Chat"} created by @
+                                      {reportContent.conversation?.creator_username || "unknown"} ·{" "}
+                                      {reportContent.conversation?.member_count} members
+                                    </p>
+                                    <p className="font-semibold">{reportContent.conversation?.title || "(no title)"}</p>
+                                    {reportContent.conversation?.description && (
+                                      <p className="whitespace-pre-wrap break-words">{reportContent.conversation.description}</p>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                       {r.status === "open" && (
                         <button
