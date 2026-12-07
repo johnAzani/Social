@@ -2544,27 +2544,6 @@ export default function KoraApp() {
                 </div>
               )}
 
-              {/* Trending Topics — moved from Search to Home */}
-              {searchRes.hashtags.length > 0 && !activeHashtag && (
-                <div className={`rounded-2xl border px-3 py-2.5 ${cardBg}`} aria-label="Trending topics">
-                  <div className="flex items-center gap-1.5">
-                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <h3 className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 shrink-0">Trending Topics</h3>
-                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar pl-1">
-                      {searchRes.hashtags.slice(0, 12).map((h) => (
-                        <button
-                          key={h.tag}
-                          onClick={() => setActiveHashtag(h.tag)}
-                          className="whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                        >
-                          #{h.tag} <span className="opacity-70">{h.post_count}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {/* Active Filter Banner */}
               {(activeCommunityId || activeHashtag) && (
                 <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm">
@@ -2653,16 +2632,21 @@ export default function KoraApp() {
                       );
                     })}
                   </select>
-                  {trendingTopics.length > 0 && (
-                    <div className="w-full flex items-center gap-1.5 overflow-x-auto pt-1.5 border-t border-[#222e35]">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${subtleText}`}>
-                        Topics:
-                      </span>
+                </div>
+              )}
+
+              {/* Trending Topics — inside the Trending tab, ranked for the selected range & country */}
+              {me && feedTab === "trending" && trendingTopics.length > 0 && !activeHashtag && (
+                <div className={`rounded-2xl border px-3 py-2.5 ${cardBg}`} aria-label="Trending topics">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <h3 className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 shrink-0">Trending Topics</h3>
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar pl-1">
                       {trendingTopics.map((t) => (
                         <button
-                          key={t.tag}
+                          key={t.kind + "_" + t.tag}
                           onClick={() => setActiveHashtag(activeHashtag === t.tag ? null : t.tag)}
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition ${
+                          className={`whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
                             activeHashtag === t.tag
                               ? "bg-emerald-600 text-white"
                               : "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
@@ -2672,7 +2656,7 @@ export default function KoraApp() {
                         </button>
                       ))}
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
 
@@ -2849,7 +2833,7 @@ export default function KoraApp() {
                 ) : (
                   <div className={`rounded-2xl border p-4 text-center space-y-2 ${cardBg} ${subtleText}`}>
                     <TrendingUp className="w-5 h-5 text-emerald-400 mx-auto" />
-                    <p className="text-xs">Trending Topics now live on your <b className="text-emerald-400">Home</b> feed.</p>
+                    <p className="text-xs">Trending Topics now live in the <b className="text-emerald-400">Trending</b> tab on Home.</p>
                     <button onClick={() => setView("home")} className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">
                       Go to Home
                     </button>
