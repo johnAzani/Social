@@ -378,6 +378,9 @@ const SCHEMA_STATEMENTS = [
     mime_type TEXT NOT NULL,
     size_bytes INTEGER NOT NULL,
     storage_path TEXT NOT NULL,
+    -- Declared upload surface (post/story/avatar/cover/chat/voice/store).
+    -- 'store' assets are paid deliverables and are never publicly readable.
+    purpose TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
@@ -569,6 +572,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN username_updated_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN media_uploads_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE messages ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN pinned_by TEXT NOT NULL DEFAULT ''",

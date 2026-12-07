@@ -98,7 +98,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const asset = await saveUploadedMedia(user.id, file);
+    const asset = await saveUploadedMedia(user.id, file, purpose);
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Upload failed";
