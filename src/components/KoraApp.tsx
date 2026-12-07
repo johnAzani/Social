@@ -6228,8 +6228,6 @@ function EditProfileModal({
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || "");
   const [coverUrl, setCoverUrl] = useState(user.cover_url || "");
   const [uploadingField, setUploadingField] = useState<null | "avatar" | "cover">(null);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
   const uploadProfileImage = async (file: File, kind: "avatar" | "cover") => {
@@ -6279,23 +6277,6 @@ function EditProfileModal({
     } else {
       setStatusMsg(d.error || "Could not save profile");
       if (Array.isArray(d.suggestions)) setUsernameSuggestions(d.suggestions);
-    }
-  };
-
-  const changePassword = async () => {
-    setStatusMsg("");
-    const res = await fetch("/api/users/me/password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setCurrentPassword("");
-      setNewPassword("");
-      setStatusMsg("Password updated!");
-    } else {
-      setStatusMsg(d.error || "Could not update password");
     }
   };
 
@@ -6373,28 +6354,10 @@ function EditProfileModal({
 
         <div className="pt-3 border-t border-zinc-800 space-y-2">
           <div className="text-xs font-bold text-emerald-400">Security & Data</div>
-          <input
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Current password"
-            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-xs"
-          />
-          <input
-            type="password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="New password (min 8 chars)"
-            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-xs"
-          />
-          <button
-            type="button"
-            onClick={changePassword}
-            className="w-full py-2 rounded-xl border border-emerald-500/40 text-emerald-400 text-xs font-semibold"
-          >
-            Update Password
-          </button>
-          {statusMsg && <div className="text-xs text-emerald-400">{statusMsg}</div>}
+          <p className="text-[11px] text-zinc-500 leading-relaxed">
+            You sign in with Google, so Kora never stores a password for your account.
+            Password and security settings live in your Google Account.
+          </p>
 
           <div className="flex gap-2 pt-2">
             <a
