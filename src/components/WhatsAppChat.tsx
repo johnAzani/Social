@@ -1123,7 +1123,7 @@ export default function WhatsAppChat({
                               {Number(m.pinned_at) > 0 ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                             </button>
                           )}
-                          {mine && (
+                          {(mine || isGroupAdmin) && (
                             <button
                               onClick={() => reactOrDelete(m.id, "delete")}
                               title="Delete"
