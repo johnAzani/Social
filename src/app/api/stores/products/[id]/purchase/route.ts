@@ -113,6 +113,8 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
   const platformFee = Math.round(amountCents * PLATFORM_FEE_RATE);
   const sellerEarning = amountCents - platformFee;
   const now = Date.now();
+  // Delivery moment: the sale is complete as soon as it is charged.
+  const deliveredAt = now;
   const txId = newId("tx");
   const txRef = `store_${now}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -153,20 +155,18 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
   };
 
-  // Every paid sale is escrowed. The seller is only ever paid from money the
-  // sale itself reserved, so a disputed or undelivered order can never leave a
-  // seller holding funds the buyer is owed. Escrow is released the moment the
-  // buyer confirms delivery, or automatically after the release window.
-  const useEscrow = sellerEarning > 0 && amountCents > 0;
-  const escrowCents = useEscrow ? sellerEarning : 0;
+  // Delivery is already proven above (the file exists / the link is usable), so
+  // the sale completes immediately: the seller is paid now and the order is
+  // marked delivered. Nothing is held back and nobody has to confirm anything —
+  // there is no "pending delivery" limbo for a buyer to sit in.
 
   const orderId = newId("ord");
   try {
     await db.run(
       `INSERT INTO store_orders (id, product_id, store_id, buyer_id, seller_id, amount_cents,
                                  platform_fee_cents, seller_earning_cents, transaction_id,
-                                 escrow_cents, confirmed_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                 escrow_cents, confirmed_at, released_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       orderId,
       productId,
       product.store_id,
@@ -176,10 +176,9 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       platformFee,
       sellerEarning,
       txId,
-      escrowCents,
-      // Free products are delivered instantly, so they are confirmed on the spot.
-      // Paid sales stay unconfirmed until the buyer confirms or auto-release.
-      amountCents === 0 ? now : null,
+      // Delivered the instant it is charged: nothing is held, nothing is pending.
+      deliveredAt,
+      deliveredAt,
       now
     );
   } catch (err) {
@@ -195,8 +194,8 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     return NextResponse.json({ error: "Purchase failed — please try again" }, { status: 500 });
   }
 
-  // Seller is paid immediately only when the money is not in escrow.
-  const paidOutNow = useEscrow ? 0 : sellerEarning;
+  // The seller is paid immediately — delivery has already been guaranteed.
+  const paidOutNow = sellerEarning;
 
   try {
     await db.run(
@@ -232,15 +231,13 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       actorId: user.id,
       type: "store_sale",
       entityId: orderId,
-      message: useEscrow
-        ? `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}. $${(sellerEarning / 100).toFixed(2)} is held in escrow and released as soon as the buyer confirms delivery.`
-        : `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
+      message: `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
     });
     await createNotification({
       userId: user.id,
       type: "store_purchase",
       entityId: orderId,
-      message: `“${product.title}” is yours — open Purchases to download it. Confirm delivery once you have it (it releases automatically after 7 days).`,
+      message: `“${product.title}” is yours — delivered instantly. Open Purchases to download it any time.`,
     });
   } catch (notifyErr) {
     console.error("store sale notification failed (non-fatal)", notifyErr);
@@ -249,7 +246,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
   return NextResponse.json({
     orderId,
     alreadyOwned: false,
-    escrow_cents: escrowCents,
+    delivered: true,
     seller_paid_now: paidOutNow,
   }, { status: 201 });
 }
