@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb, hashPasswordSync, newId } from "@/lib/db";
+import { logEvent } from "@/lib/analytics";
 import { hashToken, logAudit, SESSION_COOKIE } from "@/lib/auth";
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
@@ -110,6 +111,9 @@ export async function GET(req: Request) {
         now
       );
       await logAudit(id, "user.register_google", "user", id, username);
+      // Funnel step 1 — recorded where the account is created, so it cannot be
+      // missed because a redirect beat a client beacon.
+      void logEvent(id, "signup_complete");
       user = { id, is_suspended: 0 };
     } else {
       await logAudit(user.id, "user.login_google", "user", user.id);

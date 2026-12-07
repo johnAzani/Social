@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { sendTelegramArchive } from "@/lib/telegram";
+import { logEvent } from "@/lib/analytics";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -56,6 +57,8 @@ export async function POST(req: Request) {
 
   await logAudit(user.id, "report.create", targetType, targetId, reason);
   void sendTelegramArchive("alert", `[Kora Report] ${targetType}:${targetId} reported by @${user.username}: ${reason}`);
+
+  void logEvent(user.id, "report_created");
 
   return NextResponse.json({ id }, { status: 201 });
 }

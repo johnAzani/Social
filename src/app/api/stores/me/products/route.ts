@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
+import { logEvent } from "@/lib/analytics";
 
 /**
  * Delivery-link sanity check at listing time.
@@ -114,6 +115,8 @@ export async function POST(req: Request) {
     now,
     now
   );
+
+  void logEvent(user.id, "product_created");
 
   return NextResponse.json({ product: { id } }, { status: 201 });
 }

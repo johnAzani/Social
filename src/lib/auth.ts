@@ -19,6 +19,9 @@ export interface AuthUser {
   is_verified: number;
   /** Paid Pro badge expiry (ms). 0 or in the past = not Pro. */
   pro_until?: number;
+  /** Which terms+privacy version this account accepted ("" = never). */
+  policy_accepted_version?: string;
+  policy_accepted_at?: number;
   is_private: number;
   is_suspended: number;
   data_saver: number;
@@ -79,7 +82,10 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const row = await db.get<AuthUser>(
     `SELECT u.id, u.username, u.email, u.display_name, u.bio, u.location, u.website,
             u.avatar_url, u.cover_url, u.role, u.is_verified, u.is_private, u.is_suspended,
-            COALESCE(u.pro_until, 0) as pro_until, u.data_saver, u.created_at
+            COALESCE(u.pro_until, 0) as pro_until,
+            COALESCE(u.policy_accepted_version, '') as policy_accepted_version,
+            COALESCE(u.policy_accepted_at, 0) as policy_accepted_at,
+            u.data_saver, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,

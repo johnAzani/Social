@@ -1,41 +1,27 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { EVENTS, isEventName } from "@/lib/analytics";
 
 /**
- * POST /api/analytics — record one product event.
+ * POST /api/analytics — record one product event from the client.
  *
  * No third-party analytics: this is the minimum needed to answer "where do new
- * users fall out?" (signup → first post → first follow → first purchase). The
- * event name is validated against a fixed list so the table can't be used as
- * arbitrary key-value storage, and no free-form payload is accepted.
+ * users fall out?". The event name is validated against the shared whitelist in
+ * `src/lib/analytics.ts` (unknown name → 400) and no free-form payload is
+ * accepted, so the table cannot be used as arbitrary key-value storage.
+ *
+ * The server also records events itself at the point an action really happens;
+ * this endpoint only exists for things only the client can know (app opened).
  */
-const EVENTS = [
-  "app_open",
-  "signup_complete",
-  "post_created",
-  "comment_created",
-  "follow_created",
-  "story_created",
-  "message_sent",
-  "store_created",
-  "product_created",
-  "purchase_completed",
-  "pro_purchased",
-  "tip_sent",
-  "report_created",
-] as const;
-
-type EventName = (typeof EVENTS)[number];
-
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ ok: false }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
-  const name = String(body.event || "").trim() as EventName;
-  if (!EVENTS.includes(name)) {
-    return NextResponse.json({ error: "Unknown event" }, { status: 400 });
+  const name = String(body.event || "").trim();
+  if (!isEventName(name)) {
+    return NextResponse.json({ error: "Unknown event", allowed: EVENTS }, { status: 400 });
   }
 
   // A single platform string is enough for device-mix questions; no fingerprinting.

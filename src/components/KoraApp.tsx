@@ -179,6 +179,10 @@ export default function KoraApp() {
   // neutral placeholder instead of the logged-out "Sign in" button — a refresh must never
   // flash "signed out" at an already signed-in user.
   const [meResolved, setMeResolved] = useState(false);
+  // Which terms+privacy version the server considers current, and whether this
+  // account has accepted it. Until it has, the app shows a blocking consent card.
+  const [policyVersion, setPolicyVersion] = useState("");
+  const [policyAccepting, setPolicyAccepting] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -546,6 +550,7 @@ export default function KoraApp() {
       if (res.ok) {
         const data = await res.json();
         const serverUser: User | null = data.user || null;
+        if (typeof data.policy_version === "string") setPolicyVersion(data.policy_version);
         setMe((prev) => (JSON.stringify(prev) === JSON.stringify(serverUser) ? prev : serverUser));
         cacheSet("me", serverUser);
         if (serverUser) {
@@ -558,6 +563,28 @@ export default function KoraApp() {
       setMeResolved(true);
     }
   }, []);
+
+  const acceptPolicy = useCallback(async () => {
+    setPolicyAccepting(true);
+    try {
+      const res = await fetch("/api/legal/accept", { method: "POST" });
+      if (!res.ok) {
+        showToast("Could not record your acceptance. Check your connection and try again.");
+        return;
+      }
+      const d = (await res.json().catch(() => ({}))) as { version?: string };
+      setMe((prev) =>
+        prev
+          ? { ...prev, policy_accepted_version: d.version || policyVersion, policy_accepted_at: Date.now() }
+          : prev
+      );
+      showToast("Thanks — you're all set.");
+    } catch {
+      showToast("Network error — nothing was saved. Try again.");
+    } finally {
+      setPolicyAccepting(false);
+    }
+  }, [policyVersion, showToast]);
 
   // Ring buffer of recently shown post ids (this device) — sent to /api/feed as
   // `seen=` so the server can demote repeats instead of showing the identical
@@ -1252,14 +1279,27 @@ export default function KoraApp() {
     path: string;
     method: string;
     hits: number;
+    status: string;
+    fingerprint: string;
+    last_seen_at: number;
     created_at: number;
   };
+  type ErrorGroup = { fingerprint: string; group: string; occurrences: number; last_seen: number };
   const [trackedErrors, setTrackedErrors] = useState<ErrorEvent[]>([]);
+  const [errorGroups, setErrorGroups] = useState<ErrorGroup[]>([]);
+  const [errorOpenCount, setErrorOpenCount] = useState(0);
+  const [errorFilter, setErrorFilter] = useState<"open" | "resolved" | "all">("open");
 
   // Signup → first post → first follow → first message → first purchase, for the
   // last 30 days of accounts. Sourced from /api/admin/funnel.
   type FunnelStep = { step: string; label: string; count: number; pct_of_signups: number; pct_of_previous: number };
-  const [funnel, setFunnel] = useState<{ cohort_days: number; signups: number; funnel: FunnelStep[] } | null>(null);
+  const [funnel, setFunnel] = useState<{
+    cohort_days: number;
+    signups: number;
+    funnel: FunnelStep[];
+    tracking_since: number;
+    partial_cohort: boolean;
+  } | null>(null);
   const loadFunnel = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/funnel?cohort_days=30", { cache: "no-store" });
@@ -1271,15 +1311,42 @@ export default function KoraApp() {
 
   const loadErrors = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/errors?limit=25", { cache: "no-store" });
+      const res = await fetch(`/api/admin/errors?limit=25&status=${errorFilter}`, { cache: "no-store" });
       if (res.ok) {
-        const d = (await res.json()) as { errors?: ErrorEvent[] };
+        const d = (await res.json()) as {
+          errors?: ErrorEvent[];
+          grouped?: ErrorGroup[];
+          open_count?: number;
+        };
         setTrackedErrors(d.errors || []);
+        setErrorGroups(d.grouped || []);
+        setErrorOpenCount(Number(d.open_count || 0));
       }
     } catch {
       // the error console must never break the page it lives on
     }
-  }, []);
+  }, [errorFilter]);
+
+  /** Resolve (or reopen) one error group, or every open one. */
+  const setErrorStatus = useCallback(
+    async (ids: string[] | "all", status: "resolved" | "open") => {
+      try {
+        const res = await fetch("/api/admin/errors", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(ids === "all" ? { all: true, status } : { ids, status }),
+        });
+        if (!res.ok) {
+          showToast("Could not update the error log");
+          return;
+        }
+        await loadErrors();
+      } catch {
+        showToast("Network error — nothing changed");
+      }
+    },
+    [loadErrors, showToast]
+  );
 
   const clearErrors = useCallback(async () => {
     try {
@@ -1702,6 +1769,11 @@ export default function KoraApp() {
    * Fire-and-forget product event. Used to answer "where do new users drop off?"
    * without pulling in a third-party analytics SDK.
    */
+  /**
+   * Client-only events. Everything that happens on the server is recorded there,
+   * so this is only for things the server cannot see — currently `app_open`.
+   * A per-tab session guard stops a reload loop from inflating the count.
+   */
   const track = useCallback((event: string) => {
     if (typeof window === "undefined") return;
     void fetch("/api/analytics", {
@@ -1776,6 +1848,18 @@ export default function KoraApp() {
     if (uid) cacheSet(`onboarding_dismissed_${uid}`, true);
   }, []);
 
+  // `app_open` — once per tab session, after we know who the user is.
+  useEffect(() => {
+    if (!me?.id || typeof window === "undefined") return;
+    try {
+      if (window.sessionStorage.getItem("kora_app_open_sent") === "1") return;
+      window.sessionStorage.setItem("kora_app_open_sent", "1");
+    } catch {
+      return; // storage blocked: don't send a duplicate every render
+    }
+    track("app_open");
+  }, [me?.id, track]);
+
   // Signed in with nobody followed yet → fetch the follow shortlist once per account.
   useEffect(() => {
     if (me?.id) void loadOnboarding();
@@ -1802,7 +1886,8 @@ export default function KoraApp() {
         setWalletBalance(Number(d.new_balance_cents ?? walletBalance));
         setTipModal(null);
         await loadMe();
-        track(payload.type === "pro_subscription" ? "pro_purchased" : "tip_sent");
+        // pro_purchased / tip_sent are recorded server-side in /api/wallet/spend,
+        // so they are not double-counted from the client.
         showToast(
           payload.type === "pro_subscription"
             ? "Kora Pro active for 30 days!"
@@ -2161,6 +2246,11 @@ export default function KoraApp() {
   };
 
   const bgMain = dark ? "bg-[#0b141a] text-[#e9edef]" : "bg-zinc-50 text-zinc-900";
+  // Blocking consent gate: a signed-in account that has not accepted the current
+  // terms+privacy pair sees this instead of the app.
+  const needsPolicyAcceptance = Boolean(
+    me && policyVersion && String(me.policy_accepted_version || "") !== policyVersion
+  );
   const cardBg = dark ? "bg-zinc-900/90 border-zinc-800" : "bg-white border-zinc-200";
   const subtleText = dark ? "text-zinc-400" : "text-zinc-500";
   const inputBg = dark
@@ -2597,6 +2687,29 @@ export default function KoraApp() {
             Offline mode — viewing cached feed &amp; chats. New messages will sync automatically.
           </div>
         )}
+        {needsPolicyAcceptance && (
+          <div className="border-t border-emerald-500/30 bg-emerald-500/10">
+            <div className="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
+              <span className="font-semibold text-emerald-300 shrink-0">
+                We updated our Terms and Privacy Policy.
+              </span>
+              <a href="/legal/terms" target="_blank" rel="noreferrer" className="underline underline-offset-2 text-zinc-300 hover:text-emerald-300">
+                Read the Terms
+              </a>
+              <a href="/legal/privacy" target="_blank" rel="noreferrer" className="underline underline-offset-2 text-zinc-300 hover:text-emerald-300">
+                Read the Privacy Policy
+              </a>
+              <button
+                type="button"
+                onClick={() => void acceptPolicy()}
+                disabled={policyAccepting}
+                className="ml-auto px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-500 disabled:opacity-60"
+              >
+                {policyAccepting ? "Saving…" : "I accept"}
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main 3-Column Layout */}
@@ -2706,6 +2819,49 @@ export default function KoraApp() {
         </aside>
 
         {/* Center Main Stage */}
+        {needsPolicyAcceptance && (
+          <main className="md:col-span-6">
+            <div className={`rounded-2xl border p-6 space-y-4 ${cardBg} max-w-xl`}>
+              <h1 className="text-lg font-black">Before you carry on</h1>
+              <p className={`text-sm ${subtleText}`}>
+                Kora&apos;s Terms of Service and Privacy Policy have changed. Please read and accept
+                them to keep using Kora — this takes one tap.
+              </p>
+              <ul className={`text-xs space-y-1.5 list-disc pl-5 ${subtleText}`}>
+                <li>Digital products are delivered instantly and sales are final after delivery.</li>
+                <li>Kora Pro is a paid badge, not an identity verification.</li>
+                <li>Your messages are private to the conversation but not end-to-end encrypted.</li>
+                <li>You can export or delete your account from Settings at any time.</li>
+              </ul>
+              <div className="flex flex-wrap gap-3 text-xs">
+                <a href="/legal/terms" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-emerald-400">
+                  Terms of Service
+                </a>
+                <a href="/legal/privacy" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-emerald-400">
+                  Privacy Policy
+                </a>
+              </div>
+              <button
+                type="button"
+                onClick={() => void acceptPolicy()}
+                disabled={policyAccepting}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-60"
+              >
+                {policyAccepting ? "Saving…" : "I accept the Terms and Privacy Policy"}
+              </button>
+              {/* Never trap anyone: refusing must still let them leave. */}
+              <button
+                type="button"
+                onClick={() => void doLogout()}
+                className={`w-full text-xs font-semibold underline underline-offset-2 ${subtleText} hover:text-zinc-200`}
+              >
+                Don&apos;t accept — sign out
+              </button>
+            </div>
+          </main>
+        )}
+
+        {!needsPolicyAcceptance && (
         <main className="md:col-span-6 space-y-4">
           {/* HOME VIEW */}
           {view === "home" && (
@@ -4430,7 +4586,7 @@ export default function KoraApp() {
                   <div>
                     <h3 className="text-xs font-bold uppercase text-emerald-400">New-user funnel</h3>
                     <p className={`text-[10px] mt-0.5 ${subtleText}`}>
-                      Accounts created in the last {funnel?.cohort_days ?? 30} days, and what they actually did.
+                      Signups in the last {funnel?.cohort_days ?? 30} days, and what they actually did.
                     </p>
                   </div>
                   <button
@@ -4444,7 +4600,11 @@ export default function KoraApp() {
                 {!funnel ? (
                   <p className={`text-xs ${subtleText}`}>Loading…</p>
                 ) : funnel.signups === 0 ? (
-                  <p className={`text-xs ${subtleText}`}>No signups in this window.</p>
+                  <p className={`text-xs ${subtleText}`}>
+                    No signups recorded in this window. Events are only counted from{" "}
+                    {funnel.tracking_since ? new Date(funnel.tracking_since).toLocaleDateString() : "the first signup"},
+                    so this is empty until the next account is created.
+                  </p>
                 ) : (
                   <div className="space-y-1.5">
                     {funnel.funnel.map((f, i) => (
@@ -4463,6 +4623,14 @@ export default function KoraApp() {
                         </span>
                       </div>
                     ))}
+                    {funnel.partial_cohort && (
+                      <p className="text-[10px] text-amber-400/90 pt-1">
+                        Partial data: tracking began{" "}
+                        {funnel.tracking_since ? new Date(funnel.tracking_since).toLocaleDateString() : "recently"},
+                        so earlier signups are missing from the denominator. Percentages are only meaningful for
+                        cohorts after that date.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -4719,7 +4887,9 @@ export default function KoraApp() {
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase text-rose-400">Recent errors ({trackedErrors.length})</h3>
+                  <h3 className="text-xs font-bold uppercase text-rose-400">
+                    Errors {errorOpenCount > 0 ? `· ${errorOpenCount} open` : "· none open"}
+                  </h3>
                   <span className="flex items-center gap-2">
                     <button
                       type="button"
@@ -4728,6 +4898,15 @@ export default function KoraApp() {
                     >
                       Refresh
                     </button>
+                    {errorOpenCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void setErrorStatus("all", "resolved")}
+                        className="text-[10px] font-semibold underline underline-offset-2 text-emerald-400 hover:text-emerald-300"
+                      >
+                        Resolve all
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void clearErrors()}
@@ -4737,16 +4916,79 @@ export default function KoraApp() {
                     </button>
                   </span>
                 </div>
+
+                <div className="flex gap-1.5">
+                  {(["open", "resolved", "all"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setErrorFilter(f)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize transition ${
+                        errorFilter === f
+                          ? "bg-rose-500/20 text-rose-300"
+                          : `bg-zinc-800/40 ${subtleText} hover:text-zinc-200`
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Grouped view: what is actually happening, newest first */}
+                {errorGroups.length > 0 && errorFilter !== "resolved" && (
+                  <div className="space-y-1">
+                    {errorGroups.slice(0, 5).map((g) => (
+                      <div key={g.fingerprint} className="flex items-center gap-2 text-[10px]">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-bold shrink-0">
+                          ×{g.occurrences}
+                        </span>
+                        <span className="truncate flex-1" title={g.group}>
+                          {g.group}
+                        </span>
+                        <span className={`shrink-0 ${subtleText}`}>{new Date(g.last_seen).toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {trackedErrors.length === 0 ? (
-                  <p className={`text-xs ${subtleText}`}>No errors recorded. Tap Refresh.</p>
+                  <p className={`text-xs ${subtleText}`}>
+                    {errorFilter === "open"
+                      ? "No open errors. That is the state you want."
+                      : errorFilter === "resolved"
+                      ? "Nothing resolved yet."
+                      : "No errors recorded. Tap Refresh."}
+                  </p>
                 ) : (
                   trackedErrors.slice(0, 8).map((e) => (
                     <div key={e.id} className="text-[11px] p-2 rounded-xl bg-zinc-800/40 space-y-0.5">
-                      <div className="font-semibold text-rose-300 break-words">{e.message}</div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-rose-300 break-words min-w-0">{e.message}</div>
+                        <button
+                          type="button"
+                          onClick={() => void setErrorStatus([e.id], e.status === "resolved" ? "open" : "resolved")}
+                          className={`shrink-0 text-[10px] font-bold underline underline-offset-2 ${
+                            e.status === "resolved"
+                              ? "text-zinc-400 hover:text-zinc-200"
+                              : "text-emerald-400 hover:text-emerald-300"
+                          }`}
+                        >
+                          {e.status === "resolved" ? "Reopen" : "Resolve"}
+                        </button>
+                      </div>
                       <div className={`${subtleText} break-words`}>
                         {e.method} {e.path || "(no path)"} · {e.source}
-                        {e.hits > 1 ? ` · ×${e.hits}` : ""} · {new Date(e.created_at).toLocaleString()}
+                        {e.hits > 1 ? ` · ×${e.hits}` : ""} · last{" "}
+                        {new Date(e.last_seen_at || e.created_at).toLocaleString()}
                       </div>
+                      {e.detail && (
+                        <details className="mt-1">
+                          <summary className={`cursor-pointer ${subtleText}`}>stack</summary>
+                          <pre className="whitespace-pre-wrap break-words text-[10px] mt-1 text-zinc-400">
+                            {e.detail}
+                          </pre>
+                        </details>
+                      )}
                     </div>
                   ))
                 )}
@@ -4936,6 +5178,7 @@ export default function KoraApp() {
             </div>
           )}
         </main>
+        )}
 
         {/* Right Discovery Sidebar (Desktop) */}
         <aside className="hidden md:block md:col-span-3 space-y-4 sticky top-20 h-fit">

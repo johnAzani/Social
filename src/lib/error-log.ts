@@ -5,15 +5,39 @@
  * user reported it. This records failures where the admin console can surface
  * them.
  *
- * Deliberately boring in two ways:
+ * Deliberately boring in three ways:
  *  - Fire-and-forget: logging must never throw into a request path.
- *  - De-duplicated: identical (source, message) pairs collapse into one row with
- *    a hit counter instead of a row per occurrence, so a broken endpoint hit a
- *    thousand times costs one row, not a thousand.
+ *  - Grouped: errors are collapsed by a *normalised* message (ids, numbers and
+ *    quoted values replaced), so "user usr_9f2a not found" and "user usr_1c7b not
+ *    found" are one row with a hit counter rather than two rows nobody reads.
+ *  - Resolvable: an operator can mark a group resolved; if it happens again the
+ *    logger reopens it instead of silently starting a second row.
  *
- * Nothing here captures request bodies or tokens — messages and stack heads only.
+ * Nothing here captures request bodies, passwords or tokens — messages and a
+ * short stack head only.
  */
 export type ErrorSource = "request" | "server" | "client";
+
+/**
+ * Collapse the parts of a message that differ on every occurrence but mean the
+ * same thing: hex ids, UUIDs, long numbers, quoted strings and absolute paths.
+ *
+ * Stored instead of a hash so the admin console can show *why* two errors were
+ * grouped. Runs before the 500-char truncation.
+ */
+export function fingerprintOf(message: string): string {
+  return String(message || "unknown")
+    .toLowerCase()
+    .replace(/\b[0-9a-f]{8,}\b/g, "<id>")            // hex ids / hashes
+    .replace(/\b[a-z]{2,4}_[0-9a-z]{6,}\b/g, "<id>")  // prefixed ids: usr_9f2a…
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<uuid>")
+    .replace(/\d{3,}/g, "<n>")                        // counts, offsets, timestamps
+    .replace(/"[^"]{0,80}"/g, '"<str>"')              // quoted values
+    .replace(/'[^']{0,80}'/g, "'<str>'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
 
 export async function logError(params: {
   source: ErrorSource;
@@ -32,23 +56,29 @@ export async function logError(params: {
     const now = Date.now();
     const message = String(params.message || "Unknown error").slice(0, 500);
     const detail = String(params.detail || "").slice(0, 1500);
-    const method = String(params.method || "").slice(0, 10);
+    const method = String(params.method || "").toUpperCase().slice(0, 10);
     const path = String(params.path || "").slice(0, 200);
+    const fingerprint = fingerprintOf(message);
 
-    // Collapse repeats within the last hour into one row + hit count.
-    const existing = await db.get<{ id: string }>(
-      `SELECT id FROM error_events
-       WHERE source = ? AND message = ? AND path = ? AND created_at > ?
+    // Group repeats within the last 24 hours into one row + hit count. A
+    // resolved group is reopened rather than duplicated — "it came back" is
+    // information an operator needs.
+    const existing = await db.get<{ id: string; status: string }>(
+      `SELECT id, status FROM error_events
+       WHERE source = ? AND fingerprint = ? AND path = ?
+         AND created_at > ?
        LIMIT 1`,
       params.source,
-      message,
+      fingerprint,
       path,
-      now - 60 * 60 * 1000
+      now - 24 * 60 * 60 * 1000
     );
 
     if (existing) {
       await db.run(
-        "UPDATE error_events SET hits = hits + 1, created_at = ? WHERE id = ?",
+        `UPDATE error_events
+         SET hits = hits + 1, last_seen_at = ?, status = 'open'
+         WHERE id = ?`,
         now,
         existing.id
       );
@@ -56,8 +86,9 @@ export async function logError(params: {
     }
 
     await db.run(
-      `INSERT INTO error_events (id, source, message, detail, method, path, user_id, hits, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      `INSERT INTO error_events
+         (id, source, message, detail, method, path, user_id, hits, fingerprint, status, last_seen_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'open', ?, ?)`,
       newId("err"),
       params.source,
       message,
@@ -65,6 +96,8 @@ export async function logError(params: {
       method,
       path,
       params.userId || "",
+      fingerprint,
+      now,
       now
     );
   } catch {
