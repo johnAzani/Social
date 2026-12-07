@@ -127,6 +127,7 @@ export default function GroupInfoSheet({
   });
 
   const isAdmin = info?.my_role === "admin";
+  const isCreator = Boolean(me && info?.conversation.created_by === me.id);
 
   const addMembers = async () => {
     if (picked.length === 0) return;
@@ -506,10 +507,10 @@ export default function GroupInfoSheet({
                             <>
                               {storeName} · <span className="text-amber-400">@{storeHandle}</span>
                             </>
-                          ) : isAdmin ? (
+                          ) : isCreator ? (
                             "Sell your digital products to this group"
                           ) : (
-                            "No store connected yet"
+                            "No store connected yet — only the group owner can add one"
                           )}
                         </p>
                       </div>
@@ -524,7 +525,7 @@ export default function GroupInfoSheet({
                           Visit
                         </button>
                       )}
-                      {isAdmin && (
+                      {isCreator && (
                         <button
                           type="button"
                           disabled={storeBusy}
