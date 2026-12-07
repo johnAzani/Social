@@ -45,3 +45,21 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ errors, grouped: byMessage });
 }
+
+/**
+ * DELETE /api/admin/errors — clear the feed.
+ *
+ * Deliberately a full wipe with no per-row delete: the de-duplication means one
+ * row can stand for thousands of occurrences, so "delete this one" is not a
+ * thing an operator can reason about. If an error is still happening it comes
+ * straight back.
+ */
+export async function DELETE() {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+
+  const db = await getDb();
+  const res = await db.run("DELETE FROM error_events");
+  return NextResponse.json({ ok: true, cleared: res.changes });
+}

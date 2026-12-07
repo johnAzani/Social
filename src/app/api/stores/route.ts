@@ -20,8 +20,12 @@ function slugify(name: string): string {
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
-  if (!(await rateLimit(`store_create:${user.id}`, 5, 60 * 60 * 1000)).allowed) {
-    return NextResponse.json({ error: "Too many attempts — try again later" }, { status: 429 });
+  const storeLimit = await rateLimit(`store_create:${user.id}`, 5, 60 * 60 * 1000);
+  if (!storeLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many attempts — try again later", retry_after: storeLimit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(storeLimit.retryAfterSeconds) } }
+    );
   }
 
   const body = await req.json().catch(() => ({}));

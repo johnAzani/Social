@@ -8,8 +8,12 @@ export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  if (!(await rateLimit(`post:${user.id}`, 15, 60_000)).allowed) {
-    return NextResponse.json({ error: "Posting too fast. Please wait a moment." }, { status: 429 });
+  const postLimit = await rateLimit(`post:${user.id}`, 15, 60_000);
+  if (!postLimit.allowed) {
+    return NextResponse.json(
+      { error: "Posting too fast. Please wait a moment.", retry_after: postLimit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(postLimit.retryAfterSeconds) } }
+    );
   }
 
   const body = await req.json();

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
+import { logEvent } from "@/lib/analytics";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -135,6 +136,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, id);
   await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", now, id, user.id);
+  // Funnel marker (one row per sent message; the funnel query counts distinct users).
+  void logEvent(user.id, "message_sent");
 
   // Chat messages use the Chat tab unread badge & mobile device notifications — never spam the social Bell feed.
 

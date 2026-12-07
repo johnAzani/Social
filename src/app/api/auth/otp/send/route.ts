@@ -7,8 +7,12 @@ import { rateLimit } from "@/lib/rate-limit";
 export async function POST(req: Request) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "local";
-    if (!(await rateLimit(`otp:${ip}`, 5, 300_000)).allowed) {
-      return NextResponse.json({ error: "Too many OTP requests. Please wait a few minutes." }, { status: 429 });
+    const otpLimit = await rateLimit(`otp:${ip}`, 5, 300_000);
+    if (!otpLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many OTP requests. Please wait a few minutes.", retry_after: otpLimit.retryAfterSeconds },
+        { status: 429, headers: { "Retry-After": String(otpLimit.retryAfterSeconds) } }
+      );
     }
 
     const body = await req.json();
