@@ -2612,7 +2612,15 @@ export default function KoraApp() {
                   >
                     {trendCountry === "auto" && <option value="auto" disabled>📍 Detecting country…</option>}
                     <option value="GLOBAL">🌍 Global</option>
-                    {availableCountries.map((code) => {
+                    {/* The current selection must ALWAYS have a matching option — otherwise the
+                        browser silently displays the first option (Global) until availableCountries
+                        loads. Seeded with the persisted/detected country. */}
+                    {(trendCountry !== "auto" &&
+                      trendCountry !== "GLOBAL" &&
+                      !availableCountries.includes(trendCountry)
+                        ? [...availableCountries, trendCountry].sort()
+                        : availableCountries
+                    ).map((code) => {
                       const label =
                         typeof Intl !== "undefined" && Intl.DisplayNames
                           ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) || code
