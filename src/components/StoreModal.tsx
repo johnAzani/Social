@@ -49,7 +49,6 @@ type MyOrder = {
   download_url: string | null;
   delivery_link: string | null;
   confirmed_at: number | null;
-  escrow_cents: number;
   store_name: string;
   seller_username: string;
 };
@@ -93,31 +92,6 @@ export default function StoreModal({
       setOrdersLoaded(true);
     }
   }, []);
-
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-
-  const confirmDelivery = useCallback(
-    async (orderId: string, title: string) => {
-      const ok = window.confirm(
-        `Confirm you received “${title}”?\n\nThis marks the sale final — digital products can't be refunded after delivery. Make sure you have the file saved.`
-      );
-      if (!ok) return;
-      setConfirmingId(orderId);
-      try {
-        const res = await fetch(`/api/stores/orders/${orderId}/confirm`, { method: "POST" });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showToast(d.error || "Could not confirm delivery");
-          return;
-        }
-        showToast("Delivery confirmed — thank you!");
-        await loadOrders();
-      } finally {
-        setConfirmingId(null);
-      }
-    },
-    [loadOrders, showToast]
-  );
 
   const copyLink = useCallback(
     async (orderId: string, link: string) => {
@@ -189,13 +163,7 @@ export default function StoreModal({
   const [myStore, setMyStore] = useState<{ id: string; handle: string; name: string; description: string } | null>(null);
   const [myStoreLoaded, setMyStoreLoaded] = useState(false);
   const [myProducts, setMyProducts] = useState<MyProduct[]>([]);
-  const [myStats, setMyStats] = useState({
-    orders: 0,
-    earned_cents: 0,
-    escrow_cents: 0,
-    escrow_orders: 0,
-    next_release_at: null as number | null,
-  });
+  const [myStats, setMyStats] = useState({ orders: 0, earned_cents: 0 });
   const [storeName, setStoreName] = useState("");
   const [storeDesc, setStoreDesc] = useState("");
   const [creatingStore, setCreatingStore] = useState(false);
@@ -542,12 +510,7 @@ export default function StoreModal({
                       <div className="shrink-0 text-right">
                         <div className="text-base font-black tabular-nums text-emerald-400">{fmtUsd(myStats.earned_cents)}</div>
                         <div className={`text-[9px] uppercase tracking-wide ${subtleText}`}>earned · {myStats.orders} sold</div>
-                        {myStats.escrow_cents > 0 && (
-                          <div className={`text-[9px] mt-0.5 ${subtleText}`}>
-                            {fmtUsd(myStats.escrow_cents)} in escrow
-                            {myStats.next_release_at ? ` · releases ${new Date(myStats.next_release_at).toLocaleDateString()}` : ""}
-                          </div>
-                        )}
+
                       </div>
                     </div>
                   </div>
@@ -732,21 +695,10 @@ export default function StoreModal({
                       </div>
                     ) : null}
 
-                    {o.confirmed_at ? (
-                      <p className={`mt-2 text-[10px] ${subtleText}`}>
-                        <Check className="w-3 h-3 inline -mt-0.5 text-emerald-500" /> Delivery confirmed —{" "}
-                        {new Date(o.confirmed_at).toLocaleDateString()}
-                      </p>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={confirmingId === o.order_id}
-                        onClick={() => void confirmDelivery(o.order_id, o.title)}
-                        className="mt-2 text-[10px] font-semibold underline underline-offset-2 text-emerald-500 hover:text-emerald-400 disabled:opacity-50"
-                      >
-                        {confirmingId === o.order_id ? "Confirming…" : "Got it — confirm delivery"}
-                      </button>
-                    )}
+                    <p className={`mt-2 text-[10px] ${subtleText}`}>
+                      <Check className="w-3 h-3 inline -mt-0.5 text-emerald-500" /> Delivered{" "}
+                      {new Date(o.created_at).toLocaleDateString()} — yours to keep and re-download.
+                    </p>
                   </div>
                 ))
               )}

@@ -9,17 +9,8 @@ export async function GET() {
 
   const db = await getDb();
 
-  // Opportunistic escrow sweep: this endpoint is polled by the Purchases tab,
-  // so it doubles as the timer for auto-release (no cron needed).
-  try {
-    const { sweepAutoReleaseEscrow } = await import("@/lib/store-escrow");
-    await sweepAutoReleaseEscrow();
-  } catch {
-    // never block the purchases list on escrow housekeeping
-  }
-
   const orders = await db.all<Record<string, unknown>>(
-    `SELECT o.id as order_id, o.amount_cents, o.created_at, o.confirmed_at, o.escrow_cents,
+    `SELECT o.id as order_id, o.amount_cents, o.created_at, o.confirmed_at,
             sp.title, sp.description, sp.delivery_type, sp.delivery_link, sp.id as product_id,
             st.name as store_name, st.handle as store_handle,
             u.username as seller_username, u.display_name as seller_name
@@ -46,7 +37,6 @@ export async function GET() {
       download_url: o.delivery_type === "file" ? `/api/stores/orders/${o.order_id}/download` : null,
       delivery_link: o.delivery_type === "link" ? o.delivery_link : null,
       confirmed_at: o.confirmed_at ?? null,
-      escrow_cents: o.escrow_cents ?? 0,
       // Delivery stays available regardless of confirmation — a buyer can
       // always re-download what they own.
       store_name: o.store_name,
