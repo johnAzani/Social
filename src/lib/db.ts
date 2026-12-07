@@ -387,6 +387,9 @@ const SCHEMA_STATEMENTS = [
     -- Declared upload surface (post/story/avatar/cover/chat/voice/store).
     -- 'store' assets are paid deliverables and are never publicly readable.
     purpose TEXT NOT NULL DEFAULT '',
+    -- SHA-256 of the bytes, computed once at upload. Used as a strong ETag, which
+    -- is what makes gated media revalidatable instead of re-downloaded.
+    content_hash TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
@@ -632,6 +635,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN policy_accepted_version TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN policy_accepted_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE media_assets ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",
     "ALTER TABLE store_orders ADD COLUMN confirmed_at INTEGER",

@@ -82,6 +82,9 @@ jobs:
       - name: Feed pagination suite
         run: npm run test:feed
 
+      - name: Media caching suite
+        run: npm run test:media
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true

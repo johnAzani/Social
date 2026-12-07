@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getCloudflareBindings, getDb, newId } from "./db";
 
 const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" | "file" }> = {
@@ -59,6 +60,10 @@ export async function saveUploadedMedia(
     throw new Error("File content does not match declared file type");
   }
 
+  // Computed once, here, and stored: serving needs it to answer If-None-Match
+  // without re-hashing every request.
+  const contentHash = createHash("sha256").update(buffer).digest("hex");
+
   const id = newId("med");
   const filename = `${id}${spec.ext}`;
   const { MEDIA_BUCKET } = await getCloudflareBindings();
@@ -83,8 +88,8 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
@@ -92,6 +97,7 @@ export async function saveUploadedMedia(
     buffer.length,
     storagePath,
     purpose.trim().toLowerCase(),
+    contentHash,
     Date.now()
   );
 

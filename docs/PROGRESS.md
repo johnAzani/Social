@@ -117,3 +117,16 @@
 - [x] `tests/lib/testdb.mjs` resolves the database the app is actually using (`KORA_DB_PATH`, `data/kora.db`, or the miniflare D1 file) instead of every suite hard-coding the wrangler path. That hard-coding is why the tests could only ever run on one machine shape. CI sets `KORA_DB_PATH=./data/ci.db` so runs start empty and cannot inherit a dirty local DB.
 - [x] Verified locally against a genuinely empty database: all three suites pass through `next start` (`test:api` 13/13, `test:legal`, `test:feed`).
 - [x] `npm run test:all` runs everything in one shot.
+
+## Media caching + fixture reset (December 2026)
+
+### Gated media stops re-downloading itself
+- [x] Uploads now store a SHA-256 of the bytes (`media_assets.content_hash`), computed once at upload rather than per request.
+- [x] `GET /api/media/[id]` returns that hash as a **strong ETag** and honours `If-None-Match` with a 304 and an empty body. Public media was already `public, max-age=31536000, immutable`; gated media was `private, no-store`, which meant every scroll past a paid file or chat photo re-downloaded the whole thing — the opposite of a data-saver app.
+- [x] Gated media is now `private, max-age=3600, must-revalidate, no-transform`: scoped to one browser (never a shared CDN), revalidated instead of re-downloaded, and an expired copy is always re-checked so revoking access still takes effect.
+- [x] **Access is decided before the conditional is honoured.** A stranger presenting the owner's ETag gets 403, not 304 — a validator cannot be used to confirm or fetch a file you are not entitled to. Covered by `tests/media-cache.mjs` (`npm run test:media`, now in PR checks), along with the 401/403 split, the immutable public headers, and a stale ETag still returning bytes.
+
+### Test database can be cleaned up
+- [x] `scripts/reset-test-data.mjs` removes suite fixtures from a dev database. Dry run by default; `--apply` deletes.
+- [x] Matching is deliberately narrow: known fixture prefixes **and** a trailing digit. The first version matched `pro_*`, which would have deleted a real account called `pro_max` — caught by planting lookalike accounts before running it. Demo seed accounts (`kora`, `amara_dev`, `tunde_creates`, `zara_ai`) are never touched.
+- [x] Replaces the 32-user / 10-fixture-post dev database with the four seed accounts, so the admin dashboard and the new-user funnel show real numbers locally.
