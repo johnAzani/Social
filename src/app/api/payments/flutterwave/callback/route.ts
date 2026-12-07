@@ -98,7 +98,14 @@ export async function GET(req: NextRequest) {
       now
     );
   } else if (tx.type === "pro_subscription") {
-    await db.run("UPDATE users SET is_verified = 1, updated_at = ? WHERE id = ?", now, tx.user_id);
+    // Paid badge with an expiry — never is_verified (see /api/wallet/spend).
+    const PRO_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+    const row = await db.get<{ pro_until: number }>(
+      "SELECT COALESCE(pro_until, 0) as pro_until FROM users WHERE id = ?",
+      tx.user_id
+    );
+    const base = Math.max(now, Number(row?.pro_until || 0));
+    await db.run("UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ?", base + PRO_PERIOD_MS, now, tx.user_id);
     await db.run(
       `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
        VALUES (?, ?, ?, 'system', ?, ?, ?)`,
@@ -106,7 +113,7 @@ export async function GET(req: NextRequest) {
       tx.user_id,
       tx.user_id,
       tx.id,
-      "Welcome to Kora Pro! Your Verified Badge is now active.",
+      "Welcome to Kora Pro! Your Pro badge is active for 30 days.",
       now
     );
   } else if (tx.type === "boost" && tx.post_id) {

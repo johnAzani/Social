@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { destroySession, getCurrentUser, logAudit } from "@/lib/auth";
+import { deleteAccountCascade } from "@/lib/account-deletion";
 
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
@@ -124,9 +125,30 @@ export async function DELETE() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const db = await getDb();
+  // Audit before the row disappears, so the deletion itself is traceable.
   await logAudit(user.id, "user.delete_account", "user", user.id, user.username);
-  await db.run("DELETE FROM users WHERE id = ?", user.id);
+
+  // D1 doesn't enforce foreign keys by default, so `DELETE FROM users` left
+  // posts, messages and media behind and never touched R2. This removes the
+  // content, the files, and anonymises the money records that must survive.
+  const summary = await deleteAccountCascade(user.id, user.username);
+
+  await logAudit(
+    user.id,
+    "user.delete_account_completed",
+    "user",
+    user.id,
+    `${summary.mediaObjectsDeleted} media objects, ${summary.mediaObjectsFailed} failures`
+  );
+
   await destroySession();
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    deleted: {
+      posts: summary.rowsDeleted.posts || 0,
+      messages: summary.rowsDeleted.messages || 0,
+      media_files: summary.mediaObjectsDeleted,
+      media_failures: summary.mediaObjectsFailed,
+    },
+  });
 }

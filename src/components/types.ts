@@ -10,6 +10,8 @@ export interface User {
   cover_url: string;
   role: "user" | "moderator" | "admin";
   is_verified: number;
+  /** Paid Pro badge expiry (ms); 0 = not Pro. */
+  pro_until?: number;
   is_private: number;
   data_saver: number;
   created_at: number;
