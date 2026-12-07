@@ -13,6 +13,16 @@ export async function GET(req: Request) {
   const communityId = url.searchParams.get("communityId") || "";
   const hashtag = url.searchParams.get("hashtag") || "";
   const limit = Math.min(50, Math.max(5, Number(url.searchParams.get("limit") || 25)));
+  // Post ids the client has recently shown on its feed (this device). Used to
+  // demote repeats so the front page isn't identical on every visit.
+  const seenRaw = url.searchParams.get("seen") || "";
+  const seenIds = new Set(
+    seenRaw
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0 && t.length <= 64)
+      .slice(0, 300)
+  );
 
   const me = await getCurrentUser();
   const db = await getDb();
@@ -192,6 +202,7 @@ export async function GET(req: Request) {
       }
 
       const isFollowingAuthor = followingSet.has(authorId) ? 1 : 0;
+      const seenPenalty = seenIds.has(postId) ? 0.12 : 1;
       const score = computeFeedScore({
         created_at: Number(row.created_at),
         like_count: Number(row.like_count),
@@ -199,7 +210,7 @@ export async function GET(req: Request) {
         repost_count: Number(row.repost_count),
         is_following_author: isFollowingAuthor,
         post_type: String(row.post_type),
-      });
+      }) * seenPenalty;
 
       const likerRows =
         Number(row.like_count || 0) > 0
@@ -223,8 +234,36 @@ export async function GET(req: Request) {
     })
   );
 
-  if (tab === "foryou") {
-    enriched.sort((a, b) => b._score - a._score);
+  // Ranked tabs: sort by score, then re-order greedily so no single author
+  // dominates a run (divide by 1.7^timesAlreadyPicked). A slight random jitter
+  // keeps consecutive visits from producing the identical front page.
+  const rankTab = tab !== "bookmarks" && tab !== "trending";
+  if (rankTab) {
+    type Enriched = (Record<string, unknown> & { _score: number; author_id?: unknown; id?: unknown });
+    const items = enriched as unknown as Enriched[];
+    for (const item of items) {
+      item._score = item._score * (0.85 + Math.random() * 0.3);
+    }
+    items.sort((a, b) => b._score - a._score);
+    const remaining = [...items];
+    const picked: Enriched[] = [];
+    const authorPicks = new Map<string, number>();
+    while (remaining.length) {
+      let bestIdx = 0;
+      let bestVal = -Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const used = authorPicks.get(String(remaining[i].author_id)) || 0;
+        const val = remaining[i]._score / Math.pow(1.7, used);
+        if (val > bestVal) {
+          bestVal = val;
+          bestIdx = i;
+        }
+      }
+      const [chosen] = remaining.splice(bestIdx, 1);
+      authorPicks.set(String(chosen.author_id), (authorPicks.get(String(chosen.author_id)) || 0) + 1);
+      picked.push(chosen);
+    }
+    enriched.splice(0, enriched.length, ...(picked as unknown as typeof enriched));
   } else if (tab === "trending") {
     const COUNTRY_KEYWORDS: Record<string, string[]> = {
       NG: ["nigeria", "lagos", "abuja", "kano", "ibadan", "naija", "port harcourt"],
@@ -245,7 +284,7 @@ export async function GET(req: Request) {
         1;
       const hay = `${String(rec.author_location || "")} ${String(rec.content || "")}`.toLowerCase();
       const localBoost = keywords.length > 0 && keywords.some((k) => hay.includes(k)) ? 3 : 1;
-      return base * localBoost;
+      return base * localBoost * (seenIds.has(String(rec.id)) ? 0.3 : 1);
     };
     enriched.sort((a, b) => trendScore(b as Record<string, unknown>) - trendScore(a as Record<string, unknown>));
 
