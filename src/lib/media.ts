@@ -39,7 +39,11 @@ function verifyMagicBytes(buf: Buffer, mime: string): boolean {
   return false;
 }
 
-export async function saveUploadedMedia(uploaderId: string, file: File) {
+export async function saveUploadedMedia(
+  uploaderId: string,
+  file: File,
+  purpose: string = ""
+) {
   const spec = ALLOWED_TYPES[file.type];
   if (!spec) {
     throw new Error(`Unsupported file type: ${file.type || "unknown"}`);
@@ -79,14 +83,15 @@ export async function saveUploadedMedia(uploaderId: string, file: File) {
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
     file.type,
     buffer.length,
     storagePath,
+    purpose.trim().toLowerCase(),
     Date.now()
   );
 
