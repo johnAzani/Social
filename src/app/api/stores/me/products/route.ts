@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
-import { checkRateLimit, getCurrentUser } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
 
 /**
  * Delivery-link sanity check at listing time.
@@ -52,7 +53,7 @@ function checkDeliveryLink(raw: string): { ok: true } | { ok: false; error: stri
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
-  if (!checkRateLimit(`store_product:${user.id}`, 30, 60 * 60 * 1000)) {
+  if (!(await rateLimit(`store_product:${user.id}`, 30, 60 * 60 * 1000)).allowed) {
     return NextResponse.json({ error: "Too many products created — try again later" }, { status: 429 });
   }
 

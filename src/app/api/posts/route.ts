@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
-import { checkRateLimit, getCurrentUser } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  if (!checkRateLimit(`post:${user.id}`, 15, 60_000)) {
+  if (!(await rateLimit(`post:${user.id}`, 15, 60_000)).allowed) {
     return NextResponse.json({ error: "Posting too fast. Please wait a moment." }, { status: 429 });
   }
 

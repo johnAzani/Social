@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
-import { checkRateLimit, getCurrentUser } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
 
 function slugify(name: string): string {
   const base = name
@@ -18,7 +19,7 @@ function slugify(name: string): string {
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Please sign in first" }, { status: 401 });
-  if (!checkRateLimit(`store_create:${user.id}`, 5, 60 * 60 * 1000)) {
+  if (!(await rateLimit(`store_create:${user.id}`, 5, 60 * 60 * 1000)).allowed) {
     return NextResponse.json({ error: "Too many attempts — try again later" }, { status: 429 });
   }
 

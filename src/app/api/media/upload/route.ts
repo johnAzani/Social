@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit, getCurrentUser } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import { mediaKindForMime, saveUploadedMedia } from "@/lib/media";
 import { getDb } from "@/lib/db";
+import { rateLimit } from "@/lib/rate-limit";
 import {
   UPLOAD_CATEGORY_KEYS,
   UPLOAD_CATEGORY_LABELS,
@@ -93,7 +94,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if (!checkRateLimit(`upload:${user.id}`, 20, 60_000)) {
+  if (!(await rateLimit(`upload:${user.id}`, 20, 60_000)).allowed) {
     return NextResponse.json({ error: "Upload rate limit reached. Try again in a minute." }, { status: 429 });
   }
 
