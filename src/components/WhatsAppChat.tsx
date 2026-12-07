@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import SeeMoreText from "./SeeMoreText";
 import {
   ArrowLeft,
   Send,
@@ -1011,7 +1012,11 @@ export default function WhatsAppChat({
                             {m.media_url && m.media_mime?.startsWith("audio/") && (
                               <audio src={m.media_url} controls className="w-52 h-8 mb-1" />
                             )}
-                            {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
+                            {m.content && (
+                              <SeeMoreText className="whitespace-pre-wrap break-words" lines={6} buttonClassName="mt-1 text-[11px] font-bold text-emerald-400 hover:text-emerald-300">
+                                {m.content}
+                              </SeeMoreText>
+                            )}
                           </>
                         )}
 

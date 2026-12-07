@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import SeeMoreText from "./SeeMoreText";
 import { X, Heart, Reply, Trash2, Pencil, Send, Loader2 } from "lucide-react";
 import type { Comment, Post, User } from "./types";
 
@@ -291,7 +292,9 @@ export default function CommentsSheet({
               </div>
             </div>
           ) : (
-            <p className="text-xs mt-0.5 whitespace-pre-wrap break-words">{c.content}</p>
+            <SeeMoreText className="text-xs mt-0.5 whitespace-pre-wrap break-words" lines={4} buttonClassName="mt-0.5 text-[10px] font-bold text-emerald-400 hover:text-emerald-300">
+              {c.content}
+            </SeeMoreText>
           )}
 
           {!editing && (
