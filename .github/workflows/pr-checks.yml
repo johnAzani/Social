@@ -140,6 +140,14 @@ jobs:
       - name: Flutterwave callback suite
         run: npm run test:payment
 
+      # Same harness shape again, this time for money leaving: the payout route
+      # talks to Flutterwave's /v3/transfers and to its live FX quote, and the
+      # cases that matter (a lost reply, a failed transfer, a provider that cannot
+      # be asked) have to be produced deliberately. Both endpoints point at a
+      # loopback stub, which the app only honours for loopback origins.
+      - name: Withdrawal suite
+        run: npm run test:withdraw
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true

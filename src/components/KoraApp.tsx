@@ -341,6 +341,17 @@ export default function KoraApp() {
   const [withdrawAcctNum, setWithdrawAcctNum] = useState<string>("");
   const [withdrawAcctName, setWithdrawAcctName] = useState<string>("");
   const [withdrawing, setWithdrawing] = useState(false);
+  /**
+   * Idempotency key for the withdrawal the user is currently trying to make.
+   *
+   * Minted when a withdrawal is started and kept while its outcome is unknown
+   * (network error, or the server says it is still pending). Retrying then
+   * reuses it, so the server finds the first attempt instead of sending a second
+   * payout. Cleared on any definite outcome — paid, refunded, refused — because
+   * the next withdrawal the user starts is a new intent and must not be treated
+   * as a retry of this one.
+   */
+  const withdrawIntentKeyRef = useRef<string | null>(null);
   const [errorDialog, setErrorDialog] = useState<string | null>(null);
   const [openPostMenuId, setOpenPostMenuId] = useState<string | null>(null);
   const [editingPost, setEditingPost] = useState<{ id: string; content: string } | null>(null);
@@ -4307,10 +4318,21 @@ export default function KoraApp() {
                           const [bank_code, ngBankName] = withdrawBank.split("|");
                           const [domBankCode, domBankName] = domBank.split("|");
                           setWithdrawing(true);
+                          // One key per withdrawal intent; a retry of an unknown
+                          // outcome reuses it, so the money moves once.
+                          if (!withdrawIntentKeyRef.current) {
+                            withdrawIntentKeyRef.current =
+                              typeof crypto !== "undefined" && "randomUUID" in crypto
+                                ? crypto.randomUUID()
+                                : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+                          }
                           try {
                             const res = await fetch("/api/wallet/withdraw", {
                               method: "POST",
-                              headers: { "Content-Type": "application/json" },
+                              headers: {
+                                "Content-Type": "application/json",
+                                "Idempotency-Key": withdrawIntentKeyRef.current,
+                              },
                               body: JSON.stringify(
                                 isIntl
                                   ? {
@@ -4345,11 +4367,19 @@ export default function KoraApp() {
                             });
                             const data = await res.json();
                             if (!res.ok) {
+                              // 502 means the attempt was resolved (refunded), so the
+                              // next try is a new intent. A 5xx that is not a refusal
+                              // may be unknown, so keep the key.
+                              if (res.status < 500 || res.status === 502) withdrawIntentKeyRef.current = null;
                               showToast(data.error || "Withdrawal failed");
                             } else {
                               setWalletBalance(Number(data.new_balance_cents ?? walletBalance));
                               cacheSet("wallet_bal", Number(data.new_balance_cents ?? walletBalance));
                               if (data.saved_bank) setSavedBank(data.saved_bank);
+                              // Settled or refunded → done. Still pending → the
+                              // key stays so "try again" is a retry, not a second
+                              // payout.
+                              if (data.status !== "pending_payout") withdrawIntentKeyRef.current = null;
                               setShowWithdraw(false);
                               showToast(data.message || "Withdrawal submitted!");
                               void loadWallet();

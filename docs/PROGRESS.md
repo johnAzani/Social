@@ -544,3 +544,75 @@ callbacks credit twice and the notification is duplicated, which is the bug.
 **Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all nine suites green
 locally on a **fresh** database with `next start`, in CI's order, including the FCM
 and payment harnesses on their own.
+
+---
+
+## Money out survives a bad connection: withdrawals that cannot be lost (December 2026)
+
+#159 made a spend happen once per intent; #160 made a payment in happen once,
+atomically. Withdrawals were the last of the three, and the worst of them, because
+here the money leaves the building and the provider's answer can be lost on the
+way back.
+
+**The old shape.** Debit the wallet → POST `/v3/transfers` → write the ledger row,
+with a refund on any thrown error. Every step was reasonable and every pair of
+steps had a gap:
+
+- a crash after the debit left money gone from the wallet with no record of who it
+  was owed to and nothing that would ever retry it;
+- a timeout at the POST **refunded the wallet**, on the assumption that no transfer
+  had happened. Flutterwave's own error guidance says the opposite: a timeout does
+  not mean the request failed, it means you must look the transfer up. The refund
+  paid the creator twice — once in the wallet, once at the bank;
+- with no idempotency key, a retry after a dropped response was a second payout.
+
+And a fourth, which is not a crash at all: `pending_payout` was a dead end. The
+user was told "we'll process it shortly" and no code anywhere read those rows
+again. They were a promise nobody kept.
+
+**The new shape.** Validate → write the intent and the debit **in one atomic
+batch** → ask Flutterwave → record the answer. The row exists before any provider
+call, so a crash at any point leaves a `pending_payout` row that says exactly what
+is owed and to whom. The debit lives inside the INSERT's `SELECT ... WHERE
+wallet_balance_cents >= ?`, so a refused debit writes nothing at all: there is no
+path where a row says "refunded" for money that never moved.
+
+**Resolving the rows this creates** is the new `src/lib/withdrawals.ts`, and it
+never guesses. For each pending withdrawal it asks Flutterwave for the transfer by
+reference: found and successful → completed; found and failed → refund; **not
+found** → nothing was ever sent, so send it now (if recent) or close it out (if
+abandoned); **cannot ask** → change nothing and try later. The status flip guards
+the refund in the same batch, so concurrent sweeps refund once. It runs where the
+group-game sweep runs — on ordinary requests (`kickWithdrawalSettlement`, kicked
+from `GET /api/wallet`) — because that works identically on Workers, on a Node
+host, and in a test, with no scheduler to deploy. `POST /api/admin/withdrawals/settle`
+forces it, so a stuck payout is a button rather than a wait.
+
+The old code also charged `completed` when no Flutterwave key was configured, i.e.
+it reported a payout that never happened. That path now reports pending and says
+so.
+
+**Two contracts were tried and one was thrown away.** Deriving an idempotency key
+server-side from "same amount, same destination, same minute" looked clever and
+was wrong: it cannot tell a retry from a creator who wants to send $20 to their GTB
+account again, and silently replaying the second of those is its own bug. The key
+comes from the client, one per withdrawal the user starts (kept while the outcome
+is unknown, cleared on anything definite), exactly as `/api/wallet/spend` does.
+
+**`tests/withdrawals.mjs`** (`npm run test:withdraw`, 58 checks) against a
+stateful provider stub that can produce what the real API will not on demand: a
+successful transfer, a transfer created but whose reply is lost, a transfer the
+provider fails, a reference it has never seen, and a status endpoint that is down.
+Checked against the pre-fix route: **34 of 58 fail**, including the headline case —
+on a lost reply the old code marked the row `failed`, refunded the wallet, and the
+provider had already paid out.
+
+**Also fixed while here.** `fx-live.ts` hardcoded `api.flutterwave.com`, so the
+withdrawal's FX quote could not be exercised under test at all; it goes through the
+same loopback-only seam as the rest. `DbClient.batch()` now returns per-statement
+change counts, which is what lets a caller tell "I claimed this row" from "someone
+else already did".
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all eleven suites green
+locally on a **fresh** database with `next start`, in CI's order, including the FCM,
+payment and withdrawal harnesses on their own.

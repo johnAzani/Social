@@ -16,13 +16,14 @@
  * is destination units per 1 source unit.
  */
 
+import { flutterwaveApiBase } from "./flutterwave";
+
 export interface LiveTransferRate {
   rate: number; // destination units per 1 source unit
   sourceAmount: number; // amount debited from the source side
   destinationAmount: number;
 }
 
-const RATES_URL = "https://api.flutterwave.com/v3/transfers/rates";
 
 export async function getFlutterwaveTransferRate(args: {
   sourceCurrency: string;
@@ -36,7 +37,7 @@ export async function getFlutterwaveTransferRate(args: {
   const amount = Number(args.destinationAmount);
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
-  const url = `${RATES_URL}?amount=${encodeURIComponent(amount)}&destination_currency=${encodeURIComponent(dest)}&source_currency=${encodeURIComponent(src)}`;
+  const url = `${flutterwaveApiBase()}/v3/transfers/rates?amount=${encodeURIComponent(amount)}&destination_currency=${encodeURIComponent(dest)}&source_currency=${encodeURIComponent(src)}`;
   try {
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${flwKey}` },

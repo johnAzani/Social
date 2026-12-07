@@ -16,8 +16,10 @@ export interface DbClient {
    * gets an explicit BEGIN/COMMIT around the same statements.
    *
    * Values are positional params for `sql`; an entry without params is plain SQL.
+   * One `changes` count comes back per statement, in order, so a caller can tell
+   * whether a guarded UPDATE actually claimed the row it was aiming at.
    */
-  batch(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<void>;
+  batch(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<{ changes: number }[]>;
 }
 
 interface D1PreparedStatement {
@@ -117,7 +119,8 @@ function wrapD1(d1: D1Database): DbClient {
       const prepared = statements.map((s) =>
         s.params && s.params.length > 0 ? d1.prepare(s.sql).bind(...s.params) : d1.prepare(s.sql)
       );
-      await d1.batch(prepared);
+      const results = (await d1.batch(prepared)) as Array<{ meta?: { changes?: number } } | null>;
+      return (results || []).map((r) => ({ changes: Number(r?.meta?.changes ?? 0) }));
     },
   };
 }
@@ -154,12 +157,17 @@ async function getLocalSqliteClient(): Promise<DbClient> {
     async batch(statements) {
       rawDb.exec("BEGIN");
       try {
+        const changes: number[] = [];
         for (const s of statements) {
           const stmt = rawDb.prepare(s.sql);
-          if (s.params && s.params.length > 0) stmt.run(...s.params);
-          else stmt.run();
+          const info =
+            s.params && s.params.length > 0
+              ? stmt.run(...s.params)
+              : stmt.run();
+          changes.push(Number((info as { changes?: number | bigint })?.changes ?? 0));
         }
         rawDb.exec("COMMIT");
+        return changes.map((n) => ({ changes: n }));
       } catch (err) {
         rawDb.exec("ROLLBACK");
         throw err;
@@ -726,6 +734,8 @@ async function initSchema(db: DbClient) {
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_idempotency ON transactions(user_id, idempotency_key)",
     "CREATE INDEX IF NOT EXISTS idx_tx_user ON transactions(user_id, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_tx_recipient ON transactions(recipient_id, status)",
+    // The settlement sweep looks for withdrawals it still owes, oldest first.
+    "CREATE INDEX IF NOT EXISTS idx_tx_withdrawals ON transactions(type, status, created_at)",
     `CREATE TABLE IF NOT EXISTS comment_likes (
       comment_id TEXT NOT NULL,
       user_id TEXT NOT NULL,

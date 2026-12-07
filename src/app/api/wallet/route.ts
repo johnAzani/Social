@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { kickWithdrawalSettlement } from "@/lib/withdrawals";
 
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Reading the wallet is a natural moment to resolve payouts that are still in
+  // flight; never awaited, never able to fail this response.
+  kickWithdrawalSettlement();
 
   const db = await getDb();
   const row = await db.get<{
@@ -21,7 +26,8 @@ export async function GET() {
   const txs = await db.all(
     `SELECT id, type, amount_cents, platform_fee_cents, creator_earning_cents, status, created_at, user_id, recipient_id, post_id
      FROM transactions
-     WHERE (user_id = ? OR recipient_id = ?) AND status IN ('completed', 'pending_payout', 'pending')
+     WHERE (user_id = ? OR recipient_id = ?)
+       AND status IN ('completed', 'pending_payout', 'pending', 'refunded', 'failed')
      ORDER BY created_at DESC
      LIMIT 30`,
     user.id,
