@@ -82,6 +82,7 @@ import WhatsAppChat from "./WhatsAppChat";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
+import SeeMoreText from "./SeeMoreText";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 
 interface WalletTxItem {
@@ -2073,7 +2074,7 @@ export default function KoraApp() {
 
         return (
           <>
-            <p className="mt-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
+            <SeeMoreText className="mt-3 text-sm leading-relaxed whitespace-pre-wrap break-words" lines={5}>
               {post.content.split(/(#[a-zA-Z0-9_]+|https?:\/\/[^\s<]+|www\.[^\s<]+)/gi).map((part, i) => {
                 if (part.startsWith("#")) {
                   return (
@@ -2110,7 +2111,7 @@ export default function KoraApp() {
                 }
                 return <React.Fragment key={i}>{part}</React.Fragment>;
               })}
-            </p>
+            </SeeMoreText>
             {firstHref && firstHost && (
               <a
                 href={firstHref}
@@ -2801,7 +2802,9 @@ export default function KoraApp() {
                         </span>
                         <span className={`text-[10px] ${subtleText}`}>{timeAgo(p.created_at)}</span>
                       </div>
-                      <p className="text-sm mt-1 whitespace-pre-wrap break-words">{p.content}</p>
+                      <SeeMoreText className="text-sm mt-1 whitespace-pre-wrap break-words" lines={3}>
+                        {p.content}
+                      </SeeMoreText>
                     </button>
                   ))}
                 </div>
@@ -3130,7 +3133,11 @@ export default function KoraApp() {
                       {profileData.is_verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : null}
                     </div>
                     <div className={`text-xs ${subtleText}`}>@{profileData.username}</div>
-                    {profileData.bio && <p className="mt-2 text-sm">{profileData.bio}</p>}
+                    {profileData.bio && (
+                      <SeeMoreText className="mt-2 text-sm whitespace-pre-wrap break-words" lines={3}>
+                        {profileData.bio}
+                      </SeeMoreText>
+                    )}
                     <div className={`mt-2 flex flex-wrap gap-3 text-xs ${subtleText}`}>
                       {profileData.location && <span>📍 {profileData.location}</span>}
                       {profileData.website && (
