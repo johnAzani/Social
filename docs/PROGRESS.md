@@ -246,3 +246,38 @@ for production: a new key pair invalidates every existing browser subscription.
 across `test:api` (14), `test:legal`, `test:feed`, `test:media`, `test:notif`
 (12) and `test:push` (18 checks). The no-VAPID case was exercised deliberately
 and fails with an explicit message naming the two secrets.
+
+## Removing the stray "Gather" mockup and starting the KoraApp split (December 2026)
+
+The repository root carried `index.html`, `app.js` and `styles.css` — a static
+landing-page mockup for **"Gather — Your people, your place"**, a different
+product, unrelated to Kora and referenced by nothing in `src/`. Dead files are
+usually harmless; these were not, because of what shipped next to them.
+
+`.github/workflows/pages.yml` deployed that mockup with `path: .` — the **whole
+repository** — to GitHub Pages on `push: [arena/055c550f-social]`, a branch that
+no longer exists. `gh api repos/johnAzani/Social/pages` returns 404, so Pages was
+never enabled; but because `configure-pages` runs with `enablement: true`, the
+workflow could have *created* a public Pages site that serves `src/`, `docs/` and
+every other file in the tree. A dead page that aims a publishing pipeline at the
+source tree is a live problem, not a tidiness one.
+
+Removed all four. The Cloudflare Workers deploy, `render.yaml` and
+`build-apk.yml` are untouched.
+
+**First slice of the `KoraApp.tsx` split.** The notifications prompt — the code
+this thread started from — is now `src/components/NotificationsPrompt.tsx`
+(145 lines): a dumb view that owns only its own hint text and calls
+`shouldShowNotificationPrompt()` to decide whether it exists at all. `KoraApp`
+keeps the state and passes two callbacks, `requestNotifPermission` and
+`recheckNotifPermission`, so permission handling and the welcome push stay in one
+place. Net effect: -70 lines in `KoraApp.tsx` (7,275 → 7,206) and one component
+that can be reasoned about without scrolling through a 7,000-line file. The two
+duplicated inline permission handlers in the old card collapsed into shared
+callbacks. The now-unused `notifHint` state in `KoraApp` was deleted rather than
+left behind.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:all`
+green — `test:api` (14), `test:legal`, `test:feed`, `test:media`, `test:notif`
+(12), `test:push` (18); the render probe confirms the prompt is still absent
+from server HTML (0 occurrences), i.e. it continues to render client-side only.
