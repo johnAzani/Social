@@ -13,8 +13,23 @@ type MemberRow = {
 };
 
 async function loadGroup(db: Awaited<ReturnType<typeof getDb>>, id: string) {
-  return db.get<{ id: string; is_group: number; title: string; description: string; created_at: number; created_by: string }>(
-    "SELECT id, COALESCE(is_group,0) as is_group, COALESCE(title,'') as title, COALESCE(description,'') as description, COALESCE(only_admins_send,0) as only_admins_send, COALESCE(invite_code,'') as invite_code, created_at, COALESCE(created_by,'') as created_by FROM conversations WHERE id = ?",
+  return db.get<{
+    id: string;
+    is_group: number;
+    title: string;
+    description: string;
+    created_at: number;
+    created_by: string;
+    store_id: string;
+    store_handle: string | null;
+    store_name: string | null;
+  }>(
+    `SELECT c.id, COALESCE(c.is_group,0) as is_group, COALESCE(c.title,'') as title, COALESCE(c.description,'') as description,
+            COALESCE(c.only_admins_send,0) as only_admins_send, COALESCE(c.invite_code,'') as invite_code,
+            c.created_at, COALESCE(c.created_by,'') as created_by,
+            COALESCE(c.store_id,'') as store_id, st.handle as store_handle, st.name as store_name
+     FROM conversations c LEFT JOIN stores st ON st.id = COALESCE(c.store_id,'')
+     WHERE c.id = ?`,
     id
   );
 }
@@ -56,6 +71,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       description: group.description,
       created_at: group.created_at,
       created_by: group.created_by,
+      store_id: group.store_id || "",
+      store_handle: group.store_handle || "",
+      store_name: group.store_name || "",
     },
     members,
     my_role: Number(myRow?.is_admin || 0) ? "admin" : "member",

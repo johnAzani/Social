@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw } from "lucide-react";
+import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw, Store } from "lucide-react";
 import type { User } from "./types";
 import GroupQuizManager from "./GroupQuizManager";
 
@@ -16,7 +16,7 @@ type Member = {
 };
 
 type GroupInfo = {
-  conversation: { id: string; is_group: number; title: string; description: string; only_admins_send?: number; invite_code?: string; created_at: number; created_by: string };
+  conversation: { id: string; is_group: number; title: string; description: string; only_admins_send?: number; invite_code?: string; created_at: number; created_by: string; store_id?: string; store_handle?: string; store_name?: string };
   members: Member[];
   my_role: "admin" | "member";
   member_count: number;
@@ -56,6 +56,7 @@ export default function GroupInfoSheet({
   onClose,
   onChanged,
   onExited,
+  onOpenStore,
   showToast,
 }: {
   conversationId: string;
@@ -64,12 +65,14 @@ export default function GroupInfoSheet({
   onClose: () => void;
   onChanged: () => void;
   onExited: () => void;
+  onOpenStore?: (storeHandle?: string) => void;
   showToast: (msg: string) => void;
 }) {
   const [info, setInfo] = useState<GroupInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [storeBusy, setStoreBusy] = useState(false);
 
   const [adding, setAdding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -232,6 +235,33 @@ export default function GroupInfoSheet({
       onClose();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const toggleGroupStore = async (connect: boolean) => {
+    setStoreBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/store`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ connect }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        showToast(connect ? "Store connected — members will see it in the chat header" : "Store disconnected from the group");
+        void load();
+        onChanged();
+      } else if (res.status === 409 && d?.needsStore) {
+        showToast("Create your store first — opening the store…");
+        onOpenStore?.();
+      } else {
+        showToast(d?.error || "Could not update the group store");
+      }
+    } catch {
+      showToast("Could not update the group store — check your connection");
+    } finally {
+      setStoreBusy(false);
     }
   };
 
@@ -456,6 +486,62 @@ export default function GroupInfoSheet({
                   </span>
                 )}
               </div>
+
+              {/* Group store: owner/admins connect a storefront; all members see the icon in the chat header */}
+              {(() => {
+                const conv = info.conversation;
+                const storeHandle = conv.store_handle || "";
+                const storeName = conv.store_name || "";
+                const linked = Boolean(storeHandle);
+                return (
+                  <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+                        <Store className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">Group store</p>
+                        <p className={`text-[11px] truncate ${subtle}`}>
+                          {linked ? (
+                            <>
+                              {storeName} · <span className="text-amber-400">@{storeHandle}</span>
+                            </>
+                          ) : isAdmin ? (
+                            "Sell your digital products to this group"
+                          ) : (
+                            "No store connected yet"
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0 flex items-center gap-1.5">
+                      {linked && onOpenStore && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStore(storeHandle)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-400 text-[11px] font-bold hover:bg-amber-500/25"
+                        >
+                          Visit
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={storeBusy}
+                          onClick={() => void toggleGroupStore(!linked)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold disabled:opacity-60 ${
+                            linked
+                              ? "text-rose-400 hover:bg-rose-500/10"
+                              : "bg-amber-500 text-black hover:bg-amber-400"
+                          }`}
+                        >
+                          {storeBusy ? "…" : linked ? "Disconnect" : "Connect my store"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Add participants */}
               <button

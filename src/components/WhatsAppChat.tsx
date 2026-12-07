@@ -88,7 +88,7 @@ export default function WhatsAppChat({
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
   onOpenProfile?: (username: string) => void;
-  onOpenStore?: () => void;
+  onOpenStore?: (storeHandle?: string) => void;
   showToast: (msg: string) => void;
 }) {
   const [filter, setFilter] = useState("");
@@ -562,7 +562,7 @@ export default function WhatsAppChat({
                 </button>
                 {onOpenStore && (
                   <button
-                    onClick={onOpenStore}
+                    onClick={() => onOpenStore?.()}
                     title="Kora Store — sell digital products"
                     aria-label="Open Kora Store"
                     className="p-2 rounded-xl bg-amber-600/15 text-amber-400 hover:bg-amber-600/25"
@@ -760,6 +760,17 @@ export default function WhatsAppChat({
                     </div>
                   </div>
                 </button>
+                {activeConv.is_group && activeConv.store_handle ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenStore?.(activeConv.store_handle!)}
+                    title={`Visit @${activeConv.store_handle}'s store`}
+                    aria-label="Open the group store"
+                    className="p-2 rounded-full bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 shrink-0 active:scale-95 transition"
+                  >
+                    <Store className="w-5 h-5" />
+                  </button>
+                ) : null}
               </div>
 
               {/* Pinned messages banner (group chats; pinned by group admins, max 3) */}
@@ -1244,6 +1255,7 @@ export default function WhatsAppChat({
           conversationId={activeConvId}
           me={me}
           dark={dark}
+          onOpenStore={onOpenStore}
           onClose={() => setGroupInfoOpen(false)}
           onChanged={() => onReloadConversations()}
           onExited={() => {

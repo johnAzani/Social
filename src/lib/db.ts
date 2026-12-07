@@ -636,6 +636,9 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN only_admins_send INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversations ADD COLUMN invite_code TEXT DEFAULT ''",
+    // Group → creator-store link. Empty string = not connected. Groups are global;
+    // the store join supplies handle/name at read time.
+    "ALTER TABLE conversations ADD COLUMN store_id TEXT NOT NULL DEFAULT ''",
   ];
   for (const sql of additiveMigrations) {
     try {

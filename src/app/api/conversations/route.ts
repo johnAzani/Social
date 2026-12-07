@@ -27,10 +27,15 @@ export async function GET() {
     last_message_mime: string | null;
     last_message_at: number | null;
     unread_count: number;
+    store_id?: string;
+    store_handle?: string | null;
+    store_name?: string | null;
   }>(
     `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
             COALESCE(c.only_admins_send, 0) as only_admins_send,
             COALESCE(cm_me.is_admin, 0) as i_am_admin,
+            COALESCE(c.store_id, '') as store_id,
+            st.handle as store_handle, st.name as store_name,
             c.updated_at, cm_me.last_read_at,
             (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) as member_count,
             (SELECT CASE WHEN m.is_deleted = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
@@ -39,6 +44,7 @@ export async function GET() {
             (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at) as unread_count
      FROM conversations c
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
+     LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
      ORDER BY c.updated_at DESC`,
     user.id,
     user.id
@@ -49,6 +55,8 @@ export async function GET() {
       if (c.is_group) {
         return {
           ...c,
+          store_handle: c.store_handle || "",
+          store_name: c.store_name || "",
           peer_id: "",
           peer_username: "",
           peer_name: c.title || "Group Chat",
