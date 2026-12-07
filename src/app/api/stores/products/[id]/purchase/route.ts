@@ -153,14 +153,11 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
   };
 
-  // Can the seller cover this sale if it is contested? If their balance is
-  // already below their earning, the sale goes to escrow.
-  const sRow = await db.get<{ wallet_balance_cents?: number }>(
-    "SELECT wallet_balance_cents FROM users WHERE id = ?",
-    product.seller_id
-  );
-  const sellerBalance = Number(sRow?.wallet_balance_cents || 0);
-  const useEscrow = sellerEarning > 0 && sellerBalance < sellerEarning;
+  // Every paid sale is escrowed. The seller is only ever paid from money the
+  // sale itself reserved, so a disputed or undelivered order can never leave a
+  // seller holding funds the buyer is owed. Escrow is released the moment the
+  // buyer confirms delivery, or automatically after the release window.
+  const useEscrow = sellerEarning > 0 && amountCents > 0;
   const escrowCents = useEscrow ? sellerEarning : 0;
 
   const orderId = newId("ord");
@@ -181,6 +178,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       txId,
       escrowCents,
       // Free products are delivered instantly, so they are confirmed on the spot.
+      // Paid sales stay unconfirmed until the buyer confirms or auto-release.
       amountCents === 0 ? now : null,
       now
     );
@@ -235,14 +233,14 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       type: "store_sale",
       entityId: orderId,
       message: useEscrow
-        ? `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}. $${(sellerEarning / 100).toFixed(2)} is held in escrow until the buyer confirms delivery.`
+        ? `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}. $${(sellerEarning / 100).toFixed(2)} is held in escrow and released as soon as the buyer confirms delivery.`
         : `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
     });
     await createNotification({
       userId: user.id,
       type: "store_purchase",
       entityId: orderId,
-      message: `“${product.title}” is yours — open Purchases to download it. Confirm delivery once you have it.`,
+      message: `“${product.title}” is yours — open Purchases to download it. Confirm delivery once you have it (it releases automatically after 7 days).`,
     });
   } catch (notifyErr) {
     console.error("store sale notification failed (non-fatal)", notifyErr);

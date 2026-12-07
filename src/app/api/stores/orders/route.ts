@@ -8,6 +8,16 @@ export async function GET() {
   if (!user) return NextResponse.json({ orders: [] });
 
   const db = await getDb();
+
+  // Opportunistic escrow sweep: this endpoint is polled by the Purchases tab,
+  // so it doubles as the timer for auto-release (no cron needed).
+  try {
+    const { sweepAutoReleaseEscrow } = await import("@/lib/store-escrow");
+    await sweepAutoReleaseEscrow();
+  } catch {
+    // never block the purchases list on escrow housekeeping
+  }
+
   const orders = await db.all<Record<string, unknown>>(
     `SELECT o.id as order_id, o.amount_cents, o.created_at, o.confirmed_at, o.escrow_cents,
             sp.title, sp.description, sp.delivery_type, sp.delivery_link, sp.id as product_id,

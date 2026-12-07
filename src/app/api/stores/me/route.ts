@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { ESCROW_RELEASE_WINDOW_MS } from "@/lib/store-escrow";
 
 // GET /api/stores/me — my store, products and sales stats (seller view)
 export async function GET() {
@@ -40,10 +41,28 @@ export async function GET() {
     user.id
   );
 
+  // Money the sale reserved but hasn't paid out yet, so sellers can see what is
+  // pending and when it lands instead of wondering where their earnings went.
+  const escrow = await db.get<{ held: number; count: number; next_release: number | null }>(
+    `SELECT COALESCE(SUM(escrow_cents), 0) as held,
+            COUNT(*) as count,
+            MIN(created_at + ?) as next_release
+     FROM store_orders
+     WHERE seller_id = ? AND escrow_cents > 0 AND released_at IS NULL AND disputed_at IS NULL`,
+    ESCROW_RELEASE_WINDOW_MS,
+    user.id
+  );
+
   return NextResponse.json({
     store,
     products,
-    stats: { orders: Number(stats?.orders || 0), earned_cents: Number(stats?.earned || 0) },
+    stats: {
+      orders: Number(stats?.orders || 0),
+      earned_cents: Number(stats?.earned || 0),
+      escrow_cents: Number(escrow?.held || 0),
+      escrow_orders: Number(escrow?.count || 0),
+      next_release_at: escrow?.next_release ? Number(escrow.next_release) : null,
+    },
   });
 }
 
