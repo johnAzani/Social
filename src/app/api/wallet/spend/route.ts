@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
   const postId: string | null = body.postId ? String(body.postId) : null;
 
   if (type === "pro_subscription") {
-    amountCents = 200; // $2.00 — Kora Verified badge
+    amountCents = 200; // $2.00 — 30 days of the Kora Pro badge
   } else if (type === "boost") {
     amountCents = 100; // $1.00 — 72h boost
     if (!postId) return NextResponse.json({ error: "postId required" }, { status: 400 });
@@ -93,7 +93,13 @@ export async function POST(req: NextRequest) {
 
   // Fulfill immediately
   if (type === "pro_subscription") {
-    await db.run("UPDATE users SET is_verified = 1, updated_at = ? WHERE id = ?", now, user.id);
+    // Pro is a paid badge that EXPIRES — it must never be confused with real
+    // verification (is_verified), which only Kora staff can grant. Buying it
+    // extends the current period rather than resetting it.
+    const PRO_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+    const row = await db.get<{ pro_until: number }>("SELECT COALESCE(pro_until, 0) as pro_until FROM users WHERE id = ?", user.id);
+    const base = Math.max(now, Number(row?.pro_until || 0));
+    await db.run("UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ?", base + PRO_PERIOD_MS, now, user.id);
   } else if (type === "boost" && postId) {
     await db.run("UPDATE posts SET boosted_until = ? WHERE id = ?", now + 72 * 60 * 60 * 1000, postId);
   } else if (type === "tip" && recipientId) {

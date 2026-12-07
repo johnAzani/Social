@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
+import { logEvent } from "@/lib/analytics";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -88,5 +89,6 @@ export async function POST(req: Request) {
     await db.run("INSERT OR IGNORE INTO post_hashtags (post_id, hashtag_id) VALUES (?, ?)", id, existing.id);
   }
 
+  void logEvent(user.id, "post_created");
   return NextResponse.json({ id, created_at: now }, { status: 201 });
 }

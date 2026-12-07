@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
+import { logEvent } from "@/lib/analytics";
 
 function slugify(name: string): string {
   const base = name
@@ -57,5 +58,6 @@ export async function POST(req: Request) {
     now
   );
 
+  void logEvent(user.id, "store_created");
   return NextResponse.json({ store: { id, handle, name, description, created_at: now } }, { status: 201 });
 }

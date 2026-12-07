@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId, getCloudflareBindings } from "@/lib/db";
 import { getCurrentUser, createNotification } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
+import { logEvent } from "@/lib/analytics";
 
 const PLATFORM_FEE_RATE = 0.1; // 10% platform commission, same as tips
 
@@ -244,6 +245,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     console.error("store sale notification failed (non-fatal)", notifyErr);
   }
 
+  void logEvent(user.id, "purchase_completed");
   return NextResponse.json({
     orderId,
     alreadyOwned: false,

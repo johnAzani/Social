@@ -1222,6 +1222,32 @@ export default function KoraApp() {
   };
   const [reportContent, setReportContent] = useState<ReportContent | null>(null);
 
+  // Server errors captured by src/instrumentation.ts, surfaced here so a broken
+  // endpoint is visible before a user reports it.
+  type ErrorEvent = {
+    id: string;
+    source: string;
+    message: string;
+    detail: string;
+    path: string;
+    method: string;
+    hits: number;
+    created_at: number;
+  };
+  const [trackedErrors, setTrackedErrors] = useState<ErrorEvent[]>([]);
+
+  const loadErrors = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/errors?limit=25", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { errors?: ErrorEvent[] };
+        setTrackedErrors(d.errors || []);
+      }
+    } catch {
+      // the error console must never break the page it lives on
+    }
+  }, []);
+
   const openReportContent = useCallback(async (reportId: string) => {
     setReportContent((prev) => (prev && prev.report_id === reportId && !prev.error ? null : { report_id: reportId }));
     try {
@@ -1234,6 +1260,7 @@ export default function KoraApp() {
   }, []);
 
   const loadAdmin = useCallback(async () => {
+    void loadErrors();
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
@@ -1243,7 +1270,7 @@ export default function KoraApp() {
       const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
       setAdminAds(adsJson.campaigns || []);
     }
-  }, []);
+  }, [loadErrors]);
 
   const submitAdForm = useCallback(async (): Promise<void> => {
     setAdSaving(true);
@@ -1623,6 +1650,20 @@ export default function KoraApp() {
   }, [view, activeConvId, loadMessages]);
 
 
+  /**
+   * Fire-and-forget product event. Used to answer "where do new users drop off?"
+   * without pulling in a third-party analytics SDK.
+   */
+  const track = useCallback((event: string) => {
+    if (typeof window === "undefined") return;
+    void fetch("/api/analytics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event, platform: /android/i.test(navigator.userAgent) ? "android" : "web" }),
+      keepalive: true,
+    }).catch(() => {});
+  }, []);
+
   const spendFromWallet = async (payload: {
     type: "pro_subscription" | "tip" | "boost";
     amount?: number;
@@ -1643,9 +1684,10 @@ export default function KoraApp() {
         setWalletBalance(Number(d.new_balance_cents ?? walletBalance));
         setTipModal(null);
         await loadMe();
+        track(payload.type === "pro_subscription" ? "pro_purchased" : "tip_sent");
         showToast(
           payload.type === "pro_subscription"
-            ? "Verified Badge activated from Wallet!"
+            ? "Kora Pro active for 30 days!"
             : payload.type === "boost"
             ? "Post boosted for 72h from Wallet!"
             : "Tip sent instantly from Wallet!"
@@ -2496,15 +2538,27 @@ export default function KoraApp() {
             </button>
           )}
 
-          {me && !me.is_verified && (
+          {me && Number(me.pro_until || 0) <= Date.now() && !me.is_verified && (
             <button
               onClick={() => spendFromWallet({ type: "pro_subscription" })}
               disabled={paying}
-              title="Verified badge from your Kora Wallet"
+              title="30 days of the Kora Pro badge, paid from your Kora Wallet"
               className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Get Verified ($2)
+              Kora Pro — $2 / 30 days
+            </button>
+          )}
+
+          {me && Number(me.pro_until || 0) > Date.now() && (
+            <button
+              onClick={() => spendFromWallet({ type: "pro_subscription" })}
+              disabled={paying}
+              title="Extend Kora Pro by another 30 days"
+              className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold border border-amber-500/40 text-amber-400 transition disabled:opacity-60"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Pro until {new Date(Number(me.pro_until)).toLocaleDateString()} · extend $2
             </button>
           )}
 
@@ -3267,14 +3321,18 @@ export default function KoraApp() {
                       <div className={`text-xs truncate ${subtleText}`}>@{me.username} · {me.email}</div>
                     </div>
                   </div>
-                  {!me.is_verified && (
+                  {Number(me.pro_until || 0) > Date.now() ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-bold whitespace-nowrap">
+                      Pro · {new Date(Number(me.pro_until)).toLocaleDateString()}
+                    </span>
+                  ) : (
                     <button
                       onClick={() => spendFromWallet({ type: "pro_subscription" })}
                       disabled={paying}
-                      title="Verified badge from your Kora Wallet"
+                      title="30 days of the Kora Pro badge, paid from your Kora Wallet"
                       className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap disabled:opacity-60"
                     >
-                      Get Verified
+                      Go Pro · $2
                     </button>
                   )}
                 </div>
@@ -4413,6 +4471,32 @@ export default function KoraApp() {
                     })
                   )}
                 </div>
+              </div>
+
+              <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase text-rose-400">Recent errors ({trackedErrors.length})</h3>
+                  <button
+                    type="button"
+                    onClick={() => void loadErrors()}
+                    className="text-[10px] font-semibold underline underline-offset-2 text-zinc-400 hover:text-zinc-200"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {trackedErrors.length === 0 ? (
+                  <p className={`text-xs ${subtleText}`}>No errors recorded. Tap Refresh.</p>
+                ) : (
+                  trackedErrors.slice(0, 8).map((e) => (
+                    <div key={e.id} className="text-[11px] p-2 rounded-xl bg-zinc-800/40 space-y-0.5">
+                      <div className="font-semibold text-rose-300 break-words">{e.message}</div>
+                      <div className={`${subtleText} break-words`}>
+                        {e.method} {e.path || "(no path)"} · {e.source}
+                        {e.hits > 1 ? ` · ×${e.hits}` : ""} · {new Date(e.created_at).toLocaleString()}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
@@ -6463,6 +6547,15 @@ function EditProfileModal({
             >
               Delete Account
             </button>
+          </div>
+
+          <div className={`flex gap-3 pt-1 text-[10px] ${dark ? "text-zinc-500" : "text-zinc-500"}`}>
+            <a href="/legal/terms" className="underline underline-offset-2 hover:text-emerald-400">
+              Terms of Service
+            </a>
+            <a href="/legal/privacy" className="underline underline-offset-2 hover:text-emerald-400">
+              Privacy Policy
+            </a>
           </div>
         </div>
       </form>

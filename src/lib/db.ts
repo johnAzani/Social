@@ -168,6 +168,9 @@ const SCHEMA_STATEMENTS = [
     cover_url TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user',
     is_verified INTEGER NOT NULL DEFAULT 0,
+    -- Paid "Kora Pro" badge expiry (ms). 0 = never bought. Independent of
+    -- is_verified, which only staff can grant for real identity checks.
+    pro_until INTEGER NOT NULL DEFAULT 0,
     is_private INTEGER NOT NULL DEFAULT 0,
     is_suspended INTEGER NOT NULL DEFAULT 0,
     data_saver INTEGER NOT NULL DEFAULT 0,
@@ -394,6 +397,27 @@ const SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL,
     FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
+  `CREATE TABLE IF NOT EXISTS error_events (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    message TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT '',
+    hits INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_error_events_created ON error_events(created_at DESC)",
+  `CREATE TABLE IF NOT EXISTS analytics_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_analytics_event ON analytics_events(event, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_analytics_user ON analytics_events(user_id, event)",
   `CREATE TABLE IF NOT EXISTS rate_limits (
     key TEXT PRIMARY KEY,
     count INTEGER NOT NULL DEFAULT 0,
@@ -588,6 +612,9 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN username_updated_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
+    // Paid "Kora Pro" badge expiry. Deliberately separate from is_verified,
+    // which now means "identity confirmed" only.
+    "ALTER TABLE users ADD COLUMN pro_until INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",
