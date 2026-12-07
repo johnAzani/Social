@@ -9,9 +9,10 @@ name: PR checks
 #   - next build (catches route/JSX breakage that types alone miss)
 #   - the full API suites against a real server on a throwaway SQLite database
 #
-# The suites normally write fixtures into the dev database; here KORA_DB_PATH
-# points them at a fresh file, so CI starts empty every run and cannot inherit a
-# dirty local DB. See tests/lib/testdb.mjs.
+# The suites write fixtures into whichever database the server is actually using
+# (tests/lib/testdb.mjs resolves it the same way src/lib/db.ts does). On a clean
+# checkout that is an empty miniflare D1 file, so runs cannot inherit a dirty
+# local database.
 
 on:
   pull_request:
@@ -28,10 +29,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      KORA_DB_PATH: ./data/ci.db
       # Demo peers (amara_dev, tunde_creates, admin) are required by the E2E suite.
+      # The suite writes fixtures into whatever store the app is bound to; on this
+      # repo that is miniflare's D1 file, created fresh in the workspace on the
+      # first request, so each run starts empty without needing a reset step.
       KORA_SEED_DEMO: "1"
-      NODE_ENV: development
+      # NB: NODE_ENV is deliberately NOT set at job level. `next build` with
+      # NODE_ENV=development fails to prerender /404 ("<Html> should not be
+      # imported outside of pages/_document"), so it is scoped to the server
+      # step only, where `next start` needs it to skip the production guard.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,6 +61,8 @@ jobs:
       # serves the build from the step above; the schema and demo users are
       # created on the first request into an empty KORA_DB_PATH.
       - name: Start server
+        env:
+          NODE_ENV: development
         run: |
           npm run start > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
