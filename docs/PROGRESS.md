@@ -325,13 +325,28 @@ account it exits 1 with `status: missing` (demonstrated), and it cleans up its
 fixtures in a `finally` either way.
 
 **One real issue found while cleaning up.** Testing the refusal path against the
-demo server wrote two `fcm_not_configured` rows into `push_delivery_log` *for the
-demo account* — because a chat message logs a row per recipient whether or not
-FCM is configured. Harmless, but it is the same habit that makes logs unreadable
-over time. Removed; noted here rather than silently wiped.
+demo server wrote `fcm_not_configured` and `no_subscriptions` rows into
+`push_delivery_log` *for the demo account* — because a chat message logs a row per
+recipient and per channel whether or not either is configured. Harmless, but it is
+the same habit that makes logs unreadable over time, and it means every exploratory
+message to a real account leaves trace. Rows removed; noted here rather than
+silently wiped.
 
 **Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:api` (14),
 `test:legal`, `test:feed`, `test:media`, `test:notif` (12), `test:push` (18) all
 green against `npm run start`, and `test:fcm` (16 checks) green from its own
 harness. The PR workflow stops the shared server before the FCM suite and waits
 for :3000 to free up.
+
+**A CI failure worth recording.** The first run of this PR failed at
+"Stop server for FCM suite". The step killed the pid saved when the server started
+— but `npm run start` spawns `next-server` as a child, so that pid was npm's and
+the port stayed bound. Reproduced locally: kill the saved pid, `:3000` still
+listening. Teardown now reads the owner off the listening socket
+(`ss -ltnp | grep :3000 | grep -o 'pid=...'`) and kills that, for both the FCM
+hand-off and the final `if: always()` stop. Verified: port free in 1s.
+
+The first fix attempt also used `pkill -f next-server`, which matched **the step's
+own shell** (its command line contains that string) and terminated the step —
+visible as a `-1` exit. Removed; the socket kill alone is sufficient and cannot
+match itself.

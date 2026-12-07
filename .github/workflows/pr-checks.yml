@@ -68,12 +68,18 @@ jobs:
       - name: Generate throwaway VAPID keys
         run: node scripts/gen-vapid.mjs --github-env
 
+      # `npm run start` spawns next-server as a child, so the pid saved here is
+      # npm's — killing it leaves next-server holding :3000. The readiness and
+      # teardown steps below therefore work from the listening socket, not the pid,
+      # and KORA_STARTED_SERVER marks that this job is responsible for the server
+      # (the FCM suite needs it stopped, and must not be blamed for it).
       - name: Start server
         env:
           NODE_ENV: development
         run: |
+          # Marker for the teardown step: this job is the one that started a server.
+          echo "KORA_STARTED_SERVER=1" > /tmp/server.env
           npm run start > /tmp/server.log 2>&1 &
-          echo $! > /tmp/server.pid
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/health || true)
             if [ "$code" = "200" ]; then echo "server ready"; exit 0; fi
@@ -100,17 +106,21 @@ jobs:
         run: npm run test:push
 
       # The FCM suite cannot run against the server above: the app reads
-      # FCM_SERVICE_ACCOUNT and its endpoint overrides at boot. This harness
-      # stops nothing, so the server is stopped first, then it starts its own
-      # with a throwaway service account pointed at a local stub.
+      # FCM_SERVICE_ACCOUNT and its endpoint overrides at boot. That harness stops
+      # nothing, so the shared server is torn down here first and the harness
+      # starts its own with a throwaway service account pointed at a local stub.
       - name: Stop server for FCM suite
         run: |
-          kill "$(cat /tmp/server.pid)" 2>/dev/null || true
+          # Kill whatever owns :3000. Read the pid off the listening socket: the pid
+          # saved when the server started is npm's, and npm's child is the one bound.
+          for pid in $(ss -ltnp 2>/dev/null | grep ':3000 ' | grep -o 'pid=[0-9]*' | cut -d= -f2); do
+            kill "$pid" 2>/dev/null || true
+          done
           for i in $(seq 1 30); do
             ss -ltn 2>/dev/null | grep -q ':3000 ' || exit 0
             sleep 1
           done
-          echo "port 3000 still busy"; exit 1
+          echo "port 3000 still busy"; ss -ltnp 2>/dev/null | grep ':3000 '; exit 1
 
       - name: Android (FCM) push delivery suite
         run: npm run test:fcm
@@ -119,12 +129,16 @@ jobs:
         if: failure()
         run: tail -100 /tmp/server.log || true
 
+      # Belt and braces: whatever still holds :3000 (the shared server, or the FCM
+      # harness's own) goes away, again by socket owner rather than saved pid.
       - name: Stop server
         if: always()
         run: |
-          kill "$(cat /tmp/server.pid)" 2>/dev/null || true
-          # The FCM suite starts its own server; make sure nothing is left holding :3000.
+          for pid in $(ss -ltnp 2>/dev/null | grep ':3000 ' | grep -o 'pid=[0-9]*' | cut -d= -f2); do
+            kill "$pid" 2>/dev/null || true
+          done
           for i in $(seq 1 20); do
             ss -ltn 2>/dev/null | grep -q ':3000 ' || exit 0
             sleep 1
           done
+          ss -ltnp 2>/dev/null | grep ':3000 ' || true
