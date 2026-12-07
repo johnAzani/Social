@@ -189,7 +189,13 @@ export default function StoreModal({
   const [myStore, setMyStore] = useState<{ id: string; handle: string; name: string; description: string } | null>(null);
   const [myStoreLoaded, setMyStoreLoaded] = useState(false);
   const [myProducts, setMyProducts] = useState<MyProduct[]>([]);
-  const [myStats, setMyStats] = useState({ orders: 0, earned_cents: 0 });
+  const [myStats, setMyStats] = useState({
+    orders: 0,
+    earned_cents: 0,
+    escrow_cents: 0,
+    escrow_orders: 0,
+    next_release_at: null as number | null,
+  });
   const [storeName, setStoreName] = useState("");
   const [storeDesc, setStoreDesc] = useState("");
   const [creatingStore, setCreatingStore] = useState(false);
@@ -536,6 +542,12 @@ export default function StoreModal({
                       <div className="shrink-0 text-right">
                         <div className="text-base font-black tabular-nums text-emerald-400">{fmtUsd(myStats.earned_cents)}</div>
                         <div className={`text-[9px] uppercase tracking-wide ${subtleText}`}>earned · {myStats.orders} sold</div>
+                        {myStats.escrow_cents > 0 && (
+                          <div className={`text-[9px] mt-0.5 ${subtleText}`}>
+                            {fmtUsd(myStats.escrow_cents)} in escrow
+                            {myStats.next_release_at ? ` · releases ${new Date(myStats.next_release_at).toLocaleDateString()}` : ""}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
