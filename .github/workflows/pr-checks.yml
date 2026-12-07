@@ -1,0 +1,83 @@
+name: PR checks
+
+# Runs on every pull request into main — the deploy workflow only fires on push
+# to main, so until now every change was type-checked and end-to-end tested only
+# *after* it was already on production's path.
+#
+# What runs:
+#   - tsc --noEmit
+#   - next build (catches route/JSX breakage that types alone miss)
+#   - the full API suites against a real server on a throwaway SQLite database
+#
+# The suites normally write fixtures into the dev database; here KORA_DB_PATH
+# points them at a fresh file, so CI starts empty every run and cannot inherit a
+# dirty local DB. See tests/lib/testdb.mjs.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Type-check, build & API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KORA_DB_PATH: ./data/ci.db
+      # Demo peers (amara_dev, tunde_creates, admin) are required by the E2E suite.
+      KORA_SEED_DEMO: "1"
+      NODE_ENV: development
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+      # The server has to be running for the suites to talk to it. `next start`
+      # serves the build from the step above; the schema and demo users are
+      # created on the first request into an empty KORA_DB_PATH.
+      - name: Start server
+        run: |
+          npm run start > /tmp/server.log 2>&1 &
+          echo $! > /tmp/server.pid
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/health || true)
+            if [ "$code" = "200" ]; then echo "server ready"; exit 0; fi
+            sleep 2
+          done
+          echo "server did not become healthy"; tail -50 /tmp/server.log; exit 1
+
+      - name: API end-to-end suite
+        run: npm run test:api
+
+      - name: Legal, errors & analytics suite
+        run: npm run test:legal
+
+      - name: Feed pagination suite
+        run: npm run test:feed
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -100 /tmp/server.log || true
+
+      - name: Stop server
+        if: always()
+        run: kill "$(cat /tmp/server.pid)" 2>/dev/null || true

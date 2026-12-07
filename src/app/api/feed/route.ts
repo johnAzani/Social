@@ -13,6 +13,18 @@ export async function GET(req: Request) {
   const communityId = url.searchParams.get("communityId") || "";
   const hashtag = url.searchParams.get("hashtag") || "";
   const limit = Math.min(50, Math.max(5, Number(url.searchParams.get("limit") || 25)));
+  // Keyset cursor for "load more". Opaque pair of the last row's (created_at, id):
+  // keyset rather than OFFSET so a post being created mid-scroll cannot shift the
+  // window and silently skip or repeat rows. Ids are [A-Za-z0-9_], so "|" is safe.
+  const cursorRaw = (url.searchParams.get("cursor") || "").trim();
+  const cursor = (() => {
+    if (!cursorRaw || cursorRaw.length > 80) return null;
+    const [ts, ...rest] = cursorRaw.split("|");
+    const createdAt = Number(ts);
+    const id = rest.join("|");
+    if (!Number.isFinite(createdAt) || createdAt <= 0 || !id || id.length > 64) return null;
+    return { createdAt, id };
+  })();
   // Post ids the client has recently shown on its feed (this device). Used to
   // demote repeats so the front page isn't identical on every visit.
   const seenRaw = url.searchParams.get("seen") || "";
@@ -79,6 +91,13 @@ export async function GET(req: Request) {
     params.push(cutoff);
   }
 
+  // Older than the last row the client has: strictly older timestamp, or the same
+  // timestamp with a smaller id (ties are broken by id so no row is skipped).
+  if (cursor) {
+    where += " AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))";
+    params.push(cursor.createdAt, cursor.createdAt, cursor.id);
+  }
+
   // Backfill current signed-in user's real country if missing
   if (me && detectedCountry) {
     await db.run(
@@ -142,10 +161,15 @@ export async function GET(req: Request) {
      JOIN users u ON u.id = p.author_id
      LEFT JOIN communities c ON c.id = p.community_id
      WHERE ${where}
-     ORDER BY p.created_at DESC
+     ORDER BY p.created_at DESC, p.id DESC
      LIMIT ?`,
     ...params,
-    limit * 2
+    // Exactly one page. This used to over-fetch `limit * 2` and then throw half
+    // away after ranking, which made those posts unreachable forever once the
+    // feed became paginated: they were newer than the cursor, so the next page
+    // started below them. Ranking now happens inside the page, and the cursor is
+    // the oldest row actually returned.
+    limit
   );
 
   const followingSet = new Set<string>();
@@ -363,14 +387,40 @@ export async function GET(req: Request) {
     const trendingTopics = chosen;
 
     return NextResponse.json({
-      posts: enriched.slice(0, limit),
+      posts: enriched,
       trendingTopics,
+      cursor: cursorFor(enriched),
+      // `has_more` is exact: the query asked for one page, so a full page means
+      // there is probably more; an empty or short page is the end.
+      has_more: enriched.length === limit,
       meta: { detectedCountry, activeCountry, availableCountries, range },
     });
   }
 
   return NextResponse.json({
-    posts: enriched.slice(0, limit),
+    posts: enriched,
+    cursor: cursorFor(enriched),
+    has_more: enriched.length === limit,
     meta: { detectedCountry, activeCountry, range },
   });
+}
+
+/**
+ * The cursor for the next page: the oldest post in the page just returned.
+ *
+ * Deliberately not `posts[posts.length - 1]`: ranking reorders a page, so "the
+ * last item shown" is not "the oldest item fetched". Using the oldest row keeps
+ * the window moving monotonically even though the visible order moved.
+ */
+function cursorFor(posts: Array<Record<string, unknown>>): string | null {
+  let oldest: { createdAt: number; id: string } | null = null;
+  for (const p of posts) {
+    const createdAt = Number(p.created_at || 0);
+    const id = String(p.id || "");
+    if (!id || !createdAt) continue;
+    if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && id < oldest.id)) {
+      oldest = { createdAt, id };
+    }
+  }
+  return oldest ? `${oldest.createdAt}|${oldest.id}` : null;
 }

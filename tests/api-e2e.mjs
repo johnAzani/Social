@@ -27,11 +27,8 @@ async function api(path, opts = {}, cookie = "") {
  */
 async function googleUser({ username, email, displayName = "Test User" }) {
   const crypto = await import("node:crypto");
-  const { DatabaseSync } = await import("node:sqlite");
-  const { readdirSync } = await import("node:fs");
-  const dir = ".wrangler/state/v3/d1/miniflare-D1DatabaseObject";
-  const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
-  const db = new DatabaseSync(`${dir}/${file}`);
+  const { openTestDb } = await import("./lib/testdb.mjs");
+  const db = openTestDb();
 
   const now = Date.now();
   const id = `usr_${crypto.randomBytes(9).toString("hex")}`;
@@ -66,11 +63,8 @@ async function waitFor(path, cookie, label) {
 /** Creates the demo peers the suite follows/messages, if the dev DB lacks them. */
 async function ensureDemoUsers() {
   const crypto = await import("node:crypto");
-  const { DatabaseSync } = await import("node:sqlite");
-  const { readdirSync } = await import("node:fs");
-  const dir = ".wrangler/state/v3/d1/miniflare-D1DatabaseObject";
-  const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
-  const db = new DatabaseSync(`${dir}/${file}`);
+  const { openTestDb } = await import("./lib/testdb.mjs");
+  const db = openTestDb();
   const now = Date.now();
   for (const [id, uname] of [["usr_amara", "amara_dev"], ["usr_tunde", "tunde_creates"]]) {
     const found = db.prepare("SELECT id FROM users WHERE username = ?").get(uname);
