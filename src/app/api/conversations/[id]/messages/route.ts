@@ -214,7 +214,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     );
     const isGroupAdmin = Number(mem?.is_admin || 0) === 1 || user.role === "admin";
     if (!isGroupAdmin) {
-      return NextResponse.json({ error: "Only group admins can pin messages" }, { status: 403 });
+      return NextResponse.json(
+        { error: action === "unpin" ? "Only group admins can unpin messages" : "Only group admins can pin messages" },
+        { status: 403 }
+      );
     }
     if (action === "pin") {
       if (Number(msg.is_deleted) === 1) {
