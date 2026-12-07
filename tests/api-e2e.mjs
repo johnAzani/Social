@@ -19,24 +19,89 @@ async function api(path, opts = {}, cookie = "") {
   return { status: res.status, data, cookie: extractCookie(res) };
 }
 
+/**
+ * Sign-in is Google-only, so a test can't create an account through the API.
+ * Instead it writes the row exactly as /api/auth/google/callback would (random
+ * unguessable hash) and a session row with the real token hash — only the OAuth
+ * handshake itself is faked.
+ */
+async function googleUser({ username, email, displayName = "Test User" }) {
+  const crypto = await import("node:crypto");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readdirSync } = await import("node:fs");
+  const dir = ".wrangler/state/v3/d1/miniflare-D1DatabaseObject";
+  const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
+  const db = new DatabaseSync(`${dir}/${file}`);
+
+  const now = Date.now();
+  const id = `usr_${crypto.randomBytes(9).toString("hex")}`;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = `${salt}:${crypto.scryptSync(crypto.randomBytes(24).toString("hex"), salt, 64).toString("hex")}`;
+  db.prepare(
+    `INSERT INTO users (id, username, email, password_hash, display_name, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, username, email, hash, displayName, now, now);
+
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  db.prepare(
+    `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(`ses_${crypto.randomBytes(9).toString("hex")}`, id, tokenHash, "e2e", now + 7 * 864e5, now);
+  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+  db.close();
+  return `kora_session=${token}`;
+}
+
+/** Polls until the app (workerd D1) can actually see a fixture. */
+async function waitFor(path, cookie, label) {
+  for (let i = 0; i < 25; i++) {
+    const res = await api(path, {}, cookie);
+    if (res.status === 200) return res;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`fixture not visible to the app: ${label} (${path})`);
+}
+
+/** Creates the demo peers the suite follows/messages, if the dev DB lacks them. */
+async function ensureDemoUsers() {
+  const crypto = await import("node:crypto");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readdirSync } = await import("node:fs");
+  const dir = ".wrangler/state/v3/d1/miniflare-D1DatabaseObject";
+  const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
+  const db = new DatabaseSync(`${dir}/${file}`);
+  const now = Date.now();
+  for (const [id, uname] of [["usr_amara", "amara_dev"], ["usr_tunde", "tunde_creates"]]) {
+    const found = db.prepare("SELECT id FROM users WHERE username = ?").get(uname);
+    if (found) continue;
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = `${salt}:${crypto.scryptSync(crypto.randomBytes(24).toString("hex"), salt, 64).toString("hex")}`;
+    db.prepare(
+      `INSERT INTO users (id, username, email, password_hash, display_name, is_verified, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+    ).run(id, uname, `${uname}@kora.social`, hash, uname.replace("_", " "), now, now);
+  }
+  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+  db.close();
+}
+
 async function run() {
   const suffix = Date.now().toString().slice(-6);
   const username = `tester_${suffix}`;
   const email = `tester_${suffix}@kora.social`;
-  const password = "TestPassword123!";
 
-  // 1. Register
-  const reg = await api("/api/auth/register", {
-    method: "POST",
-    body: JSON.stringify({ username, email, display_name: "Test User", password }),
-  });
-  assert.equal(reg.status, 201, `Register failed: ${JSON.stringify(reg.data)}`);
-  const cookie = reg.cookie;
+  // 0. Fixtures the suite interacts with (normally seeded by KORA_SEED_DEMO=1)
+  await ensureDemoUsers();
+
+  // 1. Session (Google-created account fixture)
+  const cookie = await googleUser({ username, email });
   assert.ok(cookie.startsWith("kora_session="), "Missing session cookie");
 
   // 2. Me
-  const me = await api("/api/auth/me", {}, cookie);
+  const me = await waitFor("/api/auth/me", cookie, "session");
   assert.equal(me.data.user.username, username);
+  await waitFor("/api/users/amara_dev", cookie, "amara_dev");
 
   // 3. Edit Profile
   const edit = await api(
