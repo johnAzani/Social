@@ -1192,6 +1192,44 @@ deployed #169 the suite fails **2 of 19**.
 
 ---
 
+## The bottom bar is five again (December 2026)
+
+Requested: *"Remove the settings and profile icon you added to the bottom nav."*
+
+Correct attribution: #167 added a sixth slot to the phone bar —
+`{ id: "settings", icon: me ? Settings : UserIcon, label: me ? "Settings" : "You" }`
+— inside a wrapper that was still `grid grid-cols-5`. Six items in five columns is why
+it read as a profile icon wedged against the edge. **Removing it restores the bar that
+existed before #167**, byte for byte: Home, Search, ＋, Shorts, Chat. No grid change was
+needed, and none was made.
+
+This is a contract change, so it is recorded under rule 7 rather than quietly
+re-baselined. The reasoning, for the record:
+
+- **Five is the width budget.** The bar is `grid-cols-5` at `h-15`. A sixth target at
+  that height makes every tab narrower than a comfortable thumb target. Widening the
+  grid to six would have kept Settings reachable in one tap and made all six harder to
+  hit — the wrong trade on a phone.
+- **Nothing is stranded.** Both destinations stay one or two taps away on mobile:
+  Profile from the **header avatar** (`openProfile(me.username)`, present since before
+  #167), and Settings from **Profile → Settings** (the owner-only button on your own
+  profile). Desktop keeps its sidebar entry — that is `hidden md:flex` and was never
+  part of this.
+- **Signed-out visitors lose nothing.** The item was `You` → sign-in prompt when signed
+  out; the header's identity slot still does exactly that.
+
+`tests/bottom-nav.mjs` (new, 11 checks, `npm run test:bottomnav`, in CI before the
+back-navigation suite) renders the real shell with `react-dom/server` and asserts the
+bar's count, its destinations, and that the grid's column count matches the item count —
+the check that would have caught #167. It also asserts the two surviving routes to
+Settings, and says which of those are asserted on markup versus on source, because a
+server render is always the signed-out shell (`me` arrives in an effect).
+
+Rule 4: against the code before this change the suite is **7/11**, failing on the column
+count, the item count, the "no You item" and the destination list.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
