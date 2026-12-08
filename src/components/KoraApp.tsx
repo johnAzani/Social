@@ -71,6 +71,15 @@ import type {
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
+import {
+  DEFAULT_APPEARANCE,
+  dateLocale,
+  readAppearance,
+  resolveDark,
+  saveAppearance,
+  TEXT_SIZE_ROOT,
+  type AppearancePrefs,
+} from "@/lib/settings-prefs";
 import { type NotificationPermissionState } from "@/lib/notificationPrompt";
 import NotificationsPrompt from "./NotificationsPrompt";
 import {
@@ -87,6 +96,8 @@ import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpres
 import SeeMoreText from "./SeeMoreText";
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
+import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
+import { notifyPrefsFromRow, type NotifyPrefs } from "@/lib/notify-prefs";
 
 interface WalletTxItem {
   id: string;
@@ -179,7 +190,13 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
 }
 
 export default function KoraApp() {
-  const [dark, setDark] = useState(true);
+  // Appearance is a *device* preference, so it is read from storage rather than the
+  // database (see lib/settings-prefs.ts). It starts at the documented default and
+  // adopts what this device saved in the effect below — reading localStorage during
+  // the first render would hydrate differently on the server.
+  const [appearance, setAppearance] = useState<AppearancePrefs>(DEFAULT_APPEARANCE);
+  const [systemPrefersDark, setSystemPrefersDark] = useState(false);
+  const dark = resolveDark(appearance.theme, systemPrefersDark);
   const [dataSaver, setDataSaver] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [me, setMe] = useState<User | null>(null);
@@ -195,7 +212,6 @@ export default function KoraApp() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [view, setView] = useState<NavView>("home");
-  const viewHistoryRef = useRef<NavView[]>([]);
   const prevViewRef = useRef<NavView>("home");
   useEffect(() => {
     if (prevViewRef.current !== view) {
@@ -214,6 +230,45 @@ export default function KoraApp() {
       setView("home");
     }
   }, [view]);
+  // ── Appearance: adopt this device's saved choice, then keep it true ─────────
+  //
+  // Three jobs, all of them things the old `useState(true)` dark flag could not do:
+  //
+  //  1. **Remember.** The theme was `useState(true)`, so it reset to dark on every
+  //     single load and the Settings toggle was a control with no memory.
+  //  2. **Follow the OS when asked to.** `theme === "system"` re-resolves whenever the
+  //     device flips, not just at load — via one `matchMedia` listener.
+  //  3. **Scale text for real.** The app is written in rem-based `text-xs`/`text-sm`,
+  //     so setting the root font size is the one lever that reaches every screen.
+  //     A "Large text" option that only enlarged the settings labels would be a lie.
+  useEffect(() => {
+    const saved = readAppearance();
+    setAppearance(saved);
+    const mq =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    if (!mq) return;
+    setSystemPrefersDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Root font size + the background colour behind the app frame (visible on overscroll
+  // on iOS/Android, where the OS paints the area beyond the page). Both are inline
+  // styles so they apply before any component re-renders.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  }, [appearance.textSize, dark]);
+
+  const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
+    setAppearance(saveAppearance(patch));
+  }, []);
+
+  const viewHistoryRef = useRef<NavView[]>([]);
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountryRaw] = useState<string>(() => {
@@ -434,6 +489,11 @@ export default function KoraApp() {
   const [profileData, setProfileData] = useState<Profile | null>(null);
   const [profilePosts, setProfilePosts] = useState<Post[]>([]);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
+  // Settings is a hub, so the shell remembers which page is open. Kept on the shell
+  // rather than inside the hub because the wallet lives in the shell's own JSX (it
+  // owns the fund/withdraw state) and the two views have to agree.
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("index");
+  const [notifyPrefs, setNotifyPrefs] = useState<NotifyPrefs | null>(null);
 
   // Search
   const [searchQuery, setSearchQuery] = useState("");
@@ -2306,6 +2366,31 @@ export default function KoraApp() {
     }
   }, [me?.id, loadWallet]);
 
+  /**
+   * Delete the account from anywhere in Settings, with one confirmation.
+   *
+   * Same call the edit-profile sheet used (`DELETE /api/users/me` → cascade), but it
+   * used to leave the shell holding a deleted `me` until a manual reload, and the
+   * confirm text did not mention the balance that is forfeited.
+   */
+  const confirmDeleteAccount = useCallback(async () => {
+    const ok = window.confirm(
+      "Permanently delete your Kora account? Your posts, messages and wallet history are removed and any remaining balance is forfeited. This cannot be undone."
+    );
+    if (!ok) return;
+    try {
+      const res = await fetch("/api/users/me", { method: "DELETE" });
+      if (res.ok) {
+        cacheSet("me", null);
+        window.location.reload();
+      } else {
+        showToast("Could not delete the account — nothing was changed");
+      }
+    } catch {
+      showToast("Network error — nothing was deleted");
+    }
+  }, [showToast]);
+
   const toggleDataSaver = async () => {
     const next = !dataSaver;
     setDataSaver(next);
@@ -2318,6 +2403,140 @@ export default function KoraApp() {
       });
     }
   };
+
+  /**
+   * Persist a profile flag (private account, data saver) and report whether the server
+   * actually agreed.
+   *
+   * The old inline handlers called `loadMe()` and toasted optimistically, so a failed
+   * PATCH still told the user their account was private. This returns the truth and
+   * lets the caller decide what to say.
+   */
+  const saveProfileFlags = useCallback(
+    async (patch: { is_private?: boolean; data_saver?: boolean }): Promise<boolean> => {
+      const body = { ...patch } as Record<string, boolean>;
+      // Optimistic, then reconciled with the server's answer.
+      if (patch.data_saver !== undefined) setDataSaver(patch.data_saver);
+      setMe((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(patch.is_private !== undefined ? { is_private: patch.is_private ? 1 : 0 } : {}),
+              ...(patch.data_saver !== undefined ? { data_saver: patch.data_saver ? 1 : 0 } : {}),
+            }
+          : prev
+      );
+      try {
+        const res = await fetch("/api/users/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          await loadMe(); // put the UI back to what the server actually holds
+          return false;
+        }
+        const data = (await res.json().catch(() => ({}))) as { user?: User };
+        if (data.user) {
+          setMe((prev) => (prev ? { ...prev, is_private: Number(data.user?.is_private ?? prev.is_private), data_saver: Number(data.user?.data_saver ?? prev.data_saver) } : prev));
+          cacheSet("me", data.user);
+        }
+        if (patch.is_private !== undefined) {
+          showToast(patch.is_private ? "Account is now private" : "Account is now public");
+        } else if (patch.data_saver !== undefined) {
+          showToast(patch.data_saver ? "Data Saver ON" : "Data Saver OFF");
+        }
+        return true;
+      } catch {
+        await loadMe();
+        return false;
+      }
+    },
+    [loadMe, showToast]
+  );
+
+  // ── Notification preferences ───────────────────────────────────────────────
+  // Read from the server (not localStorage) because the same switches must gate push
+  // from every device, including chat and payout notices sent by the server.
+  useEffect(() => {
+    if (!me?.id) {
+      setNotifyPrefs(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/users/me", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { user?: Record<string, unknown> | null };
+        if (!cancelled && data.user) setNotifyPrefs(notifyPrefsFromRow(data.user));
+      } catch {
+        // Offline: the switch renders as "unknown" rather than pretending to know.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [me?.id]);
+
+  const saveNotifyPrefs = useCallback(
+    async (patch: Partial<NotifyPrefs>): Promise<boolean> => {
+      const before = notifyPrefs;
+      // The column names are the wire format; `enabled` is `notify_enabled`.
+      const body: Record<string, number> = {};
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) continue;
+        body[k === "enabled" ? "notify_enabled" : `notify_${k}`] = v ? 1 : 0;
+      }
+      setNotifyPrefs((prev) => (prev ? { ...prev, ...patch } : prev));
+      try {
+        const res = await fetch("/api/users/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          setNotifyPrefs(before);
+          showToast("Could not save that preference — try again");
+          return false;
+        }
+        const data = (await res.json().catch(() => ({}))) as { user?: Record<string, unknown> };
+        if (data.user) setNotifyPrefs(notifyPrefsFromRow(data.user));
+        return true;
+      } catch {
+        setNotifyPrefs(before);
+        showToast("Network error — that preference was not saved");
+        return false;
+      }
+    },
+    [notifyPrefs, showToast]
+  );
+
+
+  /** Ask the browser for notification permission from Settings (reused by the prompt). */
+  const requestNotifications = useCallback(async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPerm(perm);
+      setNotifPromptDismissed(false);
+      if (me?.id) cacheSet(`notif_prompt_dismissed_${me.id}`, false);
+      if (perm === "granted") {
+        sendPhoneNotification(
+          "Welcome to Kora 🔔",
+          "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+          "kora-welcome",
+          { image: "/icons/notif-hero.jpg", url: "/" }
+        );
+        showToast("Notifications enabled");
+      } else if (perm === "denied") {
+        showToast("Blocked — allow Kora in your browser's Site settings, then tap again");
+      } else {
+        showToast("Permission not granted — try again and choose Allow");
+      }
+    } catch {
+      showToast("Couldn't open the permission prompt on this browser");
+    }
+  }, [me?.id, showToast, sendPhoneNotification]);
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFile = e.target.files?.[0];
@@ -3100,6 +3319,7 @@ export default function KoraApp() {
                 onClick={() => {
                   setActiveCommunityId(null);
                   setActiveHashtag(null);
+                  if (item.id === "settings") setSettingsPage("index");
                   setView(item.id as NavView);
                 }}
                 className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
@@ -3230,7 +3450,9 @@ export default function KoraApp() {
         )}
 
         {!needsPolicyAcceptance && (
-        <main className="md:col-span-6 space-y-4">
+        /* Settings gets the full desktop width: it is a hub of lists, and a six-column
+           gutter squeezed every row into ellipsis. Mobile is unchanged (grid-cols-1). */
+        <main className={`${view === "settings" ? "md:col-span-9" : "md:col-span-6"} space-y-4`}>
           {/* HOME VIEW */}
           {view === "home" && (
             <>
@@ -3954,7 +4176,10 @@ export default function KoraApp() {
                             Edit Profile
                           </button>
                           <button
-                            onClick={() => setView("settings")}
+                            onClick={() => {
+              setSettingsPage("index");
+              setView("settings");
+            }}
                             className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 text-xs font-semibold flex items-center gap-1"
                           >
                             <Settings className="w-3.5 h-3.5" /> Settings
@@ -4031,791 +4256,649 @@ export default function KoraApp() {
 
           {/* ADMIN DASHBOARD VIEW */}
           {/* SETTINGS VIEW */}
-          {view === "settings" && me && (
-            <div className="space-y-4">
-              <div className={`rounded-2xl border p-5 space-y-4 ${cardBg}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={goBack}
-                      aria-label="Go back"
-                      className="p-1.5 -ml-1 rounded-full hover:bg-white/10 active:scale-95 transition"
-                    >
-                      <ArrowLeft className="w-5 h-5" />
-                    </button>
-                    <div>
-                      <h2 className="text-lg font-bold flex items-center gap-2">
-                        <Settings className="w-5 h-5 text-emerald-400" />
-                        Settings
-                      </h2>
-                      <p className={`text-xs ${subtleText}`}>Account, privacy, data saver &amp; app preferences</p>
+          {/* SETTINGS — a hub of focused pages, not one long column. */}
+          {view === "settings" && me && settingsPage === "wallet" && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSettingsPage("index")}
+                  aria-label="Back to settings"
+                  className={`p-2 -ml-2 rounded-full ${dark ? "hover:bg-white/10" : "hover:bg-zinc-200"}`}
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="min-w-0">
+                  <h1 className="text-lg font-bold flex items-center gap-1.5">
+                    <Wallet className="w-5 h-5 text-emerald-400" /> Kora Wallet
+                  </h1>
+                  <p className={`text-[11px] ${subtleText}`}>Balance, funding, payouts and activity</p>
+                </div>
+              </div>
+
+              {/* Account + Pro card */}
+              <div className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${dark ? "border-[#222e35] bg-[#0b141a]/60" : "border-zinc-200 bg-zinc-50"}`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar name={me.display_name} url={me.avatar_url} />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                      {me.display_name}
+                      {me.is_verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : null}
                     </div>
+                    <div className={`text-xs truncate ${subtleText}`}>@{me.username}</div>
                   </div>
+                </div>
+                {Number(me.pro_until || 0) > Date.now() ? (
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-bold whitespace-nowrap">
+                    Pro · {new Date(Number(me.pro_until)).toLocaleDateString(dateLocale(appearance.dateStyle, undefined))}
+                  </span>
+                ) : (
                   <button
-                    onClick={() => setEditProfileOpen(true)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap"
+                    onClick={() => spendFromWallet({ type: "pro_subscription" })}
+                    disabled={paying}
+                    title="30 days of the Kora Pro badge, paid from your Kora Wallet"
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap disabled:opacity-60"
                   >
-                    Edit Profile &amp; @
+                    Go Pro · $2
                   </button>
-                </div>
+                )}
+              </div>
 
-                {/* Account Card */}
-                <div className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${dark ? "border-[#222e35] bg-[#0b141a]/60" : "border-zinc-200 bg-zinc-50"}`}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Avatar name={me.display_name} url={me.avatar_url} />
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold truncate flex items-center gap-1.5">
-                        {me.display_name}
-                        {me.is_verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : null}
-                      </div>
-                      <div className={`text-xs truncate ${subtleText}`}>@{me.username} · {me.email}</div>
-                    </div>
-                  </div>
-                  {Number(me.pro_until || 0) > Date.now() ? (
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-bold whitespace-nowrap">
-                      Pro · {new Date(Number(me.pro_until)).toLocaleDateString()}
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => spendFromWallet({ type: "pro_subscription" })}
-                      disabled={paying}
-                      title="30 days of the Kora Pro badge, paid from your Kora Wallet"
-                      className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap disabled:opacity-60"
-                    >
-                      Go Pro · $2
-                    </button>
-                  )}
-                </div>
-
-                {/* ═══ Kora Wallet — premium wallet & creator earnings ═══ */}
-                <div className="space-y-3">
-                  {/* Balance card */}
-                  <div className="relative overflow-hidden rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-[#104c3a] via-[#0a2e24] to-[#030f0b] p-5 text-white shadow-[0_18px_50px_-12px_rgba(16,185,129,0.45)]">
-                    <div aria-hidden className="absolute -top-20 -right-16 w-56 h-56 rounded-full bg-emerald-400/20 blur-3xl" />
-                    <div aria-hidden className="absolute -bottom-24 -left-16 w-56 h-56 rounded-full bg-teal-500/10 blur-3xl" />
-                    <div aria-hidden className="absolute top-5 right-5 text-emerald-400/15">
-                      <Wallet className="w-16 h-16" strokeWidth={1.4} />
-                    </div>
-
-                    <div className="relative">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.24em] text-emerald-300">
-                          <Wallet className="w-3.5 h-3.5" /> Kora Wallet
+                    <div className="space-y-3">
+                      {/* Balance card */}
+                      <div className="relative overflow-hidden rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-[#104c3a] via-[#0a2e24] to-[#030f0b] p-5 text-white shadow-[0_18px_50px_-12px_rgba(16,185,129,0.45)]">
+                        <div aria-hidden className="absolute -top-20 -right-16 w-56 h-56 rounded-full bg-emerald-400/20 blur-3xl" />
+                        <div aria-hidden className="absolute -bottom-24 -left-16 w-56 h-56 rounded-full bg-teal-500/10 blur-3xl" />
+                        <div aria-hidden className="absolute top-5 right-5 text-emerald-400/15">
+                          <Wallet className="w-16 h-16" strokeWidth={1.4} />
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setHideBalance((v) => !v)}
-                          aria-label={hideBalance ? "Show balance" : "Hide balance"}
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-emerald-200/80 transition"
-                        >
-                          {hideBalance ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
 
-                      <div className="mt-4 text-[38px] leading-none font-black tracking-tight tabular-nums text-white">
-                        {hideBalance ? "$ • • • • •" : fmtUsd(walletBalance)}
-                      </div>
-                      <div className="mt-1.5 text-[10px] text-emerald-200/60">
-                        Available · spend on tips, boosts &amp; Kora Pro
-                      </div>
-
-                      {/* Earnings at a glance */}
-                      <div className="mt-4 grid grid-cols-2 gap-2">
-                        <div className="rounded-xl bg-black/35 border border-white/5 px-3 py-2 backdrop-blur-sm">
-                          <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
-                            <TrendingUp className="w-3 h-3" /> Total earned
+                        <div className="relative">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.24em] text-emerald-300">
+                              <Wallet className="w-3.5 h-3.5" /> Kora Wallet
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setHideBalance((v) => !v)}
+                              aria-label={hideBalance ? "Show balance" : "Hide balance"}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-emerald-200/80 transition"
+                            >
+                              {hideBalance ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
                           </div>
-                          <div className="mt-0.5 text-sm font-extrabold tabular-nums">{fmtUsd(walletStats?.total_earned_cents || 0)}</div>
-                        </div>
-                        <div className="rounded-xl bg-black/35 border border-white/5 px-3 py-2 backdrop-blur-sm">
-                          <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
-                            <Zap className="w-3 h-3" /> Tips received
-                          </div>
-                          <div className="mt-0.5 text-sm font-extrabold tabular-nums">
-                            {walletStats?.tips_received_count || 0} {(walletStats?.tips_received_count || 0) === 1 ? "tip" : "tips"}
-                          </div>
-                        </div>
-                      </div>
 
-                      <div className="mt-4 flex gap-2">
-                        <button
-                          type="button"
-                          disabled={paying || walletEffectiveFund < fundMinLocal || fundUsdCents === null}
-                          onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: walletEffectiveFund, currency: fundCurrency })}
-                          className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 text-emerald-950 text-xs font-black uppercase tracking-wider hover:from-emerald-300 hover:to-teal-200 disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_8px_24px_-8px_rgba(52,211,153,0.7)] active:scale-[0.98] transition"
-                        >
-                          {paying
-                            ? "Opening…"
-                            : fundUsdCents === null
-                              ? `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} — fetching live rate…`
-                              : `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} (≈ $${(fundUsdCents / 100).toFixed(2)})`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowWithdraw((v) => !v)}
-                          aria-expanded={showWithdraw}
-                          className="flex-1 py-3 rounded-xl border border-emerald-300/40 bg-emerald-400/10 hover:bg-emerald-400/20 text-emerald-100 text-xs font-black uppercase tracking-wider active:scale-[0.98] transition"
-                        >
-                          {showWithdraw ? "Close" : "Withdraw"}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openCreateAd()}
-                        className="mt-2 w-full py-3 rounded-xl border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition flex items-center justify-center gap-2"
-                      >
-                        <Megaphone className="w-4 h-4" /> Create an Ad — promote your brand or post
-                      </button>
-                    </div>
-                  </div>
+                          <div className="mt-4 text-[38px] leading-none font-black tracking-tight tabular-nums text-white">
+                            {hideBalance ? "$ • • • • •" : fmtUsd(walletBalance)}
+                          </div>
+                          <div className="mt-1.5 text-[10px] text-emerald-200/60">
+                            Available · spend on tips, boosts &amp; Kora Pro
+                          </div>
 
-                  {/* Fund options */}
-                  <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Top up your wallet</div>
-                      <span className="text-[9px] text-zinc-500">Secure checkout · Flutterwave</span>
-                    </div>
-                    <div className="mt-2.5 flex items-center gap-2">
-                      <label className={`text-[10px] font-bold ${subtleText}`} htmlFor="fund-currency">Your currency</label>
-                      <select
-                        id="fund-currency"
-                        value={fundCurrency}
-                        onChange={(e) => {
-                          const c = e.target.value;
-                          setFundCurrency(c);
-                          if (typeof window !== "undefined") window.localStorage.setItem("kora_fund_ccy", c);
-                          setFundCustom("");
-                          setFundAmount(liveRates[c] ? Math.max(1, Math.round(5 * liveRates[c])) : c === "USD" ? 5 : fundAmount);
-                        }}
-                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${dark ? "bg-[#0b141a] border-[#222e35] text-zinc-200" : "bg-white border-zinc-300"}`}
-                      >
-                        {FUND_CURRENCIES.map((c) => (
-                          <option key={c.code} value={c.code}>{c.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {fundQuickAmounts.map((amt) => {
-                        const active = !fundCustom && fundAmount === amt;
-                        return (
+                          {/* Earnings at a glance */}
+                          <div className="mt-4 grid grid-cols-2 gap-2">
+                            <div className="rounded-xl bg-black/35 border border-white/5 px-3 py-2 backdrop-blur-sm">
+                              <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
+                                <TrendingUp className="w-3 h-3" /> Total earned
+                              </div>
+                              <div className="mt-0.5 text-sm font-extrabold tabular-nums">{fmtUsd(walletStats?.total_earned_cents || 0)}</div>
+                            </div>
+                            <div className="rounded-xl bg-black/35 border border-white/5 px-3 py-2 backdrop-blur-sm">
+                              <div className="flex items-center gap-1 text-emerald-300/80 font-bold uppercase tracking-wider text-[8px]">
+                                <Zap className="w-3 h-3" /> Tips received
+                              </div>
+                              <div className="mt-0.5 text-sm font-extrabold tabular-nums">
+                                {walletStats?.tips_received_count || 0} {(walletStats?.tips_received_count || 0) === 1 ? "tip" : "tips"}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex gap-2">
+                            <button
+                              type="button"
+                              disabled={paying || walletEffectiveFund < fundMinLocal || fundUsdCents === null}
+                              onClick={() => startFlutterwaveCheckout({ type: "wallet_fund", amount: walletEffectiveFund, currency: fundCurrency })}
+                              className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 text-emerald-950 text-xs font-black uppercase tracking-wider hover:from-emerald-300 hover:to-teal-200 disabled:opacity-60 disabled:cursor-not-allowed shadow-[0_8px_24px_-8px_rgba(52,211,153,0.7)] active:scale-[0.98] transition"
+                            >
+                              {paying
+                                ? "Opening…"
+                                : fundUsdCents === null
+                                  ? `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} — fetching live rate…`
+                                  : `Fund ${fundSymbol(fundCurrency)}${walletEffectiveFund.toLocaleString()} (≈ $${(fundUsdCents / 100).toFixed(2)})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowWithdraw((v) => !v)}
+                              aria-expanded={showWithdraw}
+                              className="flex-1 py-3 rounded-xl border border-emerald-300/40 bg-emerald-400/10 hover:bg-emerald-400/20 text-emerald-100 text-xs font-black uppercase tracking-wider active:scale-[0.98] transition"
+                            >
+                              {showWithdraw ? "Close" : "Withdraw"}
+                            </button>
+                          </div>
                           <button
-                            key={amt}
                             type="button"
-                            onClick={() => { setFundAmount(amt); setFundCustom(""); }}
-                            className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border tabular-nums transition ${
-                              active
-                                ? "bg-emerald-600 border-emerald-500 text-white shadow-[0_4px_14px_-4px_rgba(16,185,129,0.6)]"
-                                : dark
-                                  ? "border-[#222e35] text-zinc-300 hover:border-emerald-600 hover:text-emerald-300"
-                                  : "border-zinc-300 text-zinc-700 hover:border-emerald-500 hover:text-emerald-700"
-                            }`}
+                            onClick={() => openCreateAd()}
+                            className="mt-2 w-full py-3 rounded-xl border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition flex items-center justify-center gap-2"
                           >
-                            {fundSymbol(fundCurrency)}{amt.toLocaleString()}
+                            <Megaphone className="w-4 h-4" /> Create an Ad — promote your brand or post
                           </button>
-                        );
-                      })}
-                      <div className="relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">{fundSymbol(fundCurrency)}</span>
-                        <input
-                          type="number"
-                          min={fundMinLocal}
-                          value={fundCustom}
-                          onChange={(e) => setFundCustom(e.target.value)}
-                          placeholder="Custom"
-                          aria-label="Custom fund amount"
-                          className={`w-24 pl-7 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                        />
-                      </div>
-                    </div>
-                    <p className="mt-2 text-[9px] text-zinc-500">
-                      Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD at the rate shown above (updates daily; Kora takes no spread) · your bank or Flutterwave may deduct a small checkout fee from the local charge · no card details touch Kora
-                    </p>
-                  </div>
-
-                  {/* Withdraw sheet */}
-                  {showWithdraw && (
-                    <div className={`rounded-2xl border p-4 space-y-2.5 ${dark ? "border-emerald-500/25 bg-[#0e1a1f]" : "border-emerald-200 bg-emerald-50/60"}`}>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
-                          <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
                         </div>
-                        <span className="text-[9px] font-bold text-emerald-600/80">Free · Kora takes no cut</span>
-                      </div>
-                      <div className="flex gap-1 rounded-xl bg-black/20 p-1" role="tablist" aria-label="Payout destination">
-                        {([
-                          { id: "ng_bank", label: "🇳🇬 Naira bank" },
-                          { id: "ng_dom_usd", label: "🇳🇬 Domiciliary ($)" },
-                          { id: "intl_bank", label: "🌍 International" },
-                        ] as const).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={payoutMethod === opt.id}
-                            onClick={() => setPayoutMethod(opt.id)}
-                            className={`flex-1 rounded-lg px-2 py-1.5 text-[10px] font-bold transition ${
-                              payoutMethod === opt.id ? "bg-emerald-600 text-white shadow" : "text-emerald-200/70 hover:text-emerald-100"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
                       </div>
 
-                      {payoutMethod === "ng_bank" && savedBank && (
-                        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
-                          <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11px] font-bold truncate">{savedBank.bank_name} · •••{savedBank.account_number.slice(-4)}</div>
-                            <div className="text-[9px] text-zinc-500 truncate">{savedBank.account_name}</div>
-                          </div>
-                          <span className="shrink-0 text-[8px] font-black uppercase tracking-wider text-emerald-500 border border-emerald-500/30 rounded px-1.5 py-0.5">Saved</span>
+                      {/* Fund options */}
+                      <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Top up your wallet</div>
+                          <span className="text-[9px] text-zinc-500">Secure checkout · Flutterwave</span>
                         </div>
-                      )}
-
-                      <input
-                        type="number"
-                        min={payoutMethod === "ng_bank" ? 2 : 10}
-                        value={withdrawAmount}
-                        onChange={(e) => setWithdrawAmount(e.target.value)}
-                        placeholder={payoutMethod === "ng_bank" ? "Amount in $ (USD)" : "Amount in $ (min $10)"}
-                        aria-label="Withdrawal amount in dollars"
-                        className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                      />
-                      <div className="flex gap-1.5">
-                        {(payoutMethod !== "ng_bank"
-                          ? [
-                              { label: "$10", value: "10" },
-                              { label: "$25", value: "25" },
-                              { label: "$50", value: "50" },
-                              { label: "Max", value: String(walletBalance / 100) },
-                            ]
-                          : [
-                              { label: "$2", value: "2" },
-                              { label: "$5", value: "5" },
-                              { label: "$10", value: "10" },
-                              { label: "Max", value: String(walletBalance / 100) },
-                            ]
-                        ).map((chip) => (
-                          <button
-                            key={chip.label}
-                            type="button"
-                            onClick={() => setWithdrawAmount(chip.value)}
-                            className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold border transition ${
-                              withdrawAmount === chip.value
-                                ? "bg-emerald-600 border-emerald-500 text-white"
-                                : dark
-                                  ? "border-[#222e35] text-zinc-300 hover:border-emerald-600"
-                                  : "border-zinc-300 text-zinc-700 hover:border-emerald-500"
-                            }`}
-                          >
-                            {chip.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {payoutMethod === "ng_dom_usd" ? (
-                        <div className="space-y-2">
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <label className={`text-[10px] font-bold ${subtleText}`} htmlFor="fund-currency">Your currency</label>
                           <select
-                            value={domBank}
-                            onChange={(e) => setDomBank(e.target.value)}
+                            id="fund-currency"
+                            value={fundCurrency}
+                            onChange={(e) => {
+                              const c = e.target.value;
+                              setFundCurrency(c);
+                              if (typeof window !== "undefined") window.localStorage.setItem("kora_fund_ccy", c);
+                              setFundCustom("");
+                              setFundAmount(liveRates[c] ? Math.max(1, Math.round(5 * liveRates[c])) : c === "USD" ? 5 : fundAmount);
+                            }}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${dark ? "bg-[#0b141a] border-[#222e35] text-zinc-200" : "bg-white border-zinc-300"}`}
+                          >
+                            {FUND_CURRENCIES.map((c) => (
+                              <option key={c.code} value={c.code}>{c.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {fundQuickAmounts.map((amt) => {
+                            const active = !fundCustom && fundAmount === amt;
+                            return (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() => { setFundAmount(amt); setFundCustom(""); }}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border tabular-nums transition ${
+                                  active
+                                    ? "bg-emerald-600 border-emerald-500 text-white shadow-[0_4px_14px_-4px_rgba(16,185,129,0.6)]"
+                                    : dark
+                                      ? "border-[#222e35] text-zinc-300 hover:border-emerald-600 hover:text-emerald-300"
+                                      : "border-zinc-300 text-zinc-700 hover:border-emerald-500 hover:text-emerald-700"
+                                }`}
+                              >
+                                {fundSymbol(fundCurrency)}{amt.toLocaleString()}
+                              </button>
+                            );
+                          })}
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">{fundSymbol(fundCurrency)}</span>
+                            <input
+                              type="number"
+                              min={fundMinLocal}
+                              value={fundCustom}
+                              onChange={(e) => setFundCustom(e.target.value)}
+                              placeholder="Custom"
+                              aria-label="Custom fund amount"
+                              className={`w-24 pl-7 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            />
+                          </div>
+                        </div>
+                        <p className="mt-2 text-[9px] text-zinc-500">
+                          Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD at the rate shown above (updates daily; Kora takes no spread) · your bank or Flutterwave may deduct a small checkout fee from the local charge · no card details touch Kora
+                        </p>
+                      </div>
+
+                      {/* Withdraw sheet */}
+                      {showWithdraw && (
+                        <div className={`rounded-2xl border p-4 space-y-2.5 ${dark ? "border-emerald-500/25 bg-[#0e1a1f]" : "border-emerald-200 bg-emerald-50/60"}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
+                              <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
+                            </div>
+                            <span className="text-[9px] font-bold text-emerald-600/80">Free · Kora takes no cut</span>
+                          </div>
+                          <div className="flex gap-1 rounded-xl bg-black/20 p-1" role="tablist" aria-label="Payout destination">
+                            {([
+                              { id: "ng_bank", label: "🇳🇬 Naira bank" },
+                              { id: "ng_dom_usd", label: "🇳🇬 Domiciliary ($)" },
+                              { id: "intl_bank", label: "🌍 International" },
+                            ] as const).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={payoutMethod === opt.id}
+                                onClick={() => setPayoutMethod(opt.id)}
+                                className={`flex-1 rounded-lg px-2 py-1.5 text-[10px] font-bold transition ${
+                                  payoutMethod === opt.id ? "bg-emerald-600 text-white shadow" : "text-emerald-200/70 hover:text-emerald-100"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {payoutMethod === "ng_bank" && savedBank && (
+                            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
+                              <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-bold truncate">{savedBank.bank_name} · •••{savedBank.account_number.slice(-4)}</div>
+                                <div className="text-[9px] text-zinc-500 truncate">{savedBank.account_name}</div>
+                              </div>
+                              <span className="shrink-0 text-[8px] font-black uppercase tracking-wider text-emerald-500 border border-emerald-500/30 rounded px-1.5 py-0.5">Saved</span>
+                            </div>
+                          )}
+
+                          <input
+                            type="number"
+                            min={payoutMethod === "ng_bank" ? 2 : 10}
+                            value={withdrawAmount}
+                            onChange={(e) => setWithdrawAmount(e.target.value)}
+                            placeholder={payoutMethod === "ng_bank" ? "Amount in $ (USD)" : "Amount in $ (min $10)"}
+                            aria-label="Withdrawal amount in dollars"
+                            className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                          />
+                          <div className="flex gap-1.5">
+                            {(payoutMethod !== "ng_bank"
+                              ? [
+                                  { label: "$10", value: "10" },
+                                  { label: "$25", value: "25" },
+                                  { label: "$50", value: "50" },
+                                  { label: "Max", value: String(walletBalance / 100) },
+                                ]
+                              : [
+                                  { label: "$2", value: "2" },
+                                  { label: "$5", value: "5" },
+                                  { label: "$10", value: "10" },
+                                  { label: "Max", value: String(walletBalance / 100) },
+                                ]
+                            ).map((chip) => (
+                              <button
+                                key={chip.label}
+                                type="button"
+                                onClick={() => setWithdrawAmount(chip.value)}
+                                className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold border transition ${
+                                  withdrawAmount === chip.value
+                                    ? "bg-emerald-600 border-emerald-500 text-white"
+                                    : dark
+                                      ? "border-[#222e35] text-zinc-300 hover:border-emerald-600"
+                                      : "border-zinc-300 text-zinc-700 hover:border-emerald-500"
+                                }`}
+                              >
+                                {chip.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {payoutMethod === "ng_dom_usd" ? (
+                            <div className="space-y-2">
+                              <select
+                                value={domBank}
+                                onChange={(e) => setDomBank(e.target.value)}
+                                aria-label="Bank"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                              >
+                                {BANKS.map((b) => (
+                                  <option key={b.code} value={`${b.code}|${b.name}`}>{b.name}</option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                maxLength={10}
+                                inputMode="numeric"
+                                value={domAcctNum}
+                                onChange={(e) => setDomAcctNum(e.target.value.replace(/\D/g, ""))}
+                                placeholder="10-digit USD domiciliary account number"
+                                aria-label="Domiciliary account number"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <input
+                                value={domAcctName}
+                                onChange={(e) => setDomAcctName(e.target.value)}
+                                placeholder="Name on the domiciliary account"
+                                aria-label="Account name"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <p className="text-[9px] text-amber-200/80">USD is paid directly — no conversion. If your bank or Flutterwave rejects USD-to-domiciliary transfers, your wallet is refunded automatically.</p>
+                            </div>
+                          ) : payoutMethod === "intl_bank" ? (
+                            <div className="space-y-2">
+                              <input
+                                value={intlAccountName}
+                                onChange={(e) => setIntlAccountName(e.target.value)}
+                                placeholder="Account holder's full name (as on the account)"
+                                aria-label="Account holder name"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <input
+                                value={intlBankName}
+                                onChange={(e) => setIntlBankName(e.target.value)}
+                                placeholder="Bank name (e.g. Chase Bank, Deutsche Bank)"
+                                aria-label="Bank name"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <div className="grid grid-cols-[1fr_1.4fr] gap-2">
+                                <input
+                                  value={intlCountry}
+                                  onChange={(e) => setIntlCountry(e.target.value.toUpperCase().slice(0, 2))}
+                                  placeholder="Country (US, GB, DE…)"
+                                  aria-label="Bank country ISO-2 code"
+                                  maxLength={2}
+                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                />
+                                <input
+                                  value={intlSwift}
+                                  onChange={(e) => setIntlSwift(e.target.value.toUpperCase().replace(/[^A-Za-z0-9]/g, ""))}
+                                  placeholder="SWIFT / BIC (8 or 11 chars)"
+                                  aria-label="SWIFT or BIC code"
+                                  maxLength={11}
+                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                />
+                              </div>
+                              <input
+                                value={intlAccount}
+                                onChange={(e) => setIntlAccount(e.target.value.toUpperCase().replace(/\s+/g, ""))}
+                                placeholder="Account number / IBAN"
+                                aria-label="Account number or IBAN"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <input
+                                value={intlRouting}
+                                onChange={(e) => setIntlRouting(e.target.value.replace(/\D/g, ""))}
+                                placeholder="Routing / ABA / sort code (US & UK only, optional)"
+                                aria-label="Routing number (optional)"
+                                inputMode="numeric"
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              />
+                              <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Kora's cut — Kora takes none). Your account must be able to receive USD wires.</p>
+                            </div>
+                          ) : (
+                          <>
+                          <select
+                            value={withdrawBank}
+                            onChange={(e) => { setWithdrawBank(e.target.value); setResolvedBankName(""); setBankError(""); }}
                             aria-label="Bank"
                             className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
                           >
+                            {savedBank && !BANKS.some((b) => `${b.code}|${b.name}` === `${savedBank.bank_code}|${savedBank.bank_name}`) && (
+                              <option value={`${savedBank.bank_code}|${savedBank.bank_name}`}>{savedBank.bank_name} (saved)</option>
+                            )}
                             {BANKS.map((b) => (
                               <option key={b.code} value={`${b.code}|${b.name}`}>{b.name}</option>
                             ))}
                           </select>
+
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              maxLength={10}
+                              inputMode="numeric"
+                              value={withdrawAcctNum}
+                              onChange={(e) => { setWithdrawAcctNum(e.target.value.replace(/\D/g, "")); setResolvedBankName(""); setBankError(""); }}
+                              placeholder="10-digit account number"
+                              aria-label="Account number"
+                              className={`flex-1 min-w-0 rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            />
+                            <button
+                              type="button"
+                              disabled={withdrawAcctNum.length !== 10 || resolvingBank}
+                              onClick={async () => {
+                                const [bank_code] = withdrawBank.split("|");
+                                setResolvingBank(true);
+                                setBankError("");
+                                try {
+                                  const res = await fetch("/api/wallet/resolve-bank", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ account_number: withdrawAcctNum, bank_code }),
+                                  });
+                                  const d = await res.json().catch(() => ({}));
+                                  if (!res.ok) {
+                                    setBankError(d.error || "Could not verify that account");
+                                  } else {
+                                    setResolvedBankName(String(d.account_name || ""));
+                                    setWithdrawAcctName(String(d.account_name || ""));
+                                  }
+                                } catch {
+                                  setBankError("Network error verifying account");
+                                } finally {
+                                  setResolvingBank(false);
+                                }
+                              }}
+                              className="shrink-0 px-3 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-emerald-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition"
+                            >
+                              {resolvingBank ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                              Verify
+                            </button>
+                          </div>
+                          {bankError && <p className="text-[10px] text-rose-400">{bankError}</p>}
+                          {resolvedBankName && (
+                            <p className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-400">
+                              <BadgeCheck className="w-3.5 h-3.5 shrink-0" /> {resolvedBankName}
+                            </p>
+                          )}
                           <input
                             type="text"
-                            maxLength={10}
-                            inputMode="numeric"
-                            value={domAcctNum}
-                            onChange={(e) => setDomAcctNum(e.target.value.replace(/\D/g, ""))}
-                            placeholder="10-digit USD domiciliary account number"
-                            aria-label="Domiciliary account number"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                          />
-                          <input
-                            value={domAcctName}
-                            onChange={(e) => setDomAcctName(e.target.value)}
-                            placeholder="Name on the domiciliary account"
+                            value={withdrawAcctName}
+                            onChange={(e) => setWithdrawAcctName(e.target.value)}
+                            placeholder="Account holder full name"
                             aria-label="Account name"
                             className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
                           />
-                          <p className="text-[9px] text-amber-200/80">USD is paid directly — no conversion. If your bank or Flutterwave rejects USD-to-domiciliary transfers, your wallet is refunded automatically.</p>
-                        </div>
-                      ) : payoutMethod === "intl_bank" ? (
-                        <div className="space-y-2">
-                          <input
-                            value={intlAccountName}
-                            onChange={(e) => setIntlAccountName(e.target.value)}
-                            placeholder="Account holder's full name (as on the account)"
-                            aria-label="Account holder name"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                          />
-                          <input
-                            value={intlBankName}
-                            onChange={(e) => setIntlBankName(e.target.value)}
-                            placeholder="Bank name (e.g. Chase Bank, Deutsche Bank)"
-                            aria-label="Bank name"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                          />
-                          <div className="grid grid-cols-[1fr_1.4fr] gap-2">
-                            <input
-                              value={intlCountry}
-                              onChange={(e) => setIntlCountry(e.target.value.toUpperCase().slice(0, 2))}
-                              placeholder="Country (US, GB, DE…)"
-                              aria-label="Bank country ISO-2 code"
-                              maxLength={2}
-                              className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                            />
-                            <input
-                              value={intlSwift}
-                              onChange={(e) => setIntlSwift(e.target.value.toUpperCase().replace(/[^A-Za-z0-9]/g, ""))}
-                              placeholder="SWIFT / BIC (8 or 11 chars)"
-                              aria-label="SWIFT or BIC code"
-                              maxLength={11}
-                              className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                            />
-                          </div>
-                          <input
-                            value={intlAccount}
-                            onChange={(e) => setIntlAccount(e.target.value.toUpperCase().replace(/\s+/g, ""))}
-                            placeholder="Account number / IBAN"
-                            aria-label="Account number or IBAN"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                          />
-                          <input
-                            value={intlRouting}
-                            onChange={(e) => setIntlRouting(e.target.value.replace(/\D/g, ""))}
-                            placeholder="Routing / ABA / sort code (US & UK only, optional)"
-                            aria-label="Routing number (optional)"
-                            inputMode="numeric"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                          />
-                          <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Kora's cut — Kora takes none). Your account must be able to receive USD wires.</p>
-                        </div>
-                      ) : (
-                      <>
-                      <select
-                        value={withdrawBank}
-                        onChange={(e) => { setWithdrawBank(e.target.value); setResolvedBankName(""); setBankError(""); }}
-                        aria-label="Bank"
-                        className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
-                      >
-                        {savedBank && !BANKS.some((b) => `${b.code}|${b.name}` === `${savedBank.bank_code}|${savedBank.bank_name}`) && (
-                          <option value={`${savedBank.bank_code}|${savedBank.bank_name}`}>{savedBank.bank_name} (saved)</option>
-                        )}
-                        {BANKS.map((b) => (
-                          <option key={b.code} value={`${b.code}|${b.name}`}>{b.name}</option>
-                        ))}
-                      </select>
 
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          maxLength={10}
-                          inputMode="numeric"
-                          value={withdrawAcctNum}
-                          onChange={(e) => { setWithdrawAcctNum(e.target.value.replace(/\D/g, "")); setResolvedBankName(""); setBankError(""); }}
-                          placeholder="10-digit account number"
-                          aria-label="Account number"
-                          className={`flex-1 min-w-0 rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                        />
-                        <button
-                          type="button"
-                          disabled={withdrawAcctNum.length !== 10 || resolvingBank}
-                          onClick={async () => {
-                            const [bank_code] = withdrawBank.split("|");
-                            setResolvingBank(true);
-                            setBankError("");
-                            try {
-                              const res = await fetch("/api/wallet/resolve-bank", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ account_number: withdrawAcctNum, bank_code }),
-                              });
-                              const d = await res.json().catch(() => ({}));
-                              if (!res.ok) {
-                                setBankError(d.error || "Could not verify that account");
-                              } else {
-                                setResolvedBankName(String(d.account_name || ""));
-                                setWithdrawAcctName(String(d.account_name || ""));
+                          <label className="flex items-center gap-2 text-[10px] text-zinc-500 cursor-pointer select-none pt-0.5">
+                            <input type="checkbox" checked={saveBank} onChange={(e) => setSaveBank(e.target.checked)} className="accent-emerald-600 w-3.5 h-3.5" />
+                            Save this account for next time
+                          </label>
+                          </>
+                          )}
+
+                          {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
+                            <p className="text-[10px] text-zinc-400 tabular-nums">
+                              {ngnRate
+                                ? `≈ ₦${Math.floor(Number(withdrawAmount) * ngnRate).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes; Kora takes no spread`
+                                : "Naira amount set by Flutterwave's live rate when your withdrawal executes — Kora takes no spread"}
+                            </p>
+                          )}
+                          {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
+                            <p className="text-[10px] text-zinc-400 tabular-nums">
+                              You'll receive ≈ ${Number(withdrawAmount).toFixed(2)} USD via SWIFT — your bank may deduct correspondent fees
+                            </p>
+                          )}
+                          {payoutMethod === "ng_dom_usd" && Number(withdrawAmount) > 0 && (
+                            <p className="text-[10px] text-zinc-400 tabular-nums">
+                              You'll receive ${Number(withdrawAmount).toFixed(2)} USD — no conversion, your bank credits your domiciliary account
+                            </p>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={
+                              withdrawing ||
+                              (payoutMethod === "ng_bank"
+                                ? Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()
+                                : payoutMethod === "ng_dom_usd"
+                                  ? Number(withdrawAmount) < 10 || domAcctNum.length !== 10 || !domAcctName.trim()
+                                  : Number(withdrawAmount) < 10 ||
+                                    !intlAccountName.trim() ||
+                                    !intlBankName.trim() ||
+                                    !/^[A-Z]{2}$/.test(intlCountry) ||
+                                    !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(intlSwift) ||
+                                    intlAccount.replace(/\s+/g, "").length < 6)
+                            }
+                            onClick={async () => {
+                              const isIntl = payoutMethod === "intl_bank";
+                              const isDomUSD = payoutMethod === "ng_dom_usd";
+                              const [bank_code, ngBankName] = withdrawBank.split("|");
+                              const [domBankCode, domBankName] = domBank.split("|");
+                              setWithdrawing(true);
+                              // One key per withdrawal intent; a retry of an unknown
+                              // outcome reuses it, so the money moves once.
+                              if (!withdrawIntentKeyRef.current) {
+                                withdrawIntentKeyRef.current =
+                                  typeof crypto !== "undefined" && "randomUUID" in crypto
+                                    ? crypto.randomUUID()
+                                    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
                               }
-                            } catch {
-                              setBankError("Network error verifying account");
-                            } finally {
-                              setResolvingBank(false);
-                            }
-                          }}
-                          className="shrink-0 px-3 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-emerald-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition"
-                        >
-                          {resolvingBank ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                          Verify
-                        </button>
-                      </div>
-                      {bankError && <p className="text-[10px] text-rose-400">{bankError}</p>}
-                      {resolvedBankName && (
-                        <p className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-400">
-                          <BadgeCheck className="w-3.5 h-3.5 shrink-0" /> {resolvedBankName}
-                        </p>
+                              try {
+                                const res = await fetch("/api/wallet/withdraw", {
+                                  method: "POST",
+                                  headers: {
+                                    "Content-Type": "application/json",
+                                    "Idempotency-Key": withdrawIntentKeyRef.current,
+                                  },
+                                  body: JSON.stringify(
+                                    isIntl
+                                      ? {
+                                          payout_method: "intl_bank",
+                                          amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                          bank_name: intlBankName.trim(),
+                                          swift_bic: intlSwift.trim().toUpperCase(),
+                                          bank_country: intlCountry.trim().toUpperCase(),
+                                          account_number: intlAccount.trim().toUpperCase(),
+                                          account_name: intlAccountName.trim(),
+                                          routing_number: intlRouting || undefined,
+                                        }
+                                      : isDomUSD
+                                        ? {
+                                            payout_method: "ng_dom_usd",
+                                            amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                            bank_code: domBankCode,
+                                            bank_name: domBankName,
+                                            account_number: domAcctNum,
+                                            account_name: domAcctName.trim(),
+                                          }
+                                        : {
+                                          payout_method: "ng_bank",
+                                          amount_cents: Math.round(Number(withdrawAmount) * 100),
+                                          bank_code,
+                                          bank_name: ngBankName,
+                                          account_number: withdrawAcctNum,
+                                          account_name: withdrawAcctName.trim(),
+                                          save_bank: saveBank,
+                                        }
+                                  ),
+                                });
+                                const data = await res.json();
+                                if (!res.ok) {
+                                  // 502 means the attempt was resolved (refunded), so the
+                                  // next try is a new intent. A 5xx that is not a refusal
+                                  // may be unknown, so keep the key.
+                                  if (res.status < 500 || res.status === 502) withdrawIntentKeyRef.current = null;
+                                  showToast(data.error || "Withdrawal failed");
+                                } else {
+                                  setWalletBalance(Number(data.new_balance_cents ?? walletBalance));
+                                  cacheSet("wallet_bal", Number(data.new_balance_cents ?? walletBalance));
+                                  if (data.saved_bank) setSavedBank(data.saved_bank);
+                                  // Settled or refunded → done. Still pending → the
+                                  // key stays so "try again" is a retry, not a second
+                                  // payout.
+                                  if (data.status !== "pending_payout") withdrawIntentKeyRef.current = null;
+                                  setShowWithdraw(false);
+                                  showToast(
+                                    data.status === "pending_payout"
+                                      ? "Withdrawal received — we're confirming it with Flutterwave. You'll be told when it lands."
+                                      : data.message || "Withdrawal submitted!"
+                                  );
+                                  void loadWallet();
+                                }
+                              } catch {
+                                showToast("Network error while submitting withdrawal.");
+                              } finally {
+                                setWithdrawing(false);
+                              }
+                            }}
+                            className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-40 text-emerald-950 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition"
+                          >
+                            {withdrawing
+                              ? "Processing…"
+                              : payoutMethod === "intl_bank"
+                              ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} via SWIFT`
+                              : payoutMethod === "ng_dom_usd"
+                              ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to domiciliary account`
+                              : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
+                          </button>
+                          <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution; instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
+                        </div>
                       )}
-                      <input
-                        type="text"
-                        value={withdrawAcctName}
-                        onChange={(e) => setWithdrawAcctName(e.target.value)}
-                        placeholder="Account holder full name"
-                        aria-label="Account name"
-                        className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
-                      />
 
-                      <label className="flex items-center gap-2 text-[10px] text-zinc-500 cursor-pointer select-none pt-0.5">
-                        <input type="checkbox" checked={saveBank} onChange={(e) => setSaveBank(e.target.checked)} className="accent-emerald-600 w-3.5 h-3.5" />
-                        Save this account for next time
-                      </label>
-                      </>
-                      )}
-
-                      {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
-                        <p className="text-[10px] text-zinc-400 tabular-nums">
-                          {ngnRate
-                            ? `≈ ₦${Math.floor(Number(withdrawAmount) * ngnRate).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes; Kora takes no spread`
-                            : "Naira amount set by Flutterwave's live rate when your withdrawal executes — Kora takes no spread"}
-                        </p>
-                      )}
-                      {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
-                        <p className="text-[10px] text-zinc-400 tabular-nums">
-                          You'll receive ≈ ${Number(withdrawAmount).toFixed(2)} USD via SWIFT — your bank may deduct correspondent fees
-                        </p>
-                      )}
-                      {payoutMethod === "ng_dom_usd" && Number(withdrawAmount) > 0 && (
-                        <p className="text-[10px] text-zinc-400 tabular-nums">
-                          You'll receive ${Number(withdrawAmount).toFixed(2)} USD — no conversion, your bank credits your domiciliary account
-                        </p>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={
-                          withdrawing ||
-                          (payoutMethod === "ng_bank"
-                            ? Number(withdrawAmount) < 2 || withdrawAcctNum.length !== 10 || !withdrawAcctName.trim()
-                            : payoutMethod === "ng_dom_usd"
-                              ? Number(withdrawAmount) < 10 || domAcctNum.length !== 10 || !domAcctName.trim()
-                              : Number(withdrawAmount) < 10 ||
-                                !intlAccountName.trim() ||
-                                !intlBankName.trim() ||
-                                !/^[A-Z]{2}$/.test(intlCountry) ||
-                                !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(intlSwift) ||
-                                intlAccount.replace(/\s+/g, "").length < 6)
-                        }
-                        onClick={async () => {
-                          const isIntl = payoutMethod === "intl_bank";
-                          const isDomUSD = payoutMethod === "ng_dom_usd";
-                          const [bank_code, ngBankName] = withdrawBank.split("|");
-                          const [domBankCode, domBankName] = domBank.split("|");
-                          setWithdrawing(true);
-                          // One key per withdrawal intent; a retry of an unknown
-                          // outcome reuses it, so the money moves once.
-                          if (!withdrawIntentKeyRef.current) {
-                            withdrawIntentKeyRef.current =
-                              typeof crypto !== "undefined" && "randomUUID" in crypto
-                                ? crypto.randomUUID()
-                                : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-                          }
-                          try {
-                            const res = await fetch("/api/wallet/withdraw", {
-                              method: "POST",
-                              headers: {
-                                "Content-Type": "application/json",
-                                "Idempotency-Key": withdrawIntentKeyRef.current,
-                              },
-                              body: JSON.stringify(
-                                isIntl
-                                  ? {
-                                      payout_method: "intl_bank",
-                                      amount_cents: Math.round(Number(withdrawAmount) * 100),
-                                      bank_name: intlBankName.trim(),
-                                      swift_bic: intlSwift.trim().toUpperCase(),
-                                      bank_country: intlCountry.trim().toUpperCase(),
-                                      account_number: intlAccount.trim().toUpperCase(),
-                                      account_name: intlAccountName.trim(),
-                                      routing_number: intlRouting || undefined,
-                                    }
-                                  : isDomUSD
-                                    ? {
-                                        payout_method: "ng_dom_usd",
-                                        amount_cents: Math.round(Number(withdrawAmount) * 100),
-                                        bank_code: domBankCode,
-                                        bank_name: domBankName,
-                                        account_number: domAcctNum,
-                                        account_name: domAcctName.trim(),
-                                      }
-                                    : {
-                                      payout_method: "ng_bank",
-                                      amount_cents: Math.round(Number(withdrawAmount) * 100),
-                                      bank_code,
-                                      bank_name: ngBankName,
-                                      account_number: withdrawAcctNum,
-                                      account_name: withdrawAcctName.trim(),
-                                      save_bank: saveBank,
-                                    }
-                              ),
-                            });
-                            const data = await res.json();
-                            if (!res.ok) {
-                              // 502 means the attempt was resolved (refunded), so the
-                              // next try is a new intent. A 5xx that is not a refusal
-                              // may be unknown, so keep the key.
-                              if (res.status < 500 || res.status === 502) withdrawIntentKeyRef.current = null;
-                              showToast(data.error || "Withdrawal failed");
-                            } else {
-                              setWalletBalance(Number(data.new_balance_cents ?? walletBalance));
-                              cacheSet("wallet_bal", Number(data.new_balance_cents ?? walletBalance));
-                              if (data.saved_bank) setSavedBank(data.saved_bank);
-                              // Settled or refunded → done. Still pending → the
-                              // key stays so "try again" is a retry, not a second
-                              // payout.
-                              if (data.status !== "pending_payout") withdrawIntentKeyRef.current = null;
-                              setShowWithdraw(false);
-                              showToast(
-                                data.status === "pending_payout"
-                                  ? "Withdrawal received — we're confirming it with Flutterwave. You'll be told when it lands."
-                                  : data.message || "Withdrawal submitted!"
-                              );
-                              void loadWallet();
-                            }
-                          } catch {
-                            showToast("Network error while submitting withdrawal.");
-                          } finally {
-                            setWithdrawing(false);
-                          }
-                        }}
-                        className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-40 text-emerald-950 text-[11px] font-black uppercase tracking-wider active:scale-[0.99] transition"
-                      >
-                        {withdrawing
-                          ? "Processing…"
-                          : payoutMethod === "intl_bank"
-                          ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} via SWIFT`
-                          : payoutMethod === "ng_dom_usd"
-                          ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to domiciliary account`
-                          : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
-                      </button>
-                      <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution; instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
-                    </div>
-                  )}
-
-                  {/* Recent activity */}
-                  <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">
-                        <History className="w-3.5 h-3.5" /> Recent activity
-                      </div>
-                      <span className="text-[9px] text-zinc-500 tabular-nums">{walletTxs.length} transaction{walletTxs.length === 1 ? "" : "s"}</span>
-                    </div>
-                    <div className={`mt-2 divide-y ${dark ? "divide-white/5" : "divide-zinc-100"}`}>
-                      {walletTxs.slice(0, 10).map((tx) => {
-                        const view = walletTxView(tx);
-                        const pending = tx.status === "pending" || tx.status === "pending_payout";
-                        return (
-                          <div key={tx.id} className="flex items-center gap-2.5 py-2">
-                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${dark ? "bg-white/5" : "bg-zinc-100"}`}>
-                              {view.icon}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[11px] font-semibold truncate">{view.label}</div>
-                              <div className="text-[9px] text-zinc-500">
-                                {timeAgo(tx.created_at)} ago
-                                {pending && <span className="ml-1.5 text-amber-500 font-bold uppercase">· pending</span>}
-                                {tx.status === "failed" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· failed</span>}
-                                {tx.status === "refunded" && <span className="ml-1.5 text-emerald-400 font-bold uppercase">· refunded</span>}
-                                {tx.reversal_state === "partial" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· partly reversed</span>}
-                                {tx.reversal_state === "full" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· reversed</span>}
-                                {tx.reversal_state === "unknown_refundability" && <span className="ml-1.5 text-zinc-500 font-bold uppercase">· refund check unavailable</span>}
+                      {/* Recent activity */}
+                      <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">
+                            <History className="w-3.5 h-3.5" /> Recent activity
+                          </div>
+                          <span className="text-[9px] text-zinc-500 tabular-nums">{walletTxs.length} transaction{walletTxs.length === 1 ? "" : "s"}</span>
+                        </div>
+                        <div className={`mt-2 divide-y ${dark ? "divide-white/5" : "divide-zinc-100"}`}>
+                          {walletTxs.slice(0, 10).map((tx) => {
+                            const view = walletTxView(tx);
+                            const pending = tx.status === "pending" || tx.status === "pending_payout";
+                            return (
+                              <div key={tx.id} className="flex items-center gap-2.5 py-2">
+                                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${dark ? "bg-white/5" : "bg-zinc-100"}`}>
+                                  {view.icon}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] font-semibold truncate">{view.label}</div>
+                                  <div className="text-[9px] text-zinc-500">
+                                    {timeAgo(tx.created_at)} ago
+                                    {pending && <span className="ml-1.5 text-amber-500 font-bold uppercase">· pending</span>}
+                                    {tx.status === "failed" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· failed</span>}
+                                    {tx.status === "refunded" && <span className="ml-1.5 text-emerald-400 font-bold uppercase">· refunded</span>}
+                                    {tx.reversal_state === "partial" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· partly reversed</span>}
+                                    {tx.reversal_state === "full" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· reversed</span>}
+                                    {tx.reversal_state === "unknown_refundability" && <span className="ml-1.5 text-zinc-500 font-bold uppercase">· refund check unavailable</span>}
+                                  </div>
+                                  {view.note && <div className="text-[9px] text-zinc-500 leading-snug">{view.note}</div>}
+                                </div>
+                                <div className={`text-[11px] font-extrabold tabular-nums shrink-0 ${view.amountClass}`}>{view.amount}</div>
                               </div>
-                              {view.note && <div className="text-[9px] text-zinc-500 leading-snug">{view.note}</div>}
+                            );
+                          })}
+                          {walletTxs.length === 0 && (
+                            <div className="py-6 text-center">
+                              <PiggyBank className="w-7 h-7 mx-auto text-emerald-600/60" />
+                              <p className="mt-1.5 text-[11px] font-semibold text-zinc-500">No transactions yet</p>
+                              <p className="text-[9px] text-zinc-600">Fund your wallet or earn tips to see activity here.</p>
                             </div>
-                            <div className={`text-[11px] font-extrabold tabular-nums shrink-0 ${view.amountClass}`}>{view.amount}</div>
-                          </div>
-                        );
-                      })}
-                      {walletTxs.length === 0 && (
-                        <div className="py-6 text-center">
-                          <PiggyBank className="w-7 h-7 mx-auto text-emerald-600/60" />
-                          <p className="mt-1.5 text-[11px] font-semibold text-zinc-500">No transactions yet</p>
-                          <p className="text-[9px] text-zinc-600">Fund your wallet or earn tips to see activity here.</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Creator earnings explainer */}
-                  <div className={`rounded-2xl border border-dashed p-3 flex items-start gap-2 ${dark ? "border-emerald-500/25 text-zinc-400" : "border-emerald-300 text-zinc-600"}`}>
-                    <TrendingUp className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <p className="text-[10px] leading-relaxed">
-                      <span className="font-bold text-emerald-500">Creators keep 90%.</span> Every tip sent to you lands in this wallet — withdraw to any Nigerian bank anytime, free. Boosts put your post in front of more people for 72h.
-                    </p>
-                  </div>
-                </div>
-
-                {/* App Preferences */}
-                <div className="space-y-2">
-                  <h3 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Preferences</h3>
-                  <div className={`rounded-xl border divide-y ${dark ? "border-[#222e35] divide-[#222e35]" : "border-zinc-200 divide-zinc-200"}`}>
-                    <div className="p-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold">Dark Mode</div>
-                        <div className={`text-xs ${subtleText}`}>WhatsApp dark theme for OLED battery savings</div>
-                      </div>
-                      <button
-                        onClick={() => setDark((d) => !d)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${dark ? "bg-emerald-600 text-white" : "bg-zinc-200 text-zinc-800"}`}
-                      >
-                        {dark ? "ON" : "OFF"}
-                      </button>
-                    </div>
-                    <div className="p-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold">Data Saver Mode</div>
-                        <div className={`text-xs ${subtleText}`}>Compress uploads and minimize mobile data usage</div>
-                      </div>
-                      <button
-                        onClick={toggleDataSaver}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${dataSaver ? "bg-emerald-600 text-white" : "bg-zinc-700 text-zinc-200"}`}
-                      >
-                        {dataSaver ? "ON" : "OFF"}
-                      </button>
-                    </div>
-                    <div className="p-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold flex items-center gap-1.5">
-                          <Bell className="w-3.5 h-3.5 text-emerald-400" /> Notifications
-                        </div>
-                        <div className={`text-xs ${subtleText}`}>
-                          {notifPerm === "granted"
-                            ? "On — likes, comments and messages reach you instantly"
-                            : notifPerm === "denied"
-                              ? "Blocked in your browser's Site settings"
-                              : "Off — in-app badges still work, you just get no alerts"}
+                          )}
                         </div>
                       </div>
-                      {notifPerm === "granted" ? (
-                        <span className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600/15 text-emerald-400 whitespace-nowrap">
-                          ON
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const perm = await Notification.requestPermission();
-                              setNotifPerm(perm);
-                              setNotifPromptDismissed(false);
-                              if (me?.id) cacheSet(`notif_prompt_dismissed_${me.id}`, false);
-                              if (perm === "granted") {
-                                sendPhoneNotification(
-                                  "Welcome to Kora 🔔",
-                                  "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-                                  "kora-welcome",
-                                  { image: "/icons/notif-hero.jpg", url: "/" }
-                                );
-                                showToast("Notifications enabled");
-                              } else if (perm === "denied") {
-                                showToast("Blocked — allow Kora in your browser's Site settings, then tap again");
-                              } else {
-                                showToast("Permission not granted — tap again and choose Allow");
-                              }
-                            } catch {
-                              showToast("Couldn't open the permission prompt on this browser");
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white whitespace-nowrap"
-                        >
-                          Turn on
-                        </button>
-                      )}
-                    </div>
-                    <div className="p-3.5 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold">Private Account</div>
-                        <div className={`text-xs ${subtleText}`}>Restrict who can see your posts &amp; activity</div>
-                      </div>
-                      <button
-                        onClick={async () => {
-                          const res = await fetch("/api/users/me", {
-                            method: "PATCH",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ is_private: !me.is_private }),
-                          });
-                          if (res.ok) {
-                            await loadMe();
-                            showToast(me.is_private ? "Account set to Public" : "Account set to Private");
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${me.is_private ? "bg-emerald-600 text-white" : "bg-zinc-700 text-zinc-200"}`}
-                      >
-                        {me.is_private ? "Private" : "Public"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Data, Storage & Account */}
-                <div className="space-y-2">
-                  <h3 className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Data &amp; Account</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <button
-                      onClick={() => {
-                        if (typeof window !== "undefined") {
-                          Object.keys(localStorage)
-                            .filter((k) => k.startsWith("kora_cache_"))
-                            .forEach((k) => localStorage.removeItem(k));
-                          showToast("Offline cache cleared!");
-                          void loadFeed();
-                        }
-                      }}
-                      className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${dark ? "border-[#222e35] hover:bg-zinc-800/60" : "border-zinc-200 hover:bg-zinc-100"}`}
-                    >
-                      Clear Offline Cache
-                    </button>
-                    <a
-                      href="/download"
-                      className="px-3.5 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-xs font-bold text-left"
-                    >
-                      📱 Download Android App
-                    </a>
-                    <a
-                      href="/api/users/me/export"
-                      className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold text-left ${dark ? "border-[#222e35] hover:bg-zinc-800/60" : "border-zinc-200 hover:bg-zinc-100"}`}
-                    >
-                      Export My Data (JSON)
-                    </a>
-                    {me.role === "admin" && (
-                      <button
-                        onClick={() => setView("admin")}
-                        className="px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs font-bold text-left"
-                      >
-                        Open Admin Console
-                      </button>
-                    )}
-                  </div>
-                  {/* Last item in Settings: log out (guarded by a confirmation dialog so a mis-tap can be cancelled) */}
-                  <button
-                    type="button"
-                    onClick={() => setLogoutConfirmOpen(true)}
-                    className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold text-left active:scale-[0.99] transition"
-                  >
-                    <span className="flex items-center gap-2">
-                      <LogOut className="w-4 h-4" /> Log out
-                    </span>
-                    <span className="text-[10px] font-medium text-rose-300/70">Asks for confirmation</span>
-                  </button>
-                </div>
-              </div>
+                      {/* Creator earnings explainer */}
+                      <div className={`rounded-2xl border border-dashed p-3 flex items-start gap-2 ${dark ? "border-emerald-500/25 text-zinc-400" : "border-emerald-300 text-zinc-600"}`}>
+                        <TrendingUp className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        <p className="text-[10px] leading-relaxed">
+                          <span className="font-bold text-emerald-500">Creators keep 90%.</span> Every tip sent to you lands in this wallet — withdraw to any Nigerian bank anytime, free. Boosts put your post in front of more people for 72h.
+                        </p>
+                      </div>
+                    </div>
             </div>
           )}
+
+          {view === "settings" && me && settingsPage !== "wallet" && (
+            <SettingsHub
+              dark={dark}
+              me={me}
+              appearance={appearance}
+              onAppearance={updateAppearance}
+              notify={notifyPrefs}
+              onNotify={saveNotifyPrefs}
+              notifPerm={notifPerm}
+              onRequestNotifications={requestNotifications}
+              onEditProfile={() => setEditProfileOpen(true)}
+              onSaveProfile={saveProfileFlags}
+              dataSaver={dataSaver}
+              onToast={showToast}
+              onLogout={() => setLogoutConfirmOpen(true)}
+              onDeleteAccount={confirmDeleteAccount}
+              onOpenWallet={() => setSettingsPage("wallet")}
+              onClose={goBack}
+              initialPage={settingsPage}
+            />
+          )}
+
 
           {view === "admin" && adminData && (
             <div className="space-y-4">
@@ -5893,13 +5976,25 @@ export default function KoraApp() {
           {[
             { id: "shorts", icon: PlaySquare, label: "Shorts" },
             { id: "messages", icon: MessageCircle, label: "Chat" },
+            // Settings used to be reachable only from the profile page on a phone —
+            // the one screen that holds the theme, privacy and device list was the one
+            // with no bottom-bar entry. Signed-out visitors get the sign-in prompt
+            // instead, because Settings has nothing to show without an account.
+            { id: "settings", icon: me ? Settings : UserIcon, label: me ? "Settings" : "You" },
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() => setView(item.id as NavView)}
+                onClick={() => {
+                  if (item.id === "settings" && !me) {
+                    setAuthModal("login");
+                    return;
+                  }
+                  if (item.id === "settings") setSettingsPage("index");
+                  setView(item.id as NavView);
+                }}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
                   active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
@@ -6523,6 +6618,7 @@ export default function KoraApp() {
             if (profileUsername) await loadProfile(profileUsername);
             showToast("Profile updated!");
           }}
+          onDeleteAccount={confirmDeleteAccount}
         />
       )}
 
@@ -7474,11 +7570,14 @@ function EditProfileModal({
   user,
   onClose,
   onSaved,
+  onDeleteAccount,
 }: {
   dark: boolean;
   user: User;
   onClose: () => void;
   onSaved: () => void;
+  /** Deletion lives in the shell so the confirmation and cleanup are shared with Settings. */
+  onDeleteAccount: () => void;
 }) {
   const [username, setUsername] = useState(user.username);
   const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
@@ -7629,11 +7728,7 @@ function EditProfileModal({
             </a>
             <button
               type="button"
-              onClick={async () => {
-                if (!window.confirm("Permanently delete your account and all posts?")) return;
-                const res = await fetch("/api/users/me", { method: "DELETE" });
-                if (res.ok) window.location.reload();
-              }}
+              onClick={onDeleteAccount}
               className="flex-1 py-2 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold"
             >
               Delete Account

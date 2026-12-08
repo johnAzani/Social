@@ -104,6 +104,23 @@ jobs:
 
       - name: Web push delivery suite
         run: npm run test:push
+      # Appearance and notification preferences: the storage contract and the one
+      # function that decides whether an event may be pushed. Pure modules, no server.
+      - name: Settings preferences suite
+        run: npm run test:prefs
+
+      # Renders the real Settings components (react-dom/server, no component mocks) and
+      # asserts on the markup: real buttons, named switches, checked radios, both
+      # themes, no "undefined" in the output. Catches the class of bug a screenshot
+      # review catches, without a browser in CI.
+      - name: Settings UI render suite
+        run: npm run test:settings-ui
+
+      # The routes Settings writes: blocked list, mute, session revocation, and the
+      # notification columns — including that an unrelated PATCH does not reset a
+      # preference.
+      - name: Settings surface suite
+        run: npm run test:settings
 
       - name: Authorization suite
         run: npm run test:authz

@@ -3,6 +3,33 @@ import { getDb } from "@/lib/db";
 import { destroySession, getCurrentUser, logAudit } from "@/lib/auth";
 import { deleteAccountCascade } from "@/lib/account-deletion";
 
+/**
+ * The signed-in account, including notification preferences.
+ *
+ * `/api/auth/me` is the shell's hydrate endpoint and is deliberately lean. This one
+ * exists so a page that needs the stored preferences (Settings → Notifications) can
+ * read them without inventing a second endpoint per preference group.
+ */
+export async function GET() {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const db = await getDb();
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, data_saver, created_at,
+            COALESCE(notify_enabled, 1) as notify_enabled,
+            COALESCE(notify_social, 1) as notify_social,
+            COALESCE(notify_messages, 1) as notify_messages,
+            COALESCE(notify_money, 1) as notify_money,
+            COALESCE(notify_marketing, 0) as notify_marketing
+     FROM users WHERE id = ?`,
+    user.id
+  );
+
+  return NextResponse.json({ user: row || null });
+}
+
 export async function PATCH(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -16,6 +43,23 @@ export async function PATCH(req: Request) {
   const coverUrl = body.cover_url !== undefined ? String(body.cover_url).trim().slice(0, 300) : user.cover_url;
   const isPrivate = body.is_private !== undefined ? (body.is_private ? 1 : 0) : user.is_private;
   const dataSaver = body.data_saver !== undefined ? (body.data_saver ? 1 : 0) : user.data_saver;
+  // Notification preferences. `undefined` means "leave as is" — a PATCH that only
+  // changes the theme's sibling settings must not silently re-enable everything.
+  const notifyCols = ["notify_enabled", "notify_social", "notify_messages", "notify_money", "notify_marketing"] as const;
+  const notifySet: Record<string, number> = {};
+  for (const col of notifyCols) {
+    if (body[col] !== undefined) notifySet[col] = body[col] ? 1 : 0;
+  }
+  const notifySql = Object.keys(notifySet).length
+    ? ", " + Object.keys(notifySet).map((c) => `${c} = ?`).join(", ")
+    : "";
+  const notifyParams = Object.values(notifySet);
+  // Return the new state with every PATCH, so the client never has to guess what the
+  // server stored (it used to re-fetch or, worse, assume success).
+  const notifySelect =
+    ", COALESCE(notify_enabled, 1) as notify_enabled, COALESCE(notify_social, 1) as notify_social, " +
+    "COALESCE(notify_messages, 1) as notify_messages, COALESCE(notify_money, 1) as notify_money, " +
+    "COALESCE(notify_marketing, 0) as notify_marketing";
 
   const db = await getDb();
   let newUsername = user.username;
@@ -77,7 +121,7 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE users
        SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
-           is_private = ?, data_saver = ?, updated_at = ?
+           is_private = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
       newUsernameUpdatedAt,
@@ -90,13 +134,14 @@ export async function PATCH(req: Request) {
       isPrivate,
       dataSaver,
       Date.now(),
+      ...notifyParams,
       user.id
     );
   } else {
     await db.run(
       `UPDATE users
        SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
-           is_private = ?, data_saver = ?, updated_at = ?
+           is_private = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
       bio,
@@ -107,13 +152,14 @@ export async function PATCH(req: Request) {
       isPrivate,
       dataSaver,
       Date.now(),
+      ...notifyParams,
       user.id
     );
   }
 
   const updated = await db.get(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
-            role, is_verified, is_private, data_saver, created_at
+            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id
   );
