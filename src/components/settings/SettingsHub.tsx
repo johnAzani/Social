@@ -87,7 +87,7 @@ export interface SettingsProps {
   notifPerm: string | null;
   onRequestNotifications: () => Promise<void>;
   onEditProfile: () => void;
-  onSaveProfile: (patch: { is_private?: boolean; require_group_approval?: boolean; data_saver?: boolean }) => Promise<boolean>;
+  onSaveProfile: (patch: { is_private?: boolean; require_group_approval?: boolean; tips_enabled?: boolean; data_saver?: boolean }) => Promise<boolean>;
   dataSaver: boolean;
   onToast: (msg: string) => void;
   onLogout: () => void;
@@ -569,6 +569,7 @@ function PrivacyPage(props: SettingsProps) {
   const [pending, setPending] = useState<string | null>(null);
   const [privateBusy, setPrivateBusy] = useState(false);
   const [groupApprovalBusy, setGroupApprovalBusy] = useState(false);
+  const [tipsBusy, setTipsBusy] = useState(false);
 
   const loadLists = useCallback(async () => {
     try {
@@ -683,6 +684,20 @@ function PrivacyPage(props: SettingsProps) {
               checked={me.require_group_approval === undefined ? true : Boolean(me.require_group_approval)}
               busy={groupApprovalBusy}
               onChange={setGroupApproval}
+            />
+          }
+        />
+        <Row
+          dark={dark}
+          icon={<Zap className="w-4 h-4" />}
+          title="Receive tips"
+          description="Allow other users to send you tips on your posts and profile. Disabled by default."
+          trailing={
+            <Switch
+              label="Receive tips"
+              checked={Boolean(me.tips_enabled)}
+              busy={tipsBusy}
+              onChange={setTipsEnabled}
             />
           }
         />

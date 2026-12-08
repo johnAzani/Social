@@ -17,6 +17,7 @@ export interface User {
   policy_accepted_at?: number;
   is_private: number;
   require_group_approval?: number;
+  tips_enabled?: number;
   data_saver: number;
   created_at: number;
 }

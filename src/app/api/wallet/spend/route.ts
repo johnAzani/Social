@@ -34,8 +34,16 @@ export async function POST(req: NextRequest) {
     amountCents = Math.max(100, Math.min(50000000, Math.round(Number(body.amount) || 100)));
     if (!recipientId) return NextResponse.json({ error: "recipientId required" }, { status: 400 });
     if (recipientId === user.id) return NextResponse.json({ error: "You cannot tip yourself" }, { status: 400 });
-    const recipient = await getDb().then((d) => d.get("SELECT id FROM users WHERE id = ? AND is_suspended = 0", recipientId));
+    const recipient = await getDb().then((d) =>
+      d.get<{ id: string; tips_enabled: number }>(
+        "SELECT id, COALESCE(tips_enabled, 0) as tips_enabled FROM users WHERE id = ? AND is_suspended = 0",
+        recipientId
+      )
+    );
     if (!recipient) return NextResponse.json({ error: "That creator no longer exists." }, { status: 404 });
+    if (!Number(recipient.tips_enabled)) {
+      return NextResponse.json({ error: "This user has tips disabled." }, { status: 403 });
+    }
   }
 
   const db = await getDb();
