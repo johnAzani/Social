@@ -161,6 +161,12 @@ export interface ProviderRefund {
   status: string;
   /** True when the provider says this was a partial refund of the charge. */
   partial: boolean;
+  /**
+   * The charge this refund belongs to, when the row says so (`TransactionId`/`TxId` in
+   * the documented payloads). Kept because it is part of the shape; it is not a lookup
+   * key here — the only filter Flutterwave offers for a charge is the id we already hold.
+   */
+  transactionId: string | null;
 }
 
 export type RefundLookup =
@@ -181,6 +187,32 @@ interface RawRefund {
   meta?: string | Record<string, unknown> | null;
   FlwRef?: string;
   TransactionId?: number | string;
+  // The initiated-refund payload spells it `tx_id`; the listing spells the charge
+  // `TransactionId` (and some listings `TxId`). All are documented, so all are read.
+  tx_id?: number | string;
+  TxId?: number | string;
+}
+
+function toProviderRefund(r: RawRefund): ProviderRefund {
+  const amount = Number(r.amount_refunded ?? r.AmountRefunded ?? 0);
+  let meta: Record<string, unknown> = {};
+  if (typeof r.meta === "string") {
+    try {
+      meta = JSON.parse(r.meta) as Record<string, unknown>;
+    } catch {
+      meta = {};
+    }
+  } else if (r.meta && typeof r.meta === "object") {
+    meta = r.meta as Record<string, unknown>;
+  }
+  const txId = r.TransactionId ?? r.TxId ?? r.tx_id;
+  return {
+    id: r.id != null ? String(r.id) : "",
+    amountRefunded: Number.isFinite(amount) ? amount : 0,
+    status: String(r.status || "").toLowerCase(),
+    partial: Boolean(meta.isPartialRefund),
+    transactionId: txId != null && String(txId) !== "" ? String(txId) : null,
+  };
 }
 
 /**
@@ -202,47 +234,36 @@ export async function listRefundsForCharge(transactionId: string): Promise<Refun
   if (!transactionId) return { ok: true, refunds: [] }; // nothing to look up
   try {
     const { httpStatus, body } = await getJson(`/v3/refunds?id=${encodeURIComponent(transactionId)}`);
-    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 400) {
-      // Seen in the wild as a 400 with {"message":"unauthorized"} on keys that can
-      // still create refunds: treat as "refund history not available", not as zero.
-      const msg = String((body as { message?: string } | null)?.message || "").toLowerCase();
-      const notEnabled = httpStatus === 400 && msg.includes("unauthorized");
-      return {
-        ok: false,
-        reason: `refund list HTTP ${httpStatus}${msg ? `: ${msg}` : ""}`,
-        definitive: true,
-        notEnabled,
-      };
-    }
-    if (!body || httpStatus < 200 || httpStatus >= 300) {
-      return { ok: false, reason: `refund list HTTP ${httpStatus}`, definitive: false };
-    }
-    const raw = (body.data ?? []) as RawRefund[] | RawRefund | null;
-    const rows = Array.isArray(raw) ? raw : raw ? [raw] : [];
-    const refunds: ProviderRefund[] = rows
-      .map((r) => {
-        const amount = Number(r.amount_refunded ?? r.AmountRefunded ?? 0);
-        let meta: Record<string, unknown> = {};
-        if (typeof r.meta === "string") {
-          try {
-            meta = JSON.parse(r.meta) as Record<string, unknown>;
-          } catch {
-            meta = {};
-          }
-        } else if (r.meta && typeof r.meta === "object") {
-          meta = r.meta as Record<string, unknown>;
-        }
-        return {
-          id: r.id != null ? String(r.id) : "",
-          amountRefunded: Number.isFinite(amount) ? amount : 0,
-          status: String(r.status || "").toLowerCase(),
-          partial: Boolean(meta.isPartialRefund),
-        };
-      })
-      // A row without an id cannot be keyed safely; a row with no amount moves no money.
-      .filter((r) => r.id !== "" && r.amountRefunded > 0);
-    return { ok: true, refunds };
+    return interpretRefundList(httpStatus, body);
   } catch (err) {
     return { ok: false, reason: String((err as Error)?.message || err), definitive: false };
   }
+}
+
+function interpretRefundList(
+  httpStatus: number,
+  body: { status?: string; message?: string; data?: unknown } | null
+): RefundLookup {
+  if (httpStatus === 401 || httpStatus === 403 || httpStatus === 400) {
+    // Seen in the wild as a 400 with {"message":"unauthorized"} on keys that can still
+    // create refunds: treat as "refund history not available", not as zero.
+    const msg = String((body as { message?: string } | null)?.message || "").toLowerCase();
+    const notEnabled = httpStatus === 400 && msg.includes("unauthorized");
+    return {
+      ok: false,
+      reason: `refund list HTTP ${httpStatus}${msg ? `: ${msg}` : ""}`,
+      definitive: true,
+      notEnabled,
+    };
+  }
+  if (!body || httpStatus < 200 || httpStatus >= 300) {
+    return { ok: false, reason: `refund list HTTP ${httpStatus}`, definitive: false };
+  }
+  const raw = (body.data ?? []) as RawRefund[] | RawRefund | null;
+  const rows = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const refunds: ProviderRefund[] = rows
+    .map(toProviderRefund)
+    // A row without an id cannot be keyed safely; a row with no amount moves no money.
+    .filter((r) => r.id !== "" && r.amountRefunded > 0);
+  return { ok: true, refunds };
 }

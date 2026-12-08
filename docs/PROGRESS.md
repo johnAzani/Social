@@ -863,6 +863,56 @@ authorization suites green on a fresh database.
 
 ---
 
+## The reversal sweep was starving, and had a dead end (December 2026)
+
+Both were flagged as known gaps at the end of the previous change. Reading them against
+Flutterwave's documented listing turned out to be more useful than either guess.
+
+**Starvation.** The sweep asked for "the five newest completed charges not yet fully
+reversed", ordered by `created_at`. Nothing about a charge changes when it is *checked*
+unless a refund is found — so the same five newest rows were re-read on every pass, and a
+charge old enough to fall outside that window was **never asked about at all**. On a busy
+deployment the refunds that matter most (an old charge refunded weeks later, exactly the
+3–15 day card window) were the ones that could not be seen. The attempt timestamp now
+lives in its own column (`reversal_checked_at`, indexed), the query orders by it
+**oldest-first** and applies the retry window in SQL. Every charge gets its turn, and a
+fresh deployment starts with everything at zero.
+
+**A dead end.** A charge with no `flw_tx_id` was marked `unknown_refundability` and then
+never looked at again. That is not honesty, it is a permanent blind spot. The way back is
+`verify_by_reference`: `tx_ref` is the reference we minted ourselves before the customer
+was ever redirected, and verifying by it returns the charge *including its numeric id* —
+so the exact lookup is restored rather than approximated.
+
+**What was tried and removed.** The obvious fallback for an id-less charge is
+`GET /v3/refunds?from=&to=`, one call answering for every refund on the account. It was
+implemented, and the test proved it could not do the job: the dated rows do not carry a
+reliable charge id, so a refund can be seen but not **attributed** to a specific row.
+Smaller issues too — the docs default `status` on that endpoint, so an unfiltered call may
+return one status class only, and one call is a whole day of the account's refunds. A
+mechanism that cannot attribute is worse than none, so it was deleted rather than left in
+as something that looks like a safety net. If a charge cannot be re-identified, it stays
+flagged, is retried, and appears on the admin money panel as a book gap.
+
+**A third fix, found while reading the tip path.** The clawback had been made
+proportional per *charge type*, but the fraction was computed against the wrong base: a
+half-refunded $5.00 tip took back the creator's whole $4.50 earning instead of $2.25.
+`walletCreditFor(charge, share)` now takes the refunded fraction directly and returns the
+matching part of each wallet credit.
+
+**Tests.** `tests/money-visibility.mjs` gained 8 checks (70 total). Twenty charges with a
+refund on the **oldest** one is the shape of the starvation bug, and the suite asserts it
+is found within a few sweeps *and* that it took more than one (so the ordering is
+exercised, not lucky). Two more assert an id-less charge is re-identified and its refund
+clawed back, and that one which cannot be re-identified stays flagged with no invented
+debit. Against `main`'s code **3 fail**: the oldest charge's refund is never found, the id
+is never recovered, and the refund behind it is never clawed back.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 58/58; all thirteen suites green on a
+fresh `.wrangler` with `next start`, in CI's order.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
