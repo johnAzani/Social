@@ -167,19 +167,15 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mid
   );
 
-  // Best-effort native push to other conversation members (no-op until FCM_SERVICE_ACCOUNT is configured)
+  // Notify other conversation members (in-app Notifications + FCM/WebPush via createNotification)
   try {
     const others = await db.all<{ user_id: string }>(
       "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?",
       id,
       user.id
     );
-    // Only the members who want message pushes. Chat used to bypass createNotification
-    // entirely, so a "messages" switch in Settings would have done nothing here.
-    const { pushRecipients } = await import("@/lib/auth");
-    const targets = await pushRecipients(others.map((o) => o.user_id), "message");
-    if (targets.length) {
-      const conv = await db.get<{ title: string; is_group: number }>(
+    if (others.length) {
+      const convInfo = await db.get<{ title: string; is_group: number }>(
         "SELECT COALESCE(title, '') as title, COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
         id
       );
@@ -193,23 +189,21 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         : mediaMime.startsWith("audio/")
         ? "🎤 Voice note"
         : "Sent you a message";
-      const isGroup = Number(conv?.is_group || 0) === 1;
-      const title = isGroup && conv?.title ? `${conv.title}`.slice(0, 80) : senderName;
-      const body = isGroup ? `${senderName}: ${preview}` : preview;
-      const { sendFcmPush } = await import("@/lib/fcm");
-      await sendFcmPush(
-        targets,
-        title,
-        body,
-        { tag: `kora-chat-${id}`, url: "/" }
-      );
-      const { sendWebPush } = await import("@/lib/webpush");
-      await sendWebPush(
-        targets,
-        title,
-        body,
-        { tag: `kora-chat-${id}`, url: "/" }
-      );
+      const isGroup = Number(convInfo?.is_group || 0) === 1;
+      const notifText =
+        isGroup && convInfo?.title
+          ? `${senderName} in ${convInfo.title}: ${preview}`
+          : `${senderName} sent you a message: ${preview}`;
+
+      for (const o of others) {
+        await createNotification({
+          userId: o.user_id,
+          actorId: user.id,
+          type: "message",
+          entityId: id,
+          message: notifText,
+        });
+      }
     }
   } catch {
     // never let push delivery break messaging
