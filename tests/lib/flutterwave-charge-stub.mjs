@@ -42,6 +42,8 @@ export const flwStub = {
   /** Transfers Flutterwave has executed or knows about, keyed by reference. */
   transfers: new Map(),
   refundCalls: [],
+  /** Dated listing calls, so a suite can prove the fallback is used (and bounded). */
+  dateRefundCalls: [],
 };
 
 function send(res, code, body) {
@@ -76,6 +78,7 @@ export function resetStub() {
   flwStub.refundsUnauthorized = false;
   flwStub.transfers.clear();
   flwStub.refundCalls.length = 0;
+  flwStub.dateRefundCalls = [];
 }
 
 /**
@@ -88,8 +91,12 @@ export function refundCharge(transactionId, { amount, status = "completed", part
   const refund = {
     id: id ?? 900000 + rows.length + 1,
     TransactionId: Number(key),
+    // Documented shape of the listing: the charge is identified on the row itself,
+    // which is the only way a refund can be attributed when we never learned the id.
+    TxId: Number(key),
     AmountRefunded: amount ?? 0,
     status,
+    createdAt: new Date().toISOString(),
     meta: JSON.stringify({ isPartialRefund: partial }),
   };
   rows.push(refund);
@@ -199,9 +206,26 @@ export async function startFlwStub(port) {
       // say; an unknown id is an empty list, not an error.
       if (url.pathname === "/v3/refunds" && req.method === "GET") {
         const id = String(url.searchParams.get("id") || "");
-        flwStub.refundCalls.push({ id });
+        const from = String(url.searchParams.get("from") || "");
+        const to = String(url.searchParams.get("to") || "");
         if (flwStub.refundsUnauthorized) return send(res, 400, { status: "error", message: "unauthorized" });
         if (flwStub.down) return send(res, 500, { status: "error", message: "Service unavailable" });
+
+        // Dated listing: every refund whose charge was created in the window, and each
+        // row says which charge it belongs to. This is the documented shape, and it is
+        // what makes a charge with no stored id answerable at all.
+        if (from || to) {
+          flwStub.dateRefundCalls.push({ from, to });
+          const all = [];
+          for (const rows of flwStub.refunds.values()) all.push(...rows);
+          const inWindow = all.filter((r) => {
+            const day = String(r.createdAt || "").slice(0, 10);
+            return (!from || day >= from) && (!to || day <= to);
+          });
+          return send(res, 200, { status: "success", message: "Refunds fetched", data: inWindow });
+        }
+
+        flwStub.refundCalls.push({ id });
         const rows = flwStub.refunds.get(id) || [];
         return send(res, 200, { status: "success", message: "Refunds fetched", data: rows });
       }

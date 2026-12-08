@@ -414,6 +414,42 @@ try {
   );
 
   // ---------------------------------------------------------------------------
+  console.log("\nA partial tip refund takes back the same fraction of the creator's share");
+  // $5.00 gross, 10% fee, $4.50 to the creator. Half the charge is refunded, so half the
+  // creator's earning comes back — not the whole thing, and not a cent of the sender's.
+  const halfSender = makeUser({ prefix: "hsnd" });
+  const halfCreator = makeUser({ prefix: "hcrt" });
+  const halfChargeId = 812_777;
+  const halfRef = `tiph_${crypto.randomBytes(4).toString("hex")}`;
+  {
+    const d = db();
+    d.prepare(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
+         platform_fee_cents, creator_earning_cents, currency, status, flw_tx_id, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, NULL, 'tip', 500, 50, 450, 'USD', 'completed', ?, ?, ?)`
+    ).run(
+      `tx_${crypto.randomBytes(9).toString("hex")}`,
+      halfRef,
+      halfSender.id,
+      halfCreator.id,
+      String(halfChargeId),
+      JSON.stringify({ local_currency: "USD" }),
+      Date.now()
+    );
+    d.prepare("UPDATE users SET wallet_balance_cents = wallet_balance_cents + 450 WHERE id = ?").run(halfCreator.id);
+    d.close();
+  }
+  await stubPost("/__stub/refund", { transaction_id: halfChargeId, amount: 2.5, partial: true });
+  await cron();
+  await check("the creator keeps the half that was not refunded", () => assert.equal(balanceOf(halfCreator.id), 225));
+  await check("the row records a partial reversal of $2.25", () => {
+    const tx = txOf(halfRef);
+    assert.equal(Number(tx.refund_cents), 225);
+    assert.equal(tx.reversal_state, "partial");
+  });
+  await check("the sender still pays nothing", () => assert.equal(balanceOf(halfSender.id), 0));
+
+  // ---------------------------------------------------------------------------
   console.log("\nA refund on a charge that bought access is recorded, never invented as a debit");
   const proUser = makeUser({ prefix: "pro" });
   const proRef = `pro_${crypto.randomBytes(4).toString("hex")}`;
@@ -446,6 +482,119 @@ try {
   });
 
   // ---------------------------------------------------------------------------
+  console.log("\nThe sweep reaches every charge, not just the newest five");
+  // The first version ordered by created_at and took five, which re-read the same newest
+  // rows on every pass: a charge old enough to fall outside that window was never asked
+  // about, so a refund on it could never be seen. Twenty charges with a refund on the
+  // OLDEST one is the shape of that bug.
+  await stubPost("/__stub/refunds-unavailable", { on: false });
+  const tailUser = makeUser({ prefix: "tail" });
+  const sweepChargeIds = [];
+  {
+    const d = db();
+    const base = Date.now();
+    for (let i = 0; i < 20; i += 1) {
+      const id = `tx_${crypto.randomBytes(9).toString("hex")}`;
+      const chargeId = 830_000 + i;
+      sweepChargeIds.push(chargeId);
+      d.prepare(
+        `INSERT INTO transactions (id, tx_ref, user_id, type, amount_cents, platform_fee_cents,
+           creator_earning_cents, currency, status, flw_tx_id, metadata_json, created_at)
+         VALUES (?, ?, ?, 'wallet_fund', 500, 0, 0, 'USD', 'completed', ?, ?, ?)`
+      ).run(
+        id,
+        `sweep_${i}_${crypto.randomBytes(4).toString("hex")}`,
+        tailUser.id,
+        String(chargeId),
+        JSON.stringify({ local_currency: "USD" }),
+        // Two hours apart, oldest last: the oldest is ~38h back, well inside the window.
+        base - i * 2 * 60 * 60_000
+      );
+    }
+    d.close();
+  }
+  // The refund is on the OLDEST charge (i = 19).
+  await stubPost("/__stub/refund", { transaction_id: sweepChargeIds[19], amount: 5, partial: false });
+  let passesToFindIt = 0;
+  let found = false;
+  for (let pass = 0; pass < 6 && !found; pass += 1) {
+    passesToFindIt += 1;
+    await cron();
+    const d = db();
+    const row = d
+      .prepare("SELECT reversal_state, refund_cents FROM transactions WHERE flw_tx_id = ?")
+      .get(String(sweepChargeIds[19]));
+    d.close();
+    found = row && Number(row.refund_cents) > 0;
+  }
+  await check("a refund on the oldest of twenty charges is found within a few sweeps", () =>
+    assert.ok(found, `the sweep looked at the newest rows every pass and never reached it (${passesToFindIt} passes)`)
+  );
+  await check("and it took more than one sweep, which is what makes the ordering matter", () =>
+    assert.ok(passesToFindIt > 1, `found on pass ${passesToFindIt}`)
+  );
+
+  // ---------------------------------------------------------------------------
+  console.log("\nA charge with no provider id is re-identified, not abandoned");
+  // A wallet credit whose provider id was never stored used to be marked
+  // `unknown_refundability` and never asked about again — a permanent dead end on a charge
+  // a customer may well have had refunded. First choice is to *re-learn the id*:
+  // `tx_ref` is the reference we minted ourselves, and verifying by it returns the same
+  // charge including its numeric id.
+  const noIdUser = makeUser({ prefix: "noid" });
+  const noIdRef = `noid_${crypto.randomBytes(4).toString("hex")}`;
+  const paid = await stubPost("/__stub/pay", { tx_ref: noIdRef, amount: 7500, currency: "NGN" });
+  const noIdCharge = paid.charge;
+  {
+    const d = db();
+    d.prepare(
+      `INSERT INTO transactions (id, tx_ref, user_id, type, amount_cents, platform_fee_cents,
+         creator_earning_cents, currency, status, flw_tx_id, metadata_json, created_at)
+       VALUES (?, ?, ?, 'wallet_fund', 500, 0, 0, 'USD', 'completed', NULL, ?, ?)`
+    ).run(
+      `tx_${crypto.randomBytes(9).toString("hex")}`,
+      noIdRef,
+      noIdUser.id,
+      JSON.stringify({ local_currency: "NGN", local_amount: 7500 }),
+      Date.now() - 3 * 60 * 60_000
+    );
+    d.prepare("UPDATE users SET wallet_balance_cents = wallet_balance_cents + 500 WHERE id = ?").run(noIdUser.id);
+    d.close();
+  }
+  await stubPost("/__stub/refund", { transaction_id: noIdCharge.id, amount: 7500, partial: false });
+  await cron();
+  await check("the missing provider id is recovered from our own tx_ref", () => {
+    assert.equal(String(txOf(noIdRef).flw_tx_id), String(noIdCharge.id));
+  });
+  await check("and the refund is then found and clawed back, like any other charge", () => {
+    const tx = txOf(noIdRef);
+    assert.equal(Number(tx.refund_cents), 500, JSON.stringify({ state: tx.reversal_state, refund: tx.refund_cents }));
+    assert.equal(tx.reversal_state, "full");
+    assert.equal(balanceOf(noIdUser.id), 0);
+  });
+  // And when re-learning fails — Flutterwave has never heard of the reference — it stays
+  // flagged and is retried, instead of being called clean or claimed as refunded.
+  const lostUser = makeUser({ prefix: "lost" });
+  const lostRef = `lost_${crypto.randomBytes(4).toString("hex")}`;
+  {
+    const d = db();
+    d.prepare(
+      `INSERT INTO transactions (id, tx_ref, user_id, type, amount_cents, platform_fee_cents,
+         creator_earning_cents, currency, status, flw_tx_id, metadata_json, created_at)
+       VALUES (?, ?, ?, 'wallet_fund', 500, 0, 0, 'USD', 'completed', NULL, ?, ?)`
+    ).run(`tx_${crypto.randomBytes(9).toString("hex")}`, lostRef, lostUser.id, JSON.stringify({ local_currency: "USD" }), Date.now() - 60 * 60_000);
+    d.prepare("UPDATE users SET wallet_balance_cents = wallet_balance_cents + 500 WHERE id = ?").run(lostUser.id);
+    d.close();
+  }
+  await cron();
+  await check("an id that cannot be re-learned stays flagged, never 'clean'", () => {
+    const tx = txOf(lostRef);
+    assert.equal(tx.reversal_state, "unknown_refundability");
+    assert.equal(Number(tx.refund_cents || 0), 0);
+    assert.equal(balanceOf(lostUser.id), 500, "no invented debit");
+  });
+
+  // ---------------------------------------------------------------------------
   console.log("\nAdmin visibility: the money that needs a person is visible to an admin only");
   const admin = makeUser({ prefix: "adm", role: "admin" });
   const nobody = makeUser({ prefix: "nil" });
@@ -467,21 +616,32 @@ try {
   ageRow(mismatchRef, 5 * 60_000);
   await cron();
 
-  // The blind charge was re-checked by later sweeps once the refund list started
-  // answering again, and a check that works is a check that wins: it settled to
-  // 'none'. Put it back in the state the panel is meant to shout about, and prove
-  // that doing so does not erase a reversal we already know (the tip below).
+  // Staging for the panel below. The sweep now checks the *least recently checked* rows
+  // first (that is the fix), so a row that was already answered long ago is not in the
+  // next pass at all. Give the two rows the panel must show — one blind, one stuck —
+  // the oldest check timestamps so this pass is guaranteed to pick them up.
+  const blindRow = txOf(bfund.txRef);
+  {
+    const d = db();
+    d.prepare("UPDATE transactions SET reversal_checked_at = 1 WHERE id = ?").run(blindRow.id);
+    d.close();
+  }
   await stubPost("/__stub/refunds-unavailable", { on: true });
   await cron();
   await stubPost("/__stub/refunds-unavailable", { on: false });
   await check("re-checking blind does not un-reverse a known reversal", () =>
     assert.equal(txOf(tipRef).reversal_state, "full")
   );
+  await check("a check that could not run is not read as a clean result", () =>
+    assert.equal(txOf(bfund.txRef).reversal_state, "unknown_refundability")
+  );
 
-  // A withdrawal nobody has resolved.
+  // A withdrawal nobody has resolved. Inserted here, after the forced sweeps above: a
+  // pending payout is exactly what those sweeps are for, so it must not exist while they
+  // run or it would be resolved before the panel is read.
   const stuckUser = makeUser({ prefix: "stuck", balanceCents: 2500 });
-  const stuckRef = `wd_test_${crypto.randomBytes(4).toString("hex")}`;
   const stuckId = `wd_${crypto.randomBytes(9).toString("hex")}`;
+  const stuckRef = `wd_test_${crypto.randomBytes(4).toString("hex")}`;
   {
     const d = db();
     d.prepare(

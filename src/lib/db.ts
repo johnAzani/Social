@@ -669,6 +669,12 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE media_assets ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''",
     // Vestigial — see the store_orders comment above. Old databases still get the
     // columns (a rebuild is worse than three unused integers), but nothing reads them.
+    // When the reversal sweep last asked the provider about this charge. A column
+    // rather than a key inside metadata_json because the sweep's fairness depends on
+    // ORDER BY-ing it: without it, LIMIT 5 re-reads the five newest rows for ever and
+    // an older charge is never checked (the starvation bug this fixes).
+    "ALTER TABLE transactions ADD COLUMN reversal_checked_at INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_tx_reversal_checked ON transactions(reversal_checked_at, created_at DESC)",
     "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",
     "ALTER TABLE store_orders ADD COLUMN confirmed_at INTEGER",

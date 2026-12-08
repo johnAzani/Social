@@ -37,9 +37,26 @@
  *
  * The one thing this file must never do is invent a debit: money that never entered
  * a wallet cannot be taken out of one.
+ *
+ * Two things this file got wrong at first, both found by reading it against Flutterwave's
+ * documented listing rather than by a crash:
+ *
+ *  - **Starvation.** The query was "newest five charges not yet fully reversed", ordered
+ *    by `created_at`. Nothing about a charge changes when it is *checked* unless a refund
+ *    is found, so the same five newest rows were re-read every pass and an older charge
+ *    was never asked about at all. The sweep now orders by when each row was last checked
+ *    (`reversal_checked_at`, a column, so the database does the ordering) and skips rows
+ *    inside their retry window in SQL. Every charge gets its turn.
+ *  - **A dead end.** A charge with no `flw_tx_id` was marked `unknown_refundability` and
+ *    then never looked at again, because nothing moved it back into the query's field of
+ *    view. "We cannot check this" is not a terminal state. The way back is not a date
+ *    filter — `GET /v3/refunds?from=&to=` returns the account's refunds without a charge
+ *    id on each row, so it cannot attribute one to a specific row (that was tried, and a
+ *    test proved it attribute nothing). It is `verify_by_reference`: our own `tx_ref`
+ *    returns the charge and its numeric id, which restores the exact lookup.
  */
 import { getDb } from "../db";
-import { listRefundsForCharge } from "../flutterwave";
+import { listRefundsForCharge, verifyChargeByReference, type ProviderRefund } from "../flutterwave";
 import { unfundReversedCampaigns } from "../ads";
 
 /** Charges that came through Flutterwave checkout and therefore can be refunded. */
@@ -55,6 +72,7 @@ const RETRY_AFTER_MS = 10 * 60_000;
  * per-charge `reversal_checked_at` throttle keeps the cost bounded.
  */
 const LOOKBACK_MS = 21 * 24 * 60 * 60_000;
+
 
 export type ReversalState = "none" | "partial" | "full" | "unknown_refundability";
 
@@ -81,6 +99,7 @@ interface ChargeRow {
   reversal_state: string;
   metadata_json: string | null;
   created_at: number;
+  reversal_checked_at: number;
 }
 
 /**
@@ -114,25 +133,34 @@ function refundToUsdCents(charge: ChargeRow, refundedMajor: number, currency: st
 /**
  * Where the money for this charge ended up, if it ended up in a wallet at all.
  *
- * Returns the wallet credit that a reversal may claw back, whose wallet it is, and
- * — for the no-wallet cases — a sentence explaining why nothing was debited. That
- * sentence goes on the row so "why is there no debit?" has an answer months later.
+ * `share` is the fraction of the charge that was refunded (1 for a full refund), so the
+ * amount returned is the part of the wallet credit a reversal may claw back. Also says
+ * whose wallet it is and — for the no-wallet cases — why nothing may be debited, a
+ * sentence that goes on the row so "why is there no debit?" has an answer months later.
  */
-function walletCreditFor(charge: ChargeRow): {
+function walletCreditFor(
+  charge: ChargeRow,
+  share: number
+): {
   cents: number;
   userId: string;
   kind: "sender" | "recipient" | "none";
   reason?: string;
 } {
+  const fraction = Math.max(0, Math.min(1, Number.isFinite(share) ? share : 1));
   if (charge.type === "wallet_fund") {
-    return { cents: Math.max(0, Number(charge.amount_cents) || 0), userId: charge.user_id, kind: "sender" };
+    const credited = Math.max(0, Number(charge.amount_cents) || 0);
+    return { cents: Math.round(credited * fraction), userId: charge.user_id, kind: "sender" };
   }
   if (charge.type === "tip") {
+    // The wallet credit landed on the *creator* (`creator_earning_cents`; the rest was
+    // our fee and never entered a wallet). Debiting the payer would charge someone who
+    // never received wallet money.
     const earning = Math.max(0, Number(charge.creator_earning_cents) || 0);
     if (!charge.recipient_id || earning <= 0) {
       return { cents: 0, userId: charge.user_id, kind: "none", reason: "tip with no recipient credit to reverse" };
     }
-    return { cents: earning, userId: charge.recipient_id, kind: "recipient" };
+    return { cents: Math.round(earning * fraction), userId: charge.recipient_id, kind: "recipient" };
   }
   // pro_subscription / boost: value was granted, not banked. Recorded, not debited.
   return {
@@ -154,12 +182,7 @@ function walletCreditFor(charge: ChargeRow): {
  * Failure here must not undo the reversal that already happened, so it is caught,
  * counted and retried on the next sweep (the un-fund is idempotent).
  */
-async function unfund(
-  charge: ChargeRow,
-  out: ReversalResult,
-  _db: Awaited<ReturnType<typeof getDb>>
-): Promise<void> {
-  void _db;
+async function unfund(charge: ChargeRow, out: ReversalResult): Promise<void> {
   try {
     const closed = await unfundReversedCampaigns(charge.user_id);
     out.campaignsUnfunded += closed.length;
@@ -176,12 +199,16 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
   const db = await getDb();
   const now = Date.now();
 
-  // Everything we credited through checkout and have not fully reversed. Ordered
-  // newest first: refunds happen near in time to the charge.
+  // Everything we credited through checkout that could still be refunded.
+  //
+  // Ordered by *last checked*, oldest first, with the retry window applied in SQL:
+  // ordering by creation time re-read the same newest rows for ever and starved the
+  // rest. `reversal_checked_at = 0` (never checked) sorts first, which is what a fresh
+  // deployment and every fee-free backfill want.
   const charges = options.ids?.length
     ? await db.all<ChargeRow>(
         `SELECT id, tx_ref, user_id, recipient_id, type, amount_cents, creator_earning_cents,
-                flw_tx_id, refund_cents, reversal_state, metadata_json, created_at
+                flw_tx_id, refund_cents, reversal_state, metadata_json, created_at, reversal_checked_at
          FROM transactions
          WHERE type IN (${REFUNDABLE_TYPES.map(() => "?").join(",")}) AND status = 'completed'
            AND reversal_state != 'full' AND id IN (${options.ids.map(() => "?").join(", ")})
@@ -190,18 +217,33 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
         ...options.ids,
         MAX_PER_SWEEP
       )
-    : await db.all<ChargeRow>(
-        `SELECT id, tx_ref, user_id, recipient_id, type, amount_cents, creator_earning_cents,
-                flw_tx_id, refund_cents, reversal_state, metadata_json, created_at
-         FROM transactions
-         WHERE type IN (${REFUNDABLE_TYPES.map(() => "?").join(",")}) AND status = 'completed'
-           AND reversal_state != 'full' AND created_at >= ?
-         ORDER BY created_at DESC
-         LIMIT ?`,
-        ...REFUNDABLE_TYPES,
-        now - LOOKBACK_MS,
-        MAX_PER_SWEEP
-      );
+    : options.force
+      ? await db.all<ChargeRow>(
+          `SELECT id, tx_ref, user_id, recipient_id, type, amount_cents, creator_earning_cents,
+                  flw_tx_id, refund_cents, reversal_state, metadata_json, created_at, reversal_checked_at
+           FROM transactions
+           WHERE type IN (${REFUNDABLE_TYPES.map(() => "?").join(",")}) AND status = 'completed'
+             AND reversal_state != 'full' AND created_at >= ?
+           ORDER BY reversal_checked_at ASC, created_at DESC
+           LIMIT ?`,
+          ...REFUNDABLE_TYPES,
+          now - LOOKBACK_MS,
+          MAX_PER_SWEEP
+        )
+      : await db.all<ChargeRow>(
+          `SELECT id, tx_ref, user_id, recipient_id, type, amount_cents, creator_earning_cents,
+                  flw_tx_id, refund_cents, reversal_state, metadata_json, created_at, reversal_checked_at
+           FROM transactions
+           WHERE type IN (${REFUNDABLE_TYPES.map(() => "?").join(",")}) AND status = 'completed'
+             AND reversal_state != 'full' AND created_at >= ?
+             AND (reversal_checked_at = 0 OR reversal_checked_at <= ?)
+           ORDER BY reversal_checked_at ASC, created_at DESC
+           LIMIT ?`,
+          ...REFUNDABLE_TYPES,
+          now - LOOKBACK_MS,
+          now - RETRY_AFTER_MS,
+          MAX_PER_SWEEP
+        );
 
   for (const charge of charges) {
     if (out.checked >= MAX_PER_SWEEP && !options.ids) break;
@@ -212,22 +254,63 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
     } catch {
       meta = {};
     }
-    const lastCheck = Number(meta.reversal_checked_at || 0);
-    if (!options.force && lastCheck && now - lastCheck < RETRY_AFTER_MS) continue;
-    // Without the provider's numeric id there is nothing to ask about. Recorded,
-    // not guessed — a charge with no id is a bug worth seeing, not skipping silently.
+    // Throttle in the caller's terms: `force` (a cron pass or an admin button) ignores
+    // it; the request-path sweep respects the window the SQL already filtered on. The
+    // timestamp lives in a column so the ordering above can see it, and is written by
+    // every path below — including the ones that decide nothing.
+    if (!options.force && charge.reversal_checked_at && now - charge.reversal_checked_at < RETRY_AFTER_MS) {
+      continue;
+    }
+
+    // No provider id — the one case where the refund list cannot be asked the question
+    // directly, because Flutterwave's only filter is `id`. Do not give up: `tx_ref` is the
+    // reference we minted ourselves before the customer was ever redirected, and
+    // `verify_by_reference` returns the same charge, including its numeric id. Re-learn
+    // the id and the ordinary path resumes.
+    //
+    // If that cannot answer either, the row says `unknown_refundability` and is retried
+    // on the next pass — a state, not a dead end. There is deliberately no date-based
+    // fallback: `GET /v3/refunds?from=&to=` returns the account's refunds without a
+    // charge id on every row, so it could never attribute one of them to *this* row, and
+    // a mechanism that cannot do the job is worse than none.
     if (!charge.flw_tx_id || charge.flw_tx_id === "wallet") {
+      out.checked += 1;
+      const learned = await verifyChargeByReference(charge.tx_ref);
+      const learnedId = learned.ok ? String(learned.charge.id || "") : "";
+      await db.run("UPDATE transactions SET reversal_checked_at = ? WHERE id = ?", now, charge.id);
+      if (!learnedId) {
+        await db.run(
+          `UPDATE transactions SET reversal_state = CASE WHEN reversal_state = 'none' THEN 'unknown_refundability'
+                                                         ELSE reversal_state END,
+                                  metadata_json = ? WHERE id = ?`,
+          JSON.stringify({
+            ...meta,
+            reversal_note: learned.ok
+              ? "provider has no numeric id for this reference"
+              : `no provider transaction id, and verify_by_reference could not be read: ${learned.reason}`,
+          }),
+          charge.id
+        );
+        out.unavailable += 1;
+        continue;
+      }
       await db.run(
-        "UPDATE transactions SET reversal_state = 'unknown_refundability', metadata_json = ? WHERE id = ?",
-        JSON.stringify({ ...meta, reversal_checked_at: now, reversal_note: "no provider transaction id" }),
+        "UPDATE transactions SET flw_tx_id = ?, metadata_json = ? WHERE id = ? AND (flw_tx_id IS NULL OR flw_tx_id = 'wallet')",
+        learnedId,
+        JSON.stringify({ ...meta, reversal_note: "provider id recovered from tx_ref" }),
         charge.id
       );
-      out.unavailable += 1;
+      const restored: ChargeRow = { ...charge, flw_tx_id: learnedId };
+      const lookup = await listRefundsForCharge(learnedId);
+      if (lookup.ok) await applyRefunds(restored, lookup.refunds, now, db, out);
+      else out.errors += 1;
       continue;
     }
 
     out.checked += 1;
     const lookup = await listRefundsForCharge(charge.flw_tx_id);
+    // Record the attempt whatever it decides: the ordering above depends on it.
+    await db.run("UPDATE transactions SET reversal_checked_at = ? WHERE id = ?", now, charge.id);
 
     if (!lookup.ok) {
       if (lookup.definitive && lookup.notEnabled) {
@@ -261,129 +344,177 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
       continue;
     }
 
-    // Only refunds that actually moved (or are moving) money count. `completed`,
-    // `completed-bank-transfer`, `completed-momo`, … and `processing` are all
-    // "refunded as far as the customer is concerned"; `failed` moved nothing.
-    const effective = lookup.refunds.filter(
-      (r) => (r.status.startsWith("completed") || r.status === "processing") && !r.status.includes("failed")
-    );
-    if (effective.length === 0) {
-      // We could look this time and there is nothing there — that answers the
-      // question, so an earlier 'unknown_refundability' becomes 'none'. (Unless money
-      // was already clawed back, in which case the state is a fact about the past.)
-      await db.run(
-        "UPDATE transactions SET reversal_state = CASE WHEN refund_cents > 0 THEN reversal_state ELSE 'none' END, metadata_json = ? WHERE id = ?",
-        JSON.stringify({ ...meta, reversal_checked_at: now }),
-        charge.id
+    await applyRefunds(charge, lookup.refunds, now, db, out);
+  }
+
+  // A reversal that was applied before its side effect could be still has one to do: the
+  // ad campaigns it was funding. The un-fund never credits twice, so running it for every
+  // recently reversed funding charge on every sweep is both safe and the only way a crash
+  // between the two heals — independent of which rows this pass happened to look at.
+  if (!options.ids) {
+    try {
+      const reversed = await db.all<{ user_id: string }>(
+        `SELECT DISTINCT user_id FROM transactions
+         WHERE type = 'wallet_fund' AND reversal_state IN ('full', 'partial') AND reversal_checked_at >= ?`,
+        now - LOOKBACK_MS
       );
-      continue;
+      for (const row of reversed) {
+        const closed = await unfundReversedCampaigns(row.user_id);
+        out.campaignsUnfunded += closed.length;
+      }
+    } catch (err) {
+      out.errors += 1;
+      console.error("[kora] reversal recovery pass failed", err);
     }
+  }
 
-    const ids = effective.map((r) => r.id).sort();
-    const totalMajor = effective.reduce((sum, r) => sum + r.amountRefunded, 0);
-    const currency = String(meta.local_currency || "USD").toUpperCase();
-    const usdCents = refundToUsdCents(charge, totalMajor, currency);
-    if (usdCents <= 0) {
-      // A converted amount we cannot compute is not zero money; it is unknown.
-      await db.run(
-        "UPDATE transactions SET reversal_state = 'unknown_refundability', metadata_json = ? WHERE id = ?",
-        JSON.stringify({ ...meta, reversal_checked_at: now, reversal_note: "refund of unquotable currency", refund_ids: ids }),
-        charge.id
-      );
-      out.unavailable += 1;
-      continue;
-    }
+  return out;
+}
 
-    // How much of this charge's value lives in a wallet, and whose.
-    const wallet = walletCreditFor(charge);
+/** Only refunds that moved, or are moving, money count. `failed` moved nothing. */
+function effectiveRefunds(refunds: ProviderRefund[]): ProviderRefund[] {
+  return refunds.filter(
+    (r) => (r.status.startsWith("completed") || r.status === "processing") && !r.status.includes("failed")
+  );
+}
 
-    // A refund is a fraction of the charge; the wallet clawback is the same fraction
-    // of the wallet credit. (For a fully-wallet charge the two are identical.)
-    const walletCents = Math.min(
-      wallet.cents,
-      Math.round((usdCents / Math.max(1, charge.amount_cents)) * wallet.cents)
+/**
+ * Record what a refund set means for one charge, and move the money if it means
+ * anything. Idempotent: the write is guarded on the `refund_cents` it read.
+ */
+async function applyRefunds(
+  charge: ChargeRow,
+  all: ProviderRefund[],
+  now: number,
+  db: Awaited<ReturnType<typeof getDb>>,
+  out: ReversalResult
+): Promise<void> {
+  let meta: Record<string, unknown> = {};
+  try {
+    meta = JSON.parse(charge.metadata_json || "{}") as Record<string, unknown>;
+  } catch {
+    meta = {};
+  }
+
+  const effective = effectiveRefunds(all);
+  if (effective.length === 0) {
+    // We could look this time and there is nothing there — that answers the question,
+    // so an earlier 'unknown_refundability' becomes 'none'. (Unless money was already
+    // clawed back, in which case the state is a fact about the past.)
+    await db.run(
+      "UPDATE transactions SET reversal_state = CASE WHEN refund_cents > 0 THEN reversal_state ELSE 'none' END, reversal_checked_at = ?, metadata_json = ? WHERE id = ?",
+      now,
+      JSON.stringify({ ...meta, reversal_checked_at: now }),
+      charge.id
     );
-    const state: ReversalState = usdCents >= charge.amount_cents ? "full" : "partial";
-    const already = Number(charge.refund_cents || 0);
-    const delta = walletCents - already;
+    return;
+  }
 
-    if (delta <= 0) {
-      // Same refunds as last time (or a charge with no wallet side) — record that
-      // we looked and what we found, move nothing.
-      await db.run(
-        "UPDATE transactions SET reversal_state = ?, metadata_json = ? WHERE id = ?",
+  const ids = effective.map((r) => r.id).sort();
+  const totalMajor = effective.reduce((sum, r) => sum + r.amountRefunded, 0);
+  const currency = String(meta.local_currency || "USD").toUpperCase();
+  const usdCents = refundToUsdCents(charge, totalMajor, currency);
+  if (usdCents <= 0) {
+    // A converted amount we cannot compute is not zero money; it is unknown.
+    await db.run(
+      "UPDATE transactions SET reversal_state = 'unknown_refundability', reversal_checked_at = ?, metadata_json = ? WHERE id = ?",
+      now,
+      JSON.stringify({ ...meta, reversal_checked_at: now, reversal_note: "refund of unquotable currency", refund_ids: ids }),
+      charge.id
+    );
+    out.unavailable += 1;
+    return;
+  }
+
+  // How much of this charge's value lives in a wallet, and whose.
+  // A refund is a fraction of the charge, and the clawback is the same fraction of
+  // whatever went into a wallet.
+  const share = usdCents >= charge.amount_cents ? 1 : usdCents / Math.max(1, charge.amount_cents);
+  const wallet = walletCreditFor(charge, share);
+
+  // For a fully-wallet charge the two coincide; for a tip the fraction of the creator's
+  // earning is the whole point.
+  const walletCents = wallet.cents;
+  const state: ReversalState = usdCents >= charge.amount_cents ? "full" : "partial";
+  const already = Number(charge.refund_cents || 0);
+  const delta = walletCents - already;
+
+  if (delta <= 0) {
+    // Same refunds as last time (or a charge with no wallet side) — record that we
+    // looked and what we found, move nothing.
+    await db.run(
+      "UPDATE transactions SET reversal_state = ?, reversal_checked_at = ?, metadata_json = ? WHERE id = ?",
+      state,
+      now,
+      JSON.stringify({
+        ...meta,
+        reversal_checked_at: now,
+        refund_ids: ids,
+        refunded_major: totalMajor,
+        refund_currency: currency,
+        reversal_note: wallet.cents > 0 ? undefined : wallet.reason,
+      }),
+      charge.id
+    );
+    if (state === "full") out.reversed += 1;
+    else out.partial += 1;
+    if (charge.type === "wallet_fund") await unfund(charge, out);
+    return;
+  }
+
+  const message =
+    wallet.kind === "sender"
+      ? state === "full"
+        ? `A payment of $${(charge.amount_cents / 100).toFixed(2)} was refunded by your bank or card issuer, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`
+        : `A partial refund of $${(walletCents / 100).toFixed(2)} was issued on a $${(charge.amount_cents / 100).toFixed(2)} payment, so it has been taken back from your Kora Wallet.`
+      : state === "full"
+        ? `A $${(charge.amount_cents / 100).toFixed(2)} tip was refunded to the sender, so $${(walletCents / 100).toFixed(2)} of it has been taken back from your Kora Wallet.`
+        : `A tip you received was partly refunded to the sender, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`;
+
+  // The debit, guarded on the delta we computed from a row that has not moved.
+  // One batch, so two sweeps racing cannot both apply it, and the notification is
+  // gated on the same claim: no "we took your money" message for a write that did
+  // not happen.
+  const claimed = await db.batch([
+    {
+      sql: `UPDATE transactions SET refund_cents = ?, reversal_state = ?, reversal_checked_at = ?, metadata_json = ?
+            WHERE id = ? AND refund_cents = ?`,
+      params: [
+        walletCents,
         state,
+        now,
         JSON.stringify({
           ...meta,
           reversal_checked_at: now,
           refund_ids: ids,
           refunded_major: totalMajor,
           refund_currency: currency,
-          reversal_note: wallet.cents > 0 ? undefined : wallet.reason,
         }),
-        charge.id
-      );
-      if (state === "full") out.reversed += 1;
-      else out.partial += 1;
-      if (charge.type === "wallet_fund") await unfund(charge, out, db);
-      continue;
-    }
-
-    const message =
-      wallet.kind === "sender"
-        ? state === "full"
-          ? `A payment of $${(charge.amount_cents / 100).toFixed(2)} was refunded by your bank or card issuer, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`
-          : `A partial refund of $${(walletCents / 100).toFixed(2)} was issued on a $${(charge.amount_cents / 100).toFixed(2)} payment, so it has been taken back from your Kora Wallet.`
-        : state === "full"
-          ? `A $${(charge.amount_cents / 100).toFixed(2)} tip was refunded to the sender, so $${(walletCents / 100).toFixed(2)} of it has been taken back from your Kora Wallet.`
-          : `A tip you received was partly refunded to the sender, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`;
-
-    // The debit, guarded on the delta we computed from a row that has not moved.
-    // One batch, so two sweeps racing cannot both apply it, and the notification is
-    // gated on the same claim: no "we took your money" message for a write that did
-    // not happen.
-    const claimed = await db.batch([
-      {
-        sql: `UPDATE transactions SET refund_cents = ?, reversal_state = ?, metadata_json = ?
-              WHERE id = ? AND refund_cents = ?`,
-        params: [
-          walletCents,
-          state,
-          JSON.stringify({
-            ...meta,
-            reversal_checked_at: now,
-            refund_ids: ids,
-            refunded_major: totalMajor,
-            refund_currency: currency,
-          }),
-          charge.id,
-          already,
-        ],
-      },
-      {
-        sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ?
-              WHERE id = ? AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND refund_cents = ?)`,
-        params: [delta, now, wallet.userId, charge.id, walletCents],
-      },
-      {
-        sql: `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-              SELECT ?, ?, NULL, 'system', ?, ?, ?
-              WHERE EXISTS (SELECT 1 FROM transactions WHERE id = ? AND refund_cents = ?)`,
-        params: [`ntf_${Math.random().toString(36).slice(2)}${now.toString(36)}`, wallet.userId, charge.id, message, now, charge.id, walletCents],
-      },
-    ]);
-    if (Number(claimed[0]?.changes || 0) < 1) {
-      // Another sweep applied this reversal. Follow up on its side effects anyway —
-      // a crash between the debit and the un-fund must heal, not leave escrow behind.
-      if (charge.type === "wallet_fund") await unfund(charge, out, db);
-      continue;
-    }
-    if (state === "full") out.reversed += 1;
-    else out.partial += 1;
-    if (charge.type === "wallet_fund") await unfund(charge, out, db);
+        charge.id,
+        already,
+      ],
+    },
+    {
+      sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ?
+            WHERE id = ? AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND refund_cents = ?)`,
+      params: [delta, now, wallet.userId, charge.id, walletCents],
+    },
+    {
+      sql: `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
+            SELECT ?, ?, NULL, 'system', ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM transactions WHERE id = ? AND refund_cents = ?)`,
+      params: [`ntf_${Math.random().toString(36).slice(2)}${now.toString(36)}`, wallet.userId, charge.id, message, now, charge.id, walletCents],
+    },
+  ]);
+  if (Number(claimed[0]?.changes || 0) < 1) {
+    // Another sweep applied this reversal. Follow up on its side effects anyway —
+    // a crash between the debit and the un-fund must heal, not leave escrow behind.
+    if (charge.type === "wallet_fund") await unfund(charge, out);
+    return;
   }
-
-  return out;
+  if (state === "full") out.reversed += 1;
+  else out.partial += 1;
+  if (charge.type === "wallet_fund") await unfund(charge, out);
 }
 
 /**
