@@ -52,9 +52,20 @@
  *  - **A page that never becomes visible.** `globals.css` hides the streamed shell
  *    while the resolved theme is dark, because that shell is the *light* variant and
  *    showing it is the flash. That hide must end even if the app's JavaScript fails,
- *    so this script arms a timer that reveals the shell regardless at 1.5s. `KoraApp`
- *    reveals it earlier on its first commit; the timer is the safety net, not the
- *    mechanism.
+ *    so this script arms a timer that reveals the shell regardless.
+ *
+ *  - **The timer racing the app.** This is the bug the first version shipped. The
+ *    timer fired at 1.5s — inside a normal mobile round trip — and the app's own
+ *    reveal waits for `/api/auth/me` before it re-renders with the saved theme. On a
+ *    slow load the timer won: it revealed the *light-styled* shell a moment before the
+ *    app was ready, which is a white flash in exactly the window the user described
+ *    ("before data loads… after the data loads it is ok"). A safety net that can win
+ *    the race is not a safety net.
+ *
+ *    The fix is ordering, not tuning: the reveal is now a **named function** the app
+ *    calls the instant it is ready, and the timer is only a last resort at 6s — long
+ *    enough that reaching it means hydration never happened at all. `KoraApp` also
+ *    clears the timer when it reveals, so the two cannot both act.
  */
 
 export const THEME_KEY = "kora_theme";
@@ -75,7 +86,8 @@ var d=s==="dark"||(s==="system"&&!!(window.matchMedia&&window.matchMedia(m).matc
 var r=document.documentElement;
 r.setAttribute("data-kora-theme",d?"dark":"light");
 r.style.colorScheme=d?"dark":"light";
-setTimeout(function(){r.setAttribute("data-kora-ready","")},1500);
+window.__koraReveal=function(){clearTimeout(window.__koraRevealT);r.setAttribute("data-kora-ready","")};
+window.__koraRevealT=setTimeout(window.__koraReveal,6000);
 }catch(e){}})()`;
 
 /**

@@ -1230,6 +1230,72 @@ count, the item count, the "no You item" and the destination list.
 
 ---
 
+## The reveal was racing the app (December 2026)
+
+Reported after #170: *"Am still getting the dark mode light mode problem the main
+background is still flashing white … I think is before data loads that is when the error
+occurs because after the data loads it is ok."*
+
+That last clause is the diagnosis, and it was exactly right. Both earlier fixes had been
+about the *document*; this window is after it.
+
+### The mechanism
+
+`globals.css` hides the light-styled shell while `data-kora-theme="dark"` and
+`data-kora-ready` is absent. Two things could set that marker:
+
+1. `KoraApp`'s appearance effect — which runs only after the app has adopted the saved
+   theme, and (with the mount effect's `setAppearance`) after the first render.
+2. a `setTimeout(…, 1500)` in the pre-paint script, as the "JavaScript failed" fallback.
+
+**#169 shipped the timer at 1.5s.** On a fast connection the app wins and nothing is
+visible. On a slow one — a phone, a cold cache, `next start` — the timer wins, reveals
+the shell while React is still on its first render (where `appearance` is the documented
+default and `dark` is `false`), and the shell therefore draws with **light** classes over
+a **dark** canvas. Then `/api/auth/me` resolves, the effect adopts the saved theme, and
+it goes dark. That is the reported shape exactly: white before data, correct after.
+
+A safety net that can win the race is not a safety net. The 1.5s number was never
+derived from anything; it was chosen to be "short enough to not annoy" and landed inside
+a normal mobile round trip.
+
+### The fix is ordering, not tuning
+
+- The reveal is a **named function**: `window.__koraReveal`, armed by the pre-paint
+  script.
+- `KoraApp` calls it from the effect that has just written `data-kora-theme` — the
+  earliest moment the shell can be shown with the right theme. It still does **not** wait
+  for `/api/auth/me`, because a hung request would otherwise leave a dark device with an
+  invisible app.
+- Calling it **clears the timer**, so the two can never both act.
+- The timer moves to **6s** and is documented as what it is: the case where hydration
+  never happens at all. Reaching it is a failure mode, not a normal load.
+
+### Proof
+
+- `tests/first-paint.mjs` 19 → **21 checks**: the last-resort timer must be >= 3000ms,
+  and the reveal must not be reachable from account data (checked on the effect's code
+  with comments stripped — a `\bme\b` match against the prose is how this assertion
+  failed for the wrong reason first).
+- `tests/settings-prefs.mjs` 69 → **74 checks**: the script is *executed*, and the
+  harness now records timer delays and `clearTimeout` calls. It asserts a named reveal
+  exists, that it marks the document, that it cancels the timer, and that the timer
+  still works alone when the app never runs.
+- Against the deployed code: `first-paint` **1 of 21 fails**, and `settings-prefs` fails
+  outright on `the script exposes a reveal the app can call: expected "function", got
+  "undefined"`.
+
+### The lesson worth keeping
+
+Twice now the flash has been **my** fix rather than the app: first an opaque `:root`
+background (#170), now a fallback that outran the thing it was backing up. Both were
+invisible to the tests I wrote, and both were found by the user, not by me. The pattern
+in both: a rule or timer whose author assumed an ordering (root before body; app before
+timer) that the browser does not guarantee. The suites now assert the ordering itself
+rather than the presence of the mechanism.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
