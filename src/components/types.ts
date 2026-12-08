@@ -161,6 +161,9 @@ export interface Message {
   reply_to_sender?: string | null;
   reactions?: string;
   is_deleted?: number;
+  deleted_for_everyone?: number;
+  view_once?: number;
+  view_once_opened_at?: number;
   is_forwarded?: number;
   pinned_at?: number;
   pinned_by?: string;

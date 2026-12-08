@@ -34,9 +34,11 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
      LEFT JOIN messages rm ON rm.id = m.reply_to_id
      LEFT JOIN users ru ON ru.id = rm.sender_id
      WHERE m.conversation_id = ?
+       AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
      ORDER BY m.created_at ASC
      LIMIT 150`,
-    id
+    id,
+    user.id
   );
 
   const peerState = await db.get<{ max_read_at: number | null; max_seen_at: number | null }>(
@@ -51,10 +53,21 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   const maxSeenAt = Number(peerState?.max_seen_at || 0);
 
   const enriched = messages.map((m) => {
-    const createdAt = Number((m as { created_at: number }).created_at || 0);
+    const row = m as {
+      created_at: number;
+      view_once?: number;
+      view_once_opened_at?: number;
+      media_url?: string;
+    };
+    const createdAt = Number(row.created_at || 0);
     const status =
       maxReadAt >= createdAt ? "read" : maxSeenAt >= createdAt ? "delivered" : "sent";
-    return { ...m, status };
+    const isOpenedViewOnce = Number(row.view_once || 0) === 1 && Number(row.view_once_opened_at || 0) > 0;
+    return {
+      ...m,
+      media_url: isOpenedViewOnce ? "" : row.media_url,
+      status,
+    };
   });
 
   return NextResponse.json({ messages: enriched, prev_last_read_at: prevLastReadAt });
@@ -87,6 +100,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
   const isForwarded = body.is_forwarded === true || body.is_forwarded === 1 || body.is_forwarded === "1" ? 1 : 0;
+  const viewOnce = (body.view_once === true || body.view_once === 1 || body.view_once === "1") && mediaUrl ? 1 : 0;
 
   if (!content && !mediaUrl) return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
 
@@ -121,8 +135,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, is_forwarded, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
     mid,
     id,
     user.id,
@@ -131,6 +145,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mediaMime,
     replyToId,
     isForwarded,
+    viewOnce,
     now
   );
 
@@ -313,4 +328,61 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
 
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+}
+
+export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+  const isMember = await db.get(
+    "SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?",
+    id,
+    user.id
+  );
+  if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  let messageId = "";
+  let scope: "me" | "everyone" = "me";
+  try {
+    const body = await req.json();
+    messageId = String(body.message_id || "").trim();
+    if (body.scope === "everyone") scope = "everyone";
+  } catch {
+    const url = new URL(req.url);
+    messageId = String(url.searchParams.get("message_id") || "").trim();
+    if (url.searchParams.get("scope") === "everyone") scope = "everyone";
+  }
+
+  if (!messageId) return NextResponse.json({ error: "Missing message_id" }, { status: 400 });
+
+  const msg = await db.get<{ id: string; sender_id: string }>(
+    "SELECT id, sender_id FROM messages WHERE id = ? AND conversation_id = ?",
+    messageId,
+    id
+  );
+  if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
+
+  if (scope === "everyone") {
+    if (msg.sender_id !== user.id) {
+      return NextResponse.json({ error: "Only the sender can delete for everyone" }, { status: 403 });
+    }
+    await db.run(
+      `UPDATE messages
+       SET is_deleted = 1, deleted_for_everyone = 1, content = '', media_url = '', media_mime = ''
+       WHERE id = ? AND conversation_id = ?`,
+      messageId,
+      id
+    );
+    return NextResponse.json({ ok: true, scope: "everyone", message_id: messageId });
+  }
+
+  await db.run(
+    "INSERT OR IGNORE INTO message_deletions (message_id, user_id, deleted_at) VALUES (?, ?, ?)",
+    messageId,
+    user.id,
+    Date.now()
+  );
+  return NextResponse.json({ ok: true, scope: "me", message_id: messageId });
 }
