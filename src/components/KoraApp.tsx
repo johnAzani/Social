@@ -97,6 +97,7 @@ import SeeMoreText from "./SeeMoreText";
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
+import { installBackGuard } from "@/lib/backGuard";
 import { notifyPrefsFromRow, type NotifyPrefs } from "@/lib/notify-prefs";
 
 interface WalletTxItem {
@@ -452,35 +453,41 @@ export default function KoraApp() {
   const goBackRef = useRef(goBack);
   goBackRef.current = goBack;
 
-  // Android hardware Back button guard: while signed in, Back never leaves Kora
-  // (previously it bounced the user from Home back to the Google login page).
+  // Android hardware Back while signed in: it walks back through Kora and stops at Home,
+  // and it must never reveal Google's account chooser.
+  //
+  // The implementation lives in `lib/backGuard.ts` because the old inline version had
+  // three defects that only a test can pin down (it re-armed with `pushState` on every
+  // popstate, it ignored `pageshow`, and it hung everything off one history entry that
+  // the OAuth round trip destroyed). Read that file before changing the behaviour.
+  //
+  // Registered exactly once per signed-in account: `mode` differs on the first run so a
+  // re-run replaces the current entry instead of stacking another one.
+  const backGuardRef = useRef<ReturnType<typeof installBackGuard> | null>(null);
+  const guardRegisteredRef = useRef(false);
   useEffect(() => {
     if (!me || typeof window === "undefined") return;
-    // Park one guard entry on top of the login/redirect page so Back can never reveal it
-    try {
-      window.history.pushState({ koraGuard: true }, "");
-    } catch {
-      return;
-    }
-    const onPopState = () => {
-      // Re-arm instantly: falling back to login is impossible while signed in
-      try {
-        window.history.pushState({ koraGuard: true }, "");
-      } catch {
-        /* ignore */
-      }
-      if (activeConvIdRef.current) {
-        setActiveConvId(null); // Back closes the open chat first
-        return;
-      }
-      if (viewRef.current !== "home") {
-        goBackRef.current(); // Back walks back through in-app pages
-        return;
-      }
-      // Already on Home -> Back is deactivated (no-op)
+    const guard = installBackGuard(window, {
+      onBack: () => {
+        if (activeConvIdRef.current) {
+          setActiveConvId(null); // Back closes the open chat first
+          return "consumed";
+        }
+        if (viewRef.current !== "home") {
+          goBackRef.current(); // Back walks back through in-app pages
+          return "consumed";
+        }
+        return "home"; // nowhere left to go: stay
+      },
+    });
+    backGuardRef.current = guard;
+    guard.stay(guardRegisteredRef.current ? "replace" : "push");
+    guardRegisteredRef.current = true;
+    return () => {
+      guard.dispose();
+      backGuardRef.current = null;
+      guardRegisteredRef.current = false;
     };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
   }, [me?.id]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [msgText, setMsgText] = useState("");
@@ -2098,6 +2105,25 @@ export default function KoraApp() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Signed-in state after a back/forward-cache restore.
+  //
+  // Chrome restores a page from the bfcache with **no document load**: no `load`, no
+  // re-render, no `/api/auth/me` round trip. Sign out in another tab (or let the 14-day
+  // session die) and come Back, and the restored page still believes it is signed in —
+  // every request 401s while the header keeps showing your name.
+  //
+  // Re-validate on `pageshow` when the page came from the cache. Not on every
+  // `pageshow`: a fresh load has already run `loadMe`.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      void loadMe();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [loadMe]);
 
   useEffect(() => {
     if (view === "home" || view === "shorts") {

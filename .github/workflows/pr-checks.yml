@@ -108,6 +108,11 @@ jobs:
       # function that decides whether an event may be pushed. Pure modules, no server.
       - name: Settings preferences suite
         run: npm run test:prefs
+      # The Android Back button and the back/forward cache, while signed in. Pure
+      # history semantics against a fake window: the reported bug (sign in, Home, Back →
+      # Google's account chooser) cannot be reproduced in CI any other way.
+      - name: Back navigation suite
+        run: npm run test:backnav
 
       # Renders the real Settings components (react-dom/server, no component mocks) and
       # asserts on the markup: real buttons, named switches, checked radios, both

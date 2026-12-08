@@ -1007,6 +1007,68 @@ in CI's order on a fresh `.wrangler`.
 
 ---
 
+## Back on Android took you to Google (December 2026)
+
+**Reported:** "I signed in in Chrome, was on the home page, pressed Back on Android, and
+it took me back to select Google account."
+
+A guard for exactly this already existed, in `KoraApp.tsx`, with a comment explaining it
+was there to stop it. It could not work, for three reasons that each need reproducing to
+be believed:
+
+1. **It re-armed with `pushState` inside the `popstate` handler.** A push issued while a
+   pop is being handled makes Android's gesture predictor treat the next Back as a
+   history navigation. The guard was fighting the very mechanism it needed.
+2. **It never listened for `pageshow`.** The Google round trip returns through
+   accounts.google.com; Chrome frequently restores the page from the back/forward cache
+   with *no document load*, so the `useEffect` that installs the guard never runs again,
+   and the entry it had parked is gone.
+3. **Everything hung off that one entry**, which any navigation re-creates — the OAuth
+   redirect, a notification deep link, the `replaceState` that strips `?payment=`.
+
+The replacement (`src/lib/backGuard.ts`) owns the entry instead of noticing it was lost:
+`stay(push | replace)` claims it, and `onPop` re-claims it with `replaceState` — a
+`popstate` already moved the pointer, so no new navigation is needed, and Back stops at
+the app. It is also idempotent, which fixes a second bug nobody had reported: the old
+effect depended on the whole `me` object, so every 30-second poll pushed another entry.
+Sign in, leave the tab open for ten minutes, press Back — nothing happens ten times.
+
+The second half of the report is the same cache: a restored page never re-runs
+`loadMe`, so a session that ended elsewhere leaves the header showing your name while
+every request 401s. `pageshow` with `persisted: true` now re-validates.
+
+**Why a helper and not an inline effect.** These are history semantics, and the bug is
+invisible on a desktop browser — you cannot reproduce an Android gesture with a
+screenshot. `backGuard.ts` takes the window it operates on, so
+`tests/back-navigation.mjs` drives it with a fake stack that models what Back can
+actually reach: `pushState`/`replaceState` write the stack, `back()` moves the pointer,
+and `popstate` is dispatched by the test rather than by the stack. A correct guard
+therefore *cannot* leave the entry, which is the assertion.
+
+**A test that lied, twice.** The first version of the suite passed against the old guard.
+`pushState` after a `back()` truncates the forward stack, so the entry *count* is
+unchanged even though a push happened — the assertion measured the wrong thing. The
+second version exercised `pageshow` on a fresh window, where it proved nothing, because
+the bug is *state lost after install*. Both are recorded in the suite's comments rather
+than quietly fixed, because they are the reason the original guard was believed to work.
+
+**Tests.** `tests/back-navigation.mjs` (26 checks: claiming, in-app Back, chat-close,
+re-registration, bfcache restore, disposal on sign-out, a history write that throws, the
+reported sequence end to end, and that the shell actually wires both halves). Against the
+pre-fix guard, kept as `tests/lib/legacy-back-guard.mjs` and run via
+`npm run test:backnav:legacy` — **4 of 26 fail**, including "sign in, Home, Back: still on
+Kora".
+
+**Verified.** `tsc` clean; build 61/61; all seventeen suites green in CI's order on a
+fresh `.wrangler`; the guard confirmed present in the shipped client chunk for `/`.
+
+**Not verified here:** the gesture itself on a physical Android device. No browser or
+emulator is available in this environment (Playwright's browser download is blocked), so
+the history semantics are proven and the device behaviour is inferred from Chrome's
+documented bfcache and gesture rules. Worth one manual check on the phone.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
