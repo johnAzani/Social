@@ -18,8 +18,14 @@
  *   2. resolves `light` / `dark` / `system` exactly as `resolveDark()` does, and
  *   3. records the answer on `<html>` as both `data-kora-theme` and an explicit
  *      `color-scheme`, so the browser paints its own chrome (scrollbars, overscroll
- *      area, form widgets) correctly too — a dark frame on a white canvas still
- *      flashes white on Android.
+ *      area, form widgets) correctly too.
+ *
+ * It does **not** set a background on `<html>`, and that is a correction rather than an
+ * omission: an opaque `html` background cancels the propagation of `body`'s dark surface
+ * to the canvas (CSS 2.1 §14.2), which is how an earlier version of this fix turned a
+ * dark phone white. The first frame is made dark by `color-scheme` and by the
+ * `prefers-color-scheme` rule in `globals.css` instead — neither of which paints over the
+ * canvas.
  *
  * The app frame is then streamed *without* a colour class and picks one up from those
  * attributes in `globals.css`. That is the whole point: the server does not need to

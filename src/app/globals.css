@@ -31,10 +31,11 @@
  *
  * Two things are needed, and doing only the first is worse than doing neither:
  *
- *  1. **A themed canvas from the first byte.** The inline script writes
- *     `data-kora-theme` on <html> before anything paints, and the colours below are
- *     keyed off it, so the background behind the app (and the overscroll area Android
- *     paints) is already correct.
+ *  1. **A themed surface from the first byte.** The inline script writes
+ *     `data-kora-theme` on <html> before anything paints, and the frame's colours below
+ *     are keyed off it. The *canvas* behind the app is not touched here: `<body>` keeps
+ *     its dark surface and, because `:root` sets no background, the browser propagates
+ *     it to the whole viewport — see the note on `:root` below for why that matters.
  *  2. **The streamed shell is not shown to a dark device at all.** The server cannot
  *     know this device's theme, so it streams the *light* variant of the shell — that
  *     is what the flash was. Painting a dark background under light-styled markup
@@ -48,13 +49,48 @@
  * theme is light, so a light device gets exactly the markup and the paint it got
  * before this change.
  */
+/*
+ * NO `background-color` on `:root`. This is deliberate and it is a correction: #169
+ * shipped `:root { background-color: #fafafa }` and that one declaration caused the
+ * white flash it was meant to remove.
+ *
+ * The cascade rule (CSS 2.1 §14.2): while `html` has no background of its own, the
+ * background of `body` is propagated to the canvas and paints the whole viewport. The
+ * moment `html` gets one, `body` paints only its own box and the canvas takes the
+ * root's colour instead — so an opaque light `:root` turns every unpainted pixel of a
+ * dark device white. Before #169 there were no `:root` background rules at all, which
+ * is why the canvas was dark and correct.
+ *
+ * `color-scheme` is not a paint, so it stays: it tells the browser which palette to use
+ * for its own chrome (scrollbars, form controls, the overscroll area) and it is what
+ * the app's frame and text colours key off.
+ */
 :root {
   color-scheme: light;
-  background-color: #fafafa; /* zinc-50 — the light canvas */
 }
 :root[data-kora-theme="dark"] {
   color-scheme: dark;
-  background-color: #0b141a; /* Kora's dark canvas */
+}
+
+/*
+ * The browser's own base paint, before our stylesheet has anything to say.
+ *
+ * Chrome paints a new document white until a stylesheet gives `html` a background —
+ * this is the frame you catch on a slow load, and on Android's overscroll it is the
+ * `background-color` of the root that shows. `color-scheme: dark` makes the UA's
+ * default canvas dark (the same mechanism that gives a page dark scrollbars), so a dark
+ * device starts dark **without JavaScript running at all**, and light devices are
+ * unaffected because the query only matches a dark one.
+ *
+ * It is scoped to the media query on purpose, not driven by `data-kora-theme`: the
+ * attribute is written by a script, and this rule exists for the moment before any
+ * script has run. The attribute-based rules below then handle a device whose *choice*
+ * differs from its OS setting.
+ */
+@media (prefers-color-scheme: dark) {
+  html {
+    background-color: #0b141a;
+  }
 }
 
 /*

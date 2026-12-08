@@ -1150,6 +1150,46 @@ Honest caveat: there is no browser in this environment, so "the flash is gone" i
 argued from the wire (correct first paint, before-parse script, scoped hide) rather
 than observed. One manual pull-to-refresh on the phone settles it.
 
+### Correction (#170): the fix itself caused the white flash
+
+It was not fixed. The report came back the same — *"I am still getting the white
+Flash"* — and the cause was this PR, not the original bug.
+
+`globals.css` gained
+
+```css
+:root { background-color: #fafafa; } /* "the light canvas" */
+```
+
+which reads like a harmless default and is the opposite. Per CSS 2.1 §14.2, while
+`html` has **no** background of its own, `body`'s background is propagated to the canvas
+and paints the whole viewport. The moment `html` has one, `body` paints only its own box
+and the canvas takes the root's colour — so that one declaration turned every unpainted
+pixel **white on a dark phone**. `git show 8b3417b:src/app/globals.css | grep -c '^:root'`
+is `0`: before #169 the canvas was dark precisely because nothing set a root background.
+
+The suite passed 16/16 because it checked the frame's colour and the script, and never
+the canvas. A rule that only repaints what the app does not cover was invisible to every
+assertion — the same class of miss as the two fixture bugs above, but this time the code
+was wrong rather than the measurement.
+
+**The correction, in two parts:**
+
+1. **No `background-color` on `:root`, ever.** `color-scheme` stays (it is not a paint;
+   it drives the browser's own chrome). `:root` is back to having no background, so the
+   canvas is `body`'s dark surface again — the behaviour that worked before #169.
+2. **The real first frame, without JavaScript.** Before our stylesheet applies, Chrome
+   paints a new document white; on Android the root's background is also what shows
+   through overscroll. `@media (prefers-color-scheme: dark) { html { background-color:
+   #0b141a } }` makes the browser's own base canvas dark on a dark device from the first
+   byte, and cannot affect a light one. This is scoped to the *media query*, not to
+   `data-kora-theme`, because it has to hold in the moment before any script runs.
+
+`tests/first-paint.mjs` is now **19 checks** and includes the three that would have
+caught this: `:root` paints no background at all, the canvas has a
+`prefers-color-scheme` fallback, and `<body>` keeps its dark surface. Against the
+deployed #169 the suite fails **2 of 19**.
+
 ---
 
 ## The rules, written down (December 2026)
