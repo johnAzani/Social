@@ -3530,7 +3530,10 @@ export default function KoraApp() {
 
           {me?.role === "admin" && (
             <button
-              onClick={() => setView("admin")}
+              onClick={() => {
+                setView("admin");
+                void loadAdmin();
+              }}
               className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                 view === "admin"
                   ? "bg-amber-600 text-white"
@@ -5100,6 +5103,13 @@ export default function KoraApp() {
             />
           )}
 
+
+          {view === "admin" && !adminData && (
+            <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-zinc-400">
+              <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+              <span>Loading Admin Console…</span>
+            </div>
+          )}
 
           {view === "admin" && adminData && (
             <div className="space-y-4">
