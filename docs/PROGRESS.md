@@ -702,3 +702,27 @@ locally on a **fresh** database with `next start`, in CI's order.
 (the same value pasted into the dashboard's webhook secret hash) and
 `wrangler secret put CRON_SECRET` (plus a repo secret of the same value) turn on the
 pushed half. Neither is required: the sweep settles payments without them.
+
+---
+
+## The rules, written down (December 2026)
+
+Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
+were the same lesson in four costumes: types and green tests do not catch a design
+that guesses. Each one was fixed by reading the provider's documentation at field
+level first, and each one would have been avoided by doing so.
+
+That is now a rule rather than a habit, in `docs/ENGINEERING.md` and `AGENTS.md`:
+
+- research to the thinnest detail first, and write the rejected options into the PR;
+- money moves once per intent, atomically, and never on silence;
+- every important state has a way out (a status nothing reads is a promise nobody
+  kept) — and prefer a pull over a push;
+- prove the new test fails against the old code, and put the count in the PR;
+- verify the way CI verifies: empty `.wrangler`, `next start`, CI's order;
+- never re-baseline a test to make CI green without writing down the contract change;
+- never report success for work that did not happen.
+
+Written to be checkable rather than aspirational: each rule names the concrete thing
+to look at (units, headers, status strings, the `WHERE` guard, the empty database),
+because the failures it prevents were all noticed by looking at one of those.

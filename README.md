@@ -35,5 +35,6 @@ npm run test:api
 ```
 
 ## Documentation
+- Engineering rules (read before changing anything): [`docs/ENGINEERING.md`](docs/ENGINEERING.md)
 - Architecture, Free-Tier Limits, ER Diagram, Security & Growth Strategy: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Development Progress & Roadmap: [`docs/PROGRESS.md`](docs/PROGRESS.md)
