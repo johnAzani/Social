@@ -17,7 +17,7 @@ export async function GET() {
   const db = await getDb();
   const row = await db.get<Record<string, unknown>>(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
-            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, data_saver, created_at,
+            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
             COALESCE(notify_messages, 1) as notify_messages,
@@ -42,6 +42,10 @@ export async function PATCH(req: Request) {
   const avatarUrl = body.avatar_url !== undefined ? String(body.avatar_url).trim().slice(0, 300) : user.avatar_url;
   const coverUrl = body.cover_url !== undefined ? String(body.cover_url).trim().slice(0, 300) : user.cover_url;
   const isPrivate = body.is_private !== undefined ? (body.is_private ? 1 : 0) : user.is_private;
+  const requireGroupApproval =
+    body.require_group_approval !== undefined
+      ? (body.require_group_approval ? 1 : 0)
+      : Number((user as { require_group_approval?: number }).require_group_approval ?? 1);
   const dataSaver = body.data_saver !== undefined ? (body.data_saver ? 1 : 0) : user.data_saver;
   // Notification preferences. `undefined` means "leave as is" — a PATCH that only
   // changes the theme's sibling settings must not silently re-enable everything.
@@ -121,7 +125,7 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE users
        SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
-           is_private = ?, data_saver = ?, updated_at = ?${notifySql}
+           is_private = ?, require_group_approval = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
       newUsernameUpdatedAt,
@@ -132,6 +136,7 @@ export async function PATCH(req: Request) {
       avatarUrl,
       coverUrl,
       isPrivate,
+      requireGroupApproval,
       dataSaver,
       Date.now(),
       ...notifyParams,
@@ -141,7 +146,7 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE users
        SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
-           is_private = ?, data_saver = ?, updated_at = ?${notifySql}
+           is_private = ?, require_group_approval = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
       bio,
@@ -150,6 +155,7 @@ export async function PATCH(req: Request) {
       avatarUrl,
       coverUrl,
       isPrivate,
+      requireGroupApproval,
       dataSaver,
       Date.now(),
       ...notifyParams,
@@ -159,7 +165,7 @@ export async function PATCH(req: Request) {
 
   const updated = await db.get(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
-            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, data_saver, created_at${notifySelect}
+            role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id
   );

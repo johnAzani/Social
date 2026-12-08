@@ -227,6 +227,30 @@ export async function requestGroupAdd(
   );
   if (already) return { added: false };
 
+  const inviteeRow = await db.get<{ require_group_approval: number }>(
+    "SELECT COALESCE(require_group_approval, 1) as require_group_approval FROM users WHERE id = ?",
+    invitee.id
+  );
+  const requireApproval = Number(inviteeRow?.require_group_approval ?? 1) !== 0;
+
+  if (!requireApproval) {
+    await db.run(
+      "INSERT OR IGNORE INTO conversation_members (conversation_id, user_id, joined_at, is_admin) VALUES (?, ?, ?, 0)",
+      group.id,
+      invitee.id,
+      now
+    );
+    await createNotification({
+      userId: invitee.id,
+      actorId: inviter.id,
+      type: "group_invite",
+      entityId: group.id,
+      message: `${inviter.display_name} (@${inviter.username}) added you to “${group.title}”`,
+      requestStatus: "answered",
+    });
+    return { added: true };
+  }
+
   await db.run(
     `INSERT INTO group_add_requests (conversation_id, invitee_id, inviter_id, status, created_at, decided_at)
      VALUES (?, ?, ?, 'pending', ?, 0)
