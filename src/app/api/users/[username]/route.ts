@@ -37,9 +37,20 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
 
   let isFollowing = false;
   let isBlocked = false;
+  // A pending request is a third state, distinct from both: the button must read
+  // "Requested" (and offer to cancel) rather than "Follow", and the profile must not
+  // imply the posts are visible when they are not.
+  let followRequested = false;
   if (me) {
     isFollowing = Boolean(await db.get("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", me.id, profile.id));
     isBlocked = Boolean(await db.get("SELECT 1 FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?", me.id, profile.id));
+    followRequested = Boolean(
+      await db.get(
+        "SELECT 1 FROM follow_requests WHERE requester_id = ? AND target_id = ? AND status = 'pending'",
+        me.id,
+        profile.id
+      )
+    );
   }
 
   return NextResponse.json({
@@ -50,6 +61,7 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
       posts_count: postCount,
       is_following: isFollowing,
       is_blocked: isBlocked,
+      follow_requested: followRequested,
     },
   });
 }

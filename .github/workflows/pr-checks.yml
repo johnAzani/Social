@@ -132,6 +132,10 @@ jobs:
       # The routes Settings writes: blocked list, mute, session revocation, and the
       # notification columns — including that an unrelated PATCH does not reset a
       # preference.
+      # Follow requests and group invitations: the two paths that now need consent.
+      - name: Requests (follow / group invite) suite
+        run: npm run test:requests
+
       - name: Settings surface suite
         run: npm run test:settings
 

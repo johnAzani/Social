@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { requestGroupAdd } from "@/lib/requests";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -104,11 +105,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Group name must be at least 2 characters" }, { status: 400 });
     }
 
-    const memberIds = new Set<string>([user.id]);
+    // Only the creator is a member at creation. Everybody else is *invited* and joins
+    // when they accept, because a group chat is a standing stream of other people's
+    // messages and consent cannot be inferred from the person who made the group.
+    // The invitation is written after the conversation exists, below.
+    const invitees: { id: string; username: string }[] = [];
     for (const uname of usernames) {
-      const u = await db.get<{ id: string }>("SELECT id FROM users WHERE username = ? AND is_suspended = 0", uname);
-      if (u) memberIds.add(u.id);
+      const u = await db.get<{ id: string; username: string }>(
+        "SELECT id, username FROM users WHERE username = ? AND is_suspended = 0",
+        uname
+      );
+      if (u && u.id !== user.id) invitees.push(u);
     }
+    const memberIds = new Set<string>([user.id]);
 
     const cid = newId("grp");
     const now = Date.now();
@@ -143,7 +152,18 @@ export async function POST(req: Request) {
         }
       }
     }
-    return NextResponse.json({ id: cid }, { status: 201 });
+    // Send the invitations. Best-effort per person: one bad row must not lose the group
+    // that was just created and leave the caller with nothing.
+    const invited: string[] = [];
+    for (const invitee of invitees) {
+      try {
+        const res = await requestGroupAdd(user, { id: cid, title }, invitee);
+        if (res.added) invited.push(invitee.username);
+      } catch {
+        // The group exists; the invite did not go out. Reported below, not thrown.
+      }
+    }
+    return NextResponse.json({ id: cid, invited, member_count: 1 }, { status: 201 });
   }
 
   // Create or fetch 1-on-1 DM

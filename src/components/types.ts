@@ -26,6 +26,8 @@ export interface Profile extends User {
   posts_count: number;
   is_following: boolean;
   is_blocked: boolean;
+  /** A private account has been asked and has not answered yet. */
+  follow_requested?: boolean;
 }
 
 export interface PollOption {
@@ -175,4 +177,12 @@ export interface NotificationItem {
   actor_username?: string | null;
   actor_name?: string | null;
   actor_avatar?: string | null;
+  /**
+   * `pending` only for notices that ask a question — a follow request or a group
+   * invitation. `answered` once the person has accepted or declined, or the asker
+   * withdrew, and the Activity list stops offering the two buttons on it. Kept on the
+   * row (rather than inferred from the request tables) so a stale list cannot offer an
+   * answer to something already settled.
+   */
+  request_status?: string;
 }

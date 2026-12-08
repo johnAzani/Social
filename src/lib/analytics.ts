@@ -27,6 +27,14 @@ export const EVENTS = [
   // A browser-side crash. Detail lives in error_events (src/app/api/client-errors);
   // this counts the fact that it happened.
   "client_error",
+  // The answer-to-a-request funnel. Worth counting separately from `follow_created`:
+  // a private account that never accepts is a very different product problem from one
+  // that never receives a request, and "asked" vs "said yes" is the only way to see it.
+  "follow_requested",
+  "follow_request_accepted",
+  "follow_request_declined",
+  "group_invite_accepted",
+  "group_invite_declined",
 ] as const;
 
 export type EventName = (typeof EVENTS)[number];
