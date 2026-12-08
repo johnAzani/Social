@@ -342,18 +342,18 @@ async function refundAndClose(w: PendingWithdrawal, reason: string, now: number)
   console.warn(`[kora] withdrawal ${w.id} refunded: ${reason}`);
 }
 
+/**
+ * Record a withdrawal / settlement notice.
+ *
+ * `payout` is a money event, so it goes through `createNotification` — which owns the
+ * preference check and the push — instead of inserting a row and staying silent. The
+ * private copy this replaces wrote the row and never pushed, so "your payout landed"
+ * reached nobody.
+ */
 async function notify(userId: string, message: string, key: string): Promise<void> {
   try {
-    const db = await getDb();
-    await db.run(
-      `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-       VALUES (?, ?, NULL, 'system', ?, ?, ?)`,
-      `ntf_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`,
-      userId,
-      key,
-      message,
-      Date.now()
-    );
+    const { createNotification } = await import("./auth");
+    await createNotification({ userId, type: "system", entityId: key, message });
   } catch (err) {
     // A missing notification never justifies failing a settlement.
     console.error("[kora] withdrawal notification failed (non-fatal)", err);

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getDb, newId } from "./db";
+import { notifyPrefsFromRow, pushAllowedFor } from "./notify-prefs";
 
 export const SESSION_COOKIE = "kora_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
@@ -25,6 +26,12 @@ export interface AuthUser {
   is_private: number;
   is_suspended: number;
   data_saver: number;
+  /** Account-level notification pause (0/1). */
+  notify_enabled?: number;
+  notify_social?: number;
+  notify_messages?: number;
+  notify_money?: number;
+  notify_marketing?: number;
   created_at: number;
 }
 
@@ -85,7 +92,12 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
             COALESCE(u.pro_until, 0) as pro_until,
             COALESCE(u.policy_accepted_version, '') as policy_accepted_version,
             COALESCE(u.policy_accepted_at, 0) as policy_accepted_at,
-            u.data_saver, u.created_at
+            u.data_saver, u.created_at,
+            COALESCE(u.notify_enabled, 1) as notify_enabled,
+            COALESCE(u.notify_social, 1) as notify_social,
+            COALESCE(u.notify_messages, 1) as notify_messages,
+            COALESCE(u.notify_money, 1) as notify_money,
+            COALESCE(u.notify_marketing, 0) as notify_marketing
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
@@ -97,6 +109,18 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   return row;
 }
 
+/**
+ * Write an in-app notification, then push it if the recipient allows that category.
+ *
+ * The row is always written. The Bell is a record of what happened, and a preference
+ * is about being *interrupted*, not about being allowed to know — muting "likes" must
+ * not delete the likes a person already received.
+ *
+ * Push eligibility is decided in `notify-prefs.ts` so chat push and withdrawal notices
+ * (which do not come through here) obey the same switch. Reading the preference is
+ * best-effort: if the lookup fails we push, because the alternative is silently
+ * muting everyone during a database hiccup.
+ */
 export async function createNotification(params: {
   userId: string;
   actorId?: string;
@@ -117,6 +141,7 @@ export async function createNotification(params: {
     params.message,
     Date.now()
   );
+  if (!(await shouldPush(params.userId, params.type))) return;
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
@@ -127,6 +152,55 @@ export async function createNotification(params: {
     await sendWebPush([params.userId], "Kora", params.message, { tag: `kora-act-${params.type}`, url: "/" });
   } catch {}
 }
+
+/**
+ * Does this account want a push for this event type?
+ *
+ * One round-trip, one definition. Every push path calls this — including the two that
+ * used to bypass `createNotification` (chat messages and withdrawal notices) — so the
+ * Settings switches and the actual delivery cannot disagree.
+ */
+export async function shouldPush(userId: string, type: string): Promise<boolean> {
+  try {
+    const db = await getDb();
+    const row = await db.get<Record<string, unknown>>(
+      `SELECT notify_enabled, notify_social, notify_messages, notify_money, notify_marketing
+       FROM users WHERE id = ?`,
+      userId
+    );
+    return pushAllowedFor(notifyPrefsFromRow(row || null), type);
+  } catch {
+    // Unknown state is not a reason to go silent on the user's behalf.
+    return true;
+  }
+}
+
+/**
+ * Narrow a list of recipients to those who want a push of this type.
+ *
+ * Chat has many recipients per message, so asking one row at a time would fan out into
+ * N queries on the send path. One `IN (…)` is enough. Recipients with no row (deleted
+ * account mid-send) are dropped rather than pushed to.
+ */
+export async function pushRecipients(userIds: string[], type: string): Promise<string[]> {
+  const unique = Array.from(new Set(userIds.filter(Boolean)));
+  if (unique.length === 0) return [];
+  try {
+    const db = await getDb();
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT id, notify_enabled, notify_social, notify_messages, notify_money, notify_marketing
+       FROM users WHERE id IN (${unique.map(() => "?").join(",")})`,
+      ...unique
+    );
+    const allowed = new Set(
+      rows.filter((r) => pushAllowedFor(notifyPrefsFromRow(r), type)).map((r) => String(r.id))
+    );
+    return unique.filter((id) => allowed.has(id));
+  } catch {
+    return unique;
+  }
+}
+
 
 export async function logAudit(actorId: string | null, action: string, targetType = "", targetId = "", details = "") {
   const db = await getDb();

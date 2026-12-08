@@ -768,6 +768,28 @@ async function initSchema(db: DbClient) {
     // Group → creator-store link. Empty string = not connected. Groups are global;
     // the store join supplies handle/name at read time.
     "ALTER TABLE conversations ADD COLUMN store_id TEXT NOT NULL DEFAULT ''",
+    // ── Per-category notification preferences (Settings → Notifications) ──
+    //
+    // One column per group the settings screen actually offers, each defaulting to 1
+    // ("on"), because a preference matrix that defaults to silence would quietly stop
+    // notifications for every existing account the moment it shipped.
+    //
+    // `notify_enabled` is the account-level kill switch for the groups below; the
+    // per-group columns are the granular choice. Both are read in one place
+    // (`pushAllowedFor`) so there is exactly one definition of "off".
+    //
+    // INTEGER, not TEXT: the first cut of this shipped `TEXT NOT NULL DEFAULT ''` and
+    // every existing row read as disabled — a column type decided in passing muted the
+    // whole product for its existing accounts. The suite below pins the default.
+    "ALTER TABLE users ADD COLUMN notify_enabled INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN notify_social INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN notify_messages INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN notify_money INTEGER NOT NULL DEFAULT 1",
+    // Marketing is opt-in, not opt-out: email/push promotion is a different legal
+    // standard from transactional notices (GDPR/PECR, NDPR), so it starts at 0 and
+    // nothing in the app currently sends it. The row exists so the Settings switch
+    // records a real preference instead of pretending to.
+    "ALTER TABLE users ADD COLUMN notify_marketing INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

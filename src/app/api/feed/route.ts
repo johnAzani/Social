@@ -42,9 +42,17 @@ export async function GET(req: Request) {
   let where = "u.is_suspended = 0";
   const params: SqlParam[] = [];
 
+  // Blocked accounts are hidden outright; muted ones are demoted instead (below).
+  // The two are deliberately different: blocking is "I do not want to see this
+  // person", muting is "I want to see less of them", and a mute that hid someone
+  // entirely would be indistinguishable from a block with a friendlier name.
+  let mutedAuthorIds: string[] = [];
   if (me) {
     where += " AND p.author_id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)";
     params.push(me.id);
+    mutedAuthorIds = (
+      await db.all<{ muted_id: string }>("SELECT muted_id FROM muted_users WHERE muter_id = ?", me.id)
+    ).map((r) => r.muted_id);
   }
   if (authorUsername) {
     where += " AND u.username = ?";
@@ -227,6 +235,10 @@ export async function GET(req: Request) {
 
       const isFollowingAuthor = followingSet.has(authorId) ? 1 : 0;
       const seenPenalty = seenIds.has(postId) ? 0.12 : 1;
+      // A muted author's posts stay in the feed but consistently rank below everything
+      // unmuted. This is the only reader of `muted_users` in the ranking path; without
+      // it the Settings switch would record a preference that changes nothing.
+      const mutedPenalty = mutedAuthorIds.includes(String(authorId)) ? 0.25 : 1;
       const score = computeFeedScore({
         created_at: Number(row.created_at),
         like_count: Number(row.like_count),
@@ -234,7 +246,7 @@ export async function GET(req: Request) {
         repost_count: Number(row.repost_count),
         is_following_author: isFollowingAuthor,
         post_type: String(row.post_type),
-      }) * seenPenalty;
+      }) * seenPenalty * mutedPenalty;
 
       const likerRows =
         Number(row.like_count || 0) > 0

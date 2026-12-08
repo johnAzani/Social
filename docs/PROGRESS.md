@@ -913,6 +913,100 @@ fresh `.wrangler` with `next start`, in CI's order.
 
 ---
 
+## Settings, made real (December 2026)
+
+The Settings screen was one 787-line column: wallet ledger, three pill toggles, a flat
+four-button grid, and log out. Everything was equally loud, so nothing was findable —
+and the most money-sensitive surface in the app sat between "Dark Mode" and "Clear
+Offline Cache".
+
+Reading it to redesign it turned up four controls that did not do what they said, which
+is the actual reason this is a PR and not a repaint.
+
+**The theme had no memory.** `const [dark, setDark] = useState(true)` — dark on every
+load, for ever. Choosing "Light" survived until the next refresh, and that toggle was the
+app's only way to change it. Appearance is now a device preference
+(`src/lib/settings-prefs.ts`): `light | dark | system`, resolved through `matchMedia` and
+kept live when the OS flips, persisted in `localStorage`, with a documented default for
+the server render. Text size is a real app-wide lever (`87.5% / 100% / 112.5%` on the
+root font size) because the app is written in rem-based `text-xs`/`text-sm` — a "Large
+text" option that only grew the settings labels would have been a lie.
+
+**Nothing could ever be unblocked.** `blocked_users` had a writer (the block toggle) and
+no reader, so a blocked account was permanent from inside the app; the only way back was
+to search for the person you had just blocked. `GET /api/users/me/blocked` is that read
+path, and unblocking reuses the existing toggle so the follow-sever stays in one place.
+
+**`muted_users` was a table with no readers at all** — no route, no writer, no UI. It now
+has all three (`/api/users/me/muted`), and the mute is enforced in feed ranking: a muted
+author's posts stay in the feed but score at a quarter of their weight, so they sink
+below everything unmuted. Deliberately *not* a second block — blocking hides a person,
+muting shows less of them, and a mute that removed posts entirely would be a block with
+a friendlier name.
+
+**"Log out on other devices" did not exist.** Sessions were written on every sign-in with
+a user agent and a 14-day expiry, and nothing could read or revoke them: log out only
+ever deleted the current row. `GET`/`DELETE /api/users/me/sessions` list and revoke, by
+comparison against the cookie the request arrived with — never a client claim — and
+"sign out all others" keeps the device making the request, so nobody can lock themselves
+out of their own account from Settings.
+
+**Notification switches would have gated nothing.** Push was sent from three places:
+`createNotification` (no preference at all), the chat route (which bypassed
+`createNotification` entirely), and `withdrawals.ts`'s private `notify()` (which wrote a
+row and never pushed — "your payout landed" reached nobody). A switch in Settings that
+only controlled one of the three would have been decoration. `src/lib/notify-prefs.ts` is
+now the single definition of "off", `shouldPush` / `pushRecipients` ask it, and all three
+paths go through it. In-app rows are still always written: a preference is about being
+interrupted, not about being allowed to know.
+
+**One migration bug, caught by the suite.** The account-level switch first shipped as
+`notify_enabled TEXT NOT NULL DEFAULT ''`, which reads as *off* for every existing row —
+a column type chosen in passing would have muted push for the whole user base on deploy.
+It is `INTEGER NOT NULL DEFAULT 1`, and `tests/settings-prefs.mjs` pins the default for a
+row that predates the column.
+
+**Shape.** Settings is now a hub (index → focused pages) instead of one column, with the
+wallet promoted to its own screen. The index shows live state per row ("System", "On",
+"Paused") so the screen answers "how is this configured?" without opening anything. On
+desktop it spans the full content width; on mobile it gains a bottom-bar entry (it was
+reachable only from the profile page), and a signed-out tap opens sign-in rather than an
+empty screen.
+
+**Deliberately not done.** No password row: auth is Google-only and
+`/api/auth/login` returns 410 by design, so Settings says credentials are managed by
+Google instead of offering a control with nothing behind it. No language picker with one
+language in it — the date and number formats are real and applied app-wide. No
+per-post/comment "who can reply" control, because no route backs it.
+
+**Tests.** Three new suites, all in CI. `settings-prefs` (44 checks) covers the storage
+contract, the theme resolution and the notification defaults — against `main` the theme
+and default cases cannot even be expressed, since neither module existed.
+`settings-surface` (34 checks) exercises the new routes over HTTP against the app's own
+database: block → list → unblock, mute idempotency, session revocation (including that a
+revoked cookie stops authenticating and that the token hash is never returned), and that
+an unrelated `PATCH /api/users/me` does not reset a notification preference, and
+that muting actually scales the author down in the feed (a switch nothing reads is the
+bug this PR exists for). Against `main` **27 of 34 fail** (three new routes are 404;
+every preference assertion reads `undefined`), and the two ranking checks fail on their
+own when only the feed change is stashed.
+
+The ranking check took three attempts to write honestly, which is worth recording. It
+first matched the control post by a shared content prefix (0 → 0, "no change"). Then it
+gave the muted post 40 likes, which still beat the control at quarter weight, so the
+±15% ranking jitter flipped the result run to run — a flaky assertion is worse than no
+assertion. It now asserts the score itself drops by more than the jitter can explain,
+plus the resulting position, at a like count where both are unambiguous, and it must
+first prove the control post is present (an unauthenticated `{ posts: [] }` parses
+identically to an empty feed and hid the real cause). `settings-render` (64 checks) renders the real components with
+`react-dom/server` and asserts on the markup — named switches, checked radios, one tab
+stop per radio group, both themes, no `undefined`/`NaN`/interactive-div output.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 61/61 pages; all sixteen suites green
+in CI's order on a fresh `.wrangler`.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)

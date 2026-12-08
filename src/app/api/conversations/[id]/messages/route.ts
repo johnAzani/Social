@@ -159,7 +159,11 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       id,
       user.id
     );
-    if (others.length) {
+    // Only the members who want message pushes. Chat used to bypass createNotification
+    // entirely, so a "messages" switch in Settings would have done nothing here.
+    const { pushRecipients } = await import("@/lib/auth");
+    const targets = await pushRecipients(others.map((o) => o.user_id), "message");
+    if (targets.length) {
       const conv = await db.get<{ title: string; is_group: number }>(
         "SELECT COALESCE(title, '') as title, COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
         id
@@ -179,14 +183,14 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       const body = isGroup ? `${senderName}: ${preview}` : preview;
       const { sendFcmPush } = await import("@/lib/fcm");
       await sendFcmPush(
-        others.map((o) => o.user_id),
+        targets,
         title,
         body,
         { tag: `kora-chat-${id}`, url: "/" }
       );
       const { sendWebPush } = await import("@/lib/webpush");
       await sendWebPush(
-        others.map((o) => o.user_id),
+        targets,
         title,
         body,
         { tag: `kora-chat-${id}`, url: "/" }
