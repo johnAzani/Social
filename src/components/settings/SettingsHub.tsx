@@ -94,6 +94,7 @@ export interface SettingsProps {
   onDeleteAccount: () => void;
   onOpenWallet: () => void;
   onClose: () => void;
+  onOpenAdmin?: () => void;
   /** Deep-link target when the wallet is opened from elsewhere in the app. */
   initialPage?: SettingsPage;
 }
@@ -361,7 +362,10 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
             icon={<Lock className="w-4 h-4" />}
             title="Admin console"
             description="Moderation, reports, platform health"
-            onClick={() => props.onClose()}
+            onClick={() => {
+              props.onClose();
+              props.onOpenAdmin?.();
+            }}
             trailing={<Pill tone="warn">Admin</Pill>}
           />
         </Section>

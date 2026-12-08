@@ -5098,6 +5098,10 @@ export default function KoraApp() {
               onLogout={() => setLogoutConfirmOpen(true)}
               onDeleteAccount={confirmDeleteAccount}
               onOpenWallet={() => setSettingsPage("wallet")}
+              onOpenAdmin={() => {
+                setView("admin");
+                void loadAdmin();
+              }}
               onClose={goBack}
               initialPage={settingsPage}
             />
