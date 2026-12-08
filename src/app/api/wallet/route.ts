@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { kickWithdrawalSettlement } from "@/lib/withdrawals";
+import { kickPaymentSweep } from "@/lib/payments/sweep";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -10,6 +11,9 @@ export async function GET() {
   // Reading the wallet is a natural moment to resolve payouts that are still in
   // flight; never awaited, never able to fail this response.
   kickWithdrawalSettlement();
+  // Same idea for money coming in: a customer who paid and closed the tab is
+  // settled by the next wallet read rather than waiting for a scheduled job.
+  kickPaymentSweep();
 
   const db = await getDb();
   const row = await db.get<{

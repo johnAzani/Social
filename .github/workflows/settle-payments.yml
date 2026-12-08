@@ -1,0 +1,80 @@
+name: Settle pending payments
+
+# Reconciliation that does not depend on anyone opening the app.
+#
+# The app also sweeps on ordinary requests (see src/lib/payments/sweep.ts), which
+# covers a busy day without any infrastructure. This closes the quiet-night gap:
+# a payment made while nobody is around is settled within ten minutes instead of
+# whenever the next visitor arrives.
+#
+# It calls the same code the request path calls, through /api/cron/settle-payments,
+# so there is no second implementation to drift out of sync.
+#
+# It needs exactly one secret, CRON_SECRET, and deliberately no Cloudflare API
+# token: this repo's deploy action rotates that token on every run, so anything
+# holding one goes stale within a day. The settlement path stays independent of the
+# deploy path on purpose — a broken deploy pipeline must not also stop money from
+# being settled.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: settle-payments
+  cancel-in-progress: false
+
+jobs:
+  settle:
+    name: Sweep and settle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
+      # NO TOKEN REFRESH HERE, deliberately.
+      #
+      # This repo deploys with wrangler-action, which mints a fresh Cloudflare API
+      # token named "GitHub Actions" on each deploy and revokes the previous one, so
+      # the token in repo secrets goes stale after every deploy. Trying to "refresh"
+      # it from this workflow would mean asking Cloudflare to hand a token to the
+      # very credential that is already dead — it cannot work, and a step that always
+      # fails teaches people to ignore the workflow.
+      #
+      # So this job needs no Cloudflare credential at all: it talks to the app over
+      # HTTPS with CRON_SECRET. Keeping the endpoint and the secret out of the
+      # deploy path means a broken deploy pipeline cannot also stop settling money.
+
+      - name: Ask the app to settle
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          KORA_BASE_URL: ${{ vars.KORA_BASE_URL || 'https://kora-social.tagme-int.workers.dev' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::CRON_SECRET is not set — unattended settlement is disabled."
+            echo "Set it with: wrangler secret put CRON_SECRET (and as a repo secret of the same value)."
+            echo "The in-app sweep still runs whenever someone uses the app."
+            exit 0
+          fi
+          code=$(curl -sS -o /tmp/out.json -w "%{http_code}" \
+            -X POST "$KORA_BASE_URL/api/cron/settle-payments" \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "content-type: application/json" \
+            --max-time 60 || true)
+          echo "HTTP $code"
+          cat /tmp/out.json 2>/dev/null || true
+          if [ "$code" != "200" ]; then
+            echo "::error::settlement endpoint answered $code"
+            exit 1
+          fi

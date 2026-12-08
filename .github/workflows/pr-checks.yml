@@ -148,6 +148,13 @@ jobs:
       - name: Withdrawal suite
         run: npm run test:withdraw
 
+      # Money in, from every direction: the browser redirect, the webhook, and the
+      # reconciliation sweep that needs neither. Owns its own server and a provider
+      # stub that can produce a paid charge whose redirect never happened — the case
+      # this whole change exists for.
+      - name: Payment settlement suite
+        run: npm run test:settle
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true

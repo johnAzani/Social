@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { FUND_CURRENCIES, isSupportedFundCurrency } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
+import { flutterwaveApiBase } from "@/lib/flutterwave";
 
 // Flutterwave ONLY funds the Kora Wallet. Every other transaction
 // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
@@ -93,10 +94,15 @@ export async function POST(req: NextRequest) {
 
   const origin = req.nextUrl.origin;
   const redirectUrl = `${origin}/api/payments/flutterwave/callback`;
+  // The webhook URL is registered in the Flutterwave dashboard, not here, but
+  // sending it alongside the payment is harmless and removes one more thing that
+  // has to be configured by hand. If it is never registered, the reconciliation
+  // sweep still settles the payment — see src/lib/payments/sweep.ts.
+  const webhookUrl = `${origin}/api/payments/flutterwave/webhook`;
 
   let flwRes: Response;
   try {
-    flwRes = await fetch("https://api.flutterwave.com/v3/payments", {
+    flwRes = await fetch(`${flutterwaveApiBase()}/v3/payments`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -107,6 +113,7 @@ export async function POST(req: NextRequest) {
       amount: localAmount,
       currency,
       redirect_url: redirectUrl,
+      webhook_url: webhookUrl,
       customer: {
         email: user.email || `${user.username}@kora.social`,
         name: user.display_name || user.username,

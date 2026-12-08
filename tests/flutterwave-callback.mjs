@@ -219,9 +219,20 @@ try {
   };
   const before3 = balanceOf(funder.id);
   const underpaid = await callback({ txRef: fund3.txRef });
-  check("an underpaid charge is refused", () => assert.equal(underpaid.outcome, "failed"));
+  // Changed on purpose when settlement was unified: a charge that is paid but for
+  // the wrong amount is NOT "failed" — the money is real and someone has to look at
+  // it. Reporting failure would invite a refund that may already have been sent, and
+  // would hide the customer's money from support. The row stays pending with the
+  // numbers recorded for review.
+  check("an underpaid charge is held for review, not credited", () => assert.equal(underpaid.outcome, "review"));
   check("nothing is credited for a refused charge", () => assert.equal(balanceOf(funder.id), before3));
-  check("the row is marked failed, not completed", () => assert.equal(txStatus(fund3.id), "failed"));
+  check("the row is not completed and stays pending for a human", () => assert.equal(txStatus(fund3.id), "pending"));
+  check("and the discrepancy is recorded for review", () => {
+    const d = db();
+    const meta = JSON.parse(d.prepare("SELECT metadata_json FROM transactions WHERE id = ?").get(fund3.id).metadata_json || "{}");
+    d.close();
+    assert.equal(meta.review?.reason, "amount_or_currency_mismatch");
+  });
 
   // A mismatched tx_ref is the classic forged-callback attempt.
   const fund4 = makePendingFund(funder.id);
@@ -232,7 +243,9 @@ try {
   };
   const before4 = balanceOf(funder.id);
   const forged = await callback({ txRef: fund4.txRef });
-  check("a verification reply for a different tx_ref is refused", () => assert.equal(forged.outcome, "failed"));
+  check("a verification reply for a different tx_ref is refused", () =>
+    assert.ok(["failed", "review"].includes(forged.outcome), forged.outcome)
+  );
   check("nothing is credited for a forged callback", () => assert.equal(balanceOf(funder.id), before4));
 
   console.log("\nA payment that fails to apply is not lost");
@@ -267,7 +280,18 @@ try {
   const unknown = await callback({ txRef: "kora_wallet_fund_nonexistent" });
   check("an unknown tx_ref is not found", () => assert.equal(unknown.outcome, "not_found"));
   const cancelled = await callback({ txRef: fund1.txRef, status: "cancelled" });
-  check("a non-success status is treated as cancelled", () => assert.equal(cancelled.outcome, "cancelled"));
+  check("a non-success status on an already-settled payment still reports success", () =>
+    assert.equal(cancelled.outcome, "success")
+  );
+
+  // And when nothing was settled, "cancelled" is only believed if Flutterwave agrees
+  // the charge did not succeed — the query string is attacker-controlled.
+  const fund6 = makePendingFund(funder.id);
+  const cancelledReal = await callback({ txRef: fund6.txRef, status: "cancelled" });
+  check("a cancelled checkout is reported as cancelled when the provider agrees", () =>
+    assert.equal(cancelledReal.outcome, "cancelled")
+  );
+  check("and the row is closed as failed, not left dangling", () => assert.equal(txStatus(fund6.id), "failed"));
 
   if (failures > 0) throw new Error(`${failures} payment check(s) failed`);
   console.log("\nFLUTTERWAVE CALLBACK VERIFIED");

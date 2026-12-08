@@ -616,3 +616,89 @@ else already did".
 **Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all eleven suites green
 locally on a **fresh** database with `next start`, in CI's order, including the FCM,
 payment and withdrawal harnesses on their own.
+
+---
+
+## Paid and gone: crediting a payment nobody told us about (December 2026)
+
+#159 spent, #160 funded, #161 withdrew. This is the hole underneath all three: a
+customer pays Flutterwave, and Kora never finds out.
+
+**The hole.** The only thing that ever settled a funding payment was the customer's
+browser landing back on `/api/payments/flutterwave/callback`. That is one event, and
+it fails routinely — closed tab, dead phone, backgrounded app, an impatient back
+button. When it fails the money is with Flutterwave and the row sits `pending`
+forever: no webhook existed, no job looked, and `grep` found no `verif-hash` in the
+codebase at all. The user paid and had nothing, and nothing in the system knew.
+
+**What the research changed.** The instinct is "add the webhook". The docs say what
+the webhook actually is, and it is not a guarantee:
+
+- it needs a URL *and* a secret hash configured in a dashboard this repository cannot
+  control, and if nobody does that, it never fires at all;
+- retries are three attempts 30 minutes apart, and only if "enable retries" is
+  ticked — an outage longer than ~90 minutes loses the event permanently;
+- `verif-hash` is a **static shared secret echoed in a header, not a signature over
+  the body**. It proves the sender knows the secret. It proves nothing about the
+  amount, the currency, or that the payload was not altered.
+
+The layer that cannot fail is a *pull*: `GET /v3/transactions/verify_by_reference`
+on our own `tx_ref` — a reference written to the row before the customer is ever
+redirected, so it always exists. We choose when to ask. No inbound request, no DNS,
+no dashboard setting, no cooperation from anyone.
+
+**So all three sources exist, and all three end in one function.**
+`src/lib/payments/settle.ts` is the only place a charge becomes value. The redirect,
+the new `POST /api/payments/flutterwave/webhook`, and `src/lib/payments/sweep.ts` do
+not credit anything themselves — they gather identifiers and call `settleCharge`,
+which re-reads the charge from Flutterwave's API and compares it against what we
+quoted. Nothing trusts a reported status, a query string, or a webhook body.
+
+The sweep runs on ordinary requests (`kickPaymentSweep`, kicked from `GET /api/wallet`)
+— the same posture as the withdrawal and group-game sweeps, so it needs no scheduler
+to be useful — plus `POST /api/cron/settle-payments` for a quiet night, guarded by
+`CRON_SECRET` and called by `.github/workflows/settle-payments.yml` every ten
+minutes. That workflow deliberately holds **no Cloudflare token**: this repo's deploy
+action rotates the API token on every run, so anything carrying one rots within a
+day. Settlement must not depend on the deploy pipeline working.
+
+**Three decisions worth naming.**
+
+1. *A paid-but-wrong amount is not a failure.* The old code marked an underpayment
+   `failed` and told the browser so. But the money arrived. Failing it invites a
+   refund that may already have been paid out, and hides a customer's money from
+   support. It is now `review`: nothing credited, the discrepancy and the numbers
+   recorded in the row, `?payment=review` in the browser. An overpayment is an
+   ordinary support task; an underpayment must never quietly buy a full balance.
+2. *A "cancelled" return is a claim, not a fact.* The query string is attacker
+   controlled, so the row is closed only after Flutterwave agrees the charge did not
+   succeed. The inverse matters more: a customer who pays and then hits back gets
+   credited, because the charge says successful even though the browser said
+   cancelled.
+3. *The webhook answers 200 for anything it handled.* Flutterwave retries any non-2xx
+   three times; a 500 on a reference we do not recognise would just get the same
+   answer an hour later. Only a misconfigured endpoint (503, no secret) and an
+   unparseable body (400) are worth a retry. A failure to settle is a 200, because
+   the sweep is already covering it.
+
+**`tests/payment-settlement.mjs`** (`npm run test:settle`, 39 checks) against a
+provider stub that can produce the states the real API will not on demand: a
+successful charge whose redirect never happened, a charge that succeeded while the
+browser reported cancellation, a short payment, a wrong currency, and a verify
+endpoint that is down. Against the pre-fix code **26 of 38 fail** — no webhook route,
+no sweep, no cron — and the redirect checks fail there too, because the old callback
+hardcoded `api.flutterwave.com` and could not be pointed anywhere.
+
+Updating a test rather than the code is a real decision, and this one changed two
+expectations in `tests/flutterwave-callback.mjs` on purpose: an underpaid charge now
+ends `review` instead of `failed`, and a `cancelled` return on an already-settled
+payment now reports success. Both are the same story from the customer's side, and
+both are written down here rather than silently re-baselined.
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all twelve suites green
+locally on a **fresh** database with `next start`, in CI's order.
+
+**One thing to configure, once.** `wrangler secret put FLUTTERWAVE_WEBHOOK_SECRET`
+(the same value pasted into the dashboard's webhook secret hash) and
+`wrangler secret put CRON_SECRET` (plus a repo secret of the same value) turn on the
+pushed half. Neither is required: the sweep settles payments without them.
