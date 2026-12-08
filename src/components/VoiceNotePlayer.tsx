@@ -151,7 +151,7 @@ export default function VoiceNotePlayer({
               <span
                 key={i}
                 className={`flex-1 rounded-full transition-colors duration-75 ${
-                  active ? "bg-emerald-400" : dark ? "bg-zinc-700" : "bg-zinc-300"
+                  active ? "bg-emerald-400" : "bg-zinc-300 dark:bg-zinc-700"
                 }`}
                 style={{ height: `${Math.max(14, p * 100)}%` }}
               />

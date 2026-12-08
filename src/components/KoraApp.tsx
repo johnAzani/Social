@@ -278,6 +278,9 @@ export default function KoraApp() {
     root.setAttribute("data-kora-theme", dark ? "dark" : "light");
     // End the pre-hydration hide (see globals.css) — now, and through the boot script's
     // named reveal so its last-resort timer is cancelled: the two must never both act.
+    // Since #174 the hide is a *belt* rather than the fix: the streamed markup is already
+    // theme-neutral (every colour is `x dark:y`), so a device whose OS setting is dark is
+    // painted dark by the media query whether or not this line ever runs.
     // This is the earliest moment the shell can be shown with the right theme, and it
     // deliberately does not wait for `/api/auth/me`; a hang there would otherwise leave
     // a dark device with an invisible app for as long as the request takes.
@@ -2934,11 +2937,9 @@ export default function KoraApp() {
   const needsPolicyAcceptance = Boolean(
     me && policyVersion && String(me.policy_accepted_version || "") !== policyVersion
   );
-  const cardBg = dark ? "bg-zinc-900/90 border-zinc-800" : "bg-white border-zinc-200";
-  const subtleText = dark ? "text-zinc-400" : "text-zinc-500";
-  const inputBg = dark
-    ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder-zinc-500"
-    : "bg-zinc-100 border-zinc-300 text-zinc-900 placeholder-zinc-500";
+  const cardBg = "bg-white border-zinc-200 dark:bg-zinc-900/90 dark:border-zinc-800";
+  const subtleText = "text-zinc-500 dark:text-zinc-400";
+  const inputBg = "bg-zinc-100 border-zinc-300 text-zinc-900 placeholder-zinc-500 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500";
 
   const renderPostCard = (post: Post) => (
     <article key={post.id} className={`post-card-opt rounded-2xl border p-4 transition ${cardBg}`}>
@@ -2974,7 +2975,7 @@ export default function KoraApp() {
           {openPostMenuId === post.id && (
             <div
               className={`absolute right-0 mt-1 w-44 rounded-xl border shadow-xl z-20 py-1 text-xs ${
-                dark ? "bg-[#202c33] border-[#2a3942] text-zinc-100" : "bg-white border-zinc-200 text-zinc-800"
+                "bg-white border-zinc-200 text-zinc-800 dark:bg-[#202c33] dark:border-[#2a3942] dark:text-zinc-100"
               }`}
             >
               <button
@@ -3114,9 +3115,7 @@ export default function KoraApp() {
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
                 className={`mt-2.5 flex items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
-                  dark
-                    ? "border-[#222e35] bg-[#0b141a]/70 hover:bg-[#1f2c34]"
-                    : "border-zinc-200 bg-zinc-50 hover:bg-zinc-100"
+                  "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 dark:border-[#222e35] dark:bg-[#0b141a]/70 dark:hover:bg-[#1f2c34]"
                 }`}
               >
                 <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
@@ -3180,7 +3179,7 @@ export default function KoraApp() {
                 key={opt.id}
                 onClick={() => handleInteract(post.id, "vote", opt.id)}
                 className={`w-full relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
-                  selected ? "border-emerald-500 bg-emerald-500/10" : dark ? "border-zinc-800 hover:border-zinc-700" : "border-zinc-200 hover:border-zinc-300"
+                  selected ? "border-emerald-500 bg-emerald-500/10" : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700"
                 }`}
               >
                 <div
@@ -3199,7 +3198,7 @@ export default function KoraApp() {
       )}
 
       {/* Action bar */}
-      <div className={`mt-3 pt-2.5 border-t ${dark ? "border-zinc-800/80" : "border-zinc-100"} flex items-center justify-between text-xs ${subtleText}`}>
+      <div className={`mt-3 pt-2.5 border-t ${"border-zinc-100 dark:border-zinc-800/80"} flex items-center justify-between text-xs ${subtleText}`}>
         <button
           onClick={() => handleInteract(post.id, "like")}
           className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
@@ -3284,7 +3283,7 @@ export default function KoraApp() {
 
       {/* One comment preview under the post — the full thread lives in the comments sheet */}
       {Number(post.comment_count || 0) > 0 && (
-        <div className={`mt-2 pt-2 border-t space-y-1 ${dark ? "border-zinc-800" : "border-zinc-200"}`}>
+        <div className={`mt-2 pt-2 border-t space-y-1 ${"border-zinc-200 dark:border-zinc-800"}`}>
           {Number(post.comment_count) > 1 && (
             <button
               type="button"
@@ -3301,7 +3300,7 @@ export default function KoraApp() {
               className="w-full text-left text-xs leading-snug line-clamp-2"
             >
               <span className="font-bold">{post.latest_comment_username || post.latest_comment_name || "someone"}</span>{" "}
-              <span className={dark ? "text-zinc-300" : "text-zinc-700"}>{post.latest_comment}</span>
+              <span className={"text-zinc-700 dark:text-zinc-300"}>{post.latest_comment}</span>
             </button>
           )}
         </div>
@@ -3312,7 +3311,7 @@ export default function KoraApp() {
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
-      <header className={`sticky top-0 z-30 border-b  ${dark ? "bg-zinc-950/85 border-zinc-800" : "bg-white/85 border-zinc-200"}`}>
+      <header className={`sticky top-0 z-30 border-b  ${"bg-white/85 border-zinc-200 dark:bg-zinc-950/85 dark:border-zinc-800"}`}>
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <button
             onClick={() => {
@@ -3332,7 +3331,7 @@ export default function KoraApp() {
             <button
               onClick={() => setView("notifications")}
               title="Notifications"
-              className={`md:hidden relative p-2 rounded-xl border ${view === "notifications" ? "border-emerald-500 text-emerald-400" : dark ? "border-zinc-800 text-zinc-300" : "border-zinc-200 text-zinc-700"}`}
+              className={`md:hidden relative p-2 rounded-xl border ${view === "notifications" ? "border-emerald-500 text-emerald-400" : "border-zinc-200 text-zinc-700 dark:border-zinc-800 dark:text-zinc-300"}`}
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -3421,9 +3420,7 @@ export default function KoraApp() {
                 className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                   active
                     ? "bg-emerald-600 text-white shadow-sm"
-                    : dark
-                    ? "text-zinc-300 hover:bg-zinc-900"
-                    : "text-zinc-700 hover:bg-zinc-200/70"
+                    : "text-zinc-700 hover:bg-zinc-200/70 dark:text-zinc-300 dark:hover:bg-zinc-900"
                 }`}
               >
                 <span className="flex items-center gap-3">
@@ -3443,9 +3440,7 @@ export default function KoraApp() {
               className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
                 view === "profile" && profileUsername === me.username
                   ? "bg-emerald-600 text-white"
-                  : dark
-                  ? "text-zinc-300 hover:bg-zinc-900"
-                  : "text-zinc-700 hover:bg-zinc-200/70"
+                  : "text-zinc-700 hover:bg-zinc-200/70 dark:text-zinc-300 dark:hover:bg-zinc-900"
               }`}
             >
               <UserIcon className="w-4 h-4" />
@@ -3588,7 +3583,7 @@ export default function KoraApp() {
                           <div
                             key={p.id}
                             className={`flex items-center gap-2 p-2 rounded-xl border ${
-                              dark ? "border-zinc-800 bg-zinc-800/40" : "border-zinc-200 bg-zinc-50"
+                              "border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/40"
                             }`}
                           >
                             <button
@@ -3655,7 +3650,7 @@ export default function KoraApp() {
                               : "p-0.5 rounded-full border-2 border-dashed border-emerald-500"
                           }
                         >
-                          <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
+                          <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
                             {myStories.length > 0 && me ? (
                               <Avatar name={me.display_name} url={me.avatar_url} size="md" />
                             ) : (
@@ -3692,7 +3687,7 @@ export default function KoraApp() {
                           className="flex flex-col items-center gap-1 shrink-0"
                         >
                           <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
-                            <div className={`p-0.5 rounded-full ${dark ? "bg-zinc-950" : "bg-white"}`}>
+                            <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
                               <Avatar name={st.author_name} url={st.author_avatar} size="md" />
                             </div>
                           </div>
@@ -3845,9 +3840,7 @@ export default function KoraApp() {
                         onClick={() => void loadMoreFeed()}
                         disabled={loadingMore}
                         className={`w-full py-2.5 rounded-xl border text-xs font-bold transition ${
-                          dark
-                            ? "border-zinc-800 text-zinc-300 hover:border-emerald-600 hover:text-emerald-400"
-                            : "border-zinc-200 text-zinc-600 hover:border-emerald-500 hover:text-emerald-600"
+                          "border-zinc-200 text-zinc-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-zinc-800 dark:text-zinc-300 dark:hover:border-emerald-600 dark:hover:text-emerald-400"
                         } disabled:opacity-60`}
                       >
                         {loadingMore ? "Loading older posts…" : "Load older posts"}
@@ -3979,7 +3972,7 @@ export default function KoraApp() {
                     <button
                       key={p.id}
                       onClick={() => openProfile(p.author_username)}
-                      className={`w-full text-left p-3 rounded-xl block transition ${dark ? "bg-[#0b141a]/70 hover:bg-[#202c33]" : "bg-zinc-100 hover:bg-zinc-200"}`}
+                      className={`w-full text-left p-3 rounded-xl block transition ${"bg-zinc-100 hover:bg-zinc-200 dark:bg-[#0b141a]/70 dark:hover:bg-[#202c33]"}`}
                     >
                       <div className="text-xs font-semibold flex items-center justify-between">
                         <span>
@@ -4116,7 +4109,7 @@ export default function KoraApp() {
           {/* NOTIFICATIONS VIEW */}
           {view === "notifications" && (
             <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-              <div className={`px-4 py-3.5 border-b flex items-center justify-between ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+              <div className={`px-4 py-3.5 border-b flex items-center justify-between ${"border-zinc-200 dark:border-[#222e35]"}`}>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -4158,7 +4151,7 @@ export default function KoraApp() {
                   </p>
                 </div>
               ) : (
-                <div className={`divide-y ${dark ? "divide-[#222e35]" : "divide-zinc-100"}`}>
+                <div className={`divide-y ${"divide-zinc-100 dark:divide-[#222e35]"}`}>
                   {notifications.map((n) => {
                     const badge =
                       n.type === "like"
@@ -4210,12 +4203,8 @@ export default function KoraApp() {
                         }}
                         className={`w-full px-4 py-3.5 flex items-start gap-3 text-left transition ${
                           !n.is_read
-                            ? dark
-                              ? "bg-emerald-500/[0.07] hover:bg-emerald-500/[0.12]"
-                              : "bg-emerald-50/70 hover:bg-emerald-50"
-                            : dark
-                            ? "hover:bg-white/[0.03]"
-                            : "hover:bg-zinc-50"
+                            ? "bg-emerald-50/70 hover:bg-emerald-50 dark:bg-emerald-500/[0.07] dark:hover:bg-emerald-500/[0.12]"
+                            : "hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
                         }`}
                       >
                         <div className="relative shrink-0">
@@ -4229,7 +4218,7 @@ export default function KoraApp() {
                           />
                           <span
                             className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full ${badge.bg} flex items-center justify-center ring-2 ${
-                              dark ? "ring-[#111b21]" : "ring-white"
+                              "ring-white dark:ring-[#111b21]"
                             }`}
                           >
                             {badge.icon}
@@ -4239,7 +4228,7 @@ export default function KoraApp() {
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] leading-snug">
                             {actorName && <span className="font-bold mr-1">{actorName}</span>}
-                            <span className={dark ? "text-zinc-300" : "text-zinc-700"}>{bodyText}</span>
+                            <span className={"text-zinc-700 dark:text-zinc-300"}>{bodyText}</span>
                           </p>
                           <div className={`text-[11px] mt-0.5 ${subtleText}`}>{timeAgo(n.created_at)}</div>
 
@@ -4262,7 +4251,7 @@ export default function KoraApp() {
                                   void answerRequest(n, "decline");
                                 }}
                                 className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold active:scale-95 transition ${
-                                  dark ? "border-zinc-700 text-zinc-300 hover:bg-white/5" : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                                  "border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-white/5"
                                 }`}
                               >
                                 Decline
@@ -4424,7 +4413,7 @@ export default function KoraApp() {
                   type="button"
                   onClick={() => setSettingsPage("index")}
                   aria-label="Back to settings"
-                  className={`p-2 -ml-2 rounded-full ${dark ? "hover:bg-white/10" : "hover:bg-zinc-200"}`}
+                  className={`p-2 -ml-2 rounded-full ${"hover:bg-zinc-200 dark:hover:bg-white/10"}`}
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
@@ -4437,7 +4426,7 @@ export default function KoraApp() {
               </div>
 
               {/* Account + Pro card */}
-              <div className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${dark ? "border-[#222e35] bg-[#0b141a]/60" : "border-zinc-200 bg-zinc-50"}`}>
+              <div className={`rounded-xl border p-3.5 flex items-center justify-between gap-2 ${"border-zinc-200 bg-zinc-50 dark:border-[#222e35] dark:bg-[#0b141a]/60"}`}>
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar name={me.display_name} url={me.avatar_url} />
                   <div className="min-w-0">
@@ -4546,7 +4535,7 @@ export default function KoraApp() {
                       </div>
 
                       {/* Fund options */}
-                      <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
+                      <div className={`rounded-2xl border p-4 ${"border-zinc-200 bg-white dark:border-[#1f2c34] dark:bg-[#0e1a1f]"}`}>
                         <div className="flex items-center justify-between gap-2">
                           <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">Top up your wallet</div>
                           <span className="text-[9px] text-zinc-500">Secure checkout · Flutterwave</span>
@@ -4563,7 +4552,7 @@ export default function KoraApp() {
                               setFundCustom("");
                               setFundAmount(liveRates[c] ? Math.max(1, Math.round(5 * liveRates[c])) : c === "USD" ? 5 : fundAmount);
                             }}
-                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${dark ? "bg-[#0b141a] border-[#222e35] text-zinc-200" : "bg-white border-zinc-300"}`}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold outline-none ${"bg-white border-zinc-300 dark:bg-[#0b141a] dark:border-[#222e35] dark:text-zinc-200"}`}
                           >
                             {FUND_CURRENCIES.map((c) => (
                               <option key={c.code} value={c.code}>{c.label}</option>
@@ -4581,9 +4570,7 @@ export default function KoraApp() {
                                 className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border tabular-nums transition ${
                                   active
                                     ? "bg-emerald-600 border-emerald-500 text-white shadow-[0_4px_14px_-4px_rgba(16,185,129,0.6)]"
-                                    : dark
-                                      ? "border-[#222e35] text-zinc-300 hover:border-emerald-600 hover:text-emerald-300"
-                                      : "border-zinc-300 text-zinc-700 hover:border-emerald-500 hover:text-emerald-700"
+                                    : "border-zinc-300 text-zinc-700 hover:border-emerald-500 hover:text-emerald-700 dark:border-[#222e35] dark:text-zinc-300 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
                                 }`}
                               >
                                 {fundSymbol(fundCurrency)}{amt.toLocaleString()}
@@ -4599,7 +4586,7 @@ export default function KoraApp() {
                               onChange={(e) => setFundCustom(e.target.value)}
                               placeholder="Custom"
                               aria-label="Custom fund amount"
-                              className={`w-24 pl-7 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              className={`w-24 pl-7 pr-2 py-1.5 rounded-lg text-[11px] font-bold border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                             />
                           </div>
                         </div>
@@ -4610,7 +4597,7 @@ export default function KoraApp() {
 
                       {/* Withdraw sheet */}
                       {showWithdraw && (
-                        <div className={`rounded-2xl border p-4 space-y-2.5 ${dark ? "border-emerald-500/25 bg-[#0e1a1f]" : "border-emerald-200 bg-emerald-50/60"}`}>
+                        <div className={`rounded-2xl border p-4 space-y-2.5 ${"border-emerald-200 bg-emerald-50/60 dark:border-emerald-500/25 dark:bg-[#0e1a1f]"}`}>
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
                               <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
@@ -4656,7 +4643,7 @@ export default function KoraApp() {
                             onChange={(e) => setWithdrawAmount(e.target.value)}
                             placeholder={payoutMethod === "ng_bank" ? "Amount in $ (USD)" : "Amount in $ (min $10)"}
                             aria-label="Withdrawal amount in dollars"
-                            className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            className={`w-full rounded-xl px-3 py-2.5 text-sm font-bold border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                           />
                           <div className="flex gap-1.5">
                             {(payoutMethod !== "ng_bank"
@@ -4680,9 +4667,7 @@ export default function KoraApp() {
                                 className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold border transition ${
                                   withdrawAmount === chip.value
                                     ? "bg-emerald-600 border-emerald-500 text-white"
-                                    : dark
-                                      ? "border-[#222e35] text-zinc-300 hover:border-emerald-600"
-                                      : "border-zinc-300 text-zinc-700 hover:border-emerald-500"
+                                    : "border-zinc-300 text-zinc-700 hover:border-emerald-500 dark:border-[#222e35] dark:text-zinc-300 dark:hover:border-emerald-600"
                                 }`}
                               >
                                 {chip.label}
@@ -4696,7 +4681,7 @@ export default function KoraApp() {
                                 value={domBank}
                                 onChange={(e) => setDomBank(e.target.value)}
                                 aria-label="Bank"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 dark:bg-[#0b141a] dark:border-[#222e35]"}`}
                               >
                                 {BANKS.map((b) => (
                                   <option key={b.code} value={`${b.code}|${b.name}`}>{b.name}</option>
@@ -4710,14 +4695,14 @@ export default function KoraApp() {
                                 onChange={(e) => setDomAcctNum(e.target.value.replace(/\D/g, ""))}
                                 placeholder="10-digit USD domiciliary account number"
                                 aria-label="Domiciliary account number"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <input
                                 value={domAcctName}
                                 onChange={(e) => setDomAcctName(e.target.value)}
                                 placeholder="Name on the domiciliary account"
                                 aria-label="Account name"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <p className="text-[9px] text-amber-200/80">USD is paid directly — no conversion. If your bank or Flutterwave rejects USD-to-domiciliary transfers, your wallet is refunded automatically.</p>
                             </div>
@@ -4728,14 +4713,14 @@ export default function KoraApp() {
                                 onChange={(e) => setIntlAccountName(e.target.value)}
                                 placeholder="Account holder's full name (as on the account)"
                                 aria-label="Account holder name"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <input
                                 value={intlBankName}
                                 onChange={(e) => setIntlBankName(e.target.value)}
                                 placeholder="Bank name (e.g. Chase Bank, Deutsche Bank)"
                                 aria-label="Bank name"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <div className="grid grid-cols-[1fr_1.4fr] gap-2">
                                 <input
@@ -4744,7 +4729,7 @@ export default function KoraApp() {
                                   placeholder="Country (US, GB, DE…)"
                                   aria-label="Bank country ISO-2 code"
                                   maxLength={2}
-                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                                 />
                                 <input
                                   value={intlSwift}
@@ -4752,7 +4737,7 @@ export default function KoraApp() {
                                   placeholder="SWIFT / BIC (8 or 11 chars)"
                                   aria-label="SWIFT or BIC code"
                                   maxLength={11}
-                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                  className={`rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                                 />
                               </div>
                               <input
@@ -4760,7 +4745,7 @@ export default function KoraApp() {
                                 onChange={(e) => setIntlAccount(e.target.value.toUpperCase().replace(/\s+/g, ""))}
                                 placeholder="Account number / IBAN"
                                 aria-label="Account number or IBAN"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none uppercase tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <input
                                 value={intlRouting}
@@ -4768,7 +4753,7 @@ export default function KoraApp() {
                                 placeholder="Routing / ABA / sort code (US & UK only, optional)"
                                 aria-label="Routing number (optional)"
                                 inputMode="numeric"
-                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                                className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
                               <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Kora's cut — Kora takes none). Your account must be able to receive USD wires.</p>
                             </div>
@@ -4778,7 +4763,7 @@ export default function KoraApp() {
                             value={withdrawBank}
                             onChange={(e) => { setWithdrawBank(e.target.value); setResolvedBankName(""); setBankError(""); }}
                             aria-label="Bank"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35]" : "bg-white border-zinc-300"}`}
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 dark:bg-[#0b141a] dark:border-[#222e35]"}`}
                           >
                             {savedBank && !BANKS.some((b) => `${b.code}|${b.name}` === `${savedBank.bank_code}|${savedBank.bank_name}`) && (
                               <option value={`${savedBank.bank_code}|${savedBank.bank_name}`}>{savedBank.bank_name} (saved)</option>
@@ -4797,7 +4782,7 @@ export default function KoraApp() {
                               onChange={(e) => { setWithdrawAcctNum(e.target.value.replace(/\D/g, "")); setResolvedBankName(""); setBankError(""); }}
                               placeholder="10-digit account number"
                               aria-label="Account number"
-                              className={`flex-1 min-w-0 rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                              className={`flex-1 min-w-0 rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                             />
                             <button
                               type="button"
@@ -4843,7 +4828,7 @@ export default function KoraApp() {
                             onChange={(e) => setWithdrawAcctName(e.target.value)}
                             placeholder="Account holder full name"
                             aria-label="Account name"
-                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${dark ? "bg-[#0b141a] border-[#222e35] focus:border-emerald-600" : "bg-white border-zinc-300 focus:border-emerald-500"}`}
+                            className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                           />
 
                           <label className="flex items-center gap-2 text-[10px] text-zinc-500 cursor-pointer select-none pt-0.5">
@@ -4983,20 +4968,20 @@ export default function KoraApp() {
                       )}
 
                       {/* Recent activity */}
-                      <div className={`rounded-2xl border p-4 ${dark ? "border-[#1f2c34] bg-[#0e1a1f]" : "border-zinc-200 bg-white"}`}>
+                      <div className={`rounded-2xl border p-4 ${"border-zinc-200 bg-white dark:border-[#1f2c34] dark:bg-[#0e1a1f]"}`}>
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500">
                             <History className="w-3.5 h-3.5" /> Recent activity
                           </div>
                           <span className="text-[9px] text-zinc-500 tabular-nums">{walletTxs.length} transaction{walletTxs.length === 1 ? "" : "s"}</span>
                         </div>
-                        <div className={`mt-2 divide-y ${dark ? "divide-white/5" : "divide-zinc-100"}`}>
+                        <div className={`mt-2 divide-y ${"divide-zinc-100 dark:divide-white/5"}`}>
                           {walletTxs.slice(0, 10).map((tx) => {
                             const view = walletTxView(tx);
                             const pending = tx.status === "pending" || tx.status === "pending_payout";
                             return (
                               <div key={tx.id} className="flex items-center gap-2.5 py-2">
-                                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${dark ? "bg-white/5" : "bg-zinc-100"}`}>
+                                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${"bg-zinc-100 dark:bg-white/5"}`}>
                                   {view.icon}
                                 </div>
                                 <div className="min-w-0 flex-1">
@@ -5027,7 +5012,7 @@ export default function KoraApp() {
                       </div>
 
                       {/* Creator earnings explainer */}
-                      <div className={`rounded-2xl border border-dashed p-3 flex items-start gap-2 ${dark ? "border-emerald-500/25 text-zinc-400" : "border-emerald-300 text-zinc-600"}`}>
+                      <div className={`rounded-2xl border border-dashed p-3 flex items-start gap-2 ${"border-emerald-300 text-zinc-600 dark:border-emerald-500/25 dark:text-zinc-400"}`}>
                         <TrendingUp className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                         <p className="text-[10px] leading-relaxed">
                           <span className="font-bold text-emerald-500">Creators keep 90%.</span> Every tip sent to you lands in this wallet — withdraw to any Nigerian bank anytime, free. Boosts put your post in front of more people for 72h.
@@ -6101,7 +6086,7 @@ export default function KoraApp() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t  ${dark ? "bg-[#111b21]/95 border-[#222e35]" : "bg-white/95 border-zinc-200"}`}>
+      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t  ${"bg-white/95 border-zinc-200 dark:bg-[#111b21]/95 dark:border-[#222e35]"}`}>
         <div className="grid grid-cols-5 h-15 items-center">
           {[
             { id: "home", icon: Home, label: "Home" },
@@ -6168,7 +6153,7 @@ export default function KoraApp() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreatePost}
-            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Create Post</h3>
@@ -6738,7 +6723,7 @@ export default function KoraApp() {
                 disabled={deletingStory}
                 onClick={() => void deleteStatus(deleteStoryTarget.id)}
                 className={`flex-1 py-2.5 rounded-xl border text-xs font-bold disabled:opacity-50 ${
-                  dark ? "border-rose-500/40 text-rose-400 hover:bg-rose-500/10" : "border-rose-300 text-rose-600 hover:bg-rose-50"
+                  "border-rose-300 text-rose-600 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-400 dark:hover:bg-rose-500/10"
                 }`}
               >
                 {deletingStory ? "Deleting…" : "Delete"}
@@ -6822,7 +6807,7 @@ export default function KoraApp() {
               value={editingPost.content}
               onChange={(e) => setEditingPost({ ...editingPost, content: e.target.value })}
               className={`w-full rounded-xl border p-3 text-sm outline-none resize-none ${
-                dark ? "bg-[#0b141a] border-[#222e35] text-zinc-100" : "bg-zinc-50 border-zinc-300 text-zinc-900"
+                "bg-zinc-50 border-zinc-300 text-zinc-900 dark:bg-[#0b141a] dark:border-[#222e35] dark:text-zinc-100"
               }`}
             />
             <div className="flex justify-end gap-2">
@@ -7004,7 +6989,7 @@ export default function KoraApp() {
                 type="button"
                 onClick={() => void doLogout()}
                 className={`flex-1 py-2.5 rounded-xl border text-xs font-bold ${
-                  dark ? "border-rose-500/40 text-rose-400 hover:bg-rose-500/10" : "border-rose-300 text-rose-600 hover:bg-rose-50"
+                  "border-rose-300 text-rose-600 hover:bg-rose-50 dark:border-rose-500/40 dark:text-rose-400 dark:hover:bg-rose-500/10"
                 }`}
               >
                 Log out
@@ -7044,7 +7029,7 @@ export default function KoraApp() {
               <button
                 type="button"
                 onClick={() => setErrorDialog(null)}
-                className={`px-4 py-2.5 rounded-xl border text-xs font-semibold ${dark ? "border-[#222e35]" : "border-zinc-300"}`}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-semibold ${"border-zinc-300 dark:border-[#222e35]"}`}
               >
                 Close
               </button>
@@ -7316,9 +7301,7 @@ export default function KoraApp() {
                   className={`py-2.5 rounded-xl text-xs font-bold border transition ${
                     tipAmount === amt
                       ? "bg-emerald-600 border-emerald-500 text-white"
-                      : dark
-                      ? "border-zinc-800 hover:bg-zinc-800"
-                      : "border-zinc-200 hover:bg-zinc-100"
+                      : "border-zinc-200 hover:bg-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-800"
                   }`}
                 >
                   ${(amt / 100).toFixed(amt % 100 === 0 ? 0 : 2)}
@@ -7423,7 +7406,7 @@ function AuthModal({
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"}`}
+        className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-black text-lg">
@@ -7558,7 +7541,7 @@ function StoryCreateModal({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-3xl border p-4 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-3xl border p-4 space-y-3 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold text-sm">{isEdit ? "Edit Status" : "Design 24h Story"}</h3>
@@ -7686,7 +7669,7 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Create a Circle</h3>
@@ -7800,7 +7783,7 @@ function EditProfileModal({
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200"}`}
+        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Edit Profile & Settings</h3>
@@ -7890,7 +7873,7 @@ function EditProfileModal({
             </button>
           </div>
 
-          <div className={`flex gap-3 pt-1 text-[10px] ${dark ? "text-zinc-500" : "text-zinc-500"}`}>
+          <div className={`flex gap-3 pt-1 text-[10px] ${"text-zinc-500"}`}>
             <a href="/legal/terms" className="underline underline-offset-2 hover:text-emerald-400">
               Terms of Service
             </a>

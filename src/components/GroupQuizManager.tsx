@@ -181,7 +181,7 @@ export default function GroupQuizManager({
     void loadGames();
   };
 
-  const border = dark ? "border-[#222e35]" : "border-zinc-200";
+  const border = "border-zinc-200 dark:border-[#222e35]";
 
   return (
     <div className={`px-5 pt-4 pb-2 border-t ${border}`}>

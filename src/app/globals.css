@@ -1,5 +1,36 @@
 @import "tailwindcss";
 
+/*
+ * `dark:` redefined — one class list, two sources of truth.
+ *
+ * Tailwind's stock `dark` variant follows the OS only. This app has two theme sources:
+ * the OS (which is all a device has before any script runs) and the device's own choice
+ * in Settings (`data-kora-theme`, written by the pre-paint script and kept current by
+ * `KoraApp`). The *markup* must not choose between them, because it cannot: React on the
+ * server always took the light arm of `dark ? "bg-white" : "bg-zinc-900"`, and that is
+ * exactly the white header, white bottom bar and white skeletons in the dark-mode
+ * screenshot. So a component now writes both literals, `bg-white dark:bg-zinc-900`, and
+ * the cascade decides — before the first paint, with no JavaScript.
+ *
+ * Not wrapped in `:where()` on purpose: that adds zero specificity, which would leave
+ * `dark:bg-x` tied with the plain `bg-white` at (0,1,0) and settled by stylesheet order.
+ * The selectors below are (0,2,0), so the dark value wins wherever it applies.
+ */
+@custom-variant dark {
+  /* An explicit choice from Settings, on the document or on any ancestor. */
+  &[data-kora-theme="dark"],
+  [data-kora-theme="dark"] & {
+    @slot;
+  }
+  /* The OS — honoured only while the document has no explicit light choice. This branch
+     is what covers the window before the boot script has run. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-kora-theme="light"]) & {
+      @slot;
+    }
+  }
+}
+
 @layer base {
   html, body {
     margin: 0;
@@ -107,6 +138,12 @@
   background-color: #0b141a;
   color: #e9edef;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-kora-theme="light"]) .kora-app-frame {
+    background-color: #0b141a;
+    color: #e9edef;
+  }
+}
 
 /*
  * Pre-hydration only. `data-kora-ready` is set on the first React commit, after which
@@ -115,4 +152,9 @@
  */
 :root[data-kora-theme="dark"]:not([data-kora-ready]) .kora-app-frame {
   visibility: hidden;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-kora-theme="light"]):not([data-kora-ready]) .kora-app-frame {
+    visibility: hidden;
+  }
 }

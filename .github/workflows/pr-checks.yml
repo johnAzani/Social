@@ -111,6 +111,13 @@ jobs:
       - name: First paint (theme before hydration) suite
         run: npm run test:theme
 
+      # The markup a dark phone receives *before* React runs. Separate from the suite
+      # above: that one reads the response and the shipped CSS, this one renders the real
+      # component with `react-dom/server` and asserts that no colour is chosen at render
+      # time at all. It is the check that would have caught the dark-mode screenshot.
+      - name: Streamed shell (pre-hydration markup) suite
+        run: npm run test:streamed-shell
+
       - name: Settings preferences suite
         run: npm run test:prefs
       # The Android Back button and the back/forward cache, while signed in. Pure

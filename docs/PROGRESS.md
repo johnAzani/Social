@@ -1380,6 +1380,128 @@ group's member list.
 
 ---
 
+## The shell was light all along (December 2026)
+
+Reported with a screenshot from a dark-mode phone: the frame is dark (`#0b141a`), and
+inside it the header is white with an invisible white `Kora` wordmark, the bottom bar is
+white, and three `h-36` skeletons are white.
+
+### What the three earlier attempts were looking at
+
+#169 hid the shell, #170 repainted the canvas under it, #172 made the reveal sooner. All
+three assumed the streamed shell was *correct but mistimed*. It was neither, and the
+mechanism is one line:
+
+```tsx
+<header className={dark ? "bg-white/85" : "bg-zinc-950/85"}>
+```
+
+React on the server has `dark === false` — always. So every themed colour was decided at
+render time, and the server always picked the light arm: `bg-white/85` for the header,
+`bg-white/95` for the bottom bar, `bg-white` for the skeletons. The dark frame around it
+came from `.kora-app-frame`, which is why the wordmark — inheriting the frame's
+`color: #e9edef` — was white on white. Hiding that markup or revealing it sooner cannot
+make it not-white, which is why the screenshot survived three PRs.
+
+### The fix is not a palette, it is a variant
+
+The first version of this change replaced all 132 pairs with eleven `--kora-*` custom
+properties and role classes (`.kora-surface`, `.kora-ink-muted`, …). It compiled and it
+would have worked for the shell, but it was the wrong instrument: the pairs are not
+eleven colours, they are ~90 distinct ones — `bg-zinc-900/90`, `bg-[#182229]`,
+`bg-[#008069]`, `bg-[#efeae2]`, `url('/chat-bg-dark.jpg')`, `focus:border-emerald-600`
+against `focus:border-emerald-500`. Collapsing those into a palette changes the dark
+appearance in dozens of places, which is exactly the "do not break what already works"
+risk. That attempt is discarded.
+
+What shipped instead keeps every literal: Tailwind's `dark` variant is redefined in
+`globals.css` so it matches **either** of the app's two theme sources, and each pair
+becomes `bg-white dark:bg-zinc-950/85` — both arms, always, light first.
+
+```css
+@custom-variant dark {
+  &[data-kora-theme="dark"],
+  [data-kora-theme="dark"] & { @slot; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-kora-theme="light"]) & { @slot; }
+  }
+}
+```
+
+- The **media** arm is the reported bug fixed: the browser resolves it before the first
+  paint, with no script, no boot script, no hydration.
+- The **attribute** arm is the device's own choice from Settings, for the case where it
+  differs from the OS.
+- Both are gated (`:root:not([data-kora-theme="light"])`, `[data-kora-theme="dark"]`), so
+  a device that picked Light keeps the plain class. Neither can match the other's device.
+- Deliberately **not** wrapped in `:where()`: that adds zero specificity, which would
+  leave `dark:bg-x` tied with `bg-white` at (0,1,0) and settled by stylesheet order.
+  These selectors are (0,2,0), so the dark value wins wherever it applies.
+
+132 pairs were converted across nine components (`KoraApp` 64, `WhatsAppChat` 30,
+`GroupInfoSheet` 13, `StoreModal` 9, `CommentsSheet` 7, `NotificationsPrompt` 5,
+`QuizGameModal` 2, `GroupQuizManager` 1, `VoiceNotePlayer` 1). No colour value was
+rewritten, only wrapped: `git diff -w` on a converted line shows the same literals in the
+same order, with `dark:` in front of the second.
+
+### What did not change
+
+The #172 hide and reveal stay. They are no longer the fix — with theme-neutral markup the
+shell is correct before any script runs — but they remain a correct belt: a hide is
+released by the named reveal, the 6s timer is a last resort, and the two still cancel each
+other. Removing working machinery in the same PR as a colour change is how the previous
+three attempts went wrong. One line did change: the CSS hide and the dark frame now also
+match under `@media (prefers-color-scheme: dark)`, so on first paint the frame is dark and
+hidden for an OS-dark device even before the boot script has written the attribute.
+
+### Rule 7: no test was weakened
+
+`tests/first-paint.mjs` (21) and `tests/settings-prefs.mjs` (74) are **unchanged** — the
+contrary is the point of keeping the reveal: their contract is still true, and they still
+pass. What is new is `tests/streamed-shell.mjs` (10 checks), which renders the real
+`KoraApp` through `react-dom/server` and reads the stylesheet `next build` emitted:
+
+1. no light-only colour utility in the streamed HTML without a `dark:` counterpart;
+2. the header and bottom bar carry both arms explicitly (`bg-white/85 dark:bg-zinc-950/85`);
+3. `[source]` no `dark ? "a" : "b"` colour pair survives anywhere in the nine components
+   (labelled as a source check — the render is what proves the markup);
+4. the built CSS has the media arm, the attribute arm, the header's emitted rule, and the
+   `:not([data-kora-theme=light])` gate;
+5. the frame is dark for both triggers.
+
+It refuses to run without `.next/static/css` rather than passing vacuously.
+
+One thing it caught about itself: the runner was `const check = (label, fn) => { fn() }`,
+so its one `async` check reported `ok` no matter what it threw — the rejection escaped as
+an unhandled promise. Every check is now awaited.
+
+### Rule 4: proof it fails first
+
+`tests/streamed-shell.mjs` against the parent source (`e19149f`): **1 of 10 passes**
+(`the shell renders at all`). Against this branch: 10 of 10. The parent build is the
+deployed code, and the failing checks name the reported symptom —
+`the streamed shell commits to ["bg-white", "bg-white/85", "bg-white/95", "border-zinc-200", "text-zinc-700"] with no dark: counterpart`.
+
+### What was verified, and what was not
+
+Verified in the sandbox on a production build (`rm -rf .wrangler && npm run build`,
+`next start`, seeded): the SSR response carries
+`<header class="sticky top-0 z-30 border-b  bg-white/85 border-zinc-200 dark:bg-zinc-950/85 dark:border-zinc-800">`
+and the matching `<nav …>`, and **no `bg-white` anywhere in it lacks a `dark:bg-*`
+partner**. The served stylesheet contains all four rules (attribute arm, media arm, and
+each inside its `@supports` colour-mix fallback), confirmed by parsing it with postcss
+rather than grepping. Every suite in `test:all` passes, including the two unchanged ones.
+
+**Not verified: a real phone.** There is no browser in this sandbox, so I cannot watch a
+dark phone's first paint; what I can say is that the decision now happens in the
+stylesheet, so the server's markup no longer contains a theme. What would falsify it: a
+screenshot where any part of the shell is still light after this deploy. If that happens
+the remaining light is in a class list that never went through a `dark ?` — the `dark:`
+variant only helps where both arms were present — so the next step is a scan for
+light-only utilities with no counterpart, which is check 1 of the new suite.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
