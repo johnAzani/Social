@@ -40,6 +40,7 @@
  */
 import { getDb } from "../db";
 import { listRefundsForCharge } from "../flutterwave";
+import { unfundReversedCampaigns } from "../ads";
 
 /** Charges that came through Flutterwave checkout and therefore can be refunded. */
 const REFUNDABLE_TYPES = ["wallet_fund", "pro_subscription", "boost", "tip"];
@@ -63,6 +64,8 @@ export interface ReversalResult {
   partial: number;
   unavailable: number;
   errors: number;
+  /** Ad campaigns closed because the money that funded them was refunded. */
+  campaignsUnfunded: number;
 }
 
 interface ChargeRow {
@@ -140,8 +143,34 @@ function walletCreditFor(charge: ChargeRow): {
   };
 }
 
+/**
+ * A refunded top-up un-funds the ad campaigns it paid for.
+ *
+ * The clawback above only reaches money still sitting in the wallet. Anything the
+ * advertiser already committed to a campaign lives in **campaign escrow** (budget minus
+ * spent) and would otherwise keep buying views with money that has been returned. See
+ * `unfundReversedCampaigns` for why delivered views are left alone.
+ *
+ * Failure here must not undo the reversal that already happened, so it is caught,
+ * counted and retried on the next sweep (the un-fund is idempotent).
+ */
+async function unfund(
+  charge: ChargeRow,
+  out: ReversalResult,
+  _db: Awaited<ReturnType<typeof getDb>>
+): Promise<void> {
+  void _db;
+  try {
+    const closed = await unfundReversedCampaigns(charge.user_id);
+    out.campaignsUnfunded += closed.length;
+  } catch (err) {
+    out.errors += 1;
+    console.error("[kora] un-funding reversed ad campaigns failed", { txRef: charge.tx_ref, err });
+  }
+}
+
 export async function sweepReversals(options: { force?: boolean; ids?: string[] } = {}): Promise<ReversalResult> {
-  const out: ReversalResult = { checked: 0, reversed: 0, partial: 0, unavailable: 0, errors: 0 };
+  const out: ReversalResult = { checked: 0, reversed: 0, partial: 0, unavailable: 0, errors: 0, campaignsUnfunded: 0 };
   if (!process.env.FLUTTERWAVE_SECRET_KEY) return out;
 
   const db = await getDb();
@@ -296,6 +325,7 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
       );
       if (state === "full") out.reversed += 1;
       else out.partial += 1;
+      if (charge.type === "wallet_fund") await unfund(charge, out, db);
       continue;
     }
 
@@ -342,9 +372,15 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
         params: [`ntf_${Math.random().toString(36).slice(2)}${now.toString(36)}`, wallet.userId, charge.id, message, now, charge.id, walletCents],
       },
     ]);
-    if (Number(claimed[0]?.changes || 0) < 1) continue; // another sweep got there first
+    if (Number(claimed[0]?.changes || 0) < 1) {
+      // Another sweep applied this reversal. Follow up on its side effects anyway —
+      // a crash between the debit and the un-fund must heal, not leave escrow behind.
+      if (charge.type === "wallet_fund") await unfund(charge, out, db);
+      continue;
+    }
     if (state === "full") out.reversed += 1;
     else out.partial += 1;
+    if (charge.type === "wallet_fund") await unfund(charge, out, db);
   }
 
   return out;
