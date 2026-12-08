@@ -100,6 +100,9 @@ export default function WhatsAppChat({
   const [msgText, setMsgText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [deleteTargetMsg, setDeleteTargetMsg] = useState<Message | null>(null);
+  const [viewOnceMode, setViewOnceMode] = useState(false);
+  const [viewOnceModal, setViewOnceModal] = useState<{ url: string; mime: string } | null>(null);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [forwardFilter, setForwardFilter] = useState("");
@@ -401,11 +404,16 @@ export default function WhatsAppChat({
       const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, reply_to_id: replyTo?.id || null }),
+        body: JSON.stringify({
+          ...payload,
+          view_once: payload.media_url && viewOnceMode ? true : undefined,
+          reply_to_id: replyTo?.id || null,
+        }),
       });
       if (res.ok) {
         setMsgText("");
         setReplyTo(null);
+        if (payload.media_url && viewOnceMode) setViewOnceMode(false);
         onReloadMessages(activeConvId);
         onReloadConversations();
       } else {
@@ -425,6 +433,53 @@ export default function WhatsAppChat({
         setReplyTo(null);
         showToast("Network unavailable — queued to send when online");
       }
+    }
+  };
+
+  const deleteMessageWithScope = async (messageId: string, scope: "me" | "everyone") => {
+    if (!activeConvId) return;
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId, scope }),
+      });
+      if (res.ok) {
+        setDeleteTargetMsg(null);
+        setSelectedMsgId(null);
+        onReloadMessages(activeConvId);
+        onReloadConversations();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || "Failed to delete message");
+      }
+    } catch {
+      showToast("Network error");
+    }
+  };
+
+  const openViewOnce = async (m: Message) => {
+    if (!activeConvId) return;
+    if (m.sender_id === meId) {
+      showToast("View once media can only be opened by the recipient");
+      return;
+    }
+    if (Number(m.view_once_opened_at || 0) > 0) return;
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages/${m.id}/view`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setViewOnceModal({ url: d.media_url, mime: d.media_mime || "" });
+        onReloadMessages(activeConvId);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || "Already opened");
+        onReloadMessages(activeConvId);
+      }
+    } catch {
+      showToast("Network error");
     }
   };
 
@@ -1092,8 +1147,37 @@ export default function WhatsAppChat({
                           </div>
                         )}
 
-                        {m.is_deleted ? (
+                        {m.is_deleted || Number(m.deleted_for_everyone) === 1 ? (
                           <span className="italic opacity-70">🚫 This message was deleted</span>
+                        ) : Number(m.view_once) === 1 ? (
+                          Number(m.view_once_opened_at || 0) > 0 ? (
+                            <div className="flex items-center gap-2 py-1 px-2 rounded-xl bg-black/10 dark:bg-white/5 text-xs italic opacity-75">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-current text-[10px] font-bold">
+                                1
+                              </span>
+                              <span>Opened</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openViewOnce(m);
+                              }}
+                              className="flex items-center gap-2 py-1.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-xs font-semibold transition"
+                            >
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-emerald-400 text-[10px] font-bold">
+                                1
+                              </span>
+                              <span>
+                                {m.media_mime?.startsWith("video/")
+                                  ? "Video"
+                                  : m.media_mime?.startsWith("audio/")
+                                  ? "Audio"
+                                  : "Photo"}
+                              </span>
+                            </button>
+                          )
                         ) : (
                           <>
                             {m.media_url && m.media_mime?.startsWith("image/") && (
@@ -1190,15 +1274,14 @@ export default function WhatsAppChat({
                               {Number(m.pinned_at) > 0 ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                             </button>
                           )}
-                          {(mine || isGroupAdmin) && (
-                            <button
-                              onClick={() => reactOrDelete(m.id, "delete")}
-                              title="Delete"
-                              className="p-1 text-rose-400"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          <button
+                            onClick={() => setDeleteTargetMsg(m)}
+                            title="Delete"
+                            aria-label="Delete message"
+                            className="p-1 text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                           {!mine && !m.is_deleted && (
                             <button
                               onClick={() => {
@@ -1303,6 +1386,19 @@ export default function WhatsAppChat({
                     aria-label="Attach media"
                   >
                     <Paperclip className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewOnceMode((v) => !v)}
+                    title={viewOnceMode ? "View once: ON" : "View once: OFF"}
+                    aria-label="Toggle view once media"
+                    className={`w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 transition ${
+                      viewOnceMode
+                        ? "bg-emerald-500 border-emerald-400 text-zinc-950"
+                        : "border-zinc-500/50 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    1
                   </button>
                 </div>
                 {msgText.trim() ? (
@@ -1721,6 +1817,72 @@ export default function WhatsAppChat({
                 : `Forward${forwardTargets.length > 0 ? ` (${forwardTargets.length})` : ""}`}
             </button>
           </div>
+        </div>
+      )}
+
+      {deleteTargetMsg && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setDeleteTargetMsg(null)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl bg-zinc-900 border border-zinc-800 p-4 space-y-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-sm font-semibold text-zinc-100">Delete message?</div>
+            <div className="flex flex-col gap-2 pt-2">
+              {deleteTargetMsg.sender_id === meId &&
+                !deleteTargetMsg.is_deleted &&
+                Number(deleteTargetMsg.deleted_for_everyone) !== 1 && (
+                  <button
+                    type="button"
+                    onClick={() => void deleteMessageWithScope(deleteTargetMsg.id, "everyone")}
+                    className="w-full py-2.5 px-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 text-sm font-semibold text-left"
+                  >
+                    Delete for everyone
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => void deleteMessageWithScope(deleteTargetMsg.id, "me")}
+                className="w-full py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-sm font-semibold text-left"
+              >
+                Delete for me
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteTargetMsg(null)}
+                className="w-full py-2 px-3 rounded-xl text-zinc-400 hover:text-zinc-200 text-sm font-medium text-left"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {viewOnceModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4"
+          onClick={() => setViewOnceModal(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setViewOnceModal(null)}
+            className="absolute top-4 right-4 px-3 py-1.5 rounded-full bg-zinc-800 text-zinc-100 text-xs font-semibold"
+          >
+            Close
+          </button>
+          <div className="max-w-full max-h-[85vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+            {viewOnceModal.mime.startsWith("video/") ? (
+              <video src={viewOnceModal.url} controls autoPlay playsInline className="max-h-[80vh] rounded-xl" />
+            ) : viewOnceModal.mime.startsWith("audio/") ? (
+              <audio src={viewOnceModal.url} controls autoPlay className="w-72" />
+            ) : (
+              <img src={viewOnceModal.url} alt="View once" className="max-h-[80vh] rounded-xl object-contain" />
+            )}
+          </div>
+          <div className="mt-3 text-xs text-zinc-400">View once · Disappears after closing</div>
         </div>
       )}
 

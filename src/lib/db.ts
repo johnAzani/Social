@@ -831,6 +831,16 @@ async function initSchema(db: DbClient) {
     // records a real preference instead of pretending to.
     "ALTER TABLE users ADD COLUMN notify_marketing INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN require_group_approval INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE messages ADD COLUMN deleted_for_everyone INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN view_once_opened_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN view_once_opened_by TEXT NOT NULL DEFAULT ''",
+    `CREATE TABLE IF NOT EXISTS message_deletions (
+      message_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      deleted_at INTEGER NOT NULL,
+      PRIMARY KEY (message_id, user_id)
+    )`,
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it
