@@ -835,6 +835,9 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN view_once_opened_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN view_once_opened_by TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_locations TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_interests TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_audience TEXT NOT NULL DEFAULT 'all'",
     `CREATE TABLE IF NOT EXISTS message_deletions (
       message_id TEXT NOT NULL,
       user_id TEXT NOT NULL,

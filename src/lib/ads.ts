@@ -30,6 +30,9 @@ interface CampaignRow {
   cta_url: string;
   cpv_cents: number;
   creator_share_pct: number;
+  target_locations?: string;
+  target_interests?: string;
+  target_audience?: string;
 }
 
 const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
@@ -54,20 +57,61 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
     if (own?.author_id === me.id) return null;
   }
 
-  const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct
+  const candidates = await db.all<CampaignRow>(
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
+            COALESCE(target_locations, '') as target_locations,
+            COALESCE(target_interests, '') as target_interests,
+            COALESCE(target_audience, 'all') as target_audience
      FROM ad_campaigns
      WHERE format = ? AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_cents - spent_cents) >= cpv_cents
-     ORDER BY RANDOM()
-     LIMIT 1`,
+       AND (budget_cents - spent_cents) >= cpv_cents`,
     format,
     now,
     now
   );
-  if (!camp) return null;
+  if (!candidates.length) return null;
+
+  let postContext = "";
+  if (postId) {
+    const postRow = await db.get<{ content: string; category: string }>(
+      "SELECT COALESCE(content, '') as content, COALESCE(category, '') as category FROM posts WHERE id = ?",
+      postId
+    );
+    postContext = `${postRow?.content || ""} ${postRow?.category || ""}`.toLowerCase();
+  }
+  const userLocation = String((me as { location?: string } | null)?.location || "").toLowerCase();
+  const userBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
+  const interestHaystack = `${postContext} ${userBio}`.trim();
+
+  const matching = candidates.filter((c) => {
+    const audience = String(c.target_audience || "all").toLowerCase();
+    if (audience === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) {
+      return false;
+    }
+    if (audience === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) {
+      return false;
+    }
+    const locs = String(c.target_locations || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (locs.length > 0 && (!userLocation || !locs.some((l) => userLocation.includes(l)))) {
+      return false;
+    }
+    const ints = String(c.target_interests || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (ints.length > 0 && (!interestHaystack || !ints.some((i) => interestHaystack.includes(i)))) {
+      return false;
+    }
+    return true;
+  });
+
+  if (!matching.length) return null;
+  const camp = matching[Math.floor(Math.random() * matching.length)];
 
   const creative: AdCreative = {
     campaignId: camp.id,
