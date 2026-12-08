@@ -1069,6 +1069,89 @@ documented bfcache and gesture rules. Worth one manual check on the phone.
 
 ---
 
+## Refresh flashed light on a dark phone (December 2026)
+
+The report: *"I refreshed the page it first starts in light mode and goes to dark
+mode and my phone is set in dark mode, it was working fine before."*
+
+Nothing in the runtime theme code was broken. The flash was between two things that
+were each correct on their own:
+
+- `settings-prefs.ts` reads the choice from `localStorage` **only in the browser**, and
+  documents why (`localStorage` does not exist during server render, and a first render
+  that disagrees with the client's is a hydration mismatch). So the client adopts the
+  stored value in an effect, *after* React hydrates.
+- The server therefore had to render *something* first, and what it rendered was the
+  documented default: `theme: "system"`, resolved against `systemPrefersDark`, which
+  also starts `false` on the server. That is `light`. The app frame shipped as
+  `min-h-screen bg-zinc-50 text-zinc-900` — verified by reading the wire
+  (`curl / | grep min-h-screen`), not by reading the JSX.
+
+So every load painted a full light app, then corrected itself once hydration ran. On a
+phone set to dark, that correction is the flash. The "it was working fine before" is
+consistent: the theme used to be `useState(true)` — always dark — so the first paint
+was dark by accident, and the preference work in #167 made the first paint follow a
+default instead.
+
+### What was chosen, and what was rejected
+
+**Chosen:** decide the theme in the browser, before the first paint. One small inline
+script (`src/lib/theme-boot.ts`) reads `kora_theme`, resolves `light`/`dark`/`system`
+exactly as `resolveDark()` does, and writes `data-kora-theme` plus `color-scheme` on
+`<html>`. The app frame then streams with **no colour class** and takes its colours
+from that attribute in `globals.css` — so the server never has to guess, and the frame
+is never painted twice.
+
+**Rejected: render the theme from a cookie on the server.** It would put the first
+paint back in our control, but `settings-prefs.ts` is explicit that appearance is a
+*device* preference that never reaches the database, and a signed-in user on a borrowed
+phone must not carry their theme across. A cookie would also make `/` uncacheable per
+visitor and need a `Set-Cookie` on every appearance change. The inline script achieves
+the same first paint with no server state.
+
+**Rejected: keep the colour on the frame and only fix `<html>`'s background.** This is
+the trap that makes half a fix look done: the server streams the *light* variant of the
+entire shell (nav, tab bar, cards — `text-zinc-700`, `bg-white`), so painting a dark
+canvas underneath gives dark text on dark. Which is why there is a third piece:
+
+**The streamed shell is hidden from a dark device until it can be replaced.**
+`globals.css` hides `.kora-app-frame` while `data-kora-theme="dark"` and
+`data-kora-ready` is absent; `KoraApp` sets `data-kora-ready` in the same effect that
+adopts the stored theme, so the reveal happens on the commit that already has the right
+theme — not an earlier one still holding the default. The inline script also arms a
+1.5s fallback, because a hide whose only exit is React's JavaScript turns a theming bug
+into a blank page.
+
+**Deliberately not done:** the always-dark routes (`/post/[id]`, `/download`,
+`/invite/[code]`, the legal pages) paint their own `bg-[#0b141a]` frames and relied on
+`<body>`'s dark surface as their canvas, so `<body>` keeps it. Removing it to make `/`
+"start light" would have restyled five pages nobody reported.
+
+### Proof
+
+`tests/first-paint.mjs` (new, 16 checks, `npm run test:theme`, in CI before the
+component suites) reads the real response for `/` and the real shipped stylesheet. Rule
+4 applied — reverting only `src/` and rebuilding gives **1/16**.
+
+`tests/settings-prefs.mjs` grew from 44 to 69 checks: the shipped inline script is now
+*executed* against a fake document across every combination of stored value
+(`light`/`dark`/`system`/absent/bogus) × OS preference, and its answer is compared with
+`resolveDark()`. Two implementations of "which theme is this" is the failure mode this
+guards — a script that reads the three values and then ignores them would pass a grep.
+
+Two fixture bugs of my own were fixed before the counts above were real, both the same
+mistake as the back-navigation round — *measuring the wrong string*:
+a `class="([^"]*)"` regex truncates on Tailwind's `bg-[#0b141a]` (the `]` ends the
+character class), so the first version compared the wrong element; and the CSS matcher
+did not strip quotes from `[data-kora-theme="dark"]`, which the minifier emits as
+`[data-kora-theme=dark]`, so it never matched anything.
+
+Honest caveat: there is no browser in this environment, so "the flash is gone" is
+argued from the wire (correct first paint, before-parse script, scoped hide) rather
+than observed. One manual pull-to-refresh on the phone settles it.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)

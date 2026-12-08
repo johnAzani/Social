@@ -1,0 +1,83 @@
+/**
+ * The theme, decided before the first paint.
+ *
+ * The bug this exists for: refresh a page on a phone whose OS is dark and the app
+ * visibly started light and *then* turned dark. Nothing was broken in the runtime
+ * theme logic — `settings-prefs.ts` reads the choice and `KoraApp` applies it in an
+ * effect — but an effect runs after React hydrates, and the server has to render
+ * something before that. `layout.tsx` rendered `bg-[#0b141a]` on `<body>`, `KoraApp`
+ * rendered a `bg-zinc-50` frame on top of it, and the first render's default is
+ * `system → light`. So every load painted a light frame, then corrected it.
+ *
+ * The fix has to be a decision the *browser* makes, because only the browser knows
+ * both the stored choice and the OS preference. Hence one small inline script, placed
+ * in `<head>` before anything paints, that:
+ *
+ *   1. reads `kora_theme` (the same key `settings-prefs.ts` writes — one key, one
+ *      meaning; this file does not invent a second one),
+ *   2. resolves `light` / `dark` / `system` exactly as `resolveDark()` does, and
+ *   3. records the answer on `<html>` as both `data-kora-theme` and an explicit
+ *      `color-scheme`, so the browser paints its own chrome (scrollbars, overscroll
+ *      area, form widgets) correctly too — a dark frame on a white canvas still
+ *      flashes white on Android.
+ *
+ * The app frame is then streamed *without* a colour class and picks one up from those
+ * attributes in `globals.css`. That is the whole point: the server does not need to
+ * know the theme, and the frame is never painted twice.
+ *
+ * Failure modes considered:
+ *
+ *  - **No stored value.** `undefined` is not `"light"`. `system` is the documented
+ *    default for a new visitor, so the script asks the OS.
+ *  - **Private mode / disabled storage / a locked-down browser.** `localStorage`
+ *    throws on read in some configurations. Swallowed, and `system` is used.
+ *  - **`matchMedia` missing** (old WebViews, test harnesses). Treated as light, which
+ *    is the same fallback `resolveDark(theme, false)` makes at runtime.
+ *  - **A bogus value** (`"midnight"`). Ignored, exactly as `pick()` in
+ *    `settings-prefs.ts` ignores it, so a hostile or stale key cannot produce a page
+ *    with no colours.
+ *  - **JavaScript disabled.** No script runs, so the frame keeps the `light` default
+ *    baked into `globals.css`. That is a real limitation and it is stated here rather
+ *    than papered over; a `<noscript>` cannot receive `matchMedia` either.
+ *  - **The runtime and the script disagreeing.** Both are driven off the same key and
+ *    the same three values; `tests/first-paint.mjs` asserts the script handles all
+ *    three and consults `prefers-color-scheme`, and `tests/settings-prefs.mjs` pins
+ *    `resolveDark()` itself to the same table.
+ *  - **A page that never becomes visible.** `globals.css` hides the streamed shell
+ *    while the resolved theme is dark, because that shell is the *light* variant and
+ *    showing it is the flash. That hide must end even if the app's JavaScript fails,
+ *    so this script arms a timer that reveals the shell regardless at 1.5s. `KoraApp`
+ *    reveals it earlier on its first commit; the timer is the safety net, not the
+ *    mechanism.
+ */
+
+export const THEME_KEY = "kora_theme";
+
+/**
+ * The pre-paint script, as source text.
+ *
+ * Kept deliberately tiny — it is in the critical path of every single request, and a
+ * theme decision is not worth sending the settings module to people who never open
+ * Settings. Everything is inside a `try` so that no browser quirk can throw before
+ * the page renders, and the class is only written to `<html>`, never to `<body>`.
+ */
+export const THEME_BOOT_SCRIPT = `(function(){try{
+var m="(prefers-color-scheme: dark)";
+var s=null;try{s=localStorage.getItem(${JSON.stringify(THEME_KEY)})}catch(e){}
+if(s!=="light"&&s!=="dark")s="system";
+var d=s==="dark"||(s==="system"&&!!(window.matchMedia&&window.matchMedia(m).matches));
+var r=document.documentElement;
+r.setAttribute("data-kora-theme",d?"dark":"light");
+r.style.colorScheme=d?"dark":"light";
+setTimeout(function(){r.setAttribute("data-kora-ready","")},1500);
+}catch(e){}})()`;
+
+/**
+ * The same source, worded to fit in a `dangerouslySetInnerHTML` on a `<script>`.
+ *
+ * Kept as a function rather than a constant so the size check in
+ * `tests/first-paint.mjs` measures what actually ships, not what we wish shipped.
+ */
+export function themeBootScript(): string {
+  return THEME_BOOT_SCRIPT;
+}

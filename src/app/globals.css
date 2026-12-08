@@ -21,3 +21,60 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/**
+ * The theme, before hydration.
+ *
+ * The bug: on refresh, a phone whose OS is dark painted the app light and then
+ * corrected it. `src/lib/theme-boot.ts` explains why; this is the half that turns that
+ * decision into pixels.
+ *
+ * Two things are needed, and doing only the first is worse than doing neither:
+ *
+ *  1. **A themed canvas from the first byte.** The inline script writes
+ *     `data-kora-theme` on <html> before anything paints, and the colours below are
+ *     keyed off it, so the background behind the app (and the overscroll area Android
+ *     paints) is already correct.
+ *  2. **The streamed shell is not shown to a dark device at all.** The server cannot
+ *     know this device's theme, so it streams the *light* variant of the shell — that
+ *     is what the flash was. Painting a dark background under light-styled markup
+ *     would be worse than the flash (dark text on a dark canvas), so while the theme is
+ *     dark and React has not yet taken over, the shell is hidden and only the canvas
+ *     shows. `KoraApp` marks `<html data-kora-ready>` on its first commit, and the
+ *     pre-paint script also sets it on a timer, so a JavaScript failure cannot leave
+ *     the app invisible.
+ *
+ * Light mode is deliberately untouched: none of these rules match when the resolved
+ * theme is light, so a light device gets exactly the markup and the paint it got
+ * before this change.
+ */
+:root {
+  color-scheme: light;
+  background-color: #fafafa; /* zinc-50 — the light canvas */
+}
+:root[data-kora-theme="dark"] {
+  color-scheme: dark;
+  background-color: #0b141a; /* Kora's dark canvas */
+}
+
+/*
+ * The app frame. Its colours live here rather than in a Tailwind class because the
+ * server must not have to guess the theme; see KoraApp's `bgMain`.
+ */
+.kora-app-frame {
+  background-color: #fafafa;
+  color: #18181b;
+}
+:root[data-kora-theme="dark"] .kora-app-frame {
+  background-color: #0b141a;
+  color: #e9edef;
+}
+
+/*
+ * Pre-hydration only. `data-kora-ready` is set on the first React commit, after which
+ * these rules can never match again — the hydrated app owns its own light/dark
+ * classes and this file stays out of its way.
+ */
+:root[data-kora-theme="dark"]:not([data-kora-ready]) .kora-app-frame {
+  visibility: hidden;
+}

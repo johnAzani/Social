@@ -256,13 +256,29 @@ export default function KoraApp() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Root font size + the background colour behind the app frame (visible on overscroll
-  // on iOS/Android, where the OS paints the area beyond the page). Both are inline
-  // styles so they apply before any component re-renders.
+  // Root font size, plus the two things the app frame is styled from.
+  //
+  // The *first* frame is decided before React exists: `src/lib/theme-boot.ts` runs an
+  // inline script that writes `data-kora-theme` on <html> from the OS preference and the
+  // stored choice, and `globals.css` keys the frame's colours off it. From here on the
+  // document keeps carrying exactly that pair — the attribute the frame is styled from
+  // and `color-scheme` for the browser's own chrome (scrollbars, form widgets, the
+  // overscroll area) — and the Settings toggle moves both together. Writing one without
+  // the other is how a light page ends up with dark scrollbars.
+  //
+  // This effect runs only after `appearance` has been adopted from storage (both state
+  // updates are batched from the same mount effect), so revealing the shell here is
+  // revealing it with the right theme — not an earlier commit that still holds the
+  // documented default.
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.documentElement.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    const root = document.documentElement;
+    root.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
+    root.style.colorScheme = dark ? "dark" : "light";
+    root.setAttribute("data-kora-theme", dark ? "dark" : "light");
+    // End the pre-hydration hide (see globals.css). The boot script also arms a 1.5s
+    // fallback, so a failure before this line leaves the page late, never blank.
+    root.setAttribute("data-kora-ready", "");
   }, [appearance.textSize, dark]);
 
   const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
@@ -2858,7 +2874,13 @@ export default function KoraApp() {
     }
   };
 
-  const bgMain = dark ? "bg-[#0b141a] text-[#e9edef]" : "bg-zinc-50 text-zinc-900";
+  // No colour class here on purpose: the frame's colours come from
+  // `.kora-app-frame` in globals.css, which keys off the `data-kora-theme` attribute
+  // the pre-paint script already set. Painting the colour from a class would mean the
+  // server had to guess the theme, and it painted light — the refresh flash this
+  // replaced. `transition-colors` smooths the *live* toggle (light→dark in Settings),
+  // where a transition is a deliberate animation rather than a correction.
+  const bgMain = "kora-app-frame";
   // Blocking consent gate: a signed-in account that has not accepted the current
   // terms+privacy pair sees this instead of the app.
   const needsPolicyAcceptance = Boolean(

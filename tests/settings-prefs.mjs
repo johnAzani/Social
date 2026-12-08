@@ -28,6 +28,7 @@ import {
   notifyPrefsFromRow,
   pushAllowedFor,
 } from "../src/lib/notify-prefs.ts";
+import { THEME_BOOT_SCRIPT } from "../src/lib/theme-boot.ts";
 
 let checks = 0;
 const expect = (label, actual, wanted) => {
@@ -153,5 +154,88 @@ expect("an unknown type is not silently dropped", categoryForType("some_future_e
   expect("the account-level pause beats an enabled category", pushAllowedFor({ ...prefs, enabled: false }, "message"), false);
   expect("the pause is absolute, even for money", pushAllowedFor({ ...prefs, enabled: false }, "system"), false);
 }
+
+// ── the pre-paint script and `resolveDark` must agree ────────────────────────
+//
+// Two implementations of "which theme is this?" now exist: `resolveDark()` (the
+// runtime, and the contract above) and the inline script in `THEME_BOOT_SCRIPT` that
+// decides the *first* frame. If they ever disagree, a phone set to light starts dark
+// and then corrects itself — the same class of bug, mirrored. So the shipped script is
+// actually *executed* here, against a fake document, and its answer is compared with
+// `resolveDark()` across every combination. Grepping the script for the three words
+// would pass on a script that reads them and then ignores them.
+function runBootScript({ stored, systemDark }) {
+  const attrs = new Map();
+  const style = {};
+  const doc = { documentElement: { setAttribute: (k, v) => attrs.set(k, v), style } };
+  const win = {
+    document: doc,
+    localStorage: { getItem: () => stored },
+    matchMedia: (q) => ({ matches: systemDark && String(q).includes("dark") }),
+  };
+  const timers = [];
+  const setTimeoutStub = (fn) => timers.push(fn);
+  // The script is an IIFE that expects to be a `<script>` in a browser; give it those
+  // three globals and nothing else, so any other global it secretly needs throws here
+  // rather than in a user's browser.
+  new Function("window", "document", "localStorage", "setTimeout", THEME_BOOT_SCRIPT)(
+    win,
+    doc,
+    win.localStorage,
+    setTimeoutStub
+  );
+  return { attrs, style, timers };
+}
+
+console.log("Appearance — the pre-paint script agrees with the runtime");
+
+for (const stored of ["light", "dark", "system", null, "midnight"]) {
+  for (const systemDark of [true, false]) {
+    const { attrs, style } = runBootScript({ stored, systemDark });
+    const expectedTheme = stored === "light" || stored === "dark" ? stored : "system";
+    const expected = resolveDark(expectedTheme, systemDark) ? "dark" : "light";
+    expect(
+      `first paint is ${expected} for stored=${String(stored)} os=${systemDark ? "dark" : "light"}`,
+      attrs.get("data-kora-theme"),
+      expected
+    );
+    expect(
+      `…and color-scheme follows it (stored=${String(stored)} os=${systemDark ? "dark" : "light"})`,
+      style.colorScheme,
+      expected
+    );
+  }
+}
+
+{
+  // A browser where storage throws (private mode) must not throw the whole page away.
+  const attrs = new Map();
+  const doc = { documentElement: { setAttribute: (k, v) => attrs.set(k, v), style: {} } };
+  let threw = null;
+  try {
+    new Function("window", "document", "localStorage", "setTimeout", THEME_BOOT_SCRIPT)(
+      { matchMedia: null },
+      doc,
+      { getItem: () => { throw new Error("SecurityError"); } },
+      () => {}
+    );
+  } catch (err) {
+    threw = err;
+  }
+  expect("a throwing localStorage does not break the first paint", threw, null);
+  expect("…and the page still gets a theme attribute", attrs.get("data-kora-theme"), "light");
+}
+
+{
+  // The reveal timer: if the app's JavaScript never runs, the shell must still appear.
+  // The timer must act on the same document the script set up (it closes over `r`), so
+  // this asserts on that document — a fresh one here would prove nothing.
+  const boot = runBootScript({ stored: "dark", systemDark: true });
+  expect("the script arms exactly one reveal fallback", boot.timers.length, 1);
+  expect("…and does not reveal the shell before React gets a chance", boot.attrs.get("data-kora-ready"), undefined);
+  boot.timers[0]();
+  expect("…then reveals it, so a failed app script leaves the page late, never blank", boot.attrs.get("data-kora-ready"), "");
+}
+
 
 console.log(`\n${checks}/${checks} settings-prefs checks passed`);
