@@ -34,7 +34,7 @@ async function stubPost(path, body = {}) {
   return res.json();
 }
 
-const created = { users: [], stores: [], products: [] };
+const created = { users: [], stores: [], products: [], campaigns: [], posts: [] };
 const db = () => openTestDb();
 
 function cleanup() {
@@ -47,6 +47,11 @@ function cleanup() {
       d.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
       d.prepare("DELETE FROM audit_logs WHERE actor_id = ?").run(id);
     }
+    for (const id of created.campaigns) {
+      d.prepare("DELETE FROM ad_impressions WHERE campaign_id = ?").run(id);
+      d.prepare("DELETE FROM ad_campaigns WHERE id = ?").run(id);
+    }
+    for (const id of created.posts) d.prepare("DELETE FROM posts WHERE id = ?").run(id);
     for (const id of created.products) d.prepare("DELETE FROM store_products WHERE id = ?").run(id);
     for (const id of created.stores) d.prepare("DELETE FROM stores WHERE id = ?").run(id);
     for (const id of created.users) d.prepare("DELETE FROM users WHERE id = ?").run(id);
@@ -168,6 +173,94 @@ async function fundedWallet(user, localAmount = 7500) {
   ageRow(ref, 5 * 60_000);
   await cron();
   return { txRef: ref, chargeId: paid.charge.id, tx: txOf(ref) };
+}
+
+/** A campaign owned by `owner` (or a house campaign when owner is null). */
+function makeCampaign({ owner = null, budgetCents = 1000, cpvCents = 10, sharePct = 50, status = "active", format = "image_banner" } = {}) {
+  const d = db();
+  const id = `cmp_${crypto.randomBytes(9).toString("hex")}`;
+  const now = Date.now();
+  d.prepare(
+    `INSERT INTO ad_campaigns (id, advertiser_name, format, status, creative_type, creative_url, headline,
+       budget_cents, spent_cents, refunded_cents, cpv_cents, creator_share_pct, cta_url, starts_at, ends_at,
+       created_at, updated_at, created_by_user_id)
+     VALUES (?, ?, ?, ?, 'image', 'https://example.com/a.jpg', 'Test ad', ?, 0, 0, ?, ?, 'https://example.com', 0, 0, ?, ?, ?)`
+  ).run(id, "Test Advertiser", format, status, budgetCents, cpvCents, sharePct, now, now, owner);
+  d.close();
+  created.campaigns.push(id);
+  return id;
+}
+
+function makePostOf(authorId, content = "A post to monetize") {
+  const d = db();
+  const id = `pst_${crypto.randomBytes(9).toString("hex")}`;
+  const now = Date.now();
+  d.prepare("INSERT INTO posts (id, author_id, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(id, authorId, content, now, now);
+  d.close();
+  created.posts.push(id);
+  return id;
+}
+
+function campaignOf(id) {
+  const d = db();
+  try {
+    return d.prepare("SELECT * FROM ad_campaigns WHERE id = ?").get(id);
+  } finally {
+    d.close();
+  }
+}
+
+/** Charge one impression through the real public endpoint. */
+let ipCounter = 0;
+const ipBase = Math.floor(Math.random() * 240) + 8;
+const nextIp = () => `10.${ipBase}.${Math.floor(ipCounter / 250)}.${(ipCounter++ % 250) + 1}`;
+async function impression(campaignId, postId) {
+  return api(
+    "/api/ads/impression",
+    { method: "POST", body: { campaignId, postId }, headers: { "x-forwarded-for": nextIp() } }
+  );
+}
+
+/**
+ * Pay an advertiser and give them a live campaign.
+ *
+ * Real path end to end: the wallet is funded through Flutterwave, the campaign is
+ * created through `/api/ads/create` (which debits the full budget into escrow), and
+ * an admin approves it. Sponsored polls are used because they are the format with a
+ * public charge endpoint that targets one campaign deterministically.
+ */
+async function advertiserWithCampaign({ admin, walletCents, budgetCents, cpvCents = 10, sharePct = 50 }) {
+  const advertiser = makeUser({ prefix: "adv" });
+  const local = Math.round((walletCents / 100) * 1500);
+  await fundedWallet(advertiser, local);
+  const createRes = await api(
+    "/api/ads/create",
+    {
+      method: "POST",
+      body: {
+        format: "sponsored_poll",
+        advertiser_name: "Kora Test Co",
+        headline: "Which do you prefer?",
+        question: "Which do you prefer?",
+        options: ["This one", "That one"],
+        budget_cents: budgetCents,
+        cpv_cents: cpvCents,
+        creator_share_pct: sharePct,
+      },
+    },
+    advertiser.cookie
+  );
+  if (createRes.status !== 200) {
+    throw new Error(`ad create failed: ${createRes.status} ${JSON.stringify(createRes.data)}`);
+  }
+  const campaignId = createRes.data.campaignId;
+  created.campaigns.push(campaignId);
+  const approve = await api(`/api/admin/ads/${campaignId}`, { method: "PATCH", body: { status: "active" } }, admin.cookie);
+  if (approve.status !== 200) throw new Error(`approve failed: ${approve.status} ${JSON.stringify(approve.data)}`);
+  const camp = campaignOf(campaignId);
+  if (camp.post_id) created.posts.push(camp.post_id);
+  return { advertiser, campaignId, postId: camp.post_id };
 }
 
 let failures = 0;
@@ -455,6 +548,136 @@ try {
     assert.equal(mismatchSettle.data.outcome, "mismatch");
     assert.match(mismatchSettle.data.message, /held for review/);
     assert.equal(balanceOf(mismatchUser.id), 0);
+  });
+
+  // ---------------------------------------------------------------------------
+  console.log("\nA refunded top-up that funded an ad campaign also un-funds it");
+  // End to end: $20 funded through Flutterwave, $10 committed to a campaign, one view
+  // charged. The remaining $9.90 is campaign escrow — not in any wallet, and not ours.
+  const adAdmin = makeUser({ prefix: "adm2", role: "admin" });
+  const adFund = await advertiserWithCampaign({ admin: adAdmin, walletCents: 2000, budgetCents: 1000, cpvCents: 10 });
+  const adCreator = makeUser({ prefix: "adcre" });
+  await impression(adFund.campaignId, adFund.postId);
+  await check("the advertiser funded $10 into escrow and has $10 left in the wallet", () =>
+    assert.equal(balanceOf(adFund.advertiser.id), 1000)
+  );
+  await check("the view was charged to the campaign budget", () =>
+    assert.equal(Number(campaignOf(adFund.campaignId).spent_cents), 10)
+  );
+
+  // One impression on a *creator's* post, recorded exactly as recordImpression leaves
+  // it: the cost comes out of escrow, half to the creator, half platform fee.
+  {
+    const d = db();
+    const creatorPost = makePostOf(adCreator.id, "A post with an ad on it");
+    d.prepare(
+      `INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at)
+       VALUES (?, ?, NULL, ?, 'image_banner', 100, 50, 'ip_test', ?)`
+    ).run(`adi_${crypto.randomBytes(9).toString("hex")}`, adFund.campaignId, creatorPost, Date.now());
+    d.prepare(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
+         platform_fee_cents, creator_earning_cents, currency, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'ad_revenue', 100, 50, 50, 'USD', 'completed', ?)`
+    ).run(
+      `tx_${crypto.randomBytes(9).toString("hex")}`,
+      `adv_${crypto.randomBytes(12).toString("hex")}`,
+      adFund.advertiser.id,
+      adCreator.id,
+      creatorPost,
+      Date.now()
+    );
+    d.prepare("UPDATE users SET wallet_balance_cents = wallet_balance_cents + 50 WHERE id = ?").run(adCreator.id);
+    d.prepare("UPDATE ad_campaigns SET spent_cents = spent_cents + 100 WHERE id = ?").run(adFund.campaignId);
+    d.close();
+  }
+  await check("the creator was paid their share of a delivered view", () => assert.equal(balanceOf(adCreator.id), 50));
+
+  // Now the *funding charge* is refunded in full by the bank. Returning the cash is
+  // only half the job: the $9.90 of escrow sitting at Kora was funded by money that no
+  // longer exists, and would otherwise be spent on views nobody paid for.
+  {
+    const d = db();
+    const charge = d
+      .prepare("SELECT flw_tx_id FROM transactions WHERE user_id = ? AND type = 'wallet_fund' AND status = 'completed'")
+      .get(adFund.advertiser.id);
+    d.close();
+    await stubPost("/__stub/refund", { transaction_id: charge.flw_tx_id, amount: 30000, partial: false });
+  }
+  await cron();
+  await check("the wallet gives back the $10 that was still in it", () => assert.equal(balanceOf(adFund.advertiser.id), 0));
+  await check("the campaign is ended and its budget is returned, leaving the advertiser whole", () => {
+    const camp = campaignOf(adFund.campaignId);
+    assert.equal(camp.status, "ended", JSON.stringify({ status: camp.status, refunded: camp.refunded_cents }));
+    // Full budget, not "unspent budget": the wallet was debited the whole $10 at
+    // creation and then debited $20 more by the reversal, so returning only the $8.90
+    // left would leave the advertiser $1.10 short against a ledger that says they were
+    // refunded in full. Kora absorbs the delivered views (below).
+    assert.equal(Number(camp.refunded_cents), 1000, JSON.stringify(camp));
+    assert.equal(Number(camp.spent_cents), 110, "spent stays as the campaign's real cost");
+    assert.equal(balanceOf(adFund.advertiser.id), 0);
+  });
+  await check("the creator keeps what a delivered view earned — it is not clawed back by the un-fund", () =>
+    assert.equal(balanceOf(adCreator.id), 50)
+  );
+  await check("and a second sweep does not refund the campaign twice", async () => {
+    await cron();
+    assert.equal(Number(campaignOf(adFund.campaignId).refunded_cents), 1000);
+    assert.equal(balanceOf(adFund.advertiser.id), 0);
+  });
+  await check("the un-funded campaign is visible to an admin, with what it had spent", async () => {
+    const panel = await api("/api/admin/money", {}, adAdmin.cookie);
+    assert.equal(panel.status, 200, JSON.stringify(panel.data));
+    const row = (panel.data.ad_campaigns?.unfunded || []).find((c) => c.id === adFund.campaignId);
+    assert.ok(row, JSON.stringify(panel.data.ad_campaigns));
+    assert.equal(row.refunded_cents, 1000);
+    assert.equal(row.spent_cents, 110);
+  });
+
+  // ---------------------------------------------------------------------------
+  console.log("\nContract change: ending a campaign refunds what it actually spent, not its unspent escrow");
+  // `spent_cents` is money that already bought a view, and the creator was paid their
+  // share of it. Refunding `budget − spent` gave an advertiser their unspent escrow
+  // back but left the wallet short by everything they had actually spent, against a
+  // ledger that said "Ad campaign spend −$1.00". Ending a campaign now refunds the
+  // full budget minus what was already refunded; the money spent on delivered views
+  // stays spent, and the campaign shows `spent` as its real cost.
+  const ended = makeUser({ prefix: "end", balanceCents: 0 });
+  const endedCamp = makeCampaign({ owner: ended.id, budgetCents: 1000, cpvCents: 10 });
+  {
+    const d = db();
+    d.prepare(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
+         platform_fee_cents, creator_earning_cents, currency, status, created_at)
+       VALUES (?, ?, ?, ?, NULL, 'ad_spend', 1000, 0, 0, 'USD', 'completed', ?)`
+    ).run(`tx_${crypto.randomBytes(9).toString("hex")}`, `ads_${crypto.randomBytes(8).toString("hex")}`, ended.id, ended.id, Date.now());
+    // $1.00 of the $10 budget bought ten views before the advertiser gave up on it.
+    d.prepare("UPDATE ad_campaigns SET spent_cents = 100 WHERE id = ?").run(endedCamp);
+    d.close();
+  }
+  const endRes = await api(`/api/ads/${endedCamp}`, { method: "PATCH", body: { action: "end" } }, ended.cookie);
+  await check("ending the campaign refunds", () => assert.equal(endRes.status, 200, JSON.stringify(endRes.data)));
+  await check("the advertiser gets back the full $10 they funded", () => {
+    assert.equal(endRes.data.refunded_cents, 1000);
+    assert.equal(balanceOf(ended.id), 1000);
+  });
+  await check("the campaign keeps its $1.00 of spend and reports it as its cost", () => {
+    const camp = campaignOf(endedCamp);
+    assert.equal(Number(camp.refunded_cents), 1000);
+    assert.equal(Number(camp.spent_cents), 100);
+    assert.equal(camp.status, "ended");
+  });
+  await check("a house campaign is closed to its owner, refunds nothing to anyone", async () => {
+    const house = makeCampaign({ owner: null, budgetCents: 500 });
+    const res = await api(`/api/ads/${house}`, { method: "PATCH", body: { action: "end" } }, ended.cookie);
+    assert.equal(res.status, 403);
+    assert.equal(Number(campaignOf(house).refunded_cents), 0);
+  });
+  await check("ending someone else's campaign is refused", async () => {
+    const mine = makeCampaign({ owner: ended.id, budgetCents: 500 });
+    const other = makeUser({ prefix: "oth" });
+    const res = await api(`/api/ads/${mine}`, { method: "PATCH", body: { action: "end" } }, other.cookie);
+    assert.equal(res.status, 403);
+    assert.equal(Number(campaignOf(mine).refunded_cents), 0);
   });
 
   // ---------------------------------------------------------------------------

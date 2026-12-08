@@ -175,10 +175,49 @@ export async function GET() {
 
   const unknownRefundability = reversals.filter((r) => r.state === "unknown_refundability");
 
+  // ---- Ad campaigns closed because the money that funded them was refunded ------
+  // Their budget was returned to the advertiser (see unfundReversedCampaigns). They
+  // belong on this page because the refund that caused it is a reversal, and because
+  // a creator who was mid-campaign needs a support answer.
+  const unfundedCampaigns = await db.all<{
+    id: string;
+    advertiser_name: string;
+    created_by_user_id: string | null;
+    username: string | null;
+    budget_cents: number;
+    spent_cents: number;
+    refunded_cents: number;
+    created_at: number;
+    updated_at: number;
+  }>(
+    `SELECT c.id, c.advertiser_name, c.created_by_user_id, u.username, c.budget_cents, c.spent_cents,
+            c.refunded_cents, c.created_at, c.updated_at
+     FROM ad_campaigns c LEFT JOIN users u ON u.id = c.created_by_user_id
+     WHERE c.created_by_user_id IS NOT NULL
+       AND c.status = 'ended'
+       AND c.refunded_cents > 0
+       AND c.updated_at >= ?
+     ORDER BY c.updated_at DESC
+     LIMIT 20`,
+    now - REVIEW_WINDOW_MS
+  );
+
   return NextResponse.json({
     generated_at: now,
     withdrawals: { pending: pendingWithdrawals, recently_closed: closedWithdrawals },
     payments: { held_for_review: reviewPayments },
+    ad_campaigns: {
+      // Budget returned to an advertiser because their payment was refunded.
+      unfunded: unfundedCampaigns.map((c) => ({
+        id: c.id,
+        advertiser: c.advertiser_name,
+        username: c.username,
+        budget_cents: Number(c.budget_cents),
+        spent_cents: Number(c.spent_cents),
+        refunded_cents: Number(c.refunded_cents),
+        ended_at: Number(c.updated_at),
+      })),
+    },
     reversals: {
       rows: reversals.filter((r) => r.state === "partial" || r.state === "full").slice(0, 50),
       // The actionable subset: on these charges we do not know whether money was

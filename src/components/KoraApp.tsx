@@ -1506,6 +1506,17 @@ export default function KoraApp() {
         flw_tx_id: string | null;
       }>;
     };
+    ad_campaigns: {
+      unfunded: Array<{
+        id: string;
+        advertiser: string;
+        username: string | null;
+        budget_cents: number;
+        spent_cents: number;
+        refunded_cents: number;
+        ended_at: number;
+      }>;
+    };
     reversals: {
       rows: Array<{
         id: string;
@@ -5471,6 +5482,25 @@ export default function KoraApp() {
                       </div>
                     )}
 
+                    {/* Campaigns closed because their funding was refunded */}
+                    {adminMoney.ad_campaigns.unfunded.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-amber-400">Ad campaigns un-funded</div>
+                        {adminMoney.ad_campaigns.unfunded.map((c) => (
+                          <div key={c.id} className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2">
+                            <div className="text-[11px] font-semibold truncate">
+                              @{c.username || "unknown"} · {c.advertiser}
+                            </div>
+                            <div className={`text-[10px] ${subtleText}`}>
+                              Their payment was refunded, so {fmtUsd(c.refunded_cents)} of budget was returned and the
+                              campaign ended. {fmtUsd(c.spent_cents)} had already been spent on delivered views — Kora
+                              absorbed that rather than clawing it back from creators.
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {/* Reversals we cannot see */}
                     {adminMoney.reversals.unknown_refundability_count > 0 && (
                       <div className="space-y-1.5">
@@ -5512,7 +5542,8 @@ export default function KoraApp() {
 
                     {adminMoney.withdrawals.pending.length === 0 &&
                       adminMoney.payments.held_for_review.length === 0 &&
-                      adminMoney.reversals.unknown_refundability_count === 0 && (
+                      adminMoney.reversals.unknown_refundability_count === 0 &&
+                      adminMoney.ad_campaigns.unfunded.length === 0 && (
                         <p className={`text-[11px] ${subtleText}`}>
                           Nothing is stuck: every payout is confirmed, every payment is credited, and every
                           checkable charge has been checked for refunds.

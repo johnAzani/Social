@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getDb, newId } from "./db";
+import { getDb, newId, type SqlParam } from "./db";
 import { getCurrentUser } from "./auth";
 import { clientIp } from "./clientIp";
 
@@ -226,33 +226,165 @@ export interface CampaignFundingRow {
 }
 
 /**
- * Refund the unspent portion of a user-funded (owner) campaign's escrow back to the
- * owner's wallet. House campaigns (no owner) refund nothing. Idempotent across repeat
- * calls thanks to refunded_cents accounting. Returns the refunded amount.
+ * Give a campaign's money back and close it.
+ *
+ * What gets refunded changed on purpose (see `docs/PROGRESS.md`): this used to return
+ * `budget − spent − refunded`, i.e. only the escrow that had not been used yet. But
+ * `spent_cents` is money that bought a delivered view, and the advertiser's wallet was
+ * debited the **whole budget** at creation — so ending a campaign left them short by
+ * everything it had spent, while the ledger showed the views as already paid for. Two
+ * wrong numbers that happened to agree.
+ *
+ * The rule now: **the budget was paid in full and comes back in full**. The cost of
+ * delivered views stays on the campaign (`spent_cents`), where it belongs, and the
+ * advertiser's wallet is whole.
+ *
+ * One `db.batch()`, guarded on `refunded_cents` so a repeat call, a crash mid-way or two
+ * callers racing cannot refund twice; the wallet credit and the ledger row are gated on
+ * the same claim. Closing the campaign is part of the same write, so a refunded campaign
+ * cannot keep spending.
+ *
+ * Returns the amount refunded (0 when there is nothing left to return).
  */
 export async function refundCampaignUnspent(camp: CampaignFundingRow): Promise<number> {
+  return refundCampaign(camp.id);
+}
+
+/**
+ * Refund a campaign by id and close it, in one guarded write.
+ *
+ * Re-reads the campaign rather than trusting the caller's copy: the amount refunded
+ * depends on `refunded_cents` as it is *now*, and a caller that read the row a moment
+ * ago could otherwise refund the same budget twice.
+ */
+async function refundCampaign(campaignId: string): Promise<number> {
   const db = await getDb();
+  const camp = await db.get<{
+    id: string;
+    advertiser_name: string;
+    budget_cents: number;
+    spent_cents: number;
+    refunded_cents: number;
+    created_by_user_id: string | null;
+    status: string;
+  }>(
+    `SELECT id, advertiser_name, budget_cents, spent_cents, refunded_cents, created_by_user_id, status
+     FROM ad_campaigns WHERE id = ?`,
+    campaignId
+  );
+  if (!camp) return 0;
+  if (camp.status === "ended") return 0; // already closed and settled
+
+  const budget = Math.max(0, Math.floor(camp.budget_cents));
+  const already = Math.max(0, Math.floor(camp.refunded_cents));
+  const refund = Math.max(0, budget - already);
+  if (refund <= 0) {
+    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND status != 'ended'", Date.now(), camp.id);
+    return 0;
+  }
+
   const now = Date.now();
-  const refund = Math.max(0, Math.floor(camp.budget_cents) - Math.floor(camp.spent_cents) - Math.floor(camp.refunded_cents));
-  if (refund <= 0) return 0;
-  await db.run("UPDATE ad_campaigns SET refunded_cents = refunded_cents + ?, updated_at = ? WHERE id = ?", refund, now, camp.id);
-  if (!camp.created_by_user_id) return refund; // house budget — ledger only, no wallet payout
-  await db.run(
-    "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
-    refund,
-    now,
-    camp.created_by_user_id
-  );
-  await db.run(
-    `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
-     VALUES (?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'USD', 'completed', ?)`,
-    newId("tx"),
-    `adr_${crypto.randomBytes(12).toString("hex")}`,
-    camp.created_by_user_id,
-    camp.created_by_user_id,
-    refund,
-    refund,
-    now
-  );
+  // Gate the dependent writes on the *new* total, not on the campaign still being open:
+  // statement 1 closes it in the same transaction, so a `status != 'ended'` guard here
+  // would be false by the time these run and the wallet would never be credited. Only
+  // this statement's own guard (refunded_cents = the value we read) decides whether the
+  // refund happens at all, and it runs first, so the inserts cannot apply without it.
+  const claim = "EXISTS (SELECT 1 FROM ad_campaigns WHERE id = ? AND refunded_cents = ?)";
+  const nextTotal = already + refund;
+  const statements: Array<{ sql: string; params?: SqlParam[] }> = [
+    {
+      sql: `UPDATE ad_campaigns SET refunded_cents = ?, status = 'ended', updated_at = ?
+            WHERE id = ? AND refunded_cents = ? AND status != 'ended'`,
+      params: [nextTotal, now, camp.id, already],
+    },
+    {
+      sql: `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
+                                      platform_fee_cents, creator_earning_cents, currency, status, created_at)
+            SELECT ?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'USD', 'completed', ?
+            WHERE ${claim}`,
+      params: [
+        newId("tx"),
+        `adr_${crypto.randomBytes(12).toString("hex")}`,
+        // House campaigns have no owner: the ledger row records the platform's own
+        // money returning to the platform, and no wallet is touched.
+        camp.created_by_user_id || camp.id,
+        camp.created_by_user_id || camp.id,
+        refund,
+        refund,
+        now,
+        camp.id,
+        nextTotal,
+      ],
+    },
+  ];
+  if (camp.created_by_user_id) {
+    statements.push({
+      sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ?
+            WHERE id = ? AND ${claim}`,
+      params: [refund, now, camp.created_by_user_id, camp.id, nextTotal],
+    });
+  }
+
+  const results = await db.batch(statements);
+  if (Number(results[0]?.changes || 0) < 1) return 0; // someone else settled it first
   return refund;
+}
+
+/**
+ * Un-fund the ad campaigns paid for by money that has since been refunded.
+ *
+ * A refunded top-up returns cash to the advertiser's card, but the part of it already
+ * committed to a campaign lives in **campaign escrow at Kora**, not in their wallet —
+ * so the reversal sweep only claws back what was still in the wallet and the escrow
+ * stays behind, ready to buy views with money that no longer exists. Nothing else in
+ * the system would ever notice: `escrow_cents` is not a column, it is
+ * `budget_cents − spent_cents` on the campaign, and it projects as future ad spend.
+ *
+ * So when a charge is reversed, every campaign that user is still running is closed and
+ * its remaining budget goes back to their wallet. Delivered views are honoured: the
+ * creator keeps the share they were paid and the campaign keeps `spent_cents` as its
+ * cost. That is a deliberate asymmetry — we do not claw money back from a creator who
+ * earned it in good faith, and it costs Kora the difference.
+ *
+ * Returns what was closed, for the sweep's own report and for the admin panel.
+ */
+export async function unfundReversedCampaigns(
+  userId: string
+): Promise<Array<{ campaignId: string; advertiser: string; refundedCents: number }>> {
+  const db = await getDb();
+  const open = await db.all<{ id: string; advertiser_name: string }>(
+    `SELECT id, advertiser_name FROM ad_campaigns
+     WHERE created_by_user_id = ? AND status IN ('active', 'paused', 'pending')
+     ORDER BY created_at DESC
+     LIMIT 20`,
+    userId
+  );
+  const out: Array<{ campaignId: string; advertiser: string; refundedCents: number }> = [];
+  for (const camp of open) {
+    const refunded = await refundCampaign(camp.id);
+    // Even a campaign with nothing left to return is closed: it must not keep spending
+    // money whose source has been refunded.
+    const after = await db.get<{ status: string; refunded_cents: number }>(
+      "SELECT status, refunded_cents FROM ad_campaigns WHERE id = ?",
+      camp.id
+    );
+    if (after?.status !== "ended") continue;
+    out.push({ campaignId: camp.id, advertiser: camp.advertiser_name, refundedCents: refunded });
+    try {
+      await db.run(
+        `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
+         VALUES (?, ?, NULL, 'ad_unfunded', ?, ?, ?)`,
+        newId("ntf"),
+        userId,
+        camp.id,
+        refunded > 0
+          ? `Your payment was refunded, so your ad campaign “${camp.advertiser_name}” was ended. $${(refunded / 100).toFixed(2)} of budget still unspent has been returned to your Kora Wallet.`
+          : `Your payment was refunded, so your ad campaign “${camp.advertiser_name}” was ended.`,
+        Date.now()
+      );
+    } catch (err) {
+      console.error("ad unfund notification failed (non-fatal)", err);
+    }
+  }
+  return out;
 }

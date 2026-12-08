@@ -807,6 +807,62 @@ locally on a **fresh** database with `next start`, in CI's order.
 
 ---
 
+## Ad money had the same two leaks (December 2026)
+
+The previous change closed "money coming back out" for Flutterwave charges and for
+store orders. Ads were the one money path left, and reading it against the same rules
+found two more instances of the same two bugs.
+
+**A refunded top-up left campaign escrow behind.**
+An advertiser funds a $20 wallet, creates a $10 campaign (the full budget is debited
+into escrow at creation), and a view is delivered. If the funding charge is later
+refunded, the reversal sweep claws back what was in the **wallet** — but the money
+already committed to the campaign lives in **campaign escrow at Kora**, which is not a
+column at all: it is `budget_cents − spent_cents`, and the ad server happily projects
+it as future spend. So a fully refunded advertiser could go on buying views with money
+that had been returned to their card, and nothing would ever have noticed: no balance
+goes wrong at the moment of the refund, because the escrow was never a balance.
+
+`unfundReversedCampaigns` (in `src/lib/ads.ts`) closes every campaign that user is
+still running and returns its budget to them, called from the reversal sweep whenever a
+`wallet_fund` is reversed — on both the debit path and the "already applied" path, so a
+crash between the two heals on the next sweep instead of leaving escrow stranded.
+Delivered views are honoured: the creator keeps the share they were paid and the
+campaign keeps `spent_cents` as its real cost.
+
+**Ending a campaign refunded a number that no longer meant anything.**
+`refundCampaignUnspent` returned `budget − spent − refunded` — the *unspent* escrow. But
+the advertiser's wallet was debited the **whole budget** at creation, so ending a
+campaign left them short by exactly what it had spent, while the ledger showed those
+views as paid for. Two wrong numbers that happened to agree. The rule is now the
+obvious one: **the budget was paid in full and comes back in full**, `spent_cents` stays
+on the campaign as its cost, and Kora absorbs it. That is a deliberate asymmetry with
+the un-fund path — we do not claw money back from a creator who earned it in good faith.
+
+Both callers (`/api/ads/:id`, `/api/admin/ads/:id`) get this through the same function,
+which now re-reads the campaign instead of trusting the caller's copy, does the whole
+refund in one `db.batch()` guarded on `refunded_cents`, and closes the campaign in the
+same write so a refunded campaign cannot keep spending. Un-funded campaigns appear on
+the admin money panel with what they had already spent.
+
+*The bug inside the fix:* the first version guarded the wallet credit on
+`status != 'ended'`, and statement 1 of the same batch sets that status — so the debit
+landed, the campaign closed, and the wallet was never credited (`−$10` on a fully
+refunded campaign). The dependent writes are now keyed on the **new** `refunded_cents`
+value, which only the claim itself can set. Caught by the new suite, not by review.
+
+**Tests.** `tests/money-visibility.mjs` gained 14 checks (62 total, all green) covering
+the un-fund end to end through the real routes — funding through Flutterwave, a
+sponsored-poll campaign created and approved by an admin, an impression charged, a
+provider refund, then the sweep. Against `main`'s code **6 fail**: the wallet is
+`−$10` instead of whole, the campaign stays `active` with its escrow intact, the admin
+panel has nothing to show, and ending a campaign returns $9.00 of a $10.00 budget.
+
+**Verified.** `tsc --noEmit` clean; `npm run build`; the money, settlement and
+authorization suites green on a fresh database.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)
