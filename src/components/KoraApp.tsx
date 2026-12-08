@@ -1803,10 +1803,58 @@ export default function KoraApp() {
     }
   }, []);
 
+  const [adminChats, setAdminChats] = useState<
+    Array<{
+      id: string;
+      is_group: number;
+      title: string;
+      updated_at: number;
+      member_count: number;
+      message_count: number;
+      last_message: string | null;
+      last_message_at: number | null;
+      participants: string | null;
+    }>
+  >([]);
+  const [adminChatQuery, setAdminChatQuery] = useState("");
+  const [adminActiveChat, setAdminActiveChat] = useState<{
+    conversation: { id: string; is_group: number; title: string; description: string };
+    members: Array<{ id: string; username: string; display_name: string; avatar_url: string; is_admin: number }>;
+    messages: Message[];
+  } | null>(null);
+  const [adminChatLoading, setAdminChatLoading] = useState(false);
+
+  const loadAdminChats = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/chats", { cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        setAdminChats(d.conversations || []);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const openAdminChat = useCallback(async (chatId: string) => {
+    setAdminChatLoading(true);
+    try {
+      const res = await fetch(`/api/admin/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" });
+      if (res.ok) {
+        setAdminActiveChat(await res.json());
+      } else {
+        showToast("Failed to load chat");
+      }
+    } finally {
+      setAdminChatLoading(false);
+    }
+  }, []);
+
   const loadAdmin = useCallback(async () => {
     void loadErrors();
     void loadFunnel();
     void loadMoney();
+    void loadAdminChats();
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
@@ -5052,6 +5100,140 @@ export default function KoraApp() {
 
           {view === "admin" && adminData && (
             <div className="space-y-4">
+              <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-sm font-bold flex items-center gap-2">
+                      <MessageCircle className="w-4 h-4 text-emerald-400" />
+                      All Chats (Read-only · Invisible)
+                    </h3>
+                    <p className={`text-xs ${subtleText}`}>
+                      View any DM or group chat without leaving any trace, read receipt, or member record.
+                    </p>
+                  </div>
+                  <input
+                    value={adminChatQuery}
+                    onChange={(e) => setAdminChatQuery(e.target.value)}
+                    placeholder="Search chats or users…"
+                    className={`px-3 py-1.5 rounded-xl border text-xs w-56 ${inputBg}`}
+                  />
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-zinc-800/60">
+                  {adminChats
+                    .filter((c) => {
+                      const q = adminChatQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (c.title || "").toLowerCase().includes(q) ||
+                        (c.participants || "").toLowerCase().includes(q) ||
+                        (c.last_message || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => void openAdminChat(c.id)}
+                        className="w-full py-2.5 px-2 text-left hover:bg-zinc-800/40 rounded-lg flex items-center justify-between gap-3 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">
+                            {c.is_group ? `Group: ${c.title || "Untitled"}` : `DM: ${c.participants || c.id}`}
+                          </div>
+                          <div className={`text-[11px] truncate ${subtleText}`}>
+                            {c.is_group && c.participants ? `${c.participants} · ` : ""}
+                            {c.last_message || "No messages yet"}
+                          </div>
+                        </div>
+                        <div className={`text-[11px] shrink-0 ${subtleText}`}>
+                          {c.member_count} members · {c.message_count} msgs
+                        </div>
+                      </button>
+                    ))}
+                  {adminChats.length === 0 && (
+                    <div className={`py-4 text-center text-xs ${subtleText}`}>No conversations found.</div>
+                  )}
+                </div>
+              </div>
+
+              {adminActiveChat && (
+                <div
+                  className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+                  onClick={() => setAdminActiveChat(null)}
+                >
+                  <div
+                    className="w-full max-w-lg max-h-[85vh] rounded-2xl bg-zinc-950 border border-zinc-800 flex flex-col overflow-hidden shadow-2xl"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-zinc-100 truncate">
+                          {adminActiveChat.conversation.is_group
+                            ? adminActiveChat.conversation.title || "Group Chat"
+                            : "Direct Message"}
+                        </div>
+                        <div className="text-[11px] text-emerald-400">
+                          Read-only · Invisible mode (no trace)
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAdminActiveChat(null)}
+                        className="px-3 py-1 rounded-lg bg-zinc-800 text-zinc-200 text-xs font-semibold"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="px-4 py-2 border-b border-zinc-800/70 text-[11px] text-zinc-400 truncate">
+                      Members: {adminActiveChat.members.map((m) => `${m.display_name} (@${m.username})`).join(", ")}
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                      {adminChatLoading ? (
+                        <div className="text-center text-xs text-zinc-400 py-8">Loading messages…</div>
+                      ) : adminActiveChat.messages.length === 0 ? (
+                        <div className="text-center text-xs text-zinc-400 py-8">No messages in this chat.</div>
+                      ) : (
+                        adminActiveChat.messages.map((m) => (
+                          <div key={m.id} className="rounded-xl bg-zinc-900 border border-zinc-800/80 p-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="font-semibold text-emerald-400">
+                                {m.sender_name} (@{m.sender_username})
+                              </span>
+                              <span className="text-[10px] text-zinc-500">
+                                {new Date(m.created_at).toLocaleString()}
+                              </span>
+                            </div>
+                            {m.reply_to_content && (
+                              <div className="mb-1.5 pl-2 border-l-2 border-emerald-500/60 text-[11px] text-zinc-400 truncate">
+                                {m.reply_to_sender ? `${m.reply_to_sender}: ` : ""}
+                                {m.reply_to_content}
+                              </div>
+                            )}
+                            {m.is_deleted || Number(m.deleted_for_everyone) === 1 ? (
+                              <span className="italic text-zinc-500">🚫 This message was deleted</span>
+                            ) : (
+                              <>
+                                {m.media_url && m.media_mime?.startsWith("image/") && (
+                                  <img src={m.media_url} alt="attachment" className="rounded-lg max-h-52 mb-1.5 object-cover" />
+                                )}
+                                {m.media_url && m.media_mime?.startsWith("video/") && (
+                                  <video src={m.media_url} controls playsInline className="rounded-lg max-h-52 mb-1.5" />
+                                )}
+                                {m.media_url && m.media_mime?.startsWith("audio/") && (
+                                  <audio src={m.media_url} controls className="w-56 h-8 mb-1" />
+                                )}
+                                {m.content && (
+                                  <div className="text-zinc-100 whitespace-pre-wrap break-words">{m.content}</div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold flex items-center gap-2">
                   <Shield className="w-5 h-5 text-amber-400" /> Admin & Safety Console
