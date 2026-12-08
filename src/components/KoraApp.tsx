@@ -99,6 +99,12 @@ interface WalletTxItem {
   user_id: string;
   recipient_id: string | null;
   post_id?: string | null;
+  /** Cents clawed back by a refund/chargeback; > 0 means money went back out. */
+  refund_cents?: number;
+  /** 'none' | 'partial' | 'full' | 'unknown_refundability' — see reversals.ts. */
+  reversal_state?: string;
+  /** Why a payment is held for review, or what the last sweep found. */
+  review_reason?: string | null;
 }
 
 interface WalletStats {
@@ -516,18 +522,69 @@ export default function KoraApp() {
   const fundQuickAmounts = fundRate ? [2, 5, 10, 25].map((u) => Math.max(1, Math.round(u * fundRate))) : [];
   const ngnRate = liveRates["NGN"] || null;
 
+  /**
+   * How a wallet row reads.
+   *
+   * The amount shown must match what happened to the balance, which is why status
+   * is consulted before type. A refunded withdrawal used to render as
+   * "Withdrawal to bank −$25.00" — the same as the debit that preceded it — so a
+   * user who was refunded saw two debits and no sign the money came back.
+   */
   const walletTxView = (tx: WalletTxItem) => {
     const mine = tx.user_id === me?.id;
+    const refunded = tx.status === "refunded";
+    const reviewing = tx.status === "pending" && Boolean(tx.review_reason);
+    if (tx.type === "withdrawal") {
+      // A refunded payout put the money back: show the credit, not the debit.
+      return refunded
+        ? {
+            label: "Withdrawal returned to wallet",
+            icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />,
+            amount: `+${fmtUsd(tx.amount_cents)}`,
+            amountClass: "text-emerald-400",
+            note: "The bank transfer did not go through — nothing was sent.",
+          }
+        : {
+            label: "Withdrawal to bank",
+            icon: <Landmark className="w-4 h-4 text-rose-400" />,
+            amount: `-${fmtUsd(tx.amount_cents)}`,
+            amountClass: "text-rose-400",
+            note:
+              tx.status === "pending_payout"
+                ? "With Flutterwave — we're confirming it reached your bank."
+                : undefined,
+          };
+    }
+    if (tx.type === "wallet_fund") {
+      if (refunded) {
+        return {
+          label: "Wallet funding reversed",
+          icon: <ArrowUpRight className="w-4 h-4 text-rose-400" />,
+          amount: `-${fmtUsd(tx.refund_cents || tx.amount_cents)}`,
+          amountClass: "text-rose-400",
+          note: "Your bank or card issuer refunded this payment.",
+        };
+      }
+      if (reviewing) {
+        return {
+          label: "Wallet funding — under review",
+          icon: <ArrowDownLeft className="w-4 h-4 text-amber-400" />,
+          amount: `+${fmtUsd(tx.amount_cents)}`,
+          amountClass: "text-amber-300",
+          note: "We received a payment that doesn't match the amount requested. Nothing has been added yet — support is looking at it.",
+        };
+      }
+      return {
+        label: "Wallet funded",
+        icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />,
+        amount: `+${fmtUsd(tx.amount_cents)}`,
+        amountClass: "text-emerald-400",
+      };
+    }
     if (tx.type === "tip") {
       return mine
         ? { label: "Tip sent", icon: <ArrowUpRight className="w-4 h-4 text-amber-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-amber-400" }
         : { label: "Tip received", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.creator_earning_cents || tx.amount_cents)}`, amountClass: "text-emerald-400" };
-    }
-    if (tx.type === "wallet_fund") {
-      return { label: "Wallet funded", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.amount_cents)}`, amountClass: "text-emerald-400" };
-    }
-    if (tx.type === "withdrawal") {
-      return { label: "Withdrawal to bank", icon: <Landmark className="w-4 h-4 text-rose-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-rose-400" };
     }
     if (tx.type === "boost") {
       return { label: "Post boost · 72h", icon: <Zap className="w-4 h-4 text-violet-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-violet-300" };
@@ -543,6 +600,14 @@ export default function KoraApp() {
     }
     if (tx.type === "pro_subscription") {
       return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-sky-300" };
+    }
+    if (refunded) {
+      return {
+        label: `${tx.type.replace(/_/g, " ")} reversed`,
+        icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />,
+        amount: `+${fmtUsd(tx.refund_cents || tx.amount_cents)}`,
+        amountClass: "text-emerald-400",
+      };
     }
     return { label: tx.type.replace(/_/g, " "), icon: <Sparkles className="w-4 h-4 text-zinc-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-zinc-300" };
   };
@@ -1398,6 +1463,79 @@ export default function KoraApp() {
   const [errorOpenCount, setErrorOpenCount] = useState(0);
   const [errorFilter, setErrorFilter] = useState<"open" | "resolved" | "all">("open");
 
+  // The money that needs a human: stuck payouts, payments held for review, and
+  // charges a refund may have touched. Sourced from /api/admin/money.
+  type AdminMoney = {
+    generated_at: number;
+    withdrawals: {
+      pending: Array<{
+        id: string;
+        tx_ref: string;
+        username: string | null;
+        amount_cents: number;
+        created_at: number;
+        age_minutes: number;
+        last_attempt_at: number | null;
+        last_note: string | null;
+        never_seen_by_provider: boolean;
+      }>;
+      recently_closed: Array<{
+        id: string;
+        tx_ref: string;
+        username: string | null;
+        amount_cents: number;
+        status: string;
+        created_at: number;
+        reason: string | null;
+      }>;
+    };
+    payments: {
+      held_for_review: Array<{
+        id: string;
+        tx_ref: string;
+        username: string | null;
+        type: string;
+        expected_cents: number;
+        expected_currency: string;
+        paid_amount: number | null;
+        charged_amount: number | null;
+        paid_currency: string | null;
+        reason: string;
+        created_at: number;
+        age_minutes: number;
+        flw_tx_id: string | null;
+      }>;
+    };
+    reversals: {
+      rows: Array<{
+        id: string;
+        tx_ref: string;
+        username: string | null;
+        type: string;
+        amount_cents: number;
+        refund_cents: number;
+        state: string;
+        created_at: number;
+        note: string | null;
+        flw_tx_id: string | null;
+      }>;
+      unknown_refundability: Array<{
+        id: string;
+        tx_ref: string;
+        username: string | null;
+        type: string;
+        amount_cents: number;
+        refund_cents: number;
+        state: string;
+        note: string | null;
+      }>;
+      unknown_refundability_count: number;
+    };
+    totals: { pending_withdrawal_cents: number; held_for_review_cents: number; reversed_cents: number };
+  };
+  const [adminMoney, setAdminMoney] = useState<AdminMoney | null>(null);
+  const [moneyBusy, setMoneyBusy] = useState<string | null>(null);
+
   // Signup → first post → first follow → first message → first purchase, for the
   // last 30 days of accounts. Sourced from /api/admin/funnel.
   type FunnelStep = { step: string; label: string; count: number; pct_of_signups: number; pct_of_previous: number };
@@ -1416,6 +1554,43 @@ export default function KoraApp() {
       // a stats panel must never break the console
     }
   }, []);
+
+  const loadMoney = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/money", { cache: "no-store" });
+      if (res.ok) setAdminMoney((await res.json()) as AdminMoney);
+    } catch {
+      // A money panel that crashes the console is worse than one that says nothing.
+    }
+  }, []);
+
+  /**
+   * "Ask Flutterwave again" for one row.
+   *
+   * The endpoint returns the outcome in words, including the honest one ("still
+   * pending, nothing was paid twice"), so the toast shows the server's sentence
+   * rather than a claim this component invents.
+   */
+  const settleMoneyRow = useCallback(
+    async (id: string) => {
+      setMoneyBusy(id);
+      try {
+        const res = await fetch("/api/admin/payments/settle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+        showToast(data.message || data.error || "No answer from the settlement check.");
+        await loadMoney();
+      } catch {
+        showToast("Network error — nothing was settled");
+      } finally {
+        setMoneyBusy(null);
+      }
+    },
+    [loadMoney, showToast]
+  );
 
   const loadErrors = useCallback(async () => {
     try {
@@ -1484,6 +1659,7 @@ export default function KoraApp() {
   const loadAdmin = useCallback(async () => {
     void loadErrors();
     void loadFunnel();
+    void loadMoney();
     const res = await fetch("/api/admin");
     if (res.ok) {
       setAdminData(await res.json());
@@ -1493,7 +1669,7 @@ export default function KoraApp() {
       const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
       setAdminAds(adsJson.campaigns || []);
     }
-  }, [loadErrors, loadFunnel]);
+  }, [loadErrors, loadFunnel, loadMoney]);
 
   const submitAdForm = useCallback(async (): Promise<void> => {
     setAdSaving(true);
@@ -1788,11 +1964,23 @@ export default function KoraApp() {
         showToast(`Sign-in error: ${authErr.replace(/_/g, " ")}`);
         window.history.replaceState({}, "", "/");
       }
-      if (pStatus === "success") {
-        showToast("Payment successful! Thank you for supporting Kora.");
-        window.history.replaceState({}, "", "/");
-      } else if (pStatus === "cancelled") {
-        showToast("Payment cancelled.");
+      // Every value the callback and the settlement path can produce. Anything
+      // unhandled here is a customer left staring at a URL with no explanation —
+      // which is what happened to `processing`, `failed` and `review` before.
+      const paymentMessages: Record<string, string> = {
+        success: "Payment successful! Thank you for supporting Kora.",
+        cancelled: "Payment cancelled — nothing was charged.",
+        processing:
+          "Your payment is still being confirmed. Nothing else to do — we'll credit your wallet and tell you as soon as it clears.",
+        failed: "That payment didn't go through, so nothing was charged.",
+        review:
+          "We received a payment that doesn't match the amount requested. Nothing has been added yet — support is looking at it and will be in touch.",
+        error: "Something went wrong confirming the payment. Nothing has been charged; if anything was taken, it will be settled automatically.",
+        not_found: "We couldn't find that payment. If money left your account, it will be settled automatically.",
+      };
+      if (pStatus && paymentMessages[pStatus]) {
+        showToast(paymentMessages[pStatus]);
+        void loadWallet();
         window.history.replaceState({}, "", "/");
       }
       setIsOffline(!navigator.onLine);
@@ -4381,7 +4569,11 @@ export default function KoraApp() {
                               // payout.
                               if (data.status !== "pending_payout") withdrawIntentKeyRef.current = null;
                               setShowWithdraw(false);
-                              showToast(data.message || "Withdrawal submitted!");
+                              showToast(
+                                data.status === "pending_payout"
+                                  ? "Withdrawal received — we're confirming it with Flutterwave. You'll be told when it lands."
+                                  : data.message || "Withdrawal submitted!"
+                              );
                               void loadWallet();
                             }
                           } catch {
@@ -4427,7 +4619,12 @@ export default function KoraApp() {
                                 {timeAgo(tx.created_at)} ago
                                 {pending && <span className="ml-1.5 text-amber-500 font-bold uppercase">· pending</span>}
                                 {tx.status === "failed" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· failed</span>}
+                                {tx.status === "refunded" && <span className="ml-1.5 text-emerald-400 font-bold uppercase">· refunded</span>}
+                                {tx.reversal_state === "partial" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· partly reversed</span>}
+                                {tx.reversal_state === "full" && <span className="ml-1.5 text-rose-400 font-bold uppercase">· reversed</span>}
+                                {tx.reversal_state === "unknown_refundability" && <span className="ml-1.5 text-zinc-500 font-bold uppercase">· refund check unavailable</span>}
                               </div>
+                              {view.note && <div className="text-[9px] text-zinc-500 leading-snug">{view.note}</div>}
                             </div>
                             <div className={`text-[11px] font-extrabold tabular-nums shrink-0 ${view.amountClass}`}>{view.amount}</div>
                           </div>
@@ -5146,6 +5343,183 @@ export default function KoraApp() {
                     })
                   )}
                 </div>
+              </div>
+
+              {/* ---- Money that needs a human ---- */}
+              <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase text-amber-400">
+                      Money awaiting a person
+                      {adminMoney &&
+                      adminMoney.withdrawals.pending.length +
+                        adminMoney.payments.held_for_review.length +
+                        adminMoney.reversals.unknown_refundability_count >
+                        0
+                        ? ` · ${
+                            adminMoney.withdrawals.pending.length +
+                            adminMoney.payments.held_for_review.length +
+                            adminMoney.reversals.unknown_refundability_count
+                          }`
+                        : " · none"}
+                    </h3>
+                    <p className={`text-[10px] mt-0.5 ${subtleText}`}>
+                      Payouts we can&apos;t confirm, payments we can&apos;t credit, charges we can&apos;t check.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadMoney()}
+                    className="text-[10px] font-semibold underline underline-offset-2 text-zinc-400 hover:text-zinc-200"
+                  >
+                    Refresh
+                  </button>
+                </div>
+
+                {!adminMoney ? (
+                  <p className={`text-xs ${subtleText}`}>Loading…</p>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { label: "Pending payouts", cents: adminMoney.totals.pending_withdrawal_cents },
+                        { label: "Held for review", cents: adminMoney.totals.held_for_review_cents },
+                        { label: "Clawed back", cents: adminMoney.totals.reversed_cents },
+                      ].map((t) => (
+                        <div key={t.label} className="rounded-xl border border-zinc-800/60 p-2 text-center">
+                          <div className="text-[9px] uppercase font-bold text-zinc-400">{t.label}</div>
+                          <div className="text-sm font-black mt-0.5 tabular-nums">{fmtUsd(t.cents)}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Stuck withdrawals */}
+                    {adminMoney.withdrawals.pending.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-amber-400">Pending withdrawals</div>
+                        {adminMoney.withdrawals.pending.map((w) => (
+                          <div key={w.id} className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold truncate">
+                                  @{w.username || "unknown"} · {fmtUsd(w.amount_cents)}
+                                </div>
+                                <div className={`text-[10px] ${subtleText}`}>
+                                  {w.age_minutes < 60
+                                    ? `${w.age_minutes}m ago`
+                                    : `${Math.floor(w.age_minutes / 60)}h ago`}
+                                  {" · "}
+                                  <span className="font-mono">{w.tx_ref}</span>
+                                </div>
+                                <div className={`text-[10px] ${subtleText}`}>
+                                  {w.never_seen_by_provider
+                                    ? "Flutterwave has not been asked about this yet."
+                                    : `Last checked ${w.last_attempt_at ? timeAgo(w.last_attempt_at) : "—"} ago${
+                                        w.last_note ? ` · ${w.last_note}` : ""
+                                      }`}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={moneyBusy === w.id}
+                                onClick={() => void settleMoneyRow(w.id)}
+                                className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-300 text-[10px] font-bold disabled:opacity-50"
+                              >
+                                {moneyBusy === w.id ? "Asking…" : "Ask Flutterwave"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Payments held for review */}
+                    {adminMoney.payments.held_for_review.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-rose-400">Held for review</div>
+                        {adminMoney.payments.held_for_review.map((pv) => (
+                          <div key={pv.id} className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-2 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold truncate">
+                                  @{pv.username || "unknown"} · {pv.type.replace(/_/g, " ")}
+                                </div>
+                                <div className={`text-[10px] ${subtleText}`}>
+                                  Asked for {fmtUsd(pv.expected_cents)} {pv.expected_currency}; provider says{" "}
+                                  {pv.paid_amount ?? "?"} {pv.paid_currency || ""}
+                                  {pv.charged_amount != null ? ` (charged ${pv.charged_amount})` : ""}
+                                </div>
+                                <div className={`text-[10px] ${subtleText}`}>
+                                  {pv.reason} · {pv.age_minutes < 60 ? `${pv.age_minutes}m` : `${Math.floor(pv.age_minutes / 60)}h`} ago
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={moneyBusy === pv.id}
+                                onClick={() => void settleMoneyRow(pv.id)}
+                                className="shrink-0 px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-300 text-[10px] font-bold disabled:opacity-50"
+                              >
+                                {moneyBusy === pv.id ? "Re-checking…" : "Re-check"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <p className={`text-[10px] ${subtleText}`}>
+                          Credit or refund these by hand — a mismatch is never resolved automatically, because
+                          crediting the quoted amount would let a small payment buy a large one.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Reversals we cannot see */}
+                    {adminMoney.reversals.unknown_refundability_count > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">
+                          Refund checks that could not run · {adminMoney.reversals.unknown_refundability_count}
+                        </div>
+                        {adminMoney.reversals.unknown_refundability.slice(0, 5).map((r) => (
+                          <div key={r.id} className="flex items-center justify-between gap-2 text-[10px] py-0.5">
+                            <span className="truncate text-zinc-300">
+                              @{r.username || "unknown"} · {fmtUsd(r.amount_cents)} · {r.type.replace(/_/g, " ")}
+                            </span>
+                            <span className={`shrink-0 ${subtleText}`}>{r.note || "no provider id"}</span>
+                          </div>
+                        ))}
+                        <p className={`text-[10px] ${subtleText}`}>
+                          On these charges we do not know whether money was returned. That is a gap in the books,
+                          not a clean result.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Reversals already applied */}
+                    {adminMoney.reversals.rows.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Refunded / reversed</div>
+                        {adminMoney.reversals.rows.slice(0, 5).map((r) => (
+                          <div key={r.id} className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="truncate text-zinc-300">
+                              @{r.username || "unknown"} · {r.type.replace(/_/g, " ")}
+                            </span>
+                            <span className="shrink-0 text-rose-400 font-semibold tabular-nums">
+                              −{fmtUsd(r.refund_cents)}
+                              {r.state === "partial" ? ` of ${fmtUsd(r.amount_cents)}` : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {adminMoney.withdrawals.pending.length === 0 &&
+                      adminMoney.payments.held_for_review.length === 0 &&
+                      adminMoney.reversals.unknown_refundability_count === 0 && (
+                        <p className={`text-[11px] ${subtleText}`}>
+                          Nothing is stuck: every payout is confirmed, every payment is credited, and every
+                          checkable charge has been checked for refunds.
+                        </p>
+                      )}
+                  </div>
+                )}
               </div>
 
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>

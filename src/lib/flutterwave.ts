@@ -152,3 +152,97 @@ export async function idempotencyKeyFor(parts: Array<string | number>): Promise<
   const { createHash } = await import("node:crypto");
   return `derived:${createHash("sha256").update(parts.join("\u0001")).digest("hex").slice(0, 40)}`;
 }
+
+/** One refund row, as `GET /v3/refunds` reports it. Amounts are MAJOR units. */
+export interface ProviderRefund {
+  /** The refund's own id, used to key the reversal. */
+  id: string;
+  amountRefunded: number;
+  status: string;
+  /** True when the provider says this was a partial refund of the charge. */
+  partial: boolean;
+}
+
+export type RefundLookup =
+  | { ok: true; refunds: ProviderRefund[] }
+  /**
+   * `definitive: true` means the provider answered that there is nothing to find
+   * (no refunds, or refunds are not enabled for this key). That is an answer.
+   * `definitive: false` means we could not ask — a 5xx or a timeout — and it must
+   * never be treated as "no refunds".
+   */
+  | { ok: false; reason: string; definitive: boolean; notEnabled?: boolean };
+
+interface RawRefund {
+  id?: number | string;
+  AmountRefunded?: number | string;
+  amount_refunded?: number | string;
+  status?: string;
+  meta?: string | Record<string, unknown> | null;
+  FlwRef?: string;
+  TransactionId?: number | string;
+}
+
+/**
+ * Refunds for one charge.
+ *
+ * Keyed by the numeric transaction id (`id`) because that is what this endpoint
+ * filters on — a `tx_ref` is not a filter here. Note what the docs say about the
+ * two ways this can disappoint:
+ *
+ *  - `GET /v3/refunds` has been observed answering **400 unauthorized** on keys
+ *    that can still create refunds, so "cannot list" is a normal state that must
+ *    degrade loudly rather than break anything.
+ *  - refund *webhooks* are off by default on Flutterwave ("reach out to the
+ *    internal team to enable them"), which is why this is a pull at all.
+ */
+export async function listRefundsForCharge(transactionId: string): Promise<RefundLookup> {
+  const key = process.env.FLUTTERWAVE_SECRET_KEY;
+  if (!key) return { ok: false, reason: "FLUTTERWAVE_SECRET_KEY is not configured", definitive: false };
+  if (!transactionId) return { ok: true, refunds: [] }; // nothing to look up
+  try {
+    const { httpStatus, body } = await getJson(`/v3/refunds?id=${encodeURIComponent(transactionId)}`);
+    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 400) {
+      // Seen in the wild as a 400 with {"message":"unauthorized"} on keys that can
+      // still create refunds: treat as "refund history not available", not as zero.
+      const msg = String((body as { message?: string } | null)?.message || "").toLowerCase();
+      const notEnabled = httpStatus === 400 && msg.includes("unauthorized");
+      return {
+        ok: false,
+        reason: `refund list HTTP ${httpStatus}${msg ? `: ${msg}` : ""}`,
+        definitive: true,
+        notEnabled,
+      };
+    }
+    if (!body || httpStatus < 200 || httpStatus >= 300) {
+      return { ok: false, reason: `refund list HTTP ${httpStatus}`, definitive: false };
+    }
+    const raw = (body.data ?? []) as RawRefund[] | RawRefund | null;
+    const rows = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const refunds: ProviderRefund[] = rows
+      .map((r) => {
+        const amount = Number(r.amount_refunded ?? r.AmountRefunded ?? 0);
+        let meta: Record<string, unknown> = {};
+        if (typeof r.meta === "string") {
+          try {
+            meta = JSON.parse(r.meta) as Record<string, unknown>;
+          } catch {
+            meta = {};
+          }
+        } else if (r.meta && typeof r.meta === "object") {
+          meta = r.meta as Record<string, unknown>;
+        }
+        return {
+          id: r.id != null ? String(r.id) : "",
+          amountRefunded: Number.isFinite(amount) ? amount : 0,
+          status: String(r.status || "").toLowerCase(),
+          partial: Boolean(meta.isPartialRefund),
+        };
+      })
+      // A row without an id cannot be keyed safely; a row with no amount moves no money.
+      .filter((r) => r.id !== "" && r.amountRefunded > 0);
+    return { ok: true, refunds };
+  } catch (err) {
+    return { ok: false, reason: String((err as Error)?.message || err), definitive: false };
+  }
+}

@@ -28,6 +28,20 @@ export const flwStub = {
   down: false,
   /** When true, verify_by_reference answers as if the reference is unknown. */
   forgetReferences: false,
+  /**
+   * id (numeric transaction id) → refund rows, as `GET /v3/refunds?id=…` reports them.
+   * Amounts are MAJOR units in the charge's currency, like the real endpoint.
+   */
+  refunds: new Map(),
+  /**
+   * When true, the refund list answers 400 {"message":"unauthorized"} — a real state
+   * for keys that can still create refunds, and the one that must degrade loudly
+   * rather than be read as "no refunds".
+   */
+  refundsUnauthorized: false,
+  /** Transfers Flutterwave has executed or knows about, keyed by reference. */
+  transfers: new Map(),
+  refundCalls: [],
 };
 
 function send(res, code, body) {
@@ -58,6 +72,29 @@ export function resetStub() {
   flwStub.verifyCalls.length = 0;
   flwStub.down = false;
   flwStub.forgetReferences = false;
+  flwStub.refunds.clear();
+  flwStub.refundsUnauthorized = false;
+  flwStub.transfers.clear();
+  flwStub.refundCalls.length = 0;
+}
+
+/**
+ * Record a refund against a charge, the way Flutterwave does once one is completed.
+ * `amount` is in MAJOR units of the charge's currency.
+ */
+export function refundCharge(transactionId, { amount, status = "completed", partial = true, id } = {}) {
+  const key = String(transactionId);
+  const rows = flwStub.refunds.get(key) || [];
+  const refund = {
+    id: id ?? 900000 + rows.length + 1,
+    TransactionId: Number(key),
+    AmountRefunded: amount ?? 0,
+    status,
+    meta: JSON.stringify({ isPartialRefund: partial }),
+  };
+  rows.push(refund);
+  flwStub.refunds.set(key, rows);
+  return refund;
 }
 
 export async function startFlwStub(port) {
@@ -84,6 +121,30 @@ export async function startFlwStub(port) {
           id: body.id != null ? Number(body.id) : undefined,
         });
         return send(res, 200, { ok: true, charge });
+      }
+      if (url.pathname === "/__stub/refund" && req.method === "POST") {
+        const refund = refundCharge(body.transaction_id, {
+          amount: Number(body.amount || 0),
+          status: String(body.status || "completed"),
+          partial: body.partial !== false,
+          id: body.id != null ? Number(body.id) : undefined,
+        });
+        return send(res, 200, { ok: true, refund });
+      }
+      if (url.pathname === "/__stub/refunds-unavailable" && req.method === "POST") {
+        flwStub.refundsUnauthorized = Boolean(body.on);
+        return send(res, 200, { ok: true, on: flwStub.refundsUnauthorized });
+      }
+      if (url.pathname === "/__stub/transfer" && req.method === "POST") {
+        // A transfer Flutterwave has executed: what the withdrawal sweep looks for.
+        flwStub.transfers.set(String(body.reference || ""), {
+          id: body.id ?? 500000 + flwStub.transfers.size + 1,
+          reference: String(body.reference || ""),
+          status: String(body.status || "successful"),
+          amount: Number(body.amount || 0),
+          currency: String(body.currency || "NGN"),
+        });
+        return send(res, 200, { ok: true, transfer: flwStub.transfers.get(String(body.reference || "")) });
       }
       if (url.pathname === "/__stub/down" && req.method === "POST") {
         flwStub.down = Boolean(body.down);
@@ -132,6 +193,25 @@ export async function startFlwStub(port) {
           return send(res, 404, { status: "error", message: `No transaction was found for this id: ${ref}` });
         }
         return send(res, 200, { status: "success", message: "Transaction fetched", data: charge });
+      }
+
+      // ---- Refund history for one charge. Filtered by `id`, exactly like the docs
+      // say; an unknown id is an empty list, not an error.
+      if (url.pathname === "/v3/refunds" && req.method === "GET") {
+        const id = String(url.searchParams.get("id") || "");
+        flwStub.refundCalls.push({ id });
+        if (flwStub.refundsUnauthorized) return send(res, 400, { status: "error", message: "unauthorized" });
+        if (flwStub.down) return send(res, 500, { status: "error", message: "Service unavailable" });
+        const rows = flwStub.refunds.get(id) || [];
+        return send(res, 200, { status: "success", message: "Refunds fetched", data: rows });
+      }
+
+      // ---- Transfer lookup, which the withdrawal sweep depends on.
+      if (url.pathname === "/v3/transfers" && req.method === "GET") {
+        const reference = String(url.searchParams.get("reference") || "");
+        if (flwStub.down) return send(res, 500, { status: "error", message: "Service unavailable" });
+        const transfer = flwStub.transfers.get(reference);
+        return send(res, 200, { status: "success", data: transfer ? [transfer] : [] });
       }
 
       // ---- The lookup the browser redirect uses.

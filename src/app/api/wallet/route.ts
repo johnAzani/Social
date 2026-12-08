@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { kickWithdrawalSettlement } from "@/lib/withdrawals";
 import { kickPaymentSweep } from "@/lib/payments/sweep";
+import { kickReversalSweep } from "@/lib/payments/reversals";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -14,6 +15,9 @@ export async function GET() {
   // Same idea for money coming in: a customer who paid and closed the tab is
   // settled by the next wallet read rather than waiting for a scheduled job.
   kickPaymentSweep();
+  // And for money coming back out: a refunded charge leaves `verify` reporting
+  // success forever, so it can only be found by asking the refund list.
+  kickReversalSweep();
 
   const db = await getDb();
   const row = await db.get<{
@@ -37,6 +41,22 @@ export async function GET() {
     user.id,
     user.id
   );
+
+  // A payment held for review is the one case where the user needs a reason on the
+  // row: the money left their card and their balance did not move. Send the reason,
+  // never the whole metadata blob (it carries FX internals).
+  const transactions = (txs as Array<Record<string, unknown>>).map((tx) => {
+    let reviewReason: string | null = null;
+    try {
+      const meta = JSON.parse(String(tx.metadata_json || "{}")) as { review?: { reason?: string } };
+      reviewReason = meta.review?.reason || null;
+    } catch {
+      reviewReason = null;
+    }
+    const { metadata_json, ...rest } = tx;
+    void metadata_json;
+    return { ...rest, review_reason: reviewReason };
+  });
 
   const earned = await db.get<{ total: number; count: number }>(
     `SELECT COALESCE(SUM(creator_earning_cents), 0) as total, COUNT(*) as count
@@ -92,6 +112,6 @@ export async function GET() {
       total_funded_cents: Number(funded?.total || 0),
       total_withdrawn_cents: Number(withdrawn?.total || 0),
     },
-    transactions: txs,
+    transactions,
   });
 }
