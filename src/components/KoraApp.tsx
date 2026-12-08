@@ -197,6 +197,7 @@ export default function KoraApp() {
   // the first render would hydrate differently on the server.
   const [appearance, setAppearance] = useState<AppearancePrefs>(DEFAULT_APPEARANCE);
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
+  const [appearanceLoaded, setAppearanceLoaded] = useState(false);
   const dark = resolveDark(appearance.theme, systemPrefersDark);
   const [dataSaver, setDataSaver] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
@@ -245,6 +246,7 @@ export default function KoraApp() {
   useEffect(() => {
     const saved = readAppearance();
     setAppearance(saved);
+    setAppearanceLoaded(true);
     const mq =
       typeof window !== "undefined" && typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-color-scheme: dark)")
@@ -271,7 +273,7 @@ export default function KoraApp() {
   // revealing it with the right theme — not an earlier commit that still holds the
   // documented default.
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (!appearanceLoaded || typeof document === "undefined") return;
     const root = document.documentElement;
     root.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
     root.style.colorScheme = dark ? "dark" : "light";
@@ -287,7 +289,7 @@ export default function KoraApp() {
     const reveal = (window as unknown as { __koraReveal?: () => void }).__koraReveal;
     if (typeof reveal === "function") reveal();
     else root.setAttribute("data-kora-ready", "");
-  }, [appearance.textSize, dark]);
+  }, [appearance.textSize, dark, appearanceLoaded]);
 
   const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
     setAppearance(saveAppearance(patch));
