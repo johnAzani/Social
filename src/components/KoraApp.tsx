@@ -276,9 +276,14 @@ export default function KoraApp() {
     root.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
     root.style.colorScheme = dark ? "dark" : "light";
     root.setAttribute("data-kora-theme", dark ? "dark" : "light");
-    // End the pre-hydration hide (see globals.css). The boot script also arms a 1.5s
-    // fallback, so a failure before this line leaves the page late, never blank.
-    root.setAttribute("data-kora-ready", "");
+    // End the pre-hydration hide (see globals.css) — now, and through the boot script's
+    // named reveal so its last-resort timer is cancelled: the two must never both act.
+    // This is the earliest moment the shell can be shown with the right theme, and it
+    // deliberately does not wait for `/api/auth/me`; a hang there would otherwise leave
+    // a dark device with an invisible app for as long as the request takes.
+    const reveal = (window as unknown as { __koraReveal?: () => void }).__koraReveal;
+    if (typeof reveal === "function") reveal();
+    else root.setAttribute("data-kora-ready", "");
   }, [appearance.textSize, dark]);
 
   const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {

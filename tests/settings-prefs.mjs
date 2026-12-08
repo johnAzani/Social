@@ -173,18 +173,27 @@ function runBootScript({ stored, systemDark }) {
     localStorage: { getItem: () => stored },
     matchMedia: (q) => ({ matches: systemDark && String(q).includes("dark") }),
   };
+  // Timers are recorded with their delay and their id, and `clearTimeout` is recorded
+  // too: the contract is not just "a timer exists" but "the app's reveal pre-empts it".
   const timers = [];
-  const setTimeoutStub = (fn) => timers.push(fn);
+  const cleared = [];
+  let next = 0;
+  const setTimeoutStub = (fn, delay) => {
+    timers.push({ fn, delay, id: ++next });
+    return next;
+  };
+  const clearTimeoutStub = (id) => cleared.push(id);
   // The script is an IIFE that expects to be a `<script>` in a browser; give it those
-  // three globals and nothing else, so any other global it secretly needs throws here
-  // rather than in a user's browser.
-  new Function("window", "document", "localStorage", "setTimeout", THEME_BOOT_SCRIPT)(
+  // globals and nothing else, so any other global it secretly needs throws here rather
+  // than in a user's browser.
+  new Function("window", "document", "localStorage", "setTimeout", "clearTimeout", THEME_BOOT_SCRIPT)(
     win,
     doc,
     win.localStorage,
-    setTimeoutStub
+    setTimeoutStub,
+    clearTimeoutStub
   );
-  return { attrs, style, timers };
+  return { attrs, style, timers, cleared, reveal: win.__koraReveal };
 }
 
 console.log("Appearance — the pre-paint script agrees with the runtime");
@@ -213,10 +222,11 @@ for (const stored of ["light", "dark", "system", null, "midnight"]) {
   const doc = { documentElement: { setAttribute: (k, v) => attrs.set(k, v), style: {} } };
   let threw = null;
   try {
-    new Function("window", "document", "localStorage", "setTimeout", THEME_BOOT_SCRIPT)(
+    new Function("window", "document", "localStorage", "setTimeout", "clearTimeout", THEME_BOOT_SCRIPT)(
       { matchMedia: null },
       doc,
       { getItem: () => { throw new Error("SecurityError"); } },
+      () => {},
       () => {}
     );
   } catch (err) {
@@ -227,14 +237,25 @@ for (const stored of ["light", "dark", "system", null, "midnight"]) {
 }
 
 {
-  // The reveal timer: if the app's JavaScript never runs, the shell must still appear.
-  // The timer must act on the same document the script set up (it closes over `r`), so
-  // this asserts on that document — a fresh one here would prove nothing.
+  // The reveal: a named function the app calls when it is ready, plus one last-resort
+  // timer. The bug this pins down is *ordering* — the first version used a 1.5s timer
+  // with no name, so on a slow load it beat the app and revealed the light-styled shell
+  // on a dark device. A fallback that can win the race is not a fallback.
   const boot = runBootScript({ stored: "dark", systemDark: true });
-  expect("the script arms exactly one reveal fallback", boot.timers.length, 1);
-  expect("…and does not reveal the shell before React gets a chance", boot.attrs.get("data-kora-ready"), undefined);
-  boot.timers[0]();
-  expect("…then reveals it, so a failed app script leaves the page late, never blank", boot.attrs.get("data-kora-ready"), "");
+  expect("the script exposes a reveal the app can call", typeof boot.reveal, "function");
+  expect("…and arms exactly one last-resort timer", boot.timers.length, 1);
+  expect("…which does not reveal anything on its own", boot.attrs.get("data-kora-ready"), undefined);
+  expect("…and is long enough that reaching it means hydration never happened", boot.timers[0].delay >= 3000, true);
+
+  boot.reveal();
+  expect("calling the reveal marks the document hydrated", boot.attrs.get("data-kora-ready"), "");
+  expect("…and cancels the timer, so the two can never both act", boot.cleared.length, 1);
+  expect("…clearing the timer it actually set", boot.cleared[0], 1);
+
+  // And the fallback still works if the app never runs at all.
+  const orphan = runBootScript({ stored: "dark", systemDark: true });
+  orphan.timers[0].fn();
+  expect("if the app never runs, the timer still reveals the shell", orphan.attrs.get("data-kora-ready"), "");
 }
 
 

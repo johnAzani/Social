@@ -41,9 +41,11 @@
  *     is what the flash was. Painting a dark background under light-styled markup
  *     would be worse than the flash (dark text on a dark canvas), so while the theme is
  *     dark and React has not yet taken over, the shell is hidden and only the canvas
- *     shows. `KoraApp` marks `<html data-kora-ready>` on its first commit, and the
- *     pre-paint script also sets it on a timer, so a JavaScript failure cannot leave
- *     the app invisible.
+ *     shows. The reveal is a named function (`window.__koraReveal`) that `KoraApp`
+ *     calls the instant it has adopted the saved theme, plus a last-resort timer at 6s
+ *     for the case where hydration never happens at all. The timer used to fire at
+ *     1.5s and could beat the app, which put the light shell back on a dark screen —
+ *     that is the flash this file's rules are supposed to prevent.
  *
  * Light mode is deliberately untouched: none of these rules match when the resolved
  * theme is light, so a light device gets exactly the markup and the paint it got

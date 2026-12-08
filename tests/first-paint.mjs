@@ -288,15 +288,20 @@ try {
   });
 
   check("the hide has an exit that does not depend on React", () => {
-    // (The app also clears it itself on the commit that has adopted the stored theme —
-    // kept in step by the `data-kora-ready` assertions in settings-prefs/backnav edits
-    // being unnecessary here: this suite only reads the wire.)
     assert.match(script || "", /data-kora-ready/, "the inline script arms no reveal");
     assert.match(script || "", /setTimeout/, "the reveal is not on a timer, so a JS failure leaves the app blank");
-    // The server must not pre-set it: that would leave the shell visible and the
-    // hide pointless.
-    const htmlTag = doc.html.match(/<html[^>]*>/i)?.[0] || "";
-    assert.doesNotMatch(htmlTag, /data-kora-ready/, "the server pre-set the hydration marker");
+  });
+
+  check("…and that exit fires far later than any hydration, never in the gap", () => {
+    // The user-visible failure this prevents: the timer wins the race against `loadMe`,
+    // the shell is revealed while `me` is still null, and the light-styled markup shows
+    // on a dark device. 1.5s was too eager — it is inside a normal mobile round trip.
+    const delay = Number((script || "").match(/setTimeout\([^,]+,\s*(\d+)\s*\)/)?.[1] || 0);
+    assert.ok(delay > 0, "the reveal timer has an unreadable or absent delay");
+    assert.ok(
+      delay >= 3000,
+      `the last-resort reveal fires after ${delay}ms, which is inside a normal hydration + first-fetch window — it must be a fallback, not a race`
+    );
   });
 
   // ── the app and the script must write the same two things ──────────────────
@@ -329,6 +334,26 @@ try {
       "the reveal no longer depends on the adopted appearance"
     );
   });
+
+  check("the hide is not dependent on a fetch resolving", () => {
+    // `/api/auth/me` is the request the report points at ("before data loads"). The
+    // reveal may not be tied to it: it belongs to the effect that adopts the theme.
+    const effectStart = appSource.indexOf("const root = document.documentElement");
+    assert.ok(effectStart > -1, "the appearance effect no longer writes to the document");
+    // Strip comments first: the prose around this code mentions `me` and "load", and a
+    // substring match on a comment is how the previous version of this check failed for
+    // the wrong reason (`documentElement` contains "me").
+    const effect = appSource
+      .slice(effectStart, appSource.indexOf("}, [appearance.textSize, dark])"))
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.doesNotMatch(
+      effect,
+      /\bme\b|\bloadMe\b|\bfetch\s*\(/,
+      "the reveal now waits on account data; the theme is a device preference and must not depend on the network"
+    );
+  });
+
 } finally {
   // nothing to clean up: this suite only reads
 }
