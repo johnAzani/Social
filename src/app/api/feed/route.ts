@@ -170,6 +170,7 @@ export async function GET(req: Request) {
   const rows = await db.all<Record<string, unknown>>(
     `SELECT p.*, u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, u.is_verified as author_verified,
+            COALESCE(u.tips_enabled, 0) as author_tips_enabled,
             u.location as author_location,
             c.name as community_name, c.slug as community_slug,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
