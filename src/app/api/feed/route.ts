@@ -54,6 +54,21 @@ export async function GET(req: Request) {
       await db.all<{ muted_id: string }>("SELECT muted_id FROM muted_users WHERE muter_id = ?", me.id)
     ).map((r) => r.muted_id);
   }
+  // A private account's posts are for its accepted followers only (`is_private` in
+  // Settings, which until now gated nothing). Applied in the WHERE rather than after
+  // the query so pagination cannot leak a page of them, and expressed for the anonymous
+  // case too — `me` may be null, and then nothing private is visible at all.
+  //
+  // The author themself always sees their own: `p.author_id = ?` short-circuits the
+  // follower check for the one case where "not a follower of yourself" would hide
+  // somebody's own profile from them.
+  where += ` AND (
+    COALESCE(u.is_private, 0) = 0
+    OR p.author_id = ?
+    OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+  )`;
+  params.push(me?.id || "", me?.id || "");
+
   if (authorUsername) {
     where += " AND u.username = ?";
     params.push(authorUsername.toLowerCase());

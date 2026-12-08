@@ -191,7 +191,14 @@ async function run() {
   const gInfo = await api(`/api/conversations/${grpId}/members`, {}, cookie);
   assert.equal(gInfo.status, 200, `group info failed: ${JSON.stringify(gInfo.data)}`);
   assert.equal(gInfo.data.my_role, "admin");
-  assert.ok(gInfo.data.members.length >= 1, "group must list participants");
+  // Rule 7, contract change: creating a group no longer adds the people named in it.
+  // They are *invited* and join when they accept (see tests/requests.mjs), so the group
+  // must contain the creator and nobody else. The old assertion was
+  // `members.length >= 1`, which passed whether or not anybody was added — it never
+  // tested the thing it appeared to test.
+  assert.deepEqual(grp.data.invited, ["amara_dev"], `expected an invitation: ${JSON.stringify(grp.data)}`);
+  assert.equal(gInfo.data.members.length, 1, `an invitee joined without accepting: ${JSON.stringify(gInfo.data.members.map((m) => m.username))}`);
+  assert.equal(gInfo.data.members[0].username, username, "the creator should be the only member");
   assert.equal(
     (await api(`/api/conversations/${grpId}`, { method: "PATCH", body: JSON.stringify({ title: "E2E Squad HQ" }) }, cookie)).status,
     200

@@ -140,10 +140,14 @@ export default function GroupInfoSheet({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || "Could not add participants");
+        showToast(data.error || "Could not invite participants");
         return;
       }
-      showToast(`Added ${data.added.join(", ")}`);
+      // Since group membership needs consent, this sends invitations rather than
+      // adding people. The wording must match the action: saying "Added" for somebody
+      // who has not answered (and may decline) would be a claim the app cannot keep.
+      const invited: string[] = data.invited || [];
+      showToast(invited.length ? `Invited ${invited.join(", ")}` : "Nobody new to invite");
       setPicked([]);
       setAdding(false);
       await load();
@@ -544,7 +548,7 @@ export default function GroupInfoSheet({
                 );
               })()}
 
-              {/* Add participants */}
+              {/* Invite participants — they join when they accept, not on tap. */}
               <button
                 type="button"
                 onClick={() => setAdding((v) => !v)}
@@ -553,7 +557,7 @@ export default function GroupInfoSheet({
                 <div className="w-9 h-9 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <UserPlus className="w-4 h-4" />
                 </div>
-                <span className="text-sm font-semibold">Add participants</span>
+                <span className="text-sm font-semibold">Invite participants</span>
               </button>
 
               {adding && (
@@ -603,7 +607,9 @@ export default function GroupInfoSheet({
                     onClick={() => void addMembers()}
                     className="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-40"
                   >
-                    {picked.length > 0 ? `Add ${picked.length} participant${picked.length > 1 ? "s" : ""}` : "Select people to add"}
+                    {picked.length > 0
+                      ? `Invite ${picked.length} ${picked.length > 1 ? "people" : "person"}`
+                      : "Select people to invite"}
                   </button>
                 </div>
               )}

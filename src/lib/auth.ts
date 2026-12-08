@@ -127,19 +127,22 @@ export async function createNotification(params: {
   type: string;
   entityId?: string;
   message: string;
+  /** Only set for notifications that ask a question (a follow or group request). */
+  requestStatus?: string;
 }) {
   if (params.actorId && params.userId === params.actorId) return;
   const db = await getDb();
   await db.run(
-    `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at, request_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     newId("ntf"),
     params.userId,
     params.actorId || null,
     params.type,
     params.entityId || "",
     params.message,
-    Date.now()
+    Date.now(),
+    params.requestStatus || ""
   );
   if (!(await shouldPush(params.userId, params.type))) return;
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)

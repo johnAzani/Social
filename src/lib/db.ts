@@ -768,6 +768,46 @@ async function initSchema(db: DbClient) {
     // Group → creator-store link. Empty string = not connected. Groups are global;
     // the store join supplies handle/name at read time.
     "ALTER TABLE conversations ADD COLUMN store_id TEXT NOT NULL DEFAULT ''",
+    // ── Requests that need an answer (group add, follow) ──
+    //
+    // Two tables rather than a generic "requests" table, because the two have
+    // different payloads and different accept actions: a follow request, when accepted,
+    // writes a `follows` row; a group add request, when accepted, writes a
+    // `conversation_members` row. Collapsing them would mean a nullable conversation id
+    // and a nullable requester, and every reader branching on which is set.
+    //
+    // The `status` column is the whole point: a request is a state, not an event. It
+    // exists until somebody answers it, and the guard on the accept is
+    // `WHERE status = 'pending'` so a double tap (or a retried request) cannot add
+    // somebody twice or re-notify an admin who already said yes.
+    `CREATE TABLE IF NOT EXISTS follow_requests (
+      requester_id TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (requester_id, target_id),
+      FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (target_id) REFERENCES users(id) ON DELETE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_follow_requests_target
+       ON follow_requests(target_id, status, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS group_add_requests (
+      conversation_id TEXT NOT NULL,
+      invitee_id TEXT NOT NULL,
+      inviter_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (conversation_id, invitee_id),
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+      FOREIGN KEY (invitee_id) REFERENCES users(id) ON DELETE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_group_add_requests_invitee
+       ON group_add_requests(invitee_id, status, created_at DESC)`,
+    // A pending group add must not double-notify: one notification per (invitee,
+    // conversation), reused when the same person is invited again after declining.
+    "ALTER TABLE notifications ADD COLUMN request_status TEXT NOT NULL DEFAULT ''",
     // ── Per-category notification preferences (Settings → Notifications) ──
     //
     // One column per group the settings screen actually offers, each defaulting to 1

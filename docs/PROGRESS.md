@@ -1296,6 +1296,90 @@ rather than the presence of the mechanism.
 
 ---
 
+## Consent: follow requests and group invitations (December 2026)
+
+Requested: a user decides whether somebody may add them to a group — a request is sent
+and they accept or decline from the notification page — and following needs a request
+the other person accepts.
+
+### What was actually there (rule 1)
+
+Two silent writes, and one switch that did nothing:
+
+- **Following.** `POST /api/users/[username]/follow` inserted a `follows` row for
+  anybody, private or not. `users.is_private` existed, the Settings screen already had a
+  "Private account — only approved followers see your posts" toggle, and **nothing read
+  the column**. There was no request table, no approval, and no "approved followers"
+  concept to approve into.
+- **Groups.** `POST /api/conversations/[id]/members` inserted a `conversation_members`
+  row for every username it was given, and group *creation* did the same for its whole
+  initial list. Any member could put anybody into a group; the person added started
+  receiving everything said there, with no say. Invite *links* already had consent (the
+  invitee clicks), which is what made the direct-add path obviously wrong.
+
+### The design
+
+One state machine, two tables, one implementation (`src/lib/requests.ts`):
+
+```
+pending ──accept──▶ accepted   (a real follows / conversation_members row exists)
+   └────decline──▶ declined    (no relationship; the asker may ask again)
+```
+
+- **`follow_requests`** and **`group_add_requests`**, keyed `(requester, target)` and
+  `(conversation, invitee)`. Separate tables because the payloads and accept actions
+  differ; a generic table would mean a nullable conversation id and a nullable
+  requester in every reader.
+- **Accept is a claim**, not a check: `UPDATE … WHERE status = 'pending'`, and only if
+  it changed a row does the insert happen. A double tap adds one follower, not two, and
+  cannot re-notify.
+- **Declining is reversible.** Pressing Follow after a decline asks again; the row is
+  reused via `ON CONFLICT`, not duplicated. A permanent no would make a mis-tap final.
+- **Withdrawing cancels.** Follow → Unfollow must not leave a request the target can
+  still accept, which would approve somebody who changed their mind.
+- **The notification carries `request_status`.** `pending` renders Accept/Decline;
+  the server flips it to `answered` when settled, so a stale list cannot re-offer a
+  question that is already decided.
+- **`is_private` now means something.** The feed filters a private account's posts to
+  its accepted followers (and to the author), in the `WHERE` so pagination cannot leak a
+  page of them. `canSeePosts()` documents the rule.
+- **Public accounts are unchanged** — the old immediate follow is still the behaviour,
+  because that is what a public account means.
+
+### Where the buttons are
+
+Activity (the notification page), as asked. A request row is a plain `div`, not the
+`<button>` the other rows are: nesting two `<button>`s is invalid HTML and a tap on
+"Accept" would also fire the row's "open profile". `Accept` / `Decline` stop propagation
+and POST/DELETE, then reload so the state comes from the server rather than optimism.
+
+### Rule 7: the contract changed in two places that had tests
+
+- `POST /members` no longer returns `added: [usernames]` for people it did not add; it
+  returns `invited` plus `added: []`.
+- `tests/api-e2e.mjs` survived the change for the wrong reason, which is worth writing
+  down: it created a group with `amara_dev` in it and asserted
+  `members.length >= 1` — true for a group containing only the creator, so it passed
+  whether or not anybody was added and never tested what it appeared to. It now asserts
+  `invited: ["amara_dev"]` **and** `members.length === 1`, which is the real contract
+  and would have caught this change had it existed before.
+- `POST /conversations` with `is_group` now creates a group containing only the creator
+  and returns `invited`, where it previously returned a group with everybody in it.
+
+### Proof (rule 4)
+
+`tests/requests.mjs` — new, **32 checks**, `npm run test:requests`, wired into CI before
+the settings suites. Against the previous routes: **7/32**, with 25 failures spanning
+both features (the request row, the privacy filter, the double-accept guard, the group
+consent path).
+
+Both halves of the state machine are asserted, including the ones that are easy to get
+wrong and invisible in a UI: accepting twice, declining then re-asking, withdrawing then
+a late accept, a stranger answering somebody else's request, and a non-member reading a
+group's member list.
+
+---
+
 ## The rules, written down (December 2026)
 
 Four PRs in this log (#159 spend, #160 funding, #161 withdrawals, #162 settlement)

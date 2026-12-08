@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { requestGroupAdd } from "@/lib/requests";
 
 type MemberRow = {
   id: string;
@@ -81,7 +82,18 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   });
 }
 
-// POST /api/conversations/[id]/members — add participants (any member can add, like WhatsApp)
+// POST /api/conversations/[id]/members — invite participants (any member can invite)
+//
+// This used to INSERT a `conversation_members` row straight away, so anybody in a group
+// could put anybody else into it and that person would start receiving everything said
+// there with no say in it. Being in a group is not the same as being mentioned in one:
+// a group is a standing stream of other people's messages, and joining it is the
+// member's decision.
+//
+// So this now writes a `group_add_requests` row and notifies the invitee, who accepts
+// or declines from Activity (see lib/requests.ts). The response distinguishes the two
+// outcomes: `added` (already a member) vs `invited` (a request was sent), so the UI
+// cannot claim somebody joined when they were only asked.
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const me = await getCurrentUser();
   if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -101,7 +113,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     ? body.usernames.map((u: unknown) => String(u || "").trim().toLowerCase().replace(/^@/, "")).filter(Boolean)
     : [];
 
-  const added: string[] = [];
+  const invited: string[] = [];
+  const alreadyMembers: string[] = [];
   for (const uname of usernames) {
     const target = await db.get<{ id: string; username: string }>(
       "SELECT id, username FROM users WHERE username = ? AND is_suspended = 0",
@@ -113,20 +126,24 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       id,
       target.id
     );
-    if (exists) continue;
-    await db.run(
-      "INSERT INTO conversation_members (conversation_id, user_id, last_read_at, is_admin) VALUES (?, ?, 0, 0)",
-      id,
-      target.id
+    if (exists) {
+      alreadyMembers.push(target.username);
+      continue;
+    }
+    const result = await requestGroupAdd(me, { id: group.id, title: group.title || "Group Chat" }, target);
+    if (result.added) invited.push(target.username);
+  }
+
+  if (invited.length === 0) {
+    return NextResponse.json(
+      { error: alreadyMembers.length ? "Already in this group" : "Nobody new to invite", added: [], invited: [], members: await memberList(db, id) },
+      { status: 400 }
     );
-    added.push(target.username);
   }
 
-  if (added.length === 0) {
-    return NextResponse.json({ error: "Nobody new to add", added: [] }, { status: 400 });
-  }
-
-  await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", Date.now(), id);
+  // The group itself is unchanged until somebody accepts; only the pending list moved,
+  // so `updated_at` is deliberately not touched (it would reorder the chat list for
+  // every member for an event none of them has agreed to yet).
   const members = await memberList(db, id);
-  return NextResponse.json({ ok: true, added, members, member_count: members.length });
+  return NextResponse.json({ ok: true, invited, added: [], already_members: alreadyMembers, members, member_count: members.length });
 }

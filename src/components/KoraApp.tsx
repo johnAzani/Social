@@ -1345,6 +1345,49 @@ export default function KoraApp() {
     }
   }, [me?.id, sendPhoneNotification, notifPromptDismissed]);
 
+  /**
+   * Answer a request from the Activity list.
+   *
+   * One function for both kinds because they behave identically from here: pick a URL
+   * by type, POST to accept or DELETE to decline, then reload so the row's
+   * `request_status` and the unread count come from the server rather than from local
+   * optimism. The label is quoted in the error toast so a failure says which request
+   * did not go through.
+   */
+  const answerRequest = useCallback(
+    async (n: NotificationItem, action: "accept" | "decline") => {
+      const path =
+        n.type === "group_invite"
+          ? `/api/requests/group/${encodeURIComponent(n.entity_id)}`
+          : `/api/requests/follow/${encodeURIComponent(n.entity_id || n.actor_username || "")}`;
+      try {
+        const res = await fetch(path, { method: action === "accept" ? "POST" : "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(data.error || "Could not answer that request — try again");
+          return;
+        }
+        // `ok: false` means the request was already answered or withdrawn (a second
+        // device, or the asker cancelled). Not a failure, but not a success either, so
+        // it says so rather than claiming "Accepted" for something already settled.
+        if (data.ok === false) {
+          showToast("That request was already answered");
+        } else if (action === "accept") {
+          showToast(n.type === "group_invite" ? "Joined the group" : "Request accepted");
+        } else {
+          showToast(n.type === "group_invite" ? "Invitation declined" : "Request declined");
+        }
+        await loadNotifications();
+      } catch {
+        showToast("Network error — that request was not answered");
+      }
+    },
+    // `loadNotifications` is declared below; the closure is only called after render,
+    // so referring to it there is safe and keeps the two next to each other.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showToast]
+  );
+
   const loadNotifications = useCallback(async () => {
     try {
       const res = await fetch("/api/notifications");
@@ -4110,7 +4153,9 @@ export default function KoraApp() {
                     <Bell className="w-6 h-6 text-emerald-400" />
                   </div>
                   <div className="text-sm font-semibold">You&apos;re all caught up</div>
-                  <p className={`text-xs ${subtleText}`}>Likes, comments, follows, and tips will show up here.</p>
+                  <p className={`text-xs ${subtleText}`}>
+                    Likes, comments, follows, tips — and any request waiting for your answer — will show up here.
+                  </p>
                 </div>
               ) : (
                 <div className={`divide-y ${dark ? "divide-[#222e35]" : "divide-zinc-100"}`}>
@@ -4124,7 +4169,18 @@ export default function KoraApp() {
                         ? { bg: "bg-emerald-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
                         : n.type === "repost"
                         ? { bg: "bg-teal-500", icon: <Repeat2 className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "follow_request"
+                        ? { bg: "bg-emerald-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "group_invite"
+                        ? { bg: "bg-indigo-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
                         : { bg: "bg-amber-500", icon: <Sparkles className="w-2.5 h-2.5 text-white" /> };
+
+                    // Only a *pending* request offers buttons. The server sets
+                    // `request_status` to `answered` the moment it is settled, so a
+                    // stale list cannot re-offer a question that is already decided.
+                    const answerable =
+                      (n.type === "follow_request" || n.type === "group_invite") &&
+                      (n.request_status || "") === "pending";
 
                     const actorName = n.actor_name || "";
                     const bodyText =
@@ -4133,13 +4189,26 @@ export default function KoraApp() {
                         : n.message;
 
                     return (
-                      <button
+                      // A request cannot be a <button> wrapping two <button>s: nested
+                      // interactive elements are invalid HTML and a tap on "Accept"
+                      // would also fire the row's "open profile". So the answerable row
+                      // is a plain div, and only the non-request rows stay clickable.
+                      <div
                         key={n.id}
-                        type="button"
                         onClick={() => {
+                          if (answerable) return;
                           if (n.actor_username) void openProfile(n.actor_username);
                         }}
-                        className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition ${
+                        role={answerable ? undefined : "button"}
+                        tabIndex={answerable ? undefined : 0}
+                        onKeyDown={(e) => {
+                          if (answerable) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            if (n.actor_username) void openProfile(n.actor_username);
+                          }
+                        }}
+                        className={`w-full px-4 py-3.5 flex items-start gap-3 text-left transition ${
                           !n.is_read
                             ? dark
                               ? "bg-emerald-500/[0.07] hover:bg-emerald-500/[0.12]"
@@ -4173,10 +4242,37 @@ export default function KoraApp() {
                             <span className={dark ? "text-zinc-300" : "text-zinc-700"}>{bodyText}</span>
                           </p>
                           <div className={`text-[11px] mt-0.5 ${subtleText}`}>{timeAgo(n.created_at)}</div>
+
+                          {answerable && (
+                            <div className="mt-2 flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void answerRequest(n, "accept");
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold active:scale-95 transition"
+                              >
+                                {n.type === "group_invite" ? "Join group" : "Accept"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void answerRequest(n, "decline");
+                                }}
+                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold active:scale-95 transition ${
+                                  dark ? "border-zinc-700 text-zinc-300 hover:bg-white/5" : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                                }`}
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         {!n.is_read && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -4247,10 +4343,21 @@ export default function KoraApp() {
                               void loadProfile(profileData.username);
                             }}
                             className={`px-4 py-1.5 rounded-xl text-xs font-semibold ${
-                              profileData.is_following ? "border border-zinc-700" : "bg-emerald-600 text-white"
+                              profileData.is_following || profileData.follow_requested
+                                ? "border border-zinc-700"
+                                : "bg-emerald-600 text-white"
                             }`}
                           >
-                            {profileData.is_following ? "Following" : "Follow"}
+                            {/* Three states, because there are three: followed, asked (a
+                                private account has not answered), and not yet followed.
+                                Showing "Follow" while a request is pending would invite a
+                                second one, and the DELETE path exists for both the
+                                "cancel request" and "unfollow" meanings of this button. */}
+                            {profileData.is_following
+                              ? "Following"
+                              : profileData.follow_requested
+                              ? "Requested"
+                              : "Follow"}
                           </button>
                           <button
                             onClick={() => startChat(profileData.username)}
