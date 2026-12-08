@@ -116,6 +116,9 @@ jobs:
       # The Android Back button and the back/forward cache, while signed in. Pure
       # history semantics against a fake window: the reported bug (sign in, Home, Back →
       # Google's account chooser) cannot be reproduced in CI any other way.
+      - name: Bottom navigation suite
+        run: npm run test:bottomnav
+
       - name: Back navigation suite
         run: npm run test:backnav
 

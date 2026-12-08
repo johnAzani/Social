@@ -6024,25 +6024,20 @@ export default function KoraApp() {
           {[
             { id: "shorts", icon: PlaySquare, label: "Shorts" },
             { id: "messages", icon: MessageCircle, label: "Chat" },
-            // Settings used to be reachable only from the profile page on a phone —
-            // the one screen that holds the theme, privacy and device list was the one
-            // with no bottom-bar entry. Signed-out visitors get the sign-in prompt
-            // instead, because Settings has nothing to show without an account.
-            { id: "settings", icon: me ? Settings : UserIcon, label: me ? "Settings" : "You" },
+            // Five destinations, and the grid above is `grid-cols-5`: the bar is sized
+            // for exactly these. #167 added a sixth (Settings / "You" when signed out)
+            // into that same five-column grid, which crushed every tab to a fifth of the
+            // width with a sixth item crammed in beside it. Both remain reachable on a
+            // phone — Profile from the header avatar, Settings from Profile → Settings —
+            // so the entry is removed rather than the grid widened: a phone bar with six
+            // targets at this height is worse than one with five and a clear way in.
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() => {
-                  if (item.id === "settings" && !me) {
-                    setAuthModal("login");
-                    return;
-                  }
-                  if (item.id === "settings") setSettingsPage("index");
-                  setView(item.id as NavView);
-                }}
+                onClick={() => setView(item.id as NavView)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
                   active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
