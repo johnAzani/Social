@@ -87,7 +87,7 @@ export interface SettingsProps {
   notifPerm: string | null;
   onRequestNotifications: () => Promise<void>;
   onEditProfile: () => void;
-  onSaveProfile: (patch: { is_private?: boolean; data_saver?: boolean }) => Promise<boolean>;
+  onSaveProfile: (patch: { is_private?: boolean; require_group_approval?: boolean; data_saver?: boolean }) => Promise<boolean>;
   dataSaver: boolean;
   onToast: (msg: string) => void;
   onLogout: () => void;
@@ -568,6 +568,7 @@ function PrivacyPage(props: SettingsProps) {
   const [muted, setMuted] = useState<BlockedUser[] | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [privateBusy, setPrivateBusy] = useState(false);
+  const [groupApprovalBusy, setGroupApprovalBusy] = useState(false);
 
   const loadLists = useCallback(async () => {
     try {
@@ -661,13 +662,27 @@ function PrivacyPage(props: SettingsProps) {
           dark={dark}
           icon={<Lock className="w-4 h-4" />}
           title="Private account"
-          description="Only approved followers see your posts. Your profile stays visible."
+          description="Require your approval in Notifications before anyone can follow you."
           trailing={
             <Switch
               label="Private account"
               checked={Boolean(me.is_private)}
               busy={privateBusy}
               onChange={setPrivate}
+            />
+          }
+        />
+        <Row
+          dark={dark}
+          icon={<Users className="w-4 h-4" />}
+          title="Group invite approval"
+          description="Require your approval in Notifications before you can be added to a group."
+          trailing={
+            <Switch
+              label="Group invite approval"
+              checked={me.require_group_approval === undefined ? true : Boolean(me.require_group_approval)}
+              busy={groupApprovalBusy}
+              onChange={setGroupApproval}
             />
           }
         />

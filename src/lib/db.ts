@@ -830,6 +830,7 @@ async function initSchema(db: DbClient) {
     // nothing in the app currently sends it. The row exists so the Settings switch
     // records a real preference instead of pretending to.
     "ALTER TABLE users ADD COLUMN notify_marketing INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN require_group_approval INTEGER NOT NULL DEFAULT 1",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

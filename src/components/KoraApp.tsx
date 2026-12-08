@@ -2508,7 +2508,7 @@ export default function KoraApp() {
    * lets the caller decide what to say.
    */
   const saveProfileFlags = useCallback(
-    async (patch: { is_private?: boolean; data_saver?: boolean }): Promise<boolean> => {
+    async (patch: { is_private?: boolean; require_group_approval?: boolean; data_saver?: boolean }): Promise<boolean> => {
       const body = { ...patch } as Record<string, boolean>;
       // Optimistic, then reconciled with the server's answer.
       if (patch.data_saver !== undefined) setDataSaver(patch.data_saver);
@@ -2517,6 +2517,9 @@ export default function KoraApp() {
           ? {
               ...prev,
               ...(patch.is_private !== undefined ? { is_private: patch.is_private ? 1 : 0 } : {}),
+              ...(patch.require_group_approval !== undefined
+                ? { require_group_approval: patch.require_group_approval ? 1 : 0 }
+                : {}),
               ...(patch.data_saver !== undefined ? { data_saver: patch.data_saver ? 1 : 0 } : {}),
             }
           : prev
