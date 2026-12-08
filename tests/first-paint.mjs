@@ -29,7 +29,13 @@
 //  4. The script is small enough to sit in the critical path of every request.
 //  5. The script and the runtime agree on all three values and on `color-scheme`
 //     (browser chrome, scrollbars, the overscroll area).
-//  6. The light-styled shell is hidden from a dark device, the hide is scoped to
+//  6. The **canvas** is dark for a dark device, and `<body>`'s dark surface is never
+//     cancelled by an opaque background above it. This is the check #169 needed and did
+//     not have: it added `:root { background-color: #fafafa }`, and because the root
+//     element is painted over the body's propagated background, that single rule turned
+//     every dark device's canvas **white** — a white flash on every load, on a phone
+//     whose whole problem was a white flash.
+//  7. The light-styled shell is hidden from a dark device, the hide is scoped to
 //     "dark and not yet hydrated" (a light device must be untouched), and the hide has
 //     an exit that does not depend on React's JavaScript succeeding.
 //
@@ -164,6 +170,53 @@ try {
     assert.ok(light, "no `.kora-app-frame` rule in the shipped CSS");
     assert.match(light, /background-color:\s*#fafafa/i, `light frame rule is ${light}`);
     assert.match(light, /color:\s*#18181b/i, "the light frame sets no text colour");
+  });
+
+  // ── the canvas: what the phone screen shows between frames ─────────────────
+  //
+  // Cascade fact this rests on (CSS 2.1 §14.2): if `html` has no background, `body`'s
+  // background is propagated to the canvas and paints the whole viewport; the moment
+  // `html` *does* have one, `body` paints only its own box and the canvas takes the
+  // root's colour. So an opaque background on `:root` is not a harmless default — it
+  // is the colour of every unpainted pixel on the page.
+
+  const bodyClass = (tag) => {
+    const m = (tag || "").match(/<body[^>]*class="([^"]*)"/i);
+    return m ? m[1].split(/\s+/).filter(Boolean) : [];
+  };
+
+  check("`<body>` still carries the dark surface the always-dark routes rely on", () => {
+    const classes = bodyClass(doc.html.match(/<body[^>]*>/i)?.[0]);
+    assert.ok(classes.includes("bg-[#0b141a]"), `body classes are ${JSON.stringify(classes)}`);
+  });
+
+  check("`:root` paints no background at all, so body's dark canvas survives", () => {
+    const lightRoot = cssBlock(css, ":root") || "";
+    const darkRoot = cssBlock(css, ':root[data-kora-theme="dark"]') || "";
+    // Any opaque background here — light *or* dark — takes the canvas away from `body`
+    // (CSS 2.1 §14.2) and repaints every unpainted pixel from these two rules, which are
+    // exactly the rules that flip when the attribute is re-created during hydration.
+    // #169 shipped `:root { background-color: #fafafa }` and that is the white flash the
+    // user reported after the first fix.
+    assert.doesNotMatch(
+      lightRoot,
+      /background(-color)?\s*:/i,
+      "`:root` sets a background; `html`'s background stops body's dark surface reaching the canvas"
+    );
+    assert.doesNotMatch(darkRoot, /background(-color)?\s*:/i, "`:root[data-kora-theme=dark]` sets a background");
+    // What it *may* set is the palette, which is not a paint.
+    assert.match(darkRoot, /color-scheme:\s*dark/i, `dark :root rule is ${JSON.stringify(darkRoot)}`);
+  });
+
+  check("the canvas stays dark for a dark device even if the attribute is briefly absent", () => {
+    // Belt and braces for a hydration pass that re-creates <html>'s attributes: the
+    // media query is what the *device* says, so it holds before the script runs, between
+    // attributes, and if the script never runs at all.
+    assert.match(
+      css,
+      /@media[^{]*prefers-color-scheme:\s*dark[^{]*\{[^@]*?\bhtml\b[^{]*\{[^}]*background-color:\s*#0b141a\b/s,
+      "no `@media (prefers-color-scheme: dark)` fallback for the canvas"
+    );
   });
 
   // ── 2. no stored choice means "ask the OS" ─────────────────────────────────
