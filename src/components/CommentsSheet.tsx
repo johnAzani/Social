@@ -63,10 +63,10 @@ export default function CommentsSheet({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const bg = dark ? "bg-[#0b141a]" : "bg-white";
-  const cardBg = dark ? "bg-[#111b21] border-[#222e35]" : "bg-white border-zinc-200";
-  const subtle = dark ? "text-[#8696a0]" : "text-zinc-500";
-  const inputBg = dark ? "bg-[#202c33] text-[#e9edef]" : "bg-zinc-100 text-zinc-900";
+  const bg = "bg-white dark:bg-[#0b141a]";
+  const cardBg = "bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35]";
+  const subtle = "text-zinc-500 dark:text-[#8696a0]";
+  const inputBg = "bg-zinc-100 text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -285,7 +285,7 @@ export default function CommentsSheet({
                 <button
                   type="button"
                   onClick={() => setEditingId(null)}
-                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold ${dark ? "border-zinc-700" : "border-zinc-300"}`}
+                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold ${"border-zinc-300 dark:border-zinc-700"}`}
                 >
                   Cancel
                 </button>
@@ -334,7 +334,7 @@ export default function CommentsSheet({
         className={`w-full sm:max-w-md h-[92vh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}
       >
         {/* Header */}
-        <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+        <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${"border-zinc-200 dark:border-[#222e35]"}`}>
           <div className="min-w-0">
             <h3 className="text-sm font-bold">
               Comments{post.comment_count ? ` (${Math.max(post.comment_count, comments.length)})` : ""}
@@ -405,7 +405,7 @@ export default function CommentsSheet({
         )}
 
         {/* Composer */}
-        <div className={`px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t shrink-0 ${dark ? "border-[#222e35] bg-[#111b21]" : "border-zinc-200 bg-white"}`}>
+        <div className={`px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t shrink-0 ${"border-zinc-200 bg-white dark:border-[#222e35] dark:bg-[#111b21]"}`}>
           {replyTo && (
             <div className={`flex items-center justify-between mb-1.5 text-[11px] ${subtle}`}>
               <span className="truncate">

@@ -193,8 +193,8 @@ export default function QuizGameModal({
     }
   };
 
-  const card = dark ? "bg-zinc-900 border-zinc-800 text-zinc-100" : "bg-white border-zinc-200 text-zinc-900";
-  const subtle = dark ? "text-zinc-400" : "text-zinc-500";
+  const card = "bg-white border-zinc-200 text-zinc-900 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100";
+  const subtle = "text-zinc-500 dark:text-zinc-400";
 
   const g = state?.game;
   const players = state?.players ?? [];

@@ -85,9 +85,9 @@ export default function GroupInfoSheet({
   const [confirmRemove, setConfirmRemove] = useState<Member | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
 
-  const cardBg = dark ? "bg-[#111b21] border-[#222e35] text-[#e9edef]" : "bg-white border-zinc-200 text-zinc-900";
-  const subtle = dark ? "text-[#8696a0]" : "text-zinc-500";
-  const inputBg = dark ? "bg-[#202c33] text-[#e9edef]" : "bg-zinc-100 text-zinc-900";
+  const cardBg = "bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-[#e9edef]";
+  const subtle = "text-zinc-500 dark:text-[#8696a0]";
+  const inputBg = "bg-zinc-100 text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -376,7 +376,7 @@ export default function GroupInfoSheet({
         onClick={(e) => e.stopPropagation()}
         className={`w-full sm:max-w-md h-[92dvh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}
       >
-        <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+        <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${"border-zinc-200 dark:border-[#222e35]"}`}>
           <h3 className="text-sm font-bold">Group info</h3>
           <button type="button" onClick={onClose} aria-label="Close group info" className="p-1.5 rounded-full hover:bg-white/10">
             <X className="w-4 h-4" />
@@ -455,7 +455,7 @@ export default function GroupInfoSheet({
               </div>
 
               {/* Group settings */}
-              <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+              <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${"border-zinc-200 dark:border-[#222e35]"}`}>
                 <div className="min-w-0">
                   <p className="text-sm font-medium">Only admins can send messages</p>
                   <p className={`text-[11px] ${subtle}`}>
@@ -474,9 +474,7 @@ export default function GroupInfoSheet({
                     className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                       Number(info.conversation.only_admins_send)
                         ? "bg-[#00a884]"
-                        : dark
-                        ? "bg-zinc-700"
-                        : "bg-zinc-300"
+                        : "bg-zinc-300 dark:bg-zinc-700"
                     }`}
                   >
                     <span
@@ -499,7 +497,7 @@ export default function GroupInfoSheet({
                 const storeName = conv.store_name || "";
                 const linked = Boolean(storeHandle);
                 return (
-                  <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                  <div className={`px-4 py-3 border-t flex items-center justify-between gap-3 ${"border-zinc-200 dark:border-[#222e35]"}`}>
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
                         <Store className="w-5 h-5" />
@@ -561,7 +559,7 @@ export default function GroupInfoSheet({
               </button>
 
               {adding && (
-                <div className={`px-4 py-3 border-t ${dark ? "border-[#222e35]" : "border-zinc-200"} space-y-2`}>
+                <div className={`px-4 py-3 border-t ${"border-zinc-200 dark:border-[#222e35]"} space-y-2`}>
                   <div className="flex items-center gap-2">
                     <Search className={`w-4 h-4 ${subtle}`} />
                     <input
@@ -616,7 +614,7 @@ export default function GroupInfoSheet({
 
               {/* Invite via link */}
               {(isAdmin || info.conversation.invite_code) && (
-                <div className={`px-4 py-3 border-t space-y-2 ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+                <div className={`px-4 py-3 border-t space-y-2 ${"border-zinc-200 dark:border-[#222e35]"}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-[#00a884]/15 text-[#00a884] flex items-center justify-center shrink-0">
@@ -659,7 +657,7 @@ export default function GroupInfoSheet({
                           type="button"
                           onClick={() => void shareInviteLink(info.conversation.invite_code!, info.conversation.title || "Group Chat")}
                           className={`flex-1 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 border ${
-                            dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
+                            "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
                           }`}
                         >
                           <Share2 className="w-3.5 h-3.5" /> Share
@@ -671,7 +669,7 @@ export default function GroupInfoSheet({
                             onClick={() => void ensureInviteLink(true)}
                             title="Reset invite link"
                             className={`p-1.5 rounded-lg border ${
-                              dark ? "border-zinc-700 hover:bg-zinc-800" : "border-zinc-300 hover:bg-zinc-100"
+                              "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
                             }`}
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -696,7 +694,7 @@ export default function GroupInfoSheet({
               )}
 
               {/* Participants */}
-              <div className={`px-5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider ${subtle} border-t ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+              <div className={`px-5 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider ${subtle} border-t ${"border-zinc-200 dark:border-[#222e35]"}`}>
                 {info.member_count} participants
               </div>
               <div className="pb-3">
@@ -793,7 +791,7 @@ export default function GroupInfoSheet({
 
         {/* Group settings (tucked away so Exit / Delete aren't tapped accidentally) */}
         {!confirmExit && info && (
-          <div className={`shrink-0 border-t ${dark ? "border-[#222e35]" : "border-zinc-200"}`}>
+          <div className={`shrink-0 border-t ${"border-zinc-200 dark:border-[#222e35]"}`}>
             <button
               type="button"
               onClick={() => setSettingsOpen((v) => !v)}

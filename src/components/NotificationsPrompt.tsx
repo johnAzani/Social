@@ -79,7 +79,7 @@ export default function NotificationsPrompt({
         role="dialog"
         aria-label="Turn on notifications"
         className={`pointer-events-auto w-full max-w-sm rounded-2xl border p-3.5 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.7)] ${
-          dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+          "bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"
         }`}
       >
         <div className="flex items-start gap-3">
@@ -88,7 +88,7 @@ export default function NotificationsPrompt({
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-bold">Turn on notifications?</div>
-            <p className={`mt-0.5 text-[11px] leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-600"}`}>
+            <p className={`mt-0.5 text-[11px] leading-relaxed ${"text-zinc-600 dark:text-zinc-400"}`}>
               {permission === "denied"
                 ? "They are blocked for Kora. Allow them in your browser or phone Site settings, then tap Check again."
                 : "Get an alert when someone likes, comments or messages you. Everything still works without them."}
@@ -99,7 +99,7 @@ export default function NotificationsPrompt({
             onClick={onDismiss}
             aria-label="Dismiss"
             className={`p-1 -mt-0.5 -mr-0.5 rounded-full shrink-0 ${
-              dark ? "hover:bg-white/10 text-zinc-500" : "hover:bg-zinc-100 text-zinc-400"
+              "hover:bg-zinc-100 text-zinc-400 dark:hover:bg-white/10 dark:text-zinc-500"
             }`}
           >
             <X className="w-4 h-4" />
@@ -124,7 +124,7 @@ export default function NotificationsPrompt({
             type="button"
             onClick={handleRecheck}
             className={`flex-1 py-2 rounded-xl border text-[11px] font-semibold transition ${
-              dark ? "border-[#222e35] text-zinc-300 hover:bg-white/5" : "border-zinc-300 text-zinc-600 hover:bg-zinc-100"
+              "border-zinc-300 text-zinc-600 hover:bg-zinc-100 dark:border-[#222e35] dark:text-zinc-300 dark:hover:bg-white/5"
             }`}
           >
             Check again
@@ -133,7 +133,7 @@ export default function NotificationsPrompt({
             type="button"
             onClick={onDismiss}
             className={`px-2 py-2 text-[11px] font-semibold underline underline-offset-2 shrink-0 ${
-              dark ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-500 hover:text-zinc-700"
+              "text-zinc-500 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300"
             }`}
           >
             Later

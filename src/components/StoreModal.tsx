@@ -69,12 +69,10 @@ export default function StoreModal({
 }) {
   const [tab, setTab] = useState<"browse" | "sell" | "purchases">("browse");
 
-  const cardBg = dark ? "bg-zinc-900/95 border-zinc-800" : "bg-white border-zinc-200";
-  const panelBg = dark ? "bg-[#111b21] border-zinc-800" : "bg-[#f7f7f5] border-zinc-200";
-  const inputBg = dark
-    ? "bg-zinc-800/80 border-zinc-700 text-zinc-100 placeholder-zinc-500"
-    : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400";
-  const subtleText = dark ? "text-zinc-400" : "text-zinc-500";
+  const cardBg = "bg-white border-zinc-200 dark:bg-zinc-900/95 dark:border-zinc-800";
+  const panelBg = "bg-[#f7f7f5] border-zinc-200 dark:bg-[#111b21] dark:border-zinc-800";
+  const inputBg = "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 dark:bg-zinc-800/80 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500";
+  const subtleText = "text-zinc-500 dark:text-zinc-400";
 
   // ── Purchases ──────────────────────────────────────────────────────────────
   const [orders, setOrders] = useState<MyOrder[]>([]);
@@ -383,7 +381,7 @@ export default function StoreModal({
           {tab === "browse" && (
             <>
               {scopedStore && (
-                <div className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${dark ? "border-amber-500/30 bg-amber-500/5" : "border-amber-200 bg-amber-50"}`}>
+                <div className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${"border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/5"}`}>
                   <p className="text-[11px] font-semibold text-amber-500 truncate">
                     Showing products from @{scopedStore}
                   </p>
@@ -549,7 +547,7 @@ export default function StoreModal({
                       <button
                         onClick={() => setDeliveryType("file")}
                         className={`flex-1 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
-                          deliveryType === "file" ? "border-emerald-500 text-emerald-400 bg-emerald-600/10" : `${subtleText} ${dark ? "border-zinc-700" : "border-zinc-300"}`
+                          deliveryType === "file" ? "border-emerald-500 text-emerald-400 bg-emerald-600/10" : `${subtleText} ${"border-zinc-300 dark:border-zinc-700"}`
                         }`}
                       >
                         <Download className="w-3.5 h-3.5" /> File download
@@ -557,7 +555,7 @@ export default function StoreModal({
                       <button
                         onClick={() => setDeliveryType("link")}
                         className={`flex-1 px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
-                          deliveryType === "link" ? "border-emerald-500 text-emerald-400 bg-emerald-600/10" : `${subtleText} ${dark ? "border-zinc-700" : "border-zinc-300"}`
+                          deliveryType === "link" ? "border-emerald-500 text-emerald-400 bg-emerald-600/10" : `${subtleText} ${"border-zinc-300 dark:border-zinc-700"}`
                         }`}
                       >
                         <Link2 className="w-3.5 h-3.5" /> Link / access key
@@ -580,7 +578,7 @@ export default function StoreModal({
                           onClick={() => fileInputRef.current?.click()}
                           disabled={uploading}
                           className={`w-full rounded-xl border border-dashed px-3 py-3 text-[11px] font-semibold flex items-center justify-center gap-2 transition ${
-                            fileMediaId ? "border-emerald-500 text-emerald-400" : `${dark ? "border-zinc-700" : "border-zinc-300"} ${subtleText} hover:text-emerald-400`
+                            fileMediaId ? "border-emerald-500 text-emerald-400" : `${"border-zinc-300 dark:border-zinc-700"} ${subtleText} hover:text-emerald-400`
                           }`}
                         >
                           {uploading ? (
@@ -673,7 +671,7 @@ export default function StoreModal({
                         <Download className="w-3.5 h-3.5" /> Download
                       </a>
                     ) : o.delivery_link ? (
-                      <div className={`mt-2 flex items-center gap-1.5 rounded-xl border px-2 py-1.5 ${dark ? "border-zinc-700 bg-zinc-800/60" : "border-zinc-200 bg-zinc-100"}`}>
+                      <div className={`mt-2 flex items-center gap-1.5 rounded-xl border px-2 py-1.5 ${"border-zinc-200 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/60"}`}>
                         <code className="flex-1 text-[10px] truncate">{o.delivery_link}</code>
                         <button
                           onClick={() => void copyLink(o.order_id, o.delivery_link!)}

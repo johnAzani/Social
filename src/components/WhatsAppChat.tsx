@@ -371,7 +371,7 @@ export default function WhatsAppChat({
 
   if (!me) {
     return (
-      <div className={`rounded-2xl border p-8 text-center space-y-3 ${dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"}`}>
+      <div className={`rounded-2xl border p-8 text-center space-y-3 ${"bg-white border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800"}`}>
         <Lock className="w-8 h-8 mx-auto text-emerald-400" />
         <h3 className="font-bold text-base">Kora Chat</h3>
         <p className="text-xs text-zinc-400">Sign in with Google to message friends, share photos &amp; voice notes, and create group chats.</p>
@@ -595,8 +595,8 @@ export default function WhatsAppChat({
     return `${c.peer_name} ${c.peer_username} ${c.title || ""}`.toLowerCase().includes(filter.toLowerCase());
   });
 
-  const cardBg = dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200";
-  const subtle = dark ? "text-zinc-400" : "text-zinc-500";
+  const cardBg = "bg-white border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800";
+  const subtle = "text-zinc-500 dark:text-zinc-400";
 
   return (
     <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
@@ -604,10 +604,10 @@ export default function WhatsAppChat({
         {/* Conversation List (hidden on mobile when a chat is open) */}
         <div
           className={`${activeConvId ? "hidden sm:flex" : "flex"} sm:col-span-5 flex-col border-r ${
-            dark ? "border-zinc-800" : "border-zinc-200"
+            "border-zinc-200 dark:border-zinc-800"
           }`}
         >
-          <div className={`p-3 border-b ${dark ? "border-zinc-800" : "border-zinc-200"} space-y-2.5`}>
+          <div className={`p-3 border-b ${"border-zinc-200 dark:border-zinc-800"} space-y-2.5`}>
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base">Chats</h2>
               <div className="flex items-center gap-1.5">
@@ -644,7 +644,7 @@ export default function WhatsAppChat({
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Search chats..."
                 className={`w-full rounded-xl pl-8 pr-3 py-1.5 text-xs outline-none ${
-                  dark ? "bg-zinc-800/80 text-zinc-100" : "bg-zinc-100 text-zinc-900"
+                  "bg-zinc-100 text-zinc-900 dark:bg-zinc-800/80 dark:text-zinc-100"
                 }`}
               />
             </div>
@@ -654,9 +654,7 @@ export default function WhatsAppChat({
                 className={`px-3 py-1 rounded-full text-xs font-medium transition ${
                   chatFilter === "all"
                     ? "bg-emerald-600 text-white"
-                    : dark
-                    ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                 }`}
               >
                 All
@@ -666,9 +664,7 @@ export default function WhatsAppChat({
                 className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
                   chatFilter === "unread"
                     ? "bg-emerald-600 text-white"
-                    : dark
-                    ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                 }`}
               >
                 <span>Unread</span>
@@ -762,7 +758,7 @@ export default function WhatsAppChat({
             activeConvId
               ? "fixed inset-0 z-50 flex overflow-hidden overscroll-none sm:static sm:z-auto sm:h-auto"
               : "hidden sm:flex"
-          } sm:col-span-7 flex-col ${dark ? "bg-[#0b141a]" : "bg-[#efeae2]"}`}
+          } sm:col-span-7 flex-col ${"bg-[#efeae2] dark:bg-[#0b141a]"}`}
         >
           {!activeConv ? (
             <div className={`flex-1 flex flex-col items-center justify-center p-6 text-center text-xs ${subtle} gap-2`}>
@@ -774,7 +770,7 @@ export default function WhatsAppChat({
               {/* Authentic WhatsApp Top Bar */}
               <div
                 className={`px-2 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-center gap-2.5 shadow-sm shrink-0 ${
-                  dark ? "bg-[#1f2c34] text-[#e9edef]" : "bg-[#008069] text-white"
+                  "bg-[#008069] text-white dark:bg-[#1f2c34] dark:text-[#e9edef]"
                 }`}
               >
                 <button
@@ -814,9 +810,7 @@ export default function WhatsAppChat({
                       className={`text-[11px] leading-tight truncate ${
                         !activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online"
                           ? "text-emerald-400 font-semibold"
-                          : dark
-                          ? "text-[#8696a0]"
-                          : "text-emerald-100"
+                          : "text-emerald-100 dark:text-[#8696a0]"
                       }`}
                     >
                       {activeConv.is_group
@@ -854,7 +848,7 @@ export default function WhatsAppChat({
               {currentPin && (
                 <div
                   className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
-                    dark ? "bg-[#1c2b33] border-[#2a3942]" : "bg-amber-50 border-amber-200"
+                    "bg-amber-50 border-amber-200 dark:bg-[#1c2b33] dark:border-[#2a3942]"
                   }`}
                 >
                   <Pin className="w-4 h-4 text-amber-500 shrink-0" />
@@ -862,7 +856,7 @@ export default function WhatsAppChat({
                     <div className="text-[9px] font-bold uppercase tracking-wide text-amber-500">
                       Pinned message{pinnedMessages.length > 1 ? ` · ${Math.min(pinnedIdx + 1, pinnedMessages.length)}/${pinnedMessages.length}` : ""}
                     </div>
-                    <div className={`text-[11px] truncate ${dark ? "text-zinc-100" : "text-zinc-800"}`}>
+                    <div className={`text-[11px] truncate ${"text-zinc-800 dark:text-zinc-100"}`}>
                       <span className="font-semibold">{currentPin.sender_name}: </span>
                       {currentPin.content || (currentPin.media_url ? "📷 Media" : "Pinned message")}
                     </div>
@@ -895,7 +889,7 @@ export default function WhatsAppChat({
               {gameBanner && gameBanner.id !== gameBannerDismissed && (
                 <div
                   className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
-                    dark ? "bg-violet-950/70 border-violet-800/50" : "bg-violet-50 border-violet-200"
+                    "bg-violet-50 border-violet-200 dark:bg-violet-950/70 dark:border-violet-800/50"
                   }`}
                 >
                   {gameBanner.status === "live" ? (
@@ -912,7 +906,7 @@ export default function WhatsAppChat({
                     <div className={`text-[9px] font-bold uppercase tracking-wide ${gameBanner.status === "live" ? "text-emerald-400" : "text-violet-400"}`}>
                       {gameBanner.status === "live" ? "Quiz live now" : gameBanner.status === "scheduled" ? "Quiz scheduled" : "Quiz ended"}
                     </div>
-                    <div className={`text-[11px] truncate ${dark ? "text-zinc-100" : "text-zinc-800"}`}>
+                    <div className={`text-[11px] truncate ${"text-zinc-800 dark:text-zinc-100"}`}>
                       <span className="font-semibold">{gameBanner.title}</span>
                       <span className="opacity-80">
                         {" "}
@@ -962,13 +956,13 @@ export default function WhatsAppChat({
               <div
                 ref={messagesContainerRef}
                 style={{
-                  backgroundImage: dark ? "url('/chat-bg-dark.jpg')" : "url('/chat-bg-light.jpg')",
+                  backgroundImage: "url('/chat-bg-light.jpg') dark:url('/chat-bg-dark.jpg')",
                   backgroundSize: "cover",
                   backgroundPosition: "center",
-                  backgroundColor: dark ? "#0b141a" : "#efeae2",
+                  backgroundColor: "#efeae2 dark:#0b141a",
                 }}
                 className={`flex-1 min-h-0 p-3 space-y-2.5 overflow-y-auto overscroll-contain sm:max-h-[460px] ${
-                  dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
+                  "bg-[#efeae2] dark:bg-[#0b141a]"
                 }`}
               >
                 {(() => {
@@ -1005,7 +999,7 @@ export default function WhatsAppChat({
                         <div className="flex justify-center my-2.5">
                           <span
                             className={`px-4 py-[7px] rounded-xl text-[13px] font-bold shadow-md tracking-wide ${
-                              dark ? "bg-[#182229] text-zinc-100 border border-white/5" : "bg-white text-zinc-800 border border-zinc-200"
+                              "bg-white text-zinc-800 border border-zinc-200 dark:bg-[#182229] dark:text-zinc-100 dark:border dark:border-white/5"
                             }`}
                           >
                             {initialUnreadCount} {initialUnreadCount === 1 ? "unread message" : "unread messages"}
@@ -1016,7 +1010,7 @@ export default function WhatsAppChat({
                         <div className="flex justify-center my-2.5">
                           <span
                             className={`px-4 py-[7px] rounded-xl text-[13px] font-bold shadow-md tracking-wide ${
-                              dark ? "bg-[#182229] text-zinc-100 border border-white/5" : "bg-white text-zinc-800 border border-zinc-200"
+                              "bg-white text-zinc-800 border border-zinc-200 dark:bg-[#182229] dark:text-zinc-100 dark:border dark:border-white/5"
                             }`}
                           >
                             {fmtDateLabel(m.created_at)}
@@ -1054,9 +1048,7 @@ export default function WhatsAppChat({
                         } ${
                           mine
                             ? "bg-emerald-600 text-white rounded-br-sm"
-                            : dark
-                            ? "bg-zinc-800 text-zinc-100 rounded-bl-sm"
-                            : "bg-white border border-zinc-200 text-zinc-900 rounded-bl-sm"
+                            : "bg-white border border-zinc-200 text-zinc-900 rounded-bl-sm dark:bg-zinc-800 dark:text-zinc-100 dark:rounded-bl-sm"
                         }`}
                       >
                         {Boolean(activeConv.is_group) && !mine && (
@@ -1233,7 +1225,7 @@ export default function WhatsAppChat({
 
               {/* Reply Preview */}
               {replyTo && (
-                <div className={`px-3 py-1.5 border-t flex items-center justify-between text-xs ${dark ? "bg-zinc-900 border-zinc-800" : "bg-zinc-100 border-zinc-200"}`}>
+                <div className={`px-3 py-1.5 border-t flex items-center justify-between text-xs ${"bg-zinc-100 border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800"}`}>
                   <div className="truncate">
                     <span className="font-bold text-emerald-400">Replying to {replyTo.sender_name}: </span>
                     <span className={subtle}>{replyTo.content || "Media"}</span>
@@ -1246,7 +1238,7 @@ export default function WhatsAppChat({
               {Boolean(activeConv.is_group) && Boolean(activeConv.only_admins_send) && !Boolean(activeConv.i_am_admin) ? (
                 <div
                   className={`px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-xs border-t shrink-0 ${
-                    dark ? "bg-[#0b141a] border-[#222e35] text-zinc-400" : "bg-[#efeae2] border-zinc-200 text-zinc-600"
+                    "bg-[#efeae2] border-zinc-200 text-zinc-600 dark:bg-[#0b141a] dark:border-[#222e35] dark:text-zinc-400"
                   }`}
                 >
                   Only <span className="font-semibold text-emerald-500">admins</span> can send messages
@@ -1259,7 +1251,7 @@ export default function WhatsAppChat({
                   submitDraft();
                 }}
                 className={`px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-end gap-2 shrink-0 ${
-                  dark ? "bg-[#0b141a]" : "bg-[#efeae2]"
+                  "bg-[#efeae2] dark:bg-[#0b141a]"
                 }`}
               >
                 <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" onChange={handleAttach} className="hidden" />
@@ -1271,7 +1263,7 @@ export default function WhatsAppChat({
                     inputRef.current?.focus();
                   }}
                   className={`flex-1 min-w-0 flex items-end rounded-[22px] px-3 py-1 shadow-sm ${
-                    dark ? "bg-[#202c33] text-[#e9edef]" : "bg-white text-zinc-900"
+                    "bg-white text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]"
                   }`}
                 >
                   <textarea
@@ -1349,7 +1341,7 @@ export default function WhatsAppChat({
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-4 space-y-3 ${
-              dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+              "bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"
             }`}
             role="dialog"
             aria-modal="true"
@@ -1412,7 +1404,7 @@ export default function WhatsAppChat({
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-4 space-y-3 ${
-              dark ? "bg-[#111b21] border-[#222e35] text-zinc-100" : "bg-white border-zinc-200 text-zinc-900"
+              "bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"
             }`}
             role="dialog"
             aria-modal="true"
@@ -1427,7 +1419,7 @@ export default function WhatsAppChat({
               </button>
             </div>
 
-            <div className={`rounded-xl border p-2 text-[11px] ${dark ? "border-zinc-700 bg-zinc-800/60" : "border-zinc-200 bg-zinc-100"}`}>
+            <div className={`rounded-xl border p-2 text-[11px] ${"border-zinc-200 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/60"}`}>
               <span className="font-semibold">{reportingMsg.sender_name}: </span>
               <span className={subtle}>{reportingMsg.content || "Media"}</span>
             </div>
@@ -1445,9 +1437,7 @@ export default function WhatsAppChat({
                   className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
                     reportReason === r
                       ? "border-emerald-500 text-emerald-400 bg-emerald-500/10"
-                      : dark
-                      ? "border-zinc-700 text-zinc-300"
-                      : "border-zinc-300 text-zinc-700"
+                      : "border-zinc-300 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
                   }`}
                 >
                   {r}
@@ -1644,7 +1634,7 @@ export default function WhatsAppChat({
             </div>
 
             {/* Preview of what is being forwarded */}
-            <div className={`shrink-0 px-3 py-2 rounded-xl text-[11px] border ${dark ? "border-zinc-800 bg-zinc-950 text-zinc-300" : "border-zinc-200 bg-zinc-50 text-zinc-600"}`}>
+            <div className={`shrink-0 px-3 py-2 rounded-xl text-[11px] border ${"border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"}`}>
               <span className="font-bold block mb-0.5 opacity-70">{forwardMsg.sender_name || "Unknown"}</span>
               <span className="block truncate">
                 {forwardMsg.content
