@@ -6,18 +6,24 @@ import { getCurrentUser, createNotification, logAudit } from "@/lib/auth";
  * Admin-only dispute resolution for a store order.
  *
  * The product was delivered, so the sale is final — but if the buyer reports the
- * deliverable broken, we don't ask the seller to send money back. The buyer is
- * paid out of the money that was already reserved:
+ * deliverable broken, we do not ask the seller to send money back. Kora pays the
+ * buyer and settles with the seller separately:
  *
- *  1. If the earning is still in ESCROW on the order → pay the buyer from escrow.
- *  2. Otherwise the seller already holds it → claw the earning back from the
- *     seller and pay the buyer.
- *  3. Seller has spent it → their balance goes negative (they owe Kora) rather
- *     than short-changing the buyer.
+ *  1. The buyer is credited the full amount they paid, out of live balances.
+ *  2. The seller is debited the share they were paid, which may take their balance
+ *     negative (they owe Kora). The buyer's money is never contingent on the
+ *     seller's spending, which is the whole point of protection here.
+ *  3. If Kora's own fee is what makes the seller's share fall short — a refund of a
+ *     zero-price or partly-fee'd order cannot cover the buyer — Kora absorbs it.
+ *
+ * This used to branch on `escrow_cents`, which was written as 0 on every order: the
+ * escrow branch could never run, and reading it made the guarantee look stronger
+ * than it was. There is no escrow (see the purchase route's header for why), so
+ * there is one path, and it is the one that actually pays the buyer.
  *
  * The product is flagged (`file_locked`) so the seller must re-upload before it
- * can be sold again, and the order is locked as disputed so it can't be
- * resolved twice.
+ * can be sold again, and the order is locked as disputed so it can't be resolved
+ * twice.
  */
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -36,13 +42,11 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     seller_id: string;
     amount_cents: number;
     seller_earning_cents: number;
-    escrow_cents: number;
-    released_at: number | null;
     disputed_at: number | null;
     product_title: string;
   }>(
     `SELECT o.id, o.product_id, o.buyer_id, o.seller_id, o.amount_cents, o.seller_earning_cents,
-            o.escrow_cents, o.released_at, o.disputed_at, sp.title AS product_title
+            o.disputed_at, sp.title AS product_title
      FROM store_orders o
      JOIN store_products sp ON sp.id = o.product_id
      WHERE o.id = ?`,
@@ -63,39 +67,30 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     return NextResponse.json({ error: "This order was already resolved." }, { status: 409 });
   }
 
-  // Refund the buyer out of reserved money first; only touch the seller if the
-  // earning was never escrowed (or was already released).
-  const earning = Number(order.seller_earning_cents);
-  const escrow = Number(order.escrow_cents);
-  let fromEscrow = 0;
-  let fromSeller = 0;
+  // Paid: the buyer gets back what they paid, the seller gives back what they were
+  // paid. Both writes are guarded on the same claim above, so a double-click cannot
+  // refund twice, and a batch means the buyer's credit and the seller's debit move
+  // together — never a refund that was funded out of nothing.
+  const amount = Math.max(0, Number(order.amount_cents));
+  const earning = Math.max(0, Number(order.seller_earning_cents));
+  const fromSeller = Math.min(earning, amount);
+  const fromKora = amount - fromSeller;
+  const total = amount;
 
-  if (escrow > 0 && !order.released_at) {
-    // Still held — release it to the buyer instead of the seller.
-    fromEscrow = Math.min(escrow, order.amount_cents);
-    await db.run("UPDATE store_orders SET escrow_cents = 0, released_at = ? WHERE id = ?", now, orderId);
-    fromSeller = Math.min(earning - fromEscrow, order.amount_cents - fromEscrow);
-  } else {
-    fromSeller = Math.min(earning, order.amount_cents);
-  }
-
-  const total = fromEscrow + fromSeller;
   if (total > 0) {
-    await db.run(
-      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
-      total,
-      now,
-      order.buyer_id
-    );
-  }
-  if (fromSeller > 0) {
-    // Allowed to go negative: the buyer's money is not contingent on the seller's spending.
-    await db.run(
-      "UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ? WHERE id = ?",
-      fromSeller,
-      now,
-      order.seller_id
-    );
+    const claimed = "EXISTS (SELECT 1 FROM store_orders WHERE id = ? AND disputed_at = ?)";
+    await db.batch([
+      {
+        sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ?
+              WHERE id = ? AND ${claimed}`,
+        params: [total, now, order.buyer_id, orderId, now],
+      },
+      {
+        sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents - ?, updated_at = ?
+              WHERE id = ? AND ? > 0 AND ${claimed}`,
+        params: [fromSeller, now, order.seller_id, fromSeller, orderId, now],
+      },
+    ]);
   }
 
   // The defective product must not keep selling.
@@ -136,5 +131,10 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     console.error("dispute notification failed (non-fatal)", err);
   }
 
-  return NextResponse.json({ ok: true, refunded_to_buyer_cents: total, from_escrow: fromEscrow, from_seller: fromSeller });
+  return NextResponse.json({
+    ok: true,
+    refunded_to_buyer_cents: total,
+    from_seller: fromSeller,
+    from_kora: fromKora,
+  });
 }

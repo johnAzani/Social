@@ -630,12 +630,13 @@ const SCHEMA_STATEMENTS = [
     platform_fee_cents INTEGER NOT NULL DEFAULT 0,
     seller_earning_cents INTEGER NOT NULL DEFAULT 0,
     transaction_id TEXT,
-    -- Money is held in escrow when the seller's balance can't cover the sale,
-    -- and released to them only once the buyer confirms delivery. Nothing is
-    -- ever refunded after delivery: the buyer is paid out of escrow instead.
+    -- Vestigial, and deliberately unread. These three described an escrow that
+    -- never existed: escrow_cents was written as 0 on every order and nothing ever
+    -- released it. Kept only because dropping a column means rebuilding the table;
+    -- no code reads them. The seller is paid on purchase and a dispute refunds the
+    -- buyer from live balances (see the purchase route's header).
     escrow_cents INTEGER NOT NULL DEFAULT 0,
     released_at INTEGER,
-    -- No cash moves until the buyer confirms they received the product.
     confirmed_at INTEGER,
     -- A dispute is an admin task: money is already reserved for the buyer.
     disputed_at INTEGER,
@@ -666,6 +667,8 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN policy_accepted_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE media_assets ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''",
+    // Vestigial — see the store_orders comment above. Old databases still get the
+    // columns (a rebuild is worse than three unused integers), but nothing reads them.
     "ALTER TABLE store_orders ADD COLUMN escrow_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE store_orders ADD COLUMN released_at INTEGER",
     "ALTER TABLE store_orders ADD COLUMN confirmed_at INTEGER",
@@ -736,6 +739,13 @@ async function initSchema(db: DbClient) {
     "CREATE INDEX IF NOT EXISTS idx_tx_recipient ON transactions(recipient_id, status)",
     // The settlement sweep looks for withdrawals it still owes, oldest first.
     "CREATE INDEX IF NOT EXISTS idx_tx_withdrawals ON transactions(type, status, created_at)",
+    // Reversals (refunds / chargebacks). `verify` keeps reporting a refunded charge
+    // as successful, so the amount reversed has to be recorded from the refund list
+    // or it is lost. Default 0 + 'none' means "nothing recorded yet", which is also
+    // the state of every row written before this existed.
+    "ALTER TABLE transactions ADD COLUMN refund_cents INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE transactions ADD COLUMN reversal_state TEXT NOT NULL DEFAULT 'none'",
+    "CREATE INDEX IF NOT EXISTS idx_tx_reversal ON transactions(status, reversal_state)",
     `CREATE TABLE IF NOT EXISTS comment_likes (
       comment_id TEXT NOT NULL,
       user_id TEXT NOT NULL,

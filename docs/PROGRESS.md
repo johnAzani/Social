@@ -695,13 +695,115 @@ ends `review` instead of `failed`, and a `cancelled` return on an already-settle
 payment now reports success. Both are the same story from the customer's side, and
 both are written down here rather than silently re-baselined.
 
-**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all twelve suites green
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all thirteen suites green
 locally on a **fresh** database with `next start`, in CI's order.
 
 **One thing to configure, once.** `wrangler secret put FLUTTERWAVE_WEBHOOK_SECRET`
 (the same value pasted into the dashboard's webhook secret hash) and
 `wrangler secret put CRON_SECRET` (plus a repo secret of the same value) turn on the
 pushed half. Neither is required: the sweep settles payments without them.
+
+---
+
+## Money that came back out, and the console that shows it (December 2026)
+
+Four gaps, one theme: after #161/#162 the app could move money in and out exactly
+once, but it could not *see* money that came back, and the recovery machinery had no
+interface. All four were found by reading the code against the provider docs, not by
+a failure in production.
+
+**1. The wallet UI described two states it did not understand.**
+`walletTxView` had no case for `refunded` or for a payment held for `review`, so a
+refunded withdrawal rendered "Withdrawal to bank −$25.00" twice — a debit and a
+refund, indistinguishable from being charged twice, with no badge. The rule now is
+that **the sign must match what happened to the balance**: a refunded withdrawal is
+`+` "Withdrawal returned to wallet", a reversed funding is `−` "Wallet funding
+reversed". The callback's `?payment=processing|failed|review|not_found|error` values
+were also silent no-ops in the app; each now has a sentence, because the redirect was
+already producing them and the customer saw nothing.
+
+**2. Reversals could not be detected where everything else is detected.**
+Three provider facts decided the design, all read from the docs:
+
+- **refund webhooks are off by default** ("reach out to the internal team to enable
+  them"), so waiting to be told is not a design;
+- **`verify` keeps reporting a refunded charge as `successful`**, so this cannot live
+  in `settleCharge` — the sweep would see a refunded charge as paid forever;
+- **partial refunds are normal** (`meta.isPartialRefund`), so the clawback is
+  proportional, not all-or-nothing;
+- and `GET /v3/refunds` can answer **400 "unauthorized"** on a key that can still
+  create refunds, so "cannot read refund history" has to be a recorded state rather
+  than an exception or a silent zero.
+
+`src/lib/payments/reversals.ts` pulls `GET /v3/refunds?id=<numeric transaction id>`
+for completed checkout charges, converts the provider's major-unit `AmountRefunded`
+**at the rate quoted at checkout** (`local_amount` in the row's metadata — today's
+rate would invent or lose money on every reversal), and debits only the delta, in one
+`db.batch()` guarded on `refund_cents = <what we already took back>`. A repeat sweep,
+a crash mid-write, or two sweeps racing cannot debit twice; the notification is gated
+on the same claim, so nobody is told money was taken when it was not.
+
+Where the money comes back **from** is now part of the rule, because a refund returns
+cash to the payer and the payer's wallet was not always the thing that grew:
+
+| charge | wallet credit | what a reversal debits |
+|---|---|---|
+| `wallet_fund` | payer, `amount_cents` | the payer, proportionally |
+| `tip` | **creator**, `creator_earning_cents` | the creator, proportionally |
+| `pro_subscription`, `boost` | nothing (access granted) | nothing — recorded and surfaced |
+
+The last row is deliberate: money that never entered a wallet cannot be taken out of
+one. Un-granting a badge or a boost is a product decision, written down as not-doing
+in `docs/plan-money-visibility.md`. Balances may go negative on the first two rows:
+the customer got their money back, and refusing the reversal would only hide it.
+
+**3. The recovery machinery had no interface.** `settleWithdrawals` and
+`sweepPendingPayments` existed; the admin console could not see or trigger either.
+`GET /api/admin/money` now lists stuck payouts with their age and last provider
+answer, payments held for review **with the quoted and the paid amount side by side**
+(the decision is a comparison), and — the important group — charges where the refund
+check could not run. `POST /api/admin/payments/settle` runs the same forced sweeps for
+one row, so pressing it twice cannot credit twice, and a payment that is genuinely
+still pending comes back as "still pending, nothing was paid twice" rather than a
+claim of success. A panel in the console renders all of it with an "Ask Flutterwave"
+button per row.
+
+**4. Store escrow was theatre.** `purchase` wrote `escrow_cents: 0` and paid the
+seller immediately, while the schema comment, the route comment and three branches of
+the dispute route described releasing an escrow that never existed — code that looked
+like a guarantee and was not one. Escrow needs a release trigger, and the only
+candidate ("buyer confirms delivery") cannot fire because delivery is proven before
+any money moves. So the pretence is gone:
+
+- charge, order, ledger row and seller payout are **one `db.batch()`**, in claim
+  order: the ledger row is the claim (inserted only if the buyer can afford it and
+  does not own it, `status = 'processing'`), and the debit, the order and the payout
+  are all gated on `EXISTS (… status = 'processing')`. A second simultaneous attempt
+  inserts nothing, so its debit matches no row and the whole batch is a no-op — the
+  loser can never refund a purchase the winner completed. (Before this, the refund on
+  the race path could credit a buyer whose purchase had in fact succeeded.)
+- the dispute route has **one** path: the buyer is refunded what they paid out of
+  live balances, the seller's share is clawed back (allowed to go negative), and Kora
+  absorbs the fee, so the buyer is never short-changed.
+- `escrow_cents`, `released_at` and `confirmed_at` stay in the additive migration list
+  (dropping a column rebuilds the table) but nothing writes or reads them, and the
+  comment says so.
+
+**`tests/money-visibility.mjs`** (`npm run test:money`, 48 checks) drives the app's
+own HTTP surface against a provider stub that can now also produce refunds, a refund
+list that answers "unauthorized", and executed transfers. Against the pre-change code
+**33 of 48 fail**: every reversal check, the whole admin endpoint (absent), and the
+escrow/dispute ones. The store purchase happy path passes there too — it did work
+when nothing went wrong, which is exactly why the three-write version survived.
+
+One behaviour change worth naming: a refund check that finally succeeds now clears an
+earlier `unknown_refundability` to `none`, and a failed check **never** downgrades a
+reversal we already know about. Both directions were found by the new suite
+(the first run's panel showed the blind charge as clean because a later sweep had
+re-checked it after the stub recovered).
+
+**Verified.** `tsc --noEmit` clean; `npm run build` 54/54; all thirteen suites green
+locally on a **fresh** database with `next start`, in CI's order.
 
 ---
 

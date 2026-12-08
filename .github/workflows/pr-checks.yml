@@ -155,6 +155,12 @@ jobs:
       - name: Payment settlement suite
         run: npm run test:settle
 
+      # Money coming back out, the admin's view of what is stuck, and the store's
+      # purchase/dispute path. Owns its own server and stub again: refunds, a refund
+      # list that answers "unauthorized", and transfers only exist on demand.
+      - name: Money visibility suite
+        run: npm run test:money
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true

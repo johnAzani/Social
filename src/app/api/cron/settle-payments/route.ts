@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sweepPendingPayments } from "@/lib/payments/sweep";
 import { settleWithdrawals } from "@/lib/withdrawals";
+import { sweepReversals } from "@/lib/payments/reversals";
 
 /**
  * Unattended settlement, for when nobody opens the app.
@@ -32,12 +33,13 @@ export async function POST(req: NextRequest) {
   }
 
   const force = true;
-  const [payments, withdrawals] = await Promise.all([
+  const [payments, withdrawals, reversals] = await Promise.all([
     sweepPendingPayments({ force }).catch((err) => ({ error: String(err) })),
     settleWithdrawals({ force }).catch((err) => ({ error: String(err) })),
+    sweepReversals({ force }).catch((err) => ({ error: String(err) })),
   ]);
 
-  return NextResponse.json({ ok: true, payments, withdrawals, at: Date.now() });
+  return NextResponse.json({ ok: true, payments, withdrawals, reversals, at: Date.now() });
 }
 
 /** Constant-time string compare without importing crypto into the route. */

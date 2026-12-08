@@ -48,7 +48,6 @@ type MyOrder = {
   delivery_type: "file" | "link";
   download_url: string | null;
   delivery_link: string | null;
-  confirmed_at: number | null;
   store_name: string;
   seller_username: string;
 };
