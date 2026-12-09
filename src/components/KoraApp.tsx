@@ -1829,6 +1829,7 @@ export default function KoraApp() {
     messages: Message[];
   } | null>(null);
   const [adminChatLoading, setAdminChatLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
 
   const loadAdminChats = useCallback(async () => {
     try {
@@ -1857,20 +1858,28 @@ export default function KoraApp() {
   }, []);
 
   const loadAdmin = useCallback(async () => {
+    setAdminError(null);
     void loadErrors();
     void loadFunnel();
     void loadMoney();
     void loadAdminChats();
-    const res = await fetch("/api/admin");
-    if (res.ok) {
-      setAdminData(await res.json());
+    try {
+      const res = await fetch("/api/admin", { cache: "no-store" });
+      if (res.ok) {
+        setAdminData(await res.json());
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setAdminError(d.error || `Failed to load Admin Console (${res.status})`);
+      }
+    } catch {
+      setAdminError("Network error while loading Admin Console");
     }
     const adsRes = await fetch("/api/admin/ads");
     if (adsRes.ok) {
       const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
       setAdminAds(adsJson.campaigns || []);
     }
-  }, [loadErrors, loadFunnel, loadMoney]);
+  }, [loadErrors, loadFunnel, loadMoney, loadAdminChats]);
 
   const submitAdForm = useCallback(async (): Promise<void> => {
     setAdSaving(true);
@@ -5121,9 +5130,24 @@ export default function KoraApp() {
 
 
           {view === "admin" && !adminData && (
-            <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-zinc-400">
-              <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-              <span>Loading Admin Console…</span>
+            <div className="py-12 flex flex-col items-center justify-center gap-3 text-xs text-zinc-400">
+              {adminError ? (
+                <>
+                  <div className="text-rose-400 font-semibold">{adminError}</div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAdmin()}
+                    className="px-3 py-1.5 rounded-xl bg-zinc-800 text-zinc-200 font-semibold"
+                  >
+                    Retry
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                  <span>Loading Admin Console…</span>
+                </>
+              )}
             </div>
           )}
 
