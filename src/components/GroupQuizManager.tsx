@@ -22,6 +22,21 @@ type GameRow = {
   creator_username: string;
 };
 
+export type QuizPlayInfo = Pick<
+  GameRow,
+  | "id"
+  | "title"
+  | "mode"
+  | "status"
+  | "start_time"
+  | "ended_at"
+  | "questions_count"
+  | "player_count"
+  | "winner_username"
+  | "my_joined"
+  | "my_score"
+>;
+
 type DraftQuestion = { q: string; options: string[]; answer: number };
 
 const emptyQuestion = (): DraftQuestion => ({ q: "", options: ["", "", "", ""], answer: 0 });
@@ -47,6 +62,7 @@ export default function GroupQuizManager({
   subtle,
   inputBg,
   showToast,
+  onPlayGame,
 }: {
   conversationId: string;
   isAdmin: boolean;
@@ -54,6 +70,7 @@ export default function GroupQuizManager({
   subtle: string;
   inputBg: string;
   showToast: (msg: string) => void;
+  onPlayGame?: (game: QuizPlayInfo) => void;
 }) {
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -354,9 +371,36 @@ export default function GroupQuizManager({
                         ? `🏆 @${g.winner_username} won`
                         : g.status === "cancelled"
                           ? "cancelled"
-                          : "join from the chat banner"}
+                          : "play from here or the chat banner"}
                   </p>
                 </div>
+                {onPlayGame && g.status === "live" && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayGame(g)}
+                    className="text-[10px] font-extrabold uppercase tracking-wide text-black bg-emerald-400 hover:bg-emerald-300 px-2.5 py-1.5 rounded-lg shrink-0 active:scale-95 transition"
+                  >
+                    Play
+                  </button>
+                )}
+                {onPlayGame && g.status === "scheduled" && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayGame(g)}
+                    className="text-[10px] font-bold text-violet-300 border border-violet-500/50 px-2.5 py-1.5 rounded-lg shrink-0 active:scale-95 transition"
+                  >
+                    {g.my_joined ? "View" : "I'm in"}
+                  </button>
+                )}
+                {onPlayGame && g.status === "ended" && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayGame(g)}
+                    className="text-[10px] font-bold text-amber-300 border border-amber-500/40 px-2.5 py-1.5 rounded-lg shrink-0 active:scale-95 transition"
+                  >
+                    Results
+                  </button>
+                )}
                 {isAdmin && g.status === "scheduled" && (
                   <button type="button" onClick={() => void act(g.id, "cancel")} className="text-[10px] font-bold text-rose-400 px-2 py-1 rounded-lg hover:bg-rose-500/10 shrink-0">
                     Cancel
