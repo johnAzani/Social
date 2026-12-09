@@ -363,7 +363,6 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
             title="Admin console"
             description="Moderation, reports, platform health"
             onClick={() => {
-              props.onClose();
               props.onOpenAdmin?.();
             }}
             trailing={<Pill tone="warn">Admin</Pill>}
