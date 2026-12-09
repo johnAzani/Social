@@ -89,6 +89,8 @@ export default function WhatsAppChat({
   onOpenProfile,
   showToast,
   onOpenStore,
+  deepLink,
+  onDeepLinkConsumed,
 }: {
   me: User | null;
   dark: boolean;
@@ -102,6 +104,8 @@ export default function WhatsAppChat({
   onRequireLogin: () => void;
   onOpenProfile?: (username: string) => void;
   onOpenStore?: (storeHandle?: string) => void;
+  deepLink?: { kind: "poll" | "quiz" | "event"; id: string } | null;
+  onDeepLinkConsumed?: () => void;
   showToast: (msg: string) => void;
 }) {
   const [filter, setFilter] = useState("");
@@ -143,6 +147,10 @@ export default function WhatsAppChat({
   const [eventBanner, setEventBanner] = useState<EventPlayInfo | null>(null);
   const [eventBannerDismissed, setEventBannerDismissed] = useState<string | null>(null);
   const [eventOpen, setEventOpen] = useState(false);
+  const deepLinkRef = useRef(deepLink || null);
+  useEffect(() => {
+    deepLinkRef.current = deepLink || null;
+  }, [deepLink]);
   const [quizOpen, setQuizOpen] = useState(false);
   const [initialUnreadCount, setInitialUnreadCount] = useState(0);
 
@@ -318,7 +326,18 @@ export default function WhatsAppChat({
         const sched = list.filter((g) => g.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
         const ended = list.filter((g) => g.status === "ended" && Date.now() - Number(g.ended_at || 0) < 60 * 60 * 1000)[0];
         const pick = live || sched || ended || null;
-        if (!cancelled) setGameBanner(pick);
+        const dl = deepLinkRef.current;
+        if (dl?.kind === "quiz") {
+          const target = list.find((x) => x.id === dl.id);
+          if (target && !cancelled) {
+            setGameBanner(target);
+            setGameBannerDismissed(null);
+            setQuizOpen(true);
+            onDeepLinkConsumed?.();
+          }
+        } else if (!cancelled) {
+          setGameBanner(pick);
+        }
       } catch {
         // offline
       }
@@ -348,7 +367,18 @@ export default function WhatsAppChat({
         const sched = list.filter((p) => p.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
         const closed = list.filter((p) => p.status === "closed" && Date.now() - Number(p.end_time || 0) < 60 * 60 * 60 * 1000)[0];
         const pick = live || sched || closed || null;
-        if (!cancelled) setPollBanner(pick);
+        const dl = deepLinkRef.current;
+        if (dl?.kind === "poll") {
+          const target = list.find((x) => x.id === dl.id);
+          if (target && !cancelled) {
+            setPollBanner(target);
+            setPollBannerDismissed(null);
+            setPollOpen(true);
+            onDeepLinkConsumed?.();
+          }
+        } else if (!cancelled) {
+          setPollBanner(pick);
+        }
       } catch {
         // offline
       }
@@ -377,7 +407,18 @@ export default function WhatsAppChat({
         const open = list.find((e) => e.sales_open);
         const sched = list.filter((e) => e.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
         const pick = open || sched || null;
-        if (!cancelled) setEventBanner(pick);
+        const dl = deepLinkRef.current;
+        if (dl?.kind === "event") {
+          const target = list.find((x) => x.id === dl.id);
+          if (target && !cancelled) {
+            setEventBanner(target);
+            setEventBannerDismissed(null);
+            setEventOpen(true);
+            onDeepLinkConsumed?.();
+          }
+        } else if (!cancelled) {
+          setEventBanner(pick);
+        }
       } catch {
         // offline
       }

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CalendarDays, Plus, Loader2, ChevronDown, ChevronUp, Users2 } from "lucide-react";
+import { CalendarDays, Plus, Loader2, ChevronDown, ChevronUp, Users2, Link2 } from "lucide-react";
 
 export type EventRow = {
   id: string;
@@ -214,6 +214,16 @@ export default function GroupEventManager({
     void loadEvents();
   };
 
+  const copyLink = async (eventId: string) => {
+    const url = `${window.location.origin}/event/${eventId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Event link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
+
   const border = "border-zinc-200 dark:border-[#222e35]";
 
   return (
@@ -380,6 +390,15 @@ export default function GroupEventManager({
                     {e.my_ticket && e.my_ticket.status === "valid" ? ` · you have ${e.my_ticket.quantity} ✓` : ""}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void copyLink(e.id)}
+                  className="p-1.5 text-zinc-400 hover:text-zinc-200 shrink-0"
+                  aria-label="Copy event link"
+                  title="Copy link"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
                 {onOpenEvent && (
                   <button
                     type="button"

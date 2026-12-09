@@ -1169,6 +1169,41 @@ export default function KoraApp() {
     []
   );
 
+  // Shared links ( /?poll=<id> | /?quiz=<id> | /?event=<id> ) open the group
+  // chat and the right modal once the person is signed in and a member.
+  const [chatDeepLink, setChatDeepLink] = useState<{ kind: "poll" | "quiz" | "event"; id: string } | null>(null);
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const kind = (["poll", "quiz", "event"] as const).find((k) => sp.get(k));
+    const id = kind ? String(sp.get(kind) || "") : "";
+    if (!kind || !id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/public/shares?type=${kind}&id=${encodeURIComponent(id)}`, { cache: "no-store" });
+        if (!res.ok) {
+          showToast("That share link is invalid or expired");
+          return;
+        }
+        const d = await res.json();
+        if (cancelled) return;
+        if (!d.is_member) {
+          showToast(d.join_code ? "Join the group first to take part" : "You're not a member of that group");
+          return;
+        }
+        setActiveConvId(d.conversation_id);
+        setChatDeepLink({ kind, id });
+      } catch {
+        // offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
+
   // Handle ?invite=<code> group invite links
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4195,6 +4230,8 @@ export default function KoraApp() {
                 setActiveConvId(null);
                 void openProfile(username);
               }}
+              deepLink={chatDeepLink}
+              onDeepLinkConsumed={() => setChatDeepLink(null)}
               showToast={showToast}
             />
           )}
