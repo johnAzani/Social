@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw, Store } from "lucide-react";
 import type { User } from "./types";
 import GroupQuizManager, { type QuizPlayInfo } from "./GroupQuizManager";
+import GroupPollManager, { type PollPlayInfo } from "./GroupPollManager";
 
 type Member = {
   id: string;
@@ -59,6 +60,7 @@ export default function GroupInfoSheet({
   onOpenStore,
   showToast,
   onPlayGame,
+  onPlayPoll,
 }: {
   conversationId: string;
   me: User | null;
@@ -69,6 +71,7 @@ export default function GroupInfoSheet({
   onOpenStore?: (storeHandle?: string) => void;
   showToast: (msg: string) => void;
   onPlayGame?: (game: QuizPlayInfo) => void;
+  onPlayPoll?: (poll: PollPlayInfo) => void;
 }) {
   const [info, setInfo] = useState<GroupInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -693,6 +696,19 @@ export default function GroupInfoSheet({
                   inputBg={inputBg}
                   showToast={showToast}
                   onPlayGame={onPlayGame}
+                />
+              )}
+
+              {/* Group Polls */}
+              {info && (
+                <GroupPollManager
+                  conversationId={conversationId}
+                  isAdmin={isAdmin}
+                  dark={dark}
+                  subtle={subtle}
+                  inputBg={inputBg}
+                  showToast={showToast}
+                  onPlayPoll={onPlayPoll}
                 />
               )}
 
