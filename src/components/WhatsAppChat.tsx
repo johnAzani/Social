@@ -28,6 +28,7 @@ import {
   Flag,
   Ban,
   MoreVertical,
+  Pencil,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
@@ -50,6 +51,8 @@ interface ListedGame {
 }
 
 const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
+/** WhatsApp allows editing your own message for ~15 minutes after sending. */
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 function fmtTime(ts: number): string {
   const d = new Date(ts);
@@ -436,6 +439,40 @@ export default function WhatsAppChat({
     }
   };
 
+  const [editingMsg, setEditingMsg] = useState<Message | null>(null);
+
+  const saveEdit = async () => {
+    if (!activeConvId || !editingMsg) return;
+    const content = msgText.trim();
+    if (!content) {
+      showToast("Edited message can't be empty");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages/${editingMsg.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      if (res.ok) {
+        setEditingMsg(null);
+        setMsgText("");
+        onReloadMessages(activeConvId);
+        onReloadConversations();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || "Failed to edit message");
+      }
+    } catch {
+      showToast("Network error");
+    }
+  };
+
+  // Leaving a chat abandons any in-progress edit (the draft would leak across chats)
+  useEffect(() => {
+    setEditingMsg(null);
+  }, [activeConvId]);
+
   const deleteMessageWithScope = async (messageId: string, scope: "me" | "everyone") => {
     if (!activeConvId) return;
     try {
@@ -485,6 +522,10 @@ export default function WhatsAppChat({
 
   // Single entry point for sending the current draft (tap Send, Enter key, or Gboard send key)
   const submitDraft = () => {
+    if (editingMsg) {
+      void saveEdit();
+      return;
+    }
     const text = msgText.trim();
     if (!text) {
       inputRef.current?.focus();
@@ -1220,6 +1261,7 @@ export default function WhatsAppChat({
                         )}
 
                         <div className="flex items-center justify-end gap-1 text-[10px] opacity-75 mt-1">
+                          {Number(m.edited_at) > 0 && <span className="italic">edited</span>}
                           <span>{fmtTime(m.created_at)}</span>
                           {mine && (
                             m.status === "read" ? (
@@ -1270,6 +1312,23 @@ export default function WhatsAppChat({
                           >
                             <Reply className="w-3.5 h-3.5" />
                           </button>
+                          {mine &&
+                            Number(m.is_system) !== 1 &&
+                            Date.now() - m.created_at < EDIT_WINDOW_MS && (
+                              <button
+                                onClick={() => {
+                                  setEditingMsg(m);
+                                  setMsgText(m.content || "");
+                                  setSelectedMsgId(null);
+                                  inputRef.current?.focus();
+                                }}
+                                title="Edit"
+                                aria-label="Edit message"
+                                className="p-1 text-zinc-300 dark:text-zinc-400"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           <button
                             onClick={() => {
                               setForwardMsg(m);
@@ -1350,6 +1409,27 @@ export default function WhatsAppChat({
                   Only <span className="font-semibold text-emerald-500">admins</span> can send messages
                 </div>
               ) : (
+              <>
+              {editingMsg && (
+                <div className="px-4 py-2 flex items-center justify-between gap-2 border-t text-xs bg-[#efeae2] border-zinc-200 dark:bg-[#0b141a] dark:border-[#222e35]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Pencil className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span className="font-semibold text-emerald-500 shrink-0">Editing message</span>
+                    <span className="truncate text-zinc-500 dark:text-zinc-400">{editingMsg.content}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMsg(null);
+                      setMsgText("");
+                    }}
+                    aria-label="Cancel editing"
+                    className="p-1 text-zinc-500 hover:text-zinc-300 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1445,6 +1525,7 @@ export default function WhatsAppChat({
                   </button>
                 )}
               </form>
+              </>
               )}
             </>
           )}

@@ -169,6 +169,10 @@ export interface Message {
   /** WhatsApp-style centred system event ("~ Name joined using a group link."). */
   is_system?: number;
   system_type?: string;
+  /** >0 when the sender edited this message; chat shows an "edited" label. */
+  edited_at?: number;
+  /** Admin-only audit trail (before → after); never sent to regular members. */
+  edits?: Array<{ content_before: string; content_after: string; created_at: number }>;
   pinned_at?: number;
   pinned_by?: string;
   created_at: number;
