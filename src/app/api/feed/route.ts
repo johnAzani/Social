@@ -340,6 +340,10 @@ export async function GET(req: Request) {
       const hay = `${viewerBio} ${String(rec.content || "").toLowerCase()}`;
       if (ints.length > 0 && !ints.some((i) => hay.includes(i))) return 0;
       const tier = String(rec.boost_tier || "72h");
+      if (tier.startsWith("custom:")) {
+        const cents = Number(tier.slice(7)) || 300;
+        return Math.min(250, Math.max(35, Math.round(cents / 10) + 25));
+      }
       return tier === "24h" ? 35 : tier === "7d" ? 80 : 55;
     };
     const trendScore = (rec: Record<string, unknown>) => {

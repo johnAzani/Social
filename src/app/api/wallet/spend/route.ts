@@ -181,8 +181,11 @@ export async function POST(req: NextRequest) {
     await db.run("UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ?", base + PRO_PERIOD_MS, now, user.id);
   } else if (type === "boost" && postId) {
     const tier = String(body.boost_tier || "72h");
+    const storedTier = tier === "custom" ? `custom:${amountCents}` : tier;
     const durationMs =
-      tier === "24h"
+      tier === "custom"
+        ? Math.min(30, Math.max(1, Math.round(amountCents / 100))) * 24 * 60 * 60 * 1000
+        : tier === "24h"
         ? 24 * 60 * 60 * 1000
         : tier === "7d"
         ? 7 * 24 * 60 * 60 * 1000
@@ -196,7 +199,7 @@ export async function POST(req: NextRequest) {
        SET boosted_until = ?, boost_tier = ?, boost_target_locations = ?, boost_target_interests = ?, boost_target_audience = ?
        WHERE id = ?`,
       now + durationMs,
-      tier,
+      storedTier,
       targetLocations,
       targetInterests,
       targetAudience,
