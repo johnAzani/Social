@@ -5120,6 +5120,7 @@ export default function KoraApp() {
               onDeleteAccount={confirmDeleteAccount}
               onOpenWallet={() => setSettingsPage("wallet")}
               onOpenAdmin={() => {
+                setSettingsReturnView("admin");
                 setView("admin");
                 void loadAdmin();
               }}
