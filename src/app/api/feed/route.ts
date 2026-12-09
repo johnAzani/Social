@@ -327,12 +327,27 @@ export async function GET(req: Request) {
     };
     const keywords = activeCountry !== "GLOBAL" ? COUNTRY_KEYWORDS[activeCountry] || [] : [];
     const now = Date.now();
+    const viewerLoc = String((me as { location?: string } | null)?.location || "").toLowerCase();
+    const viewerBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
+    const boostPoints = (rec: Record<string, unknown>) => {
+      if (Number(rec.boosted_until || 0) <= now) return 0;
+      const aud = String(rec.boost_target_audience || "all").toLowerCase();
+      if (aud === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) return 0;
+      if (aud === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) return 0;
+      const locs = String(rec.boost_target_locations || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (locs.length > 0 && (!viewerLoc || !locs.some((l) => viewerLoc.includes(l)))) return 0;
+      const ints = String(rec.boost_target_interests || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const hay = `${viewerBio} ${String(rec.content || "").toLowerCase()}`;
+      if (ints.length > 0 && !ints.some((i) => hay.includes(i))) return 0;
+      const tier = String(rec.boost_tier || "72h");
+      return tier === "24h" ? 35 : tier === "7d" ? 80 : 55;
+    };
     const trendScore = (rec: Record<string, unknown>) => {
       const base =
         Number(rec.like_count || 0) * 1.5 +
         Number(rec.comment_count || 0) * 2.5 +
         Number(rec.repost_count || 0) * 3 +
-        (Number(rec.boosted_until || 0) > now ? 50 : 0) +
+        boostPoints(rec) +
         1;
       const hay = `${String(rec.author_location || "")} ${String(rec.content || "")}`.toLowerCase();
       const localBoost = keywords.length > 0 && keywords.some((k) => hay.includes(k)) ? 3 : 1;

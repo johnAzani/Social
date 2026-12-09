@@ -356,6 +356,11 @@ export default function KoraApp() {
   const [createCircleOpen, setCreateCircleOpen] = useState(false);
   const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
   const [tipAmount, setTipAmount] = useState(500);
+  const [boostModalPostId, setBoostModalPostId] = useState<string | null>(null);
+  const [boostTier, setBoostTier] = useState<"24h" | "72h" | "7d">("72h");
+  const [boostLocations, setBoostLocations] = useState("");
+  const [boostInterests, setBoostInterests] = useState("");
+  const [boostAudience, setBoostAudience] = useState<"all" | "verified" | "pro">("all");
   const [paying, setPaying] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [fundAmount, setFundAmount] = useState<number>(5); // in local currency units
@@ -3294,7 +3299,13 @@ export default function KoraApp() {
 
         {view === "profile" && me && me.id === post.author_id && (
           <button
-            onClick={() => spendFromWallet({ type: "boost", postId: post.id })}
+            onClick={() => {
+              setBoostTier("72h");
+              setBoostLocations("");
+              setBoostInterests("");
+              setBoostAudience("all");
+              setBoostModalPostId(post.id);
+            }}
             disabled={paying}
             className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition disabled:opacity-60"
             title="Boost for 72h from your Kora Wallet"
@@ -7584,6 +7595,91 @@ export default function KoraApp() {
         onRequestPermission={requestNotifPermission}
         onRecheck={recheckNotifPermission}
       />
+
+      {boostModalPostId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setBoostModalPostId(null)}
+        >
+          <div
+            className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl ${cardBg}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-1.5">⚡ Boost Post</h3>
+              <button
+                type="button"
+                onClick={() => setBoostModalPostId(null)}
+                className="px-2 py-1 rounded-lg text-xs text-zinc-400 hover:text-zinc-200"
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: "24h" as const, label: "24h", price: "$1" },
+                { id: "72h" as const, label: "3 days", price: "$3" },
+                { id: "7d" as const, label: "7 days", price: "$7" },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setBoostTier(t.id)}
+                  className={`py-2 px-2 rounded-xl border text-xs font-semibold transition ${
+                    boostTier === t.id
+                      ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                      : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <div>{t.label}</div>
+                  <div className="text-sm font-bold">{t.price}</div>
+                </button>
+              ))}
+            </div>
+            <div className="space-y-2">
+              <input
+                value={boostLocations}
+                onChange={(e) => setBoostLocations(e.target.value)}
+                placeholder="Target locations (optional, e.g. Abuja, Lagos)"
+                className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+              />
+              <input
+                value={boostInterests}
+                onChange={(e) => setBoostInterests(e.target.value)}
+                placeholder="Target interests (optional, e.g. tech, music)"
+                className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+              />
+              <select
+                value={boostAudience}
+                onChange={(e) => setBoostAudience(e.target.value as "all" | "verified" | "pro")}
+                className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+              >
+                <option value="all">Audience: All users</option>
+                <option value="verified">Audience: Verified users</option>
+                <option value="pro">Audience: Pro subscribers</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const pid = boostModalPostId;
+                setBoostModalPostId(null);
+                await spendFromWallet({
+                  type: "boost",
+                  postId: pid,
+                  boost_tier: boostTier,
+                  target_locations: boostLocations,
+                  target_interests: boostInterests,
+                  target_audience: boostAudience,
+                } as Parameters<typeof spendFromWallet>[0]);
+              }}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
+            >
+              Boost now ({boostTier === "24h" ? "$1.00" : boostTier === "7d" ? "$7.00" : "$3.00"} from Wallet)
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       {toast && (

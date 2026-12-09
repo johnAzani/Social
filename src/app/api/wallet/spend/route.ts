@@ -28,7 +28,10 @@ export async function POST(req: NextRequest) {
   if (type === "pro_subscription") {
     amountCents = 200; // $2.00 — 30 days of the Kora Pro badge
   } else if (type === "boost") {
-    amountCents = 100; // $1.00 — 72h boost
+    const tier = String(body.boost_tier || "72h");
+    if (tier === "24h") amountCents = 100;
+    else if (tier === "7d") amountCents = 700;
+    else amountCents = 300; // 72h default
     if (!postId) return NextResponse.json({ error: "postId required" }, { status: 400 });
   } else if (type === "tip") {
     amountCents = Math.max(100, Math.min(50000000, Math.round(Number(body.amount) || 100)));
@@ -177,7 +180,28 @@ export async function POST(req: NextRequest) {
     const base = Math.max(now, Number(row?.pro_until || 0));
     await db.run("UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ?", base + PRO_PERIOD_MS, now, user.id);
   } else if (type === "boost" && postId) {
-    await db.run("UPDATE posts SET boosted_until = ? WHERE id = ?", now + 72 * 60 * 60 * 1000, postId);
+    const tier = String(body.boost_tier || "72h");
+    const durationMs =
+      tier === "24h"
+        ? 24 * 60 * 60 * 1000
+        : tier === "7d"
+        ? 7 * 24 * 60 * 60 * 1000
+        : 72 * 60 * 60 * 1000;
+    const targetLocations = String(body.target_locations || "").trim().slice(0, 300);
+    const targetInterests = String(body.target_interests || "").trim().slice(0, 300);
+    const rawAud = String(body.target_audience || "all").trim().toLowerCase();
+    const targetAudience = rawAud === "verified" || rawAud === "pro" ? rawAud : "all";
+    await db.run(
+      `UPDATE posts
+       SET boosted_until = ?, boost_tier = ?, boost_target_locations = ?, boost_target_interests = ?, boost_target_audience = ?
+       WHERE id = ?`,
+      now + durationMs,
+      tier,
+      targetLocations,
+      targetInterests,
+      targetAudience,
+      postId
+    );
   } else if (type === "tip" && recipientId) {
     await db.run(
       "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
