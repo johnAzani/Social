@@ -357,7 +357,8 @@ export default function KoraApp() {
   const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
   const [tipAmount, setTipAmount] = useState(500);
   const [boostModalPostId, setBoostModalPostId] = useState<string | null>(null);
-  const [boostTier, setBoostTier] = useState<"24h" | "72h" | "7d">("72h");
+  const [boostTier, setBoostTier] = useState<"24h" | "72h" | "7d" | "custom">("72h");
+  const [boostCustomDollars, setBoostCustomDollars] = useState("10");
   const [boostLocations, setBoostLocations] = useState("");
   const [boostInterests, setBoostInterests] = useState("");
   const [boostAudience, setBoostAudience] = useState<"all" | "verified" | "pro">("all");
@@ -7663,11 +7664,13 @@ export default function KoraApp() {
               type="button"
               onClick={async () => {
                 const pid = boostModalPostId;
+                const customCents = Math.max(100, Math.min(50000, Math.round(Number(boostCustomDollars || 10) * 100)));
                 setBoostModalPostId(null);
                 await spendFromWallet({
                   type: "boost",
                   postId: pid,
                   boost_tier: boostTier,
+                  amount: boostTier === "custom" ? customCents : undefined,
                   target_locations: boostLocations,
                   target_interests: boostInterests,
                   target_audience: boostAudience,
@@ -7675,7 +7678,15 @@ export default function KoraApp() {
               }}
               className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
             >
-              Boost now ({boostTier === "24h" ? "$1.00" : boostTier === "7d" ? "$7.00" : "$3.00"} from Wallet)
+              Boost now (
+              {boostTier === "custom"
+                ? `$${Math.max(1, Math.min(500, Math.round(Number(boostCustomDollars || 10)))).toFixed(2)}`
+                : boostTier === "24h"
+                ? "$1.00"
+                : boostTier === "7d"
+                ? "$7.00"
+                : "$3.00"}{" "}
+              from Wallet)
             </button>
           </div>
         </div>
