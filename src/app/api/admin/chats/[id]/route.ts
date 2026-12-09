@@ -59,5 +59,37 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     id
   );
 
-  return NextResponse.json({ conversation, members, messages });
+  // Moderation audit trail: what each edited message said before, in order.
+  const typed = messages as Array<Record<string, unknown>>;
+  const editedIds = typed
+    .filter((r) => Number(r.edited_at || 0) > 0)
+    .map((r) => String(r.id));
+  const editsByMsg: Record<
+    string,
+    Array<{ content_before: string; content_after: string; created_at: number }>
+  > = {};
+  if (editedIds.length > 0) {
+    const placeholders = editedIds.map(() => "?").join(", ");
+    const edits = await db.all<{
+      message_id: string;
+      content_before: string;
+      content_after: string;
+      created_at: number;
+    }>(
+      `SELECT message_id, content_before, content_after, created_at
+       FROM message_edits WHERE message_id IN (${placeholders})
+       ORDER BY created_at ASC`,
+      ...editedIds
+    );
+    for (const e of edits) {
+      (editsByMsg[e.message_id] ||= []).push({
+        content_before: e.content_before,
+        content_after: e.content_after,
+        created_at: Number(e.created_at),
+      });
+    }
+  }
+  const withEdits = typed.map((r) => ({ ...r, edits: editsByMsg[String(r.id)] || [] }));
+
+  return NextResponse.json({ conversation, members, messages: withEdits });
 }

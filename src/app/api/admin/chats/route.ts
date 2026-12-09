@@ -26,7 +26,7 @@ export async function GET() {
             COALESCE(c.updated_at, c.created_at) as updated_at,
             (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) as member_count,
             (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as message_count,
-            (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
+            (SELECT CASE WHEN COALESCE(m.is_deleted, 0) = 1 OR COALESCE(m.deleted_for_everyone, 0) = 1 THEN '🚫 deleted: ' || m.content ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
             (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at,
             (SELECT GROUP_CONCAT(u.display_name || ' (@' || u.username || ')', ', ')
              FROM conversation_members cm

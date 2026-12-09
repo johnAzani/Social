@@ -26,7 +26,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
             COALESCE(u.avatar_url, '') as sender_avatar,
             COALESCE(cm.is_admin, 0) as sender_is_admin,
             CASE WHEN COALESCE(c.created_by, '') = m.sender_id THEN 1 ELSE 0 END as sender_is_owner,
-            rm.content as reply_to_content, ru.display_name as reply_to_sender
+            CASE WHEN COALESCE(rm.is_deleted, 0) = 1 OR COALESCE(rm.deleted_for_everyone, 0) = 1 THEN '' ELSE rm.content END as reply_to_content, ru.display_name as reply_to_sender
      FROM messages m
      JOIN users u ON u.id = m.sender_id
      JOIN conversations c ON c.id = m.conversation_id
@@ -63,9 +63,18 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     const status =
       maxReadAt >= createdAt ? "read" : maxSeenAt >= createdAt ? "delivered" : "sent";
     const isOpenedViewOnce = Number(row.view_once || 0) === 1 && Number(row.view_once_opened_at || 0) > 0;
+    // Delete-for-everyone now retains the stored content so moderators can still
+    // read it in the Admin console — members must never receive it: the chat
+    // renders the "This message was deleted" tombstone from the flags alone.
+    const goneForEveryone =
+      Number((m as { is_deleted?: number }).is_deleted || 0) === 1 ||
+      Number((m as { deleted_for_everyone?: number }).deleted_for_everyone || 0) === 1;
     return {
       ...m,
-      media_url: isOpenedViewOnce ? "" : row.media_url,
+      content: goneForEveryone ? "" : (m as { content?: string }).content,
+      media_url: goneForEveryone || isOpenedViewOnce ? "" : row.media_url,
+      media_mime: goneForEveryone ? "" : (m as { media_mime?: string }).media_mime,
+      reactions: goneForEveryone ? "{}" : (m as { reactions?: string }).reactions,
       status,
     };
   });
@@ -158,7 +167,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   const msg = await db.get(
     `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
-            rm.content as reply_to_content, ru.display_name as reply_to_sender
+            CASE WHEN COALESCE(rm.is_deleted, 0) = 1 OR COALESCE(rm.deleted_for_everyone, 0) = 1 THEN '' ELSE rm.content END as reply_to_content, ru.display_name as reply_to_sender
      FROM messages m
      JOIN users u ON u.id = m.sender_id
      LEFT JOIN messages rm ON rm.id = m.reply_to_id
@@ -260,7 +269,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       }
     }
     await db.run(
-      "UPDATE messages SET content = '', media_url = '', media_mime = '', is_deleted = 1 WHERE id = ?",
+      "UPDATE messages SET is_deleted = 1, deleted_for_everyone = 1 WHERE id = ?",
       messageId
     );
     return NextResponse.json({ ok: true });
@@ -367,7 +376,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
     }
     await db.run(
       `UPDATE messages
-       SET is_deleted = 1, deleted_for_everyone = 1, content = '', media_url = '', media_mime = ''
+       SET is_deleted = 1, deleted_for_everyone = 1
        WHERE id = ? AND conversation_id = ?`,
       messageId,
       id

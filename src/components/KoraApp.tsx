@@ -5284,7 +5284,27 @@ export default function KoraApp() {
                               </div>
                             )}
                             {m.is_deleted || Number(m.deleted_for_everyone) === 1 ? (
-                              <span className="italic text-zinc-500">🚫 This message was deleted</span>
+                              // Deletion hides the message from participants, not from
+                              // moderation: admins still see what was actually written.
+                              <>
+                                <span className="inline-block mb-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-semibold">
+                                  🚫 deleted for everyone — content retained for moderation
+                                </span>
+                                {m.media_url && m.media_mime?.startsWith("image/") && (
+                                  <img src={m.media_url} alt="deleted attachment" className="rounded-lg max-h-52 mb-1.5 object-cover opacity-70" />
+                                )}
+                                {m.media_url && m.media_mime?.startsWith("video/") && (
+                                  <video src={m.media_url} controls playsInline className="rounded-lg max-h-52 mb-1.5 opacity-70" />
+                                )}
+                                {m.media_url && m.media_mime?.startsWith("audio/") && (
+                                  <audio src={m.media_url} controls className="w-56 h-8 mb-1 opacity-70" />
+                                )}
+                                {m.content ? (
+                                  <div className="text-zinc-400 line-through whitespace-pre-wrap break-words">{m.content}</div>
+                                ) : (
+                                  !m.media_url && <span className="italic text-zinc-500">no content stored</span>
+                                )}
+                              </>
                             ) : (
                               <>
                                 {m.media_url && m.media_mime?.startsWith("image/") && (
@@ -5300,6 +5320,26 @@ export default function KoraApp() {
                                   <div className="text-zinc-100 whitespace-pre-wrap break-words">{m.content}</div>
                                 )}
                               </>
+                            )}
+                            {Number(m.edited_at) > 0 && (
+                              <div className="mt-1.5 pt-1.5 border-t border-zinc-800 text-[11px] text-zinc-400 space-y-0.5">
+                                <div className="font-semibold text-amber-400">✏️ edited</div>
+                                {(m.edits || []).length > 0 && (
+                                  <>
+                                    <div>
+                                      <span className="text-zinc-500">original: </span>
+                                      <span className="line-through">{m.edits?.[0]?.content_before || "(empty)"}</span>
+                                    </div>
+                                    {(m.edits || []).map((e, i) => (
+                                      <div key={i}>
+                                        <span className="text-zinc-500">edited to: </span>
+                                        {e.content_after}
+                                        <span className="text-zinc-600"> · {new Date(e.created_at).toLocaleString()}</span>
+                                      </div>
+                                    ))}
+                                  </>
+                                )}
+                              </div>
                             )}
                           </div>
                           )
