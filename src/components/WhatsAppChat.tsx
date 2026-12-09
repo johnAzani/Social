@@ -23,6 +23,7 @@ import {
   Brain,
   BarChart3,
   CalendarDays,
+  ArrowDown,
   Forward,
   Loader2,
   Store,
@@ -72,7 +73,7 @@ function fmtDateLabel(ts: number): string {
   const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   if (target === today) return "Today";
   if (target === today - 86400000) return "Yesterday";
-  return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
 }
 
 export default function WhatsAppChat({
@@ -197,6 +198,15 @@ export default function WhatsAppChat({
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // WhatsApp opens a chat with unreads AT the first unread message (pill on top),
+  // not at the bottom — this tracks whether that initial landing happened yet.
+  const initialScrollDoneFor = useRef<string | null>(null);
+  const jumpVisibleRef = useRef(false);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
+
+  useEffect(() => {
+    initialScrollDoneFor.current = null;
+  }, [activeConvId]);
 
   const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current;
@@ -212,6 +222,7 @@ export default function WhatsAppChat({
     const el = messagesContainerRef.current;
     if (!el || !activeConvId || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
+      if (initialScrollDoneFor.current !== activeConvId) return;
       el.scrollTop = el.scrollHeight;
     });
     ro.observe(el);
@@ -230,7 +241,10 @@ export default function WhatsAppChat({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const vv = window.visualViewport;
-    const onViewportChange = () => scrollToBottom();
+    const onViewportChange = () => {
+      if (initialScrollDoneFor.current !== activeConvId) return;
+      scrollToBottom();
+    };
     vv?.addEventListener("resize", onViewportChange);
     window.addEventListener("resize", onViewportChange);
     return () => {
@@ -505,8 +519,38 @@ export default function WhatsAppChat({
   };
 
   useEffect(() => {
+    if (initialScrollDoneFor.current !== activeConvId) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, activeConvId]);
+
+  // One-time landing per opened chat: first unread message (WhatsApp behaviour),
+  // otherwise the bottom of the thread.
+  useEffect(() => {
+    if (!activeConvId || messages.length === 0) return;
+    if (initialScrollDoneFor.current === activeConvId) return;
+    initialScrollDoneFor.current = activeConvId;
+    if (initialUnreadCount > 0) {
+      let remaining = initialUnreadCount;
+      let firstUnreadIdx = -1;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].sender_id !== me?.id && Number(messages[i].is_system) !== 1) {
+          firstUnreadIdx = i;
+          remaining--;
+          if (remaining <= 0) break;
+        }
+      }
+      if (firstUnreadIdx >= 0) {
+        const el = document.getElementById(`msg-${messages[firstUnreadIdx].id}`);
+        const container = messagesContainerRef.current;
+        if (el && container) {
+          const elTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+          container.scrollTop = Math.max(0, elTop - 48);
+          return;
+        }
+      }
+    }
+    scrollToBottom();
+  }, [messages, activeConvId, initialUnreadCount, me, scrollToBottom]);
 
   if (!me) {
     return (
@@ -1184,6 +1228,14 @@ export default function WhatsAppChat({
               {/* Messages List */}
               <div
                 ref={messagesContainerRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const away = el.scrollHeight - el.scrollTop - el.clientHeight > 240;
+                  if (away !== jumpVisibleRef.current) {
+                    jumpVisibleRef.current = away;
+                    setShowJumpBottom(away);
+                  }
+                }}
                 style={{
                   backgroundImage: "url('/chat-bg-light.jpg') dark:url('/chat-bg-dark.jpg')",
                   backgroundSize: "cover",
@@ -1518,6 +1570,23 @@ export default function WhatsAppChat({
                   );
                 });
                 })()}
+                {showJumpBottom && (
+                  <div className="sticky bottom-24 -mb-12 flex justify-end pointer-events-none z-20">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        scrollToBottom();
+                        jumpVisibleRef.current = false;
+                        setShowJumpBottom(false);
+                      }}
+                      aria-label="Jump to latest messages"
+                      title="Jump to latest"
+                      className="pointer-events-auto mr-1 w-10 h-10 rounded-full bg-zinc-800/95 border border-zinc-700 text-zinc-200 shadow-lg flex items-center justify-center active:scale-95 transition"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
                 <div ref={bottomRef} />
               </div>
 
