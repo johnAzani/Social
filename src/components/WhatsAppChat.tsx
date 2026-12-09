@@ -22,6 +22,7 @@ import {
   Trophy,
   Brain,
   BarChart3,
+  CalendarDays,
   Forward,
   Loader2,
   Store,
@@ -37,6 +38,8 @@ import { queueOfflineMessage } from "@/lib/offlineCache";
 import GroupInfoSheet from "./GroupInfoSheet";
 import PollModal from "./PollModal";
 import type { PollPlayInfo } from "./GroupPollManager";
+import EventModal from "./EventModal";
+import type { EventPlayInfo } from "./GroupEventManager";
 import QuizGameModal from "./QuizGameModal";
 
 interface ListedGame {
@@ -137,6 +140,9 @@ export default function WhatsAppChat({
   const [pollBanner, setPollBanner] = useState<PollPlayInfo | null>(null);
   const [pollBannerDismissed, setPollBannerDismissed] = useState<string | null>(null);
   const [pollOpen, setPollOpen] = useState(false);
+  const [eventBanner, setEventBanner] = useState<EventPlayInfo | null>(null);
+  const [eventBannerDismissed, setEventBannerDismissed] = useState<string | null>(null);
+  const [eventOpen, setEventOpen] = useState(false);
   const [quizOpen, setQuizOpen] = useState(false);
   const [initialUnreadCount, setInitialUnreadCount] = useState(0);
 
@@ -355,6 +361,35 @@ export default function WhatsAppChat({
     };
   }, [activeConvId, activeConv?.is_group, me]);
 
+  // Events: tickets on sale first, then the next scheduled one
+  useEffect(() => {
+    if (!activeConvId || !activeConv?.is_group || !me) {
+      setEventBanner(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/group-events?conversation_id=${encodeURIComponent(activeConvId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = (data.events || []) as EventPlayInfo[];
+        const open = list.find((e) => e.sales_open);
+        const sched = list.filter((e) => e.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
+        const pick = open || sched || null;
+        if (!cancelled) setEventBanner(pick);
+      } catch {
+        // offline
+      }
+    };
+    void load();
+    const t = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [activeConvId, activeConv?.is_group, me]);
+
   const pinnedMessages = React.useMemo(
     () =>
       Boolean(activeConv?.is_group)
@@ -420,6 +455,12 @@ export default function WhatsAppChat({
     setPollBannerDismissed(null);
     setPollBanner(poll);
     setPollOpen(true);
+  };
+
+  const openEvent = (event: EventPlayInfo) => {
+    setEventBannerDismissed(null);
+    setEventBanner(event);
+    setEventOpen(true);
   };
 
   useEffect(() => {
@@ -1507,6 +1548,51 @@ export default function WhatsAppChat({
                 </div>
               )}
 
+              {/* Group event banner */}
+              {eventBanner && eventBanner.id !== eventBannerDismissed && (
+                <div
+                  className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
+                    "bg-amber-50 border-amber-200 dark:bg-amber-950/50 dark:border-amber-800/50"
+                  }`}
+                >
+                  {eventBanner.sales_open ? (
+                    <span className="relative flex h-2.5 w-2.5 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                    </span>
+                  ) : (
+                    <CalendarDays className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className={`text-[9px] font-bold uppercase tracking-wide ${eventBanner.sales_open ? "text-emerald-400" : "text-amber-400"}`}>
+                      {eventBanner.sales_open ? "Event tickets on sale" : "Event scheduled"}
+                    </div>
+                    <div className={`text-[11px] truncate ${"text-zinc-800 dark:text-zinc-100"}`}>
+                      <span className="font-semibold">{eventBanner.title}</span>
+                      <span className="opacity-80">
+                        {" "}
+                        · {eventBanner.price_cents > 0 ? `$${(eventBanner.price_cents / 100).toFixed(2)}` : "free"} · {eventBanner.tickets_sold}/{eventBanner.total_tickets > 0 ? eventBanner.total_tickets : "∞"} sold
+                      </span>
+                    </div>
+                    <div className="text-[9.5px] text-amber-300/90">
+                      {new Date(eventBanner.start_time).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      {eventBanner.location ? ` · ${eventBanner.location}` : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openEvent(eventBanner)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold uppercase tracking-wide shrink-0 active:scale-95 transition ${
+                      eventBanner.sales_open
+                        ? "bg-emerald-500 hover:bg-emerald-400 text-black"
+                        : "border border-amber-500/50 text-amber-300"
+                    }`}
+                  >
+                    {eventBanner.sales_open ? (eventBanner.my_ticket?.status === "valid" ? "My ticket" : "Tickets") : "View"}
+                  </button>
+                </div>
+              )}
+
               {/* Authentic WhatsApp Bottom Input Bar */}
               {Boolean(activeConv.is_group) && Boolean(activeConv.only_admins_send) && !Boolean(activeConv.i_am_admin) ? (
                 <div
@@ -1792,6 +1878,20 @@ export default function WhatsAppChat({
             setGroupInfoOpen(false);
             playPoll(p);
           }}
+          onOpenEvent={(e) => {
+            setGroupInfoOpen(false);
+            openEvent(e);
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Group event (opened from the banner or Group Info) */}
+      {eventOpen && eventBanner && activeConvId && (
+        <EventModal
+          eventId={eventBanner.id}
+          dark={dark}
+          onClose={() => setEventOpen(false)}
           showToast={showToast}
         />
       )}
