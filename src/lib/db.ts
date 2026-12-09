@@ -856,6 +856,26 @@ async function initSchema(db: DbClient) {
       content_after TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS group_polls (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      title TEXT NOT NULL,
+      options TEXT NOT NULL DEFAULT '[]',
+      allow_multiple INTEGER NOT NULL DEFAULT 0,
+      start_time INTEGER NOT NULL DEFAULT 0,
+      end_time INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      announced_at INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS group_poll_votes (
+      poll_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      option_index INTEGER NOT NULL,
+      voted_at INTEGER NOT NULL,
+      PRIMARY KEY (poll_id, user_id, option_index)
+    )`,
     `CREATE TABLE IF NOT EXISTS message_deletions (
       message_id TEXT NOT NULL,
       user_id TEXT NOT NULL,

@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Trophy,
   Brain,
+  BarChart3,
   Forward,
   Loader2,
   Store,
@@ -34,6 +35,8 @@ import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { queueOfflineMessage } from "@/lib/offlineCache";
 import GroupInfoSheet from "./GroupInfoSheet";
+import PollModal from "./PollModal";
+import type { PollPlayInfo } from "./GroupPollManager";
 import QuizGameModal from "./QuizGameModal";
 
 interface ListedGame {
@@ -131,6 +134,9 @@ export default function WhatsAppChat({
   const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
   const [gameBanner, setGameBanner] = useState<ListedGame | null>(null);
   const [gameBannerDismissed, setGameBannerDismissed] = useState<string | null>(null);
+  const [pollBanner, setPollBanner] = useState<PollPlayInfo | null>(null);
+  const [pollBannerDismissed, setPollBannerDismissed] = useState<string | null>(null);
+  const [pollOpen, setPollOpen] = useState(false);
   const [quizOpen, setQuizOpen] = useState(false);
   const [initialUnreadCount, setInitialUnreadCount] = useState(0);
 
@@ -319,6 +325,36 @@ export default function WhatsAppChat({
     };
   }, [activeConvId, activeConv?.is_group, me]);
 
+  // Polls get the same treatment: live first, then the next scheduled, then a fresh result
+  useEffect(() => {
+    if (!activeConvId || !activeConv?.is_group || !me) {
+      setPollBanner(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/group-polls?conversation_id=${encodeURIComponent(activeConvId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = (data.polls || []) as PollPlayInfo[];
+        const live = list.find((p) => p.status === "live");
+        const sched = list.filter((p) => p.status === "scheduled").sort((a, b) => a.start_time - b.start_time)[0];
+        const closed = list.filter((p) => p.status === "closed" && Date.now() - Number(p.end_time || 0) < 60 * 60 * 60 * 1000)[0];
+        const pick = live || sched || closed || null;
+        if (!cancelled) setPollBanner(pick);
+      } catch {
+        // offline
+      }
+    };
+    void load();
+    const t = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [activeConvId, activeConv?.is_group, me]);
+
   const pinnedMessages = React.useMemo(
     () =>
       Boolean(activeConv?.is_group)
@@ -378,6 +414,12 @@ export default function WhatsAppChat({
   const joinAndPlay = async () => {
     if (!gameBanner) return;
     await playGame(gameBanner);
+  };
+
+  const playPoll = (poll: PollPlayInfo) => {
+    setPollBannerDismissed(null);
+    setPollBanner(poll);
+    setPollOpen(true);
   };
 
   useEffect(() => {
@@ -1408,6 +1450,63 @@ export default function WhatsAppChat({
                 </div>
               )}
 
+              {/* Group poll banner */}
+              {pollBanner && pollBanner.id !== pollBannerDismissed && (
+                <div
+                  className={`relative z-10 flex items-center gap-2 px-3 py-1.5 border-b ${
+                    "bg-sky-50 border-sky-200 dark:bg-sky-950/60 dark:border-sky-800/50"
+                  }`}
+                >
+                  {pollBanner.status === "live" ? (
+                    <span className="relative flex h-2.5 w-2.5 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                    </span>
+                  ) : (
+                    <BarChart3 className="w-4 h-4 text-sky-400 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className={`text-[9px] font-bold uppercase tracking-wide ${pollBanner.status === "live" ? "text-emerald-400" : "text-sky-400"}`}>
+                      {pollBanner.status === "live" ? "Poll voting open" : pollBanner.status === "scheduled" ? "Poll scheduled" : "Poll closed"}
+                    </div>
+                    <div className={`text-[11px] truncate ${"text-zinc-800 dark:text-zinc-100"}`}>
+                      <span className="font-semibold">{pollBanner.title}</span>
+                      <span className="opacity-80">
+                        {" "}
+                        · {pollBanner.options.length} options · {pollBanner.voter_count} voted
+                      </span>
+                    </div>
+                    {pollBanner.status === "scheduled" && (
+                      <div className="text-[9.5px] text-sky-300/90">
+                        {new Date(pollBanner.start_time).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      </div>
+                    )}
+                  </div>
+                  {pollBanner.status === "closed" || pollBanner.status === "cancelled" ? (
+                    <button
+                      type="button"
+                      onClick={() => setPollBannerDismissed(pollBanner.id)}
+                      className="p-1 text-zinc-400 hover:text-zinc-200"
+                      aria-label="Dismiss poll result"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => playPoll(pollBanner)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold uppercase tracking-wide shrink-0 active:scale-95 transition ${
+                        pollBanner.status === "live"
+                          ? "bg-emerald-500 hover:bg-emerald-400 text-black"
+                          : "border border-sky-500/50 text-sky-300"
+                      }`}
+                    >
+                      {pollBanner.status === "live" ? (pollBanner.my_votes.length > 0 ? "Results" : "Vote") : "View"}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Authentic WhatsApp Bottom Input Bar */}
               {Boolean(activeConv.is_group) && Boolean(activeConv.only_admins_send) && !Boolean(activeConv.i_am_admin) ? (
                 <div
@@ -1689,6 +1788,20 @@ export default function WhatsAppChat({
             setGroupInfoOpen(false);
             void playGame(g);
           }}
+          onPlayPoll={(p) => {
+            setGroupInfoOpen(false);
+            playPoll(p);
+          }}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Group poll (opened from the banner or Group Info) */}
+      {pollOpen && pollBanner && activeConvId && (
+        <PollModal
+          pollId={pollBanner.id}
+          dark={dark}
+          onClose={() => setPollOpen(false)}
           showToast={showToast}
         />
       )}
