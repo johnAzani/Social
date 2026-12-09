@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { X, CalendarDays, MapPin, Ticket, Minus, Plus, Users2 } from "lucide-react";
+import { X, CalendarDays, MapPin, Ticket, Minus, Plus, Users2, Link2 } from "lucide-react";
 
 type EventDetail = {
   id: string;
@@ -70,6 +70,16 @@ export default function EventModal({
   const [now, setNow] = useState<number>(() => Date.now());
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
+
+  const copyLink = async () => {
+    const url = `${window.location.origin}/event/${eventId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Event link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -204,6 +214,9 @@ export default function EventModal({
             <h3 className={`text-sm font-bold mt-1 break-words ${dark ? "text-zinc-100" : "text-zinc-900"}`}>{g?.title || "Loading event…"}</h3>
             {g && <p className={`text-[10px] mt-0.5 ${faint}`}>by @{g.creator_username}</p>}
           </div>
+          <button type="button" onClick={() => void copyLink()} className={`p-1 rounded-lg ${faint}`} aria-label="Copy event link" title="Copy link">
+            <Link2 className="w-4 h-4" />
+          </button>
           <button type="button" onClick={onClose} className={`p-1 rounded-lg ${faint}`} aria-label="Close event">
             <X className="w-4 h-4" />
           </button>

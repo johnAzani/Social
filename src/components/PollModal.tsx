@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { X, BarChart3, Check } from "lucide-react";
+import { X, BarChart3, Check, Link2 } from "lucide-react";
 
 type PollState = {
   poll: {
@@ -47,6 +47,16 @@ export default function PollModal({
   const [now, setNow] = useState<number>(() => Date.now());
   const [selection, setSelection] = useState<number[] | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const copyLink = async () => {
+    const url = `${window.location.origin}/poll/${pollId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Poll link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -143,6 +153,9 @@ export default function PollModal({
               </p>
             )}
           </div>
+          <button type="button" onClick={() => void copyLink()} className={`p-1 rounded-lg ${dark ? "text-zinc-400 hover:text-zinc-200" : "text-zinc-500 hover:text-zinc-700"}`} aria-label="Copy poll link" title="Copy link">
+            <Link2 className="w-4 h-4" />
+          </button>
           <button type="button" onClick={onClose} className={`p-1 rounded-lg ${dark ? "text-zinc-400 hover:text-zinc-200" : "text-zinc-500 hover:text-zinc-700"}`} aria-label="Close poll">
             <X className="w-4 h-4" />
           </button>

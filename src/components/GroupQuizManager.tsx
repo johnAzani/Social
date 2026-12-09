@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Brain, Plus, Trash2, Loader2, Zap, Hourglass, Trophy, XCircle, ChevronDown, ChevronUp } from "lucide-react";
+import { Brain, Plus, Trash2, Loader2, Zap, Hourglass, Trophy, XCircle, ChevronDown, ChevronUp, Link2 } from "lucide-react";
 
 type GameRow = {
   id: string;
@@ -198,6 +198,16 @@ export default function GroupQuizManager({
     void loadGames();
   };
 
+  const copyLink = async (gameId: string) => {
+    const url = `${window.location.origin}/quiz/${gameId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Quiz link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
+
   const border = "border-zinc-200 dark:border-[#222e35]";
 
   return (
@@ -374,6 +384,15 @@ export default function GroupQuizManager({
                           : "play from here or the chat banner"}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void copyLink(g.id)}
+                  className="p-1.5 text-zinc-400 hover:text-zinc-200 shrink-0"
+                  aria-label="Copy quiz link"
+                  title="Copy link"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
                 {onPlayGame && g.status === "live" && (
                   <button
                     type="button"

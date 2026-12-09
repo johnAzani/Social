@@ -14,6 +14,7 @@ import {
   Users,
   Crown,
   ListChecks,
+  Link2,
 } from "lucide-react";
 import type { User } from "./types";
 
@@ -107,6 +108,16 @@ export default function QuizGameModal({
   const [viewIdx, setViewIdx] = useState(0);
   const [answering, setAnswering] = useState(false);
   const [flash, setFlash] = useState<{ correct: boolean; points: number } | null>(null);
+
+  const copyLink = async () => {
+    const url = `${window.location.origin}/quiz/${gameId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Quiz link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
   const flashTimer = useRef<number | null>(null);
 
   const load = useCallback(async () => {
@@ -234,6 +245,9 @@ export default function QuizGameModal({
               </p>
             </div>
           </div>
+          <button onClick={() => void copyLink()} aria-label="Copy quiz link" title="Copy link" className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-zinc-100">
+            <Link2 className="w-4 h-4" />
+          </button>
           <button onClick={onClose} aria-label="Close quiz" className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-zinc-100">
             <X className="w-5 h-5" />
           </button>

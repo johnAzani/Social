@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BarChart3, Plus, Trash2, Loader2, ChevronDown, ChevronUp, XCircle, CheckCircle2 } from "lucide-react";
+import { BarChart3, Plus, Trash2, Loader2, ChevronDown, ChevronUp, XCircle, CheckCircle2, Link2 } from "lucide-react";
 
 export type PollRow = {
   id: string;
@@ -187,6 +187,16 @@ export default function GroupPollManager({
     void loadPolls();
   };
 
+  const copyLink = async (pollId: string) => {
+    const url = `${window.location.origin}/poll/${pollId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Poll link copied — paste it anywhere 🔗");
+    } catch {
+      showToast(url);
+    }
+  };
+
   const border = "border-zinc-200 dark:border-[#222e35]";
 
   return (
@@ -330,6 +340,15 @@ export default function GroupPollManager({
                             : ""}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void copyLink(p.id)}
+                  className="p-1.5 text-zinc-400 hover:text-zinc-200 shrink-0"
+                  aria-label="Copy poll link"
+                  title="Copy link"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                </button>
                 {onPlayPoll && p.status === "live" && (
                   <button type="button" onClick={() => onPlayPoll(p)} className="text-[10px] font-extrabold uppercase tracking-wide text-black bg-emerald-400 hover:bg-emerald-300 px-2.5 py-1.5 rounded-lg shrink-0 active:scale-95 transition">
                     {p.my_votes.length > 0 ? "Results" : "Vote"}
