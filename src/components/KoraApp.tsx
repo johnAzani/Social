@@ -214,6 +214,12 @@ export default function KoraApp() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [view, setView] = useState<NavView>("home");
+  // Where Settings should land when closed, if it was opened from a screen the
+  // tab history does not cover (e.g. the Admin console's Settings shortcut).
+  const [settingsReturnView, setSettingsReturnView] = useState<NavView | null>(null);
+  useEffect(() => {
+    if (view !== "settings" && view !== "admin") setSettingsReturnView(null);
+  }, [view]);
   const prevViewRef = useRef<NavView>("home");
   useEffect(() => {
     if (prevViewRef.current !== view) {
@@ -223,6 +229,13 @@ export default function KoraApp() {
     }
   }, [view]);
   const goBack = useCallback(() => {
+    if (view === "settings" && settingsReturnView) {
+      const target = settingsReturnView;
+      setSettingsReturnView(null);
+      prevViewRef.current = target;
+      setView(target);
+      return;
+    }
     const prev = viewHistoryRef.current.pop();
     if (prev && prev !== view) {
       prevViewRef.current = prev;
@@ -231,7 +244,7 @@ export default function KoraApp() {
       prevViewRef.current = "home";
       setView("home");
     }
-  }, [view]);
+  }, [view, settingsReturnView]);
   // ── Appearance: adopt this device's saved choice, then keep it true ─────────
   //
   // Three jobs, all of them things the old `useState(true)` dark flag could not do:
@@ -5247,7 +5260,14 @@ export default function KoraApp() {
                       ) : adminActiveChat.messages.length === 0 ? (
                         <div className="text-center text-xs text-zinc-400 py-8">No messages in this chat.</div>
                       ) : (
-                        adminActiveChat.messages.map((m) => (
+                        adminActiveChat.messages.map((m) =>
+                          Number(m.is_system) === 1 ? (
+                            <div key={m.id} className="flex justify-center">
+                              <span className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-400 text-[11px] text-center">
+                                ~ {m.content}
+                              </span>
+                            </div>
+                          ) : (
                           <div key={m.id} className="rounded-xl bg-zinc-900 border border-zinc-800/80 p-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <span className="font-semibold text-emerald-400">
@@ -5282,7 +5302,8 @@ export default function KoraApp() {
                               </>
                             )}
                           </div>
-                        ))
+                          )
+                        )
                       )}
                     </div>
                   </div>

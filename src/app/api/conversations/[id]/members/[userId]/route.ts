@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getDb, newId } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { insertSystemMessage, actorName } from "@/lib/system-messages";
 
 // DELETE /api/conversations/[id]/members/[userId]
 // - userId === me  → leave the group (WhatsApp "Exit group")
@@ -65,23 +66,15 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   }
 
   if (leaving) {
-    await db.run(
-      "INSERT INTO messages (id, conversation_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)",
-      newId("msg"),
-      id,
-      me.id,
-      `${me.display_name} left the group`,
-      Date.now()
-    );
+    await insertSystemMessage(db, id, me.id, "left", `${actorName(me)} left the group.`);
   } else {
     const removed = await db.get<{ display_name: string }>("SELECT display_name FROM users WHERE id = ?", userId);
-    await db.run(
-      "INSERT INTO messages (id, conversation_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)",
-      newId("msg"),
+    await insertSystemMessage(
+      db,
       id,
-      me.id,
-      `${removed?.display_name || "Someone"} was removed by ${me.display_name}`,
-      Date.now()
+      userId,
+      "removed",
+      `${actorName(removed)} was removed by ${actorName(me)}.`
     );
   }
 
@@ -123,6 +116,17 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     makeAdmin ? 1 : 0,
     id,
     userId
+  );
+
+  const target = await db.get<{ display_name: string }>("SELECT display_name FROM users WHERE id = ?", userId);
+  await insertSystemMessage(
+    db,
+    id,
+    userId,
+    makeAdmin ? "made_admin" : "removed_admin",
+    makeAdmin
+      ? `${actorName(target)} was made an admin by ${actorName(me)}.`
+      : `${actorName(target)} was dismissed as an admin by ${actorName(me)}.`
   );
 
   return NextResponse.json({ ok: true, is_admin: makeAdmin ? 1 : 0 });

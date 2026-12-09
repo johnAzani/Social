@@ -19,6 +19,7 @@ async function loadGroup(db: Awaited<ReturnType<typeof getDb>>, id: string) {
     is_group: number;
     title: string;
     description: string;
+    invite_code: string;
     created_at: number;
     created_by: string;
     store_id: string;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { insertSystemMessage, actorName } from "@/lib/system-messages";
 
 // PATCH /api/conversations/[id] — rename a group / update its description (admins only)
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
@@ -30,20 +31,37 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const body = await req.json().catch(() => ({}));
   const updates: string[] = [];
   const params: Array<string | number> = [];
+  const systemEvents: Array<{ type: "renamed" | "description_changed" | "only_admins_on" | "only_admins_off"; content: string }> = [];
 
   if (Object.prototype.hasOwnProperty.call(body, "title")) {
     const title = String(body.title || "").trim().slice(0, 60);
     if (title.length < 2) return NextResponse.json({ error: "Group name must be at least 2 characters" }, { status: 400 });
     updates.push("title = ?");
     params.push(title);
+    // WhatsApp-style: "~ Name changed the group name to “New name”."
+    systemEvents.push({
+      type: "renamed",
+      content: `${actorName(me)} changed the group name to “${title}”.`,
+    });
   }
   if (Object.prototype.hasOwnProperty.call(body, "description")) {
     updates.push("description = ?");
     params.push(String(body.description || "").trim().slice(0, 300));
+    systemEvents.push({
+      type: "description_changed",
+      content: `${actorName(me)} changed the group description.`,
+    });
   }
   if (Object.prototype.hasOwnProperty.call(body, "only_admins_send")) {
+    const on = body.only_admins_send ? 1 : 0;
     updates.push("only_admins_send = ?");
-    params.push(body.only_admins_send ? 1 : 0);
+    params.push(on);
+    systemEvents.push({
+      type: on ? "only_admins_on" : "only_admins_off",
+      content: on
+        ? `${actorName(me)} turned on “Only admins can send messages”.`
+        : `${actorName(me)} turned off “Only admins can send messages”.`,
+    });
   }
   if (updates.length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
 
@@ -51,6 +69,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   params.push(Date.now());
   params.push(id);
   await db.run(`UPDATE conversations SET ${updates.join(", ")} WHERE id = ?`, ...params);
+
+  for (const ev of systemEvents) {
+    await insertSystemMessage(db, id, me.id, ev.type, ev.content);
+  }
 
   const updated = await db.get(
     "SELECT id, COALESCE(title,'') as title, COALESCE(description,'') as description, COALESCE(only_admins_send,0) as only_admins_send FROM conversations WHERE id = ?",

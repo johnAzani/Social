@@ -53,6 +53,7 @@ import {
   Users,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import type { User } from "../types";
 import {
@@ -597,6 +598,20 @@ function PrivacyPage(props: SettingsProps) {
     const ok = await props.onSaveProfile({ is_private: next });
     setPrivateBusy(false);
     if (!ok) props.onToast("Could not change account privacy — try again");
+  };
+
+  const setGroupApproval = async (next: boolean) => {
+    setGroupApprovalBusy(true);
+    const ok = await props.onSaveProfile({ require_group_approval: next });
+    setGroupApprovalBusy(false);
+    if (!ok) props.onToast("Could not change group invite approval — try again");
+  };
+
+  const setTipsEnabled = async (next: boolean) => {
+    setTipsBusy(true);
+    const ok = await props.onSaveProfile({ tips_enabled: next });
+    setTipsBusy(false);
+    if (!ok) props.onToast("Could not change tips preference — try again");
   };
 
   const unblock = async (u: BlockedUser) => {

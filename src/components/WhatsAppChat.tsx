@@ -320,7 +320,7 @@ export default function WhatsAppChat({
     () =>
       Boolean(activeConv?.is_group)
         ? messages
-            .filter((m) => Number(m.pinned_at) > 0 && !m.is_deleted)
+            .filter((m) => Number(m.pinned_at) > 0 && !m.is_deleted && Number(m.is_system) !== 1)
             .sort((a, b) => Number(b.pinned_at) - Number(a.pinned_at))
         : [],
     [messages, activeConv?.is_group]
@@ -460,7 +460,7 @@ export default function WhatsAppChat({
 
   const openViewOnce = async (m: Message) => {
     if (!activeConvId) return;
-    if (m.sender_id === meId) {
+    if (m.sender_id === me.id) {
       showToast("View once media can only be opened by the recipient");
       return;
     }
@@ -1025,7 +1025,7 @@ export default function WhatsAppChat({
                   if (initialUnreadCount > 0 && messages.length > 0) {
                     let remaining = initialUnreadCount;
                     for (let i = messages.length - 1; i >= 0; i--) {
-                      if (messages[i].sender_id !== me?.id) {
+                      if (messages[i].sender_id !== me?.id && Number(messages[i].is_system) !== 1) {
                         firstUnreadIdx = i;
                         remaining--;
                         if (remaining <= 0) break;
@@ -1047,6 +1047,21 @@ export default function WhatsAppChat({
                     new Date(m.created_at).toDateString() !==
                       new Date(messages[idx - 1].created_at).toDateString();
                   const showUnreadSep = idx === firstUnreadIdx && initialUnreadCount > 0;
+                  const isSystem = Number(m.is_system) === 1;
+                  // WhatsApp shows "You joined…" for your own events; other
+                  // sentences ("was removed by…") keep the stored names.
+                  const systemDisplayText = (() => {
+                    const youTypes = new Set(["created", "joined_link", "joined", "left"]);
+                    if (
+                      mine &&
+                      youTypes.has(String(m.system_type || "")) &&
+                      m.sender_name &&
+                      m.content.startsWith(m.sender_name)
+                    ) {
+                      return "You" + m.content.slice(m.sender_name.length);
+                    }
+                    return m.content;
+                  })();
 
                   return (
                     <React.Fragment key={m.id}>
@@ -1072,6 +1087,13 @@ export default function WhatsAppChat({
                           </span>
                         </div>
                       )}
+                    {isSystem ? (
+                      <div className="flex justify-center my-2.5">
+                        <span className="px-3.5 py-[7px] rounded-lg text-[12px] leading-snug text-center shadow-sm bg-[#d9fdd3] text-[#54656f] dark:bg-[#182229] dark:text-[#8696a0]">
+                          ~ {systemDisplayText}
+                        </span>
+                      </div>
+                    ) : (
                     <div
                       id={`msg-${m.id}`}
                       onTouchStart={(e) => {
@@ -1299,6 +1321,7 @@ export default function WhatsAppChat({
                         </div>
                       )}
                     </div>
+                    )}
                     </React.Fragment>
                   );
                 });
@@ -1831,7 +1854,7 @@ export default function WhatsAppChat({
           >
             <div className="text-sm font-semibold text-zinc-100">Delete message?</div>
             <div className="flex flex-col gap-2 pt-2">
-              {deleteTargetMsg.sender_id === meId &&
+              {deleteTargetMsg.sender_id === me.id &&
                 !deleteTargetMsg.is_deleted &&
                 Number(deleteTargetMsg.deleted_for_everyone) !== 1 && (
                   <button

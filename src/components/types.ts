@@ -166,6 +166,9 @@ export interface Message {
   view_once?: number;
   view_once_opened_at?: number;
   is_forwarded?: number;
+  /** WhatsApp-style centred system event ("~ Name joined using a group link."). */
+  is_system?: number;
+  system_type?: string;
   pinned_at?: number;
   pinned_by?: string;
   created_at: number;
