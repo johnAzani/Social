@@ -5,6 +5,7 @@ import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search
 import type { User } from "./types";
 import GroupQuizManager, { type QuizPlayInfo } from "./GroupQuizManager";
 import GroupPollManager, { type PollPlayInfo } from "./GroupPollManager";
+import GroupEventManager, { type EventPlayInfo } from "./GroupEventManager";
 
 type Member = {
   id: string;
@@ -61,6 +62,7 @@ export default function GroupInfoSheet({
   showToast,
   onPlayGame,
   onPlayPoll,
+  onOpenEvent,
 }: {
   conversationId: string;
   me: User | null;
@@ -72,6 +74,7 @@ export default function GroupInfoSheet({
   showToast: (msg: string) => void;
   onPlayGame?: (game: QuizPlayInfo) => void;
   onPlayPoll?: (poll: PollPlayInfo) => void;
+  onOpenEvent?: (event: EventPlayInfo) => void;
 }) {
   const [info, setInfo] = useState<GroupInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -709,6 +712,19 @@ export default function GroupInfoSheet({
                   inputBg={inputBg}
                   showToast={showToast}
                   onPlayPoll={onPlayPoll}
+                />
+              )}
+
+              {/* Group Events & Tickets */}
+              {info && (
+                <GroupEventManager
+                  conversationId={conversationId}
+                  isAdmin={isAdmin}
+                  dark={dark}
+                  subtle={subtle}
+                  inputBg={inputBg}
+                  showToast={showToast}
+                  onOpenEvent={onOpenEvent}
                 />
               )}
 

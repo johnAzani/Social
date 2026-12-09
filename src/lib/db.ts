@@ -876,6 +876,37 @@ async function initSchema(db: DbClient) {
       voted_at INTEGER NOT NULL,
       PRIMARY KEY (poll_id, user_id, option_index)
     )`,
+    `CREATE TABLE IF NOT EXISTS group_events (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      start_time INTEGER NOT NULL,
+      end_time INTEGER NOT NULL DEFAULT 0,
+      price_cents INTEGER NOT NULL DEFAULT 0,
+      total_tickets INTEGER NOT NULL DEFAULT 0,
+      tickets_sold INTEGER NOT NULL DEFAULT 0,
+      sales_open_at INTEGER NOT NULL DEFAULT 0,
+      sales_close_at INTEGER NOT NULL DEFAULT 0,
+      revenue_held_cents INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      created_at INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE TABLE IF NOT EXISTS group_event_tickets (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      buyer_id TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      unit_price_cents INTEGER NOT NULL,
+      total_paid_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'valid',
+      tx_id TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_group_event_tickets_buyer
+     ON group_event_tickets (event_id, buyer_id)`,
     `CREATE TABLE IF NOT EXISTS message_deletions (
       message_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
