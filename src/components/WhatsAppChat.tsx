@@ -361,14 +361,23 @@ export default function WhatsAppChat({
     window.setTimeout(() => setHighlightMsgId(null), 1800);
   };
 
+  const playGame = async (game: ListedGame) => {
+    // Ended/cancelled quizzes only show results — the join endpoint rejects them.
+    if (game.status === "scheduled" || game.status === "live") {
+      try {
+        await fetch(`/api/group-games/${game.id}/join`, { method: "POST" });
+      } catch {
+        // open the modal anyway — it shows the live state either way
+      }
+    }
+    setGameBannerDismissed(null);
+    setGameBanner(game);
+    setQuizOpen(true);
+  };
+
   const joinAndPlay = async () => {
     if (!gameBanner) return;
-    try {
-      await fetch(`/api/group-games/${gameBanner.id}/join`, { method: "POST" });
-    } catch {
-      // open the modal anyway — it shows the live state either way
-    }
-    setQuizOpen(true);
+    await playGame(gameBanner);
   };
 
   useEffect(() => {
@@ -1675,6 +1684,10 @@ export default function WhatsAppChat({
             setGroupInfoOpen(false);
             setActiveConvId(null);
             onReloadConversations();
+          }}
+          onPlayGame={(g) => {
+            setGroupInfoOpen(false);
+            void playGame(g);
           }}
           showToast={showToast}
         />
