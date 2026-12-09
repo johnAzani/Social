@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { requestGroupAdd } from "@/lib/requests";
+import { insertSystemMessage, actorName } from "@/lib/system-messages";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -42,7 +43,7 @@ export async function GET() {
             (SELECT CASE WHEN m.is_deleted = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
             (SELECT m.media_mime FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_mime,
             (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at,
-            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at) as unread_count
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at AND COALESCE(m.is_system, 0) = 0) as unread_count
      FROM conversations c
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
@@ -152,6 +153,8 @@ export async function POST(req: Request) {
         }
       }
     }
+    // WhatsApp-style: "~ Name created the group."
+    await insertSystemMessage(db, cid, user.id, "created", `${actorName(user)} created the group.`);
     // Send the invitations. Best-effort per person: one bad row must not lose the group
     // that was just created and leave the caller with nothing.
     const invited: string[] = [];

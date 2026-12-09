@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { insertSystemMessage, actorName } from "@/lib/system-messages";
 
 export async function POST(req: Request) {
   const me = await getCurrentUser();
@@ -31,6 +32,8 @@ export async function POST(req: Request) {
       now
     );
     await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, conv.id);
+    // WhatsApp-style centred pill: "~ Name joined using a group link."
+    await insertSystemMessage(db, conv.id, me.id, "joined_link", `${actorName(me)} joined using a group link.`);
   }
 
   return NextResponse.json({ conversation_id: conv.id, title: conv.title || "Group Chat", joined: !existing });

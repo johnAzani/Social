@@ -225,12 +225,15 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const messageId = String(body.message_id || "");
   const action = String(body.action || "");
 
-  const msg = await db.get<{ id: string; sender_id: string; reactions: string; is_deleted: number }>(
-    "SELECT id, sender_id, COALESCE(reactions, '{}') as reactions, COALESCE(is_deleted, 0) as is_deleted FROM messages WHERE id = ? AND conversation_id = ?",
+  const msg = await db.get<{ id: string; sender_id: string; reactions: string; is_deleted: number; is_system: number }>(
+    "SELECT id, sender_id, COALESCE(reactions, '{}') as reactions, COALESCE(is_deleted, 0) as is_deleted, COALESCE(is_system, 0) as is_system FROM messages WHERE id = ? AND conversation_id = ?",
     messageId,
     id
   );
   if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
+  if (Number(msg.is_system) === 1) {
+    return NextResponse.json({ error: "System messages can't be reacted to, pinned, or deleted" }, { status: 400 });
+  }
 
   if (action === "delete") {
     if (msg.sender_id !== user.id) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { insertSystemMessage, actorName } from "@/lib/system-messages";
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const me = await getCurrentUser();
@@ -32,8 +33,18 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     return NextResponse.json({ invite_code: conv.invite_code });
   }
 
+  const hadCode = Boolean(conv.invite_code);
   const code = newId("inv").replace(/[^a-zA-Z0-9]/g, "").slice(0, 16);
   await db.run("UPDATE conversations SET invite_code = ?, updated_at = ? WHERE id = ?", code, Date.now(), id);
+  await insertSystemMessage(
+    db,
+    id,
+    me.id,
+    reset && hadCode ? "invite_reset" : "invite_created",
+    reset && hadCode
+      ? `${actorName(me)} reset the group invite link.`
+      : `${actorName(me)} created the group invite link.`
+  );
   return NextResponse.json({ invite_code: code });
 }
 
@@ -53,6 +64,13 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     return NextResponse.json({ error: "Only group admins can revoke invite links" }, { status: 403 });
   }
 
+  const conv = await db.get<{ invite_code: string }>(
+    "SELECT COALESCE(invite_code,'') as invite_code FROM conversations WHERE id = ?",
+    id
+  );
   await db.run("UPDATE conversations SET invite_code = '', updated_at = ? WHERE id = ?", Date.now(), id);
+  if (conv?.invite_code) {
+    await insertSystemMessage(db, id, me.id, "invite_revoked", `${actorName(me)} revoked the group invite link.`);
+  }
   return NextResponse.json({ ok: true });
 }

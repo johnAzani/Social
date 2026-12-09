@@ -844,6 +844,8 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE posts ADD COLUMN boost_target_interests TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE posts ADD COLUMN boost_target_audience TEXT NOT NULL DEFAULT 'all'",
     "ALTER TABLE posts ADD COLUMN boost_impressions INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN system_type TEXT NOT NULL DEFAULT ''",
     `CREATE TABLE IF NOT EXISTS message_deletions (
       message_id TEXT NOT NULL,
       user_id TEXT NOT NULL,

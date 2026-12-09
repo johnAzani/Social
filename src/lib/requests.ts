@@ -33,6 +33,7 @@
  */
 import { getDb, newId } from "./db";
 import { createNotification } from "./auth";
+import { insertSystemMessage, actorName } from "./system-messages";
 
 export type RequestKind = "follow" | "group_add";
 export type RequestStatus = "pending" | "accepted" | "declined";
@@ -248,6 +249,18 @@ export async function requestGroupAdd(
       message: `${inviter.display_name} (@${inviter.username}) added you to “${group.title}”`,
       requestStatus: "answered",
     });
+    // WhatsApp-style: "~ Name was added by Name."
+    const inviteeRow2 = await db.get<{ display_name: string; username: string }>(
+      "SELECT display_name, username FROM users WHERE id = ?",
+      invitee.id
+    );
+    await insertSystemMessage(
+      db,
+      group.id,
+      invitee.id,
+      "added",
+      `${actorName(inviteeRow2)} was added by ${actorName(inviter)}.`
+    );
     return { added: true };
   }
 
@@ -294,6 +307,11 @@ export async function acceptGroupAdd(inviteeId: string, conversationId: string):
   );
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, conversationId);
   await clearRequestNotification(inviteeId, "group_invite", "", conversationId);
+  const joiner = await db.get<{ display_name: string; username: string }>(
+    "SELECT display_name, username FROM users WHERE id = ?",
+    inviteeId
+  );
+  await insertSystemMessage(db, conversationId, inviteeId, "joined", `${actorName(joiner)} joined.`);
   return true;
 }
 
