@@ -387,6 +387,9 @@ export default function KoraApp() {
   const [boostLocations, setBoostLocations] = useState("");
   const [boostInterests, setBoostInterests] = useState("");
   const [boostAudience, setBoostAudience] = useState<"all" | "verified" | "pro">("all");
+  const [boostGender, setBoostGender] = useState("");
+  const [boostAgeMin, setBoostAgeMin] = useState("");
+  const [boostAgeMax, setBoostAgeMax] = useState("");
   const [paying, setPaying] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [fundAmount, setFundAmount] = useState<number>(5); // in local currency units
@@ -433,6 +436,7 @@ export default function KoraApp() {
     advertiser_name: "", format: "video_preroll", creative_type: "video", creative_url: "",
     headline: "", cta_url: "", cta_text: "Visit", budget_usd: "10", cpv_usd: "0.02", creator_share_pct: "50",
     brand_logo_url: "", question: "", options: "Yes,No", content: "",
+    target_gender: "", target_age_min: "", target_age_max: "",
   });
   const [myAdSaving, setMyAdSaving] = useState(false);
   const [myAdUploading, setMyAdUploading] = useState(false);
@@ -1690,6 +1694,9 @@ export default function KoraApp() {
     brand_logo_url: "",
     question: "",
     options: "Yes,No",
+    target_gender: "",
+    target_age_min: "",
+    target_age_max: "",
     content: "",
   });
   const [adSaving, setAdSaving] = useState(false);
@@ -2018,6 +2025,9 @@ export default function KoraApp() {
     try {
       const f = adForm;
       const payload: Record<string, unknown> = {
+        target_gender: f.target_gender,
+        target_age_min: Number(f.target_age_min) || 0,
+        target_age_max: Number(f.target_age_max) || 0,
         advertiser_name: f.advertiser_name,
         format: f.format,
         creative_type: f.creative_type,
@@ -5896,6 +5906,38 @@ export default function KoraApp() {
                     aria-label="Creator share percent"
                     className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
                   />
+                  <select
+                    value={adForm.target_gender}
+                    onChange={(e) => setAdForm((f) => ({ ...f, target_gender: e.target.value }))}
+                    aria-label="Target gender"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  >
+                    <option value="">Gender: everyone</option>
+                    <option value="female">Gender: Female</option>
+                    <option value="male">Gender: Male</option>
+                    <option value="other">Gender: Other</option>
+                  </select>
+                  <div className="flex gap-2">
+                    <input
+                      value={adForm.target_age_min}
+                      onChange={(e) => setAdForm((f) => ({ ...f, target_age_min: e.target.value.replace(/[^0-9]/g, "").slice(0, 3) }))}
+                      inputMode="numeric"
+                      placeholder="Min age (any)"
+                      aria-label="Minimum target age"
+                      className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                    />
+                    <input
+                      value={adForm.target_age_max}
+                      onChange={(e) => setAdForm((f) => ({ ...f, target_age_max: e.target.value.replace(/[^0-9]/g, "").slice(0, 3) }))}
+                      inputMode="numeric"
+                      placeholder="Max age (any)"
+                      aria-label="Maximum target age"
+                      className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                    />
+                  </div>
+                  <p className="text-[10px] text-zinc-400">
+                    Gender/age match each viewer's private ad preferences; viewers who haven't set them never match a gender/age target.
+                  </p>
                   <button
                     onClick={() => void submitAdForm()}
                     disabled={adSaving}
@@ -7901,6 +7943,33 @@ export default function KoraApp() {
                 <option value="verified">Audience: Verified users</option>
                 <option value="pro">Audience: Pro subscribers</option>
               </select>
+              <select
+                value={boostGender}
+                onChange={(e) => setBoostGender(e.target.value)}
+                className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+              >
+                <option value="">Gender: everyone</option>
+                <option value="female">Gender: Female</option>
+                <option value="male">Gender: Male</option>
+                <option value="other">Gender: Other</option>
+              </select>
+              <div className="flex gap-2">
+                <input
+                  value={boostAgeMin}
+                  onChange={(e) => setBoostAgeMin(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                  inputMode="numeric"
+                  placeholder="Min age (any)"
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                />
+                <input
+                  value={boostAgeMax}
+                  onChange={(e) => setBoostAgeMax(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                  inputMode="numeric"
+                  placeholder="Max age (any)"
+                  className={`flex-1 px-3 py-2 rounded-xl border text-xs ${inputBg}`}
+                />
+              </div>
+              <p className="text-[10px] text-zinc-400">Gender/age use each viewer's private ad preferences; unknown never matches.</p>
             </div>
             <button
               type="button"
@@ -7916,6 +7985,9 @@ export default function KoraApp() {
                   target_locations: boostLocations,
                   target_interests: boostInterests,
                   target_audience: boostAudience,
+                  target_gender: boostGender,
+                  target_age_min: Number(boostAgeMin) || 0,
+                  target_age_max: Number(boostAgeMax) || 0,
                 } as Parameters<typeof spendFromWallet>[0]);
               }}
               className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition"
@@ -8279,6 +8351,8 @@ function EditProfileModal({
   const [displayName, setDisplayName] = useState(user.display_name);
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
+  const [gender, setGender] = useState(user.gender || "");
+  const [birthYear, setBirthYear] = useState(String(user.birth_year || ""));
   const [links, setLinks] = useState<SocialLink[]>(() => {
     const stored = parseSocialLinks(user.social_links);
     if (stored.length) return stored;
@@ -8340,6 +8414,8 @@ function EditProfileModal({
         location,
         website: cleanedLinks[0]?.url ?? "",
         social_links: cleanedLinks,
+        gender,
+        birth_year: Number(birthYear) || 0,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8463,6 +8539,29 @@ function EditProfileModal({
           )}
           <p className="text-[10px] text-zinc-400 px-1">
             Up to {MAX_SOCIAL_LINKS} links. They show on your profile and your public page, like Instagram.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-emerald-400">Ad preferences (private)</div>
+          <select
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          >
+            <option value="">Gender: prefer not to say</option>
+            <option value="female">Female</option>
+            <option value="male">Male</option>
+            <option value="other">Other</option>
+          </select>
+          <input
+            value={birthYear}
+            onChange={(e) => setBirthYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+            inputMode="numeric"
+            placeholder="Birth year (e.g. 1995)"
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          />
+          <p className="text-[10px] text-zinc-400 px-1">
+            Never shown on your profile. Used only to decide which ads and boosted posts you see.
           </p>
         </div>
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">

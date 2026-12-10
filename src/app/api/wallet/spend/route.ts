@@ -194,15 +194,23 @@ export async function POST(req: NextRequest) {
     const targetInterests = String(body.target_interests || "").trim().slice(0, 300);
     const rawAud = String(body.target_audience || "all").trim().toLowerCase();
     const targetAudience = rawAud === "verified" || rawAud === "pro" ? rawAud : "all";
+    const rawBoostGender = String(body.target_gender || "").trim().toLowerCase();
+    const boostGender = rawBoostGender === "female" || rawBoostGender === "male" || rawBoostGender === "other" ? rawBoostGender : "";
+    const boostAgeMin = Math.max(0, Math.min(120, Math.floor(Number(body.target_age_min || 0))));
+    const boostAgeMax = Math.max(0, Math.min(120, Math.floor(Number(body.target_age_max || 0))));
     await db.run(
       `UPDATE posts
-       SET boosted_until = ?, boost_tier = ?, boost_target_locations = ?, boost_target_interests = ?, boost_target_audience = ?
+       SET boosted_until = ?, boost_tier = ?, boost_target_locations = ?, boost_target_interests = ?, boost_target_audience = ?,
+           boost_target_gender = ?, boost_target_age_min = ?, boost_target_age_max = ?
        WHERE id = ?`,
       now + durationMs,
       storedTier,
       targetLocations,
       targetInterests,
       targetAudience,
+      boostGender,
+      boostAgeMin,
+      boostAgeMax,
       postId
     );
   } else if (type === "tip" && recipientId) {

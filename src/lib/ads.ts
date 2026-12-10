@@ -31,6 +31,9 @@ interface CampaignRow {
   cpv_cents: number;
   creator_share_pct: number;
   target_locations?: string;
+  target_gender?: string;
+  target_age_min?: number;
+  target_age_max?: number;
   target_interests?: string;
   target_audience?: string;
 }
@@ -45,6 +48,38 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
  * the configured share of the view cost straight into their Kora wallet.
  * Returns the creative to render, or null when nothing is eligible / viewer is the creator.
  */
+/** Age in whole years from a birth year, or null when unknown/implausible. */
+export function viewerAge(birthYear: number, now = number_now()): number | null {
+  if (!birthYear || birthYear < 1900) return null;
+  const age = new Date(now).getUTCFullYear() - birthYear;
+  return age >= 0 && age < 130 ? age : null;
+}
+function number_now(): number {
+  return Date.now();
+}
+
+/**
+ * Gender + age-range gate shared by campaign serving, sponsored-poll charges and
+ * boosted-post ranking. Empty/0 means "everyone"; a set criterion only matches
+ * viewers whose profile actually declares it (unknown never matches a target).
+ */
+export function matchesDemographics(
+  t: { target_gender?: string; target_age_min?: number; target_age_max?: number },
+  viewer: { gender?: string | null; birth_year?: number | null }
+): boolean {
+  const g = String(t.target_gender || "").toLowerCase();
+  if (g && String(viewer.gender || "").toLowerCase() !== g) return false;
+  const min = Number(t.target_age_min || 0);
+  const max = Number(t.target_age_max || 0);
+  if (min > 0 || max > 0) {
+    const age = viewerAge(Number(viewer.birth_year || 0));
+    if (age === null) return false;
+    if (min > 0 && age < min) return false;
+    if (max > 0 && age > max) return false;
+  }
+  return true;
+}
+
 export async function serveAd(format: AdFormat, postId: string | null, req: Request): Promise<AdCreative | null> {
   const me = await getCurrentUser();
   const viewerKey = adViewerKey(req, me?.id || null);
@@ -60,6 +95,9 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const candidates = await db.all<CampaignRow>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
             COALESCE(target_locations, '') as target_locations,
+            COALESCE(target_gender, '') as target_gender,
+            COALESCE(target_age_min, 0) as target_age_min,
+            COALESCE(target_age_max, 0) as target_age_max,
             COALESCE(target_interests, '') as target_interests,
             COALESCE(target_audience, 'all') as target_audience
      FROM ad_campaigns
@@ -86,6 +124,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const interestHaystack = `${postContext} ${userBio}`.trim();
 
   const matching = candidates.filter((c) => {
+    if (!matchesDemographics(c, me || {})) return false;
     const audience = String(c.target_audience || "all").toLowerCase();
     if (audience === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) {
       return false;
@@ -244,7 +283,8 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   }
 
   const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
+            COALESCE(target_gender, '') as target_gender, COALESCE(target_age_min, 0) as target_age_min, COALESCE(target_age_max, 0) as target_age_max
      FROM ad_campaigns
      WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
@@ -255,6 +295,8 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
     now
   );
   if (!camp) return false;
+  // Off-target viewers see the post organically but never cost the advertiser.
+  if (!matchesDemographics(camp, me || {})) return false;
   return recordImpression(camp, "sponsored_poll", postId, viewerKey, me?.id || null, false);
 }
 

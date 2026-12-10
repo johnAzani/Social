@@ -914,6 +914,14 @@ async function initSchema(db: DbClient) {
       PRIMARY KEY (message_id, user_id)
     )`,
     "ALTER TABLE users ADD COLUMN social_links TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN birth_year INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_gender TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_age_min INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_age_max INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN boost_target_gender TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN boost_target_age_min INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN boost_target_age_max INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it
