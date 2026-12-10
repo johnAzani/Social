@@ -93,6 +93,15 @@ import {
 import WhatsAppChat from "./WhatsAppChat";
 import ProfileQrModal from "./ProfileQrModal";
 import QrScannerModal from "./QrScannerModal";
+import SocialLinkRows, { PlatformIcon } from "./SocialLinkRows";
+import {
+  MAX_SOCIAL_LINKS,
+  effectiveLinks,
+  normalizeSocialUrl,
+  parseSocialLinks,
+  platformName,
+  type SocialLink,
+} from "@/lib/social-links";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
@@ -4605,12 +4614,8 @@ export default function KoraApp() {
                     )}
                     <div className={`mt-2 flex flex-wrap gap-3 text-xs ${subtleText}`}>
                       {profileData.location && <span>📍 {profileData.location}</span>}
-                      {profileData.website && (
-                        <a href={profileData.website} target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline">
-                          🔗 {profileData.website}
-                        </a>
-                      )}
                     </div>
+                    <SocialLinkRows links={effectiveLinks(profileData)} className="mt-2" />
                     <div className="mt-3 flex gap-4 text-xs">
                       <span><strong>{profileData.following_count}</strong> <span className={subtleText}>Following</span></span>
                       <span><strong>{profileData.followers_count}</strong> <span className={subtleText}>Followers</span></span>
@@ -8251,6 +8256,10 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
   );
 }
 
+function platformNameForDraft(raw: string): string {
+  return platformName(normalizeSocialUrl(raw) || "https://example.com");
+}
+
 function EditProfileModal({
   dark,
   user,
@@ -8270,7 +8279,12 @@ function EditProfileModal({
   const [displayName, setDisplayName] = useState(user.display_name);
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
-  const [website, setWebsite] = useState(user.website);
+  const [links, setLinks] = useState<SocialLink[]>(() => {
+    const stored = parseSocialLinks(user.social_links);
+    if (stored.length) return stored;
+    const legacy = normalizeSocialUrl(user.website || "");
+    return legacy ? [{ url: legacy, label: "" }] : [];
+  });
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || "");
   const [coverUrl, setCoverUrl] = useState(user.cover_url || "");
   const [uploadingField, setUploadingField] = useState<null | "avatar" | "cover">(null);
@@ -8304,6 +8318,18 @@ function EditProfileModal({
     e.preventDefault();
     setStatusMsg("");
     setUsernameSuggestions([]);
+    const cleanedLinks: SocialLink[] = [];
+    for (const draft of links) {
+      if (!draft.url.trim()) continue;
+      const url = normalizeSocialUrl(draft.url);
+      if (!url) {
+        setStatusMsg(`"${draft.url.trim()}" isn't a valid link — try something like example.com/you`);
+        return;
+      }
+      if (!cleanedLinks.some((l) => l.url === url)) {
+        cleanedLinks.push({ url, label: draft.label.trim().slice(0, 40) });
+      }
+    }
     const res = await fetch("/api/users/me", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -8312,7 +8338,8 @@ function EditProfileModal({
         display_name: displayName,
         bio,
         location,
-        website,
+        website: cleanedLinks[0]?.url ?? "",
+        social_links: cleanedLinks,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8393,7 +8420,51 @@ function EditProfileModal({
         <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
         <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Bio" rows={3} className="w-full rounded-xl border border-zinc-700 bg-transparent p-3 text-sm" />
         <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
-        <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="Website URL" className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm" />
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-emerald-400">Social links</div>
+          {links.map((l, i) => (
+            <div key={i} className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <PlatformIcon
+                  name={platformNameForDraft(l.url)}
+                  className="w-4 h-4 shrink-0 text-zinc-400"
+                />
+                <input
+                  value={l.url}
+                  onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))}
+                  placeholder="instagram.com/yourhandle"
+                  className="flex-1 min-w-0 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setLinks(links.filter((_, j) => j !== i))}
+                  aria-label="Remove link"
+                  className="p-2 text-zinc-400 hover:text-red-400"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+              <input
+                value={l.label}
+                onChange={(e) => setLinks(links.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+                placeholder="Label (optional) — e.g. My shop"
+                className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-1.5 text-xs"
+              />
+            </div>
+          ))}
+          {links.length < MAX_SOCIAL_LINKS && (
+            <button
+              type="button"
+              onClick={() => setLinks([...links, { url: "", label: "" }])}
+              className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add link
+            </button>
+          )}
+          <p className="text-[10px] text-zinc-400 px-1">
+            Up to {MAX_SOCIAL_LINKS} links. They show on your profile and your public page, like Instagram.
+          </p>
+        </div>
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Save Profile
         </button>

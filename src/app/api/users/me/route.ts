@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { destroySession, getCurrentUser, logAudit } from "@/lib/auth";
 import { deleteAccountCascade } from "@/lib/account-deletion";
+import { MAX_SOCIAL_LINKS, normalizeSocialUrl, parseSocialLinks, type SocialLink } from "@/lib/social-links";
 
 /**
  * The signed-in account, including notification preferences.
@@ -17,6 +18,7 @@ export async function GET() {
   const db = await getDb();
   const row = await db.get<Record<string, unknown>>(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+            COALESCE(social_links, '[]') as social_links,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
@@ -27,7 +29,7 @@ export async function GET() {
     user.id
   );
 
-  return NextResponse.json({ user: row || null });
+  return NextResponse.json({ user: row ? { ...row, social_links: parseSocialLinks(row.social_links) } : null });
 }
 
 export async function PATCH(req: Request) {
@@ -39,6 +41,20 @@ export async function PATCH(req: Request) {
   const bio = body.bio !== undefined ? String(body.bio).trim().slice(0, 280) : user.bio;
   const location = body.location !== undefined ? String(body.location).trim().slice(0, 80) : user.location;
   const website = body.website !== undefined ? String(body.website).trim().slice(0, 150) : user.website;
+  // Social links: validated + normalized here so every reader (profile view,
+  // public landing, QR flows) can trust exactly what is stored.
+  let socialLinksJson = String((user as { social_links?: string }).social_links ?? "[]");
+  if (body.social_links !== undefined) {
+    const incoming = Array.isArray(body.social_links) ? body.social_links : [];
+    const cleaned: SocialLink[] = [];
+    for (const item of incoming.slice(0, MAX_SOCIAL_LINKS)) {
+      const rec = (item || {}) as { url?: unknown; label?: unknown };
+      const url = normalizeSocialUrl(String(rec.url ?? ""));
+      if (!url || cleaned.some((l) => l.url === url)) continue;
+      cleaned.push({ url, label: String(rec.label ?? "").trim().slice(0, 40) });
+    }
+    socialLinksJson = JSON.stringify(cleaned);
+  }
   const avatarUrl = body.avatar_url !== undefined ? String(body.avatar_url).trim().slice(0, 300) : user.avatar_url;
   const coverUrl = body.cover_url !== undefined ? String(body.cover_url).trim().slice(0, 300) : user.cover_url;
   const isPrivate = body.is_private !== undefined ? (body.is_private ? 1 : 0) : user.is_private;
@@ -128,7 +144,7 @@ export async function PATCH(req: Request) {
   if (newUsernameUpdatedAt !== null) {
     await db.run(
       `UPDATE users
-       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
+       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
@@ -139,6 +155,7 @@ export async function PATCH(req: Request) {
       website,
       avatarUrl,
       coverUrl,
+      socialLinksJson,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -150,7 +167,7 @@ export async function PATCH(req: Request) {
   } else {
     await db.run(
       `UPDATE users
-       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?,
+       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
@@ -159,6 +176,7 @@ export async function PATCH(req: Request) {
       website,
       avatarUrl,
       coverUrl,
+      socialLinksJson,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -171,12 +189,13 @@ export async function PATCH(req: Request) {
 
   const updated = await db.get(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
+            COALESCE(social_links, '[]') as social_links,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id
   );
 
-  return NextResponse.json({ user: updated });
+  return NextResponse.json({ user: updated ? { ...updated, social_links: parseSocialLinks(updated.social_links) } : null });
 }
 
 export async function DELETE() {
