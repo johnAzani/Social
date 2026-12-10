@@ -7,6 +7,8 @@ import {
   Send,
   Paperclip,
   Mic,
+  Film,
+  Music2,
   Users,
   UserPlus,
   Search,
@@ -117,6 +119,14 @@ export default function WhatsAppChat({
   const [deleteTargetMsg, setDeleteTargetMsg] = useState<Message | null>(null);
   const [viewOnceMode, setViewOnceMode] = useState(false);
   const [viewOnceModal, setViewOnceModal] = useState<{ url: string; mime: string } | null>(null);
+  // Media picked + uploaded but not sent yet. WhatsApp shows a preview with a
+  // caption and the view-once toggle there — view-once exists for media only,
+  // so the toggle lives on this strip and nowhere else.
+  const [pendingMedia, setPendingMedia] = useState<{ url: string; mime: string } | null>(null);
+  useEffect(() => {
+    setPendingMedia(null);
+    setViewOnceMode(false);
+  }, [activeConvId]);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [forwardFilter, setForwardFilter] = useState("");
@@ -566,7 +576,7 @@ export default function WhatsAppChat({
   }
 
   const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
-    if (!activeConvId) return;
+    if (!activeConvId) return false;
     if (typeof navigator !== "undefined" && !navigator.onLine && payload.content) {
       queueOfflineMessage({
         id: `offline_${Date.now()}`,
@@ -578,7 +588,7 @@ export default function WhatsAppChat({
       setMsgText("");
       setReplyTo(null);
       showToast("Saved offline — will send automatically when back online");
-      return;
+      return true;
     }
     try {
       const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
@@ -596,6 +606,7 @@ export default function WhatsAppChat({
         if (payload.media_url && viewOnceMode) setViewOnceMode(false);
         onReloadMessages(activeConvId);
         onReloadConversations();
+        return true;
       } else {
         const d = await res.json().catch(() => ({}));
         showToast(d.error || "Failed to send");
@@ -698,9 +709,21 @@ export default function WhatsAppChat({
   };
 
   // Single entry point for sending the current draft (tap Send, Enter key, or Gboard send key)
-  const submitDraft = () => {
+  const submitDraft = async () => {
     if (editingMsg) {
       void saveEdit();
+      return;
+    }
+    if (pendingMedia) {
+      const ok = await sendMessage({ media_url: pendingMedia.url, media_mime: pendingMedia.mime, content: msgText });
+      if (ok) setPendingMedia(null);
+      setMsgText("");
+      const mediaEl = inputRef.current;
+      if (mediaEl) {
+        mediaEl.style.height = "auto";
+        mediaEl.focus({ preventScroll: true });
+      }
+      scrollToBottom();
       return;
     }
     const text = msgText.trim();
@@ -739,7 +762,10 @@ export default function WhatsAppChat({
       showToast(data.error || "Upload failed");
       return;
     }
-    await sendMessage({ media_url: data.asset.url, media_mime: data.asset.mimeType, content: msgText });
+    // Stage it: the preview strip (caption + view-once + cancel) decides the send.
+    setPendingMedia({ url: data.asset.url, mime: data.asset.mimeType });
+    setViewOnceMode(false);
+    setTimeout(scrollToBottom, 60);
   };
 
   const toggleVoice = async () => {
@@ -1752,10 +1778,53 @@ export default function WhatsAppChat({
                     if ((e.target as HTMLElement).closest("button")) return;
                     inputRef.current?.focus();
                   }}
-                  className={`flex-1 min-w-0 flex items-end rounded-[22px] px-3 py-1 shadow-sm ${
+                  className={`flex-1 min-w-0 flex flex-wrap items-end rounded-[22px] px-3 py-1 shadow-sm ${
                     "bg-white text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]"
                   }`}
                 >
+                  {pendingMedia && (
+                    <div className="flex items-center gap-2 px-1 pt-2 w-full">
+                      {pendingMedia.mime.startsWith("image/") ? (
+                        <img src={pendingMedia.url} alt="Attachment preview" className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                      ) : (
+                        <span className="w-10 h-10 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                          {pendingMedia.mime.startsWith("video/") ? <Film className="w-5 h-5" /> : <Music2 className="w-5 h-5" />}
+                        </span>
+                      )}
+                      <span className="flex-1 min-w-0 text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        {pendingMedia.mime.startsWith("video/")
+                          ? "Video"
+                          : pendingMedia.mime.startsWith("audio/")
+                          ? "Audio"
+                          : "Photo"}{" "}
+                        ready · caption below
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewOnceMode((v) => !v)}
+                        title={viewOnceMode ? "View once: ON" : "View once: OFF"}
+                        aria-label="Toggle view once media"
+                        className={`w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 transition ${
+                          viewOnceMode
+                            ? "bg-emerald-500 border-emerald-400 text-zinc-950"
+                            : "border-zinc-500/50 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingMedia(null);
+                          setViewOnceMode(false);
+                        }}
+                        aria-label="Cancel attachment"
+                        className="p-1 text-zinc-400 hover:text-red-400 shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
                   <textarea
                     ref={inputRef}
                     value={msgText}
@@ -1782,7 +1851,7 @@ export default function WhatsAppChat({
                       setTimeout(scrollToBottom, 120);
                       setTimeout(scrollToBottom, 350);
                     }}
-                    placeholder="Message"
+                    placeholder={pendingMedia ? "Add a caption…" : "Message"}
                     className="flex-1 min-w-0 bg-transparent px-1 py-1.5 text-base leading-5 outline-none resize-none max-h-[120px] overflow-y-auto placeholder:text-[#8696a0]"
                   />
                   <button
@@ -1794,21 +1863,8 @@ export default function WhatsAppChat({
                   >
                     <Paperclip className="w-5 h-5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewOnceMode((v) => !v)}
-                    title={viewOnceMode ? "View once: ON" : "View once: OFF"}
-                    aria-label="Toggle view once media"
-                    className={`w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 transition ${
-                      viewOnceMode
-                        ? "bg-emerald-500 border-emerald-400 text-zinc-950"
-                        : "border-zinc-500/50 text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    1
-                  </button>
                 </div>
-                {msgText.trim() ? (
+                {msgText.trim() || pendingMedia ? (
                   <button
                     type="submit"
                     aria-label="Send message"
