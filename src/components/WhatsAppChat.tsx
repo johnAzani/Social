@@ -7,6 +7,9 @@ import {
   Send,
   Paperclip,
   Mic,
+  Play,
+  Pause,
+  Square,
   Film,
   Music2,
   Users,
@@ -81,6 +84,8 @@ function fmtDateLabel(ts: number): string {
 /** WhatsApp lets you pick many items at once; cap the batch like it does. */
 const MAX_ATTACH_PER_SEND = 30;
 
+const fmtMMSS = (total: number) => `${Math.floor(total / 60)}:${String(Math.floor(total % 60)).padStart(2, "0")}`;
+
 export default function WhatsAppChat({
   me,
   dark,
@@ -130,12 +135,37 @@ export default function WhatsAppChat({
   useEffect(() => {
     setPendingMedia([]);
     setViewOnceMode(false);
+    // Leaving the chat ends recording/review without sending anything.
+    if (mrRef.current && mrRef.current.state !== "inactive") {
+      stopModeRef.current = "discard";
+      mrRef.current.stop();
+    }
+    setRecording(false);
+    setRecSecs(0);
+    if (recIntervalRef.current !== null) {
+      clearInterval(recIntervalRef.current);
+      recIntervalRef.current = null;
+    }
+    setVoiceDraft((d) => {
+      if (d) URL.revokeObjectURL(d.url);
+      return null;
+    });
+    setReviewPlaying(false);
+    setReviewTime(0);
   }, [activeConvId]);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [forwardFilter, setForwardFilter] = useState("");
   const [forwarding, setForwarding] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  // WhatsApp's review sheet: stopped-but-kept recording awaiting play/resume/send.
+  const [voiceDraft, setVoiceDraft] = useState<{ url: string; secs: number } | null>(null);
+  const [reviewPlaying, setReviewPlaying] = useState(false);
+  const [reviewTime, setReviewTime] = useState(0);
+  const reviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const recIntervalRef = useRef<number | null>(null);
+  const stopModeRef = useRef<"send" | "discard">("send");
   const [newChatModal, setNewChatModal] = useState<"dm" | "group" | null>(null);
   const [targetUsername, setTargetUsername] = useState("");
   const [groupTitle, setGroupTitle] = useState("");
@@ -807,10 +837,35 @@ export default function WhatsAppChat({
     }
   };
 
+  const clearRecInterval = () => {
+    if (recIntervalRef.current !== null) {
+      clearInterval(recIntervalRef.current);
+      recIntervalRef.current = null;
+    }
+  };
+  const startRecInterval = () => {
+    clearRecInterval();
+    recIntervalRef.current = window.setInterval(() => setRecSecs((s) => s + 1), 1000);
+  };
+
   const toggleVoice = async () => {
     if (!activeConvId) return;
     if (recording && mrRef.current) {
-      mrRef.current.stop();
+      const mr = mrRef.current;
+      if (typeof mr.pause === "function" && mr.state === "recording") {
+        // WhatsApp-style: stopping opens the review sheet instead of sending.
+        mr.pause();
+        const preview = new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" });
+        clearRecInterval();
+        setRecording(false);
+        setReviewTime(0);
+        setReviewPlaying(false);
+        setVoiceDraft({ url: URL.createObjectURL(preview), secs: Math.max(recSecs, 1) });
+        return;
+      }
+      stopModeRef.current = "send";
+      mr.stop();
+      clearRecInterval();
       setRecording(false);
       return;
     }
@@ -823,8 +878,16 @@ export default function WhatsAppChat({
       };
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        const file = new File([blob], `voice-${Date.now()}.weba`, { type: "audio/webm" });
+        clearRecInterval();
+        const mode = stopModeRef.current;
+        stopModeRef.current = "send";
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        if (mode === "discard" || blob.size === 0) {
+          if (mode === "discard") showToast("Voice note discarded");
+          return;
+        }
+        const file = new File([blob], `voice-${Date.now()}.weba`, { type: blob.type || "audio/webm" });
         const fd = new FormData();
         fd.append("file", file);
         fd.append("purpose", "voice");
@@ -836,12 +899,82 @@ export default function WhatsAppChat({
           showToast(data.error || "Voice upload failed");
         }
       };
-      mr.start();
+      mr.start(1000);
       mrRef.current = mr;
       setRecording(true);
-      showToast("Recording voice note... tap mic to send");
+      setRecSecs(0);
+      startRecInterval();
+      showToast("Recording… tap the stop button to review before sending");
     } catch {
       showToast("Microphone permission denied");
+    }
+  };
+
+  const resumeVoice = () => {
+    const mr = mrRef.current;
+    if (!mr || typeof mr.resume !== "function" || mr.state !== "paused") return;
+    if (voiceDraft) URL.revokeObjectURL(voiceDraft.url);
+    reviewAudioRef.current?.pause();
+    setVoiceDraft(null);
+    setReviewPlaying(false);
+    setReviewTime(0);
+    mr.resume();
+    setRecording(true);
+    startRecInterval();
+  };
+
+  const discardVoiceDraft = () => {
+    if (voiceDraft) URL.revokeObjectURL(voiceDraft.url);
+    reviewAudioRef.current?.pause();
+    setVoiceDraft(null);
+    setReviewPlaying(false);
+    setReviewTime(0);
+    setRecSecs(0);
+    setViewOnceMode(false);
+    const mr = mrRef.current;
+    if (mr && mr.state !== "inactive") {
+      stopModeRef.current = "discard";
+      mr.stop();
+    }
+  };
+
+  const cancelRecording = () => {
+    clearRecInterval();
+    setRecording(false);
+    setRecSecs(0);
+    const mr = mrRef.current;
+    if (mr && mr.state !== "inactive") {
+      stopModeRef.current = "discard";
+      mr.stop();
+    }
+  };
+
+  const sendVoiceDraft = () => {
+    if (!voiceDraft) return;
+    URL.revokeObjectURL(voiceDraft.url);
+    reviewAudioRef.current?.pause();
+    setVoiceDraft(null);
+    setReviewPlaying(false);
+    setReviewTime(0);
+    setRecSecs(0);
+    const mr = mrRef.current;
+    if (mr && mr.state !== "inactive") {
+      stopModeRef.current = "send";
+      mr.stop(); // onstop uploads & sends; sendMessage honours view-once
+    }
+  };
+
+  const toggleReviewPlay = () => {
+    const el = reviewAudioRef.current;
+    if (!el) return;
+    if (reviewPlaying) {
+      el.pause();
+      setReviewPlaying(false);
+    } else {
+      void el
+        .play()
+        .then(() => setReviewPlaying(true))
+        .catch(() => showToast("Could not play the preview"));
     }
   };
 
@@ -1810,6 +1943,85 @@ export default function WhatsAppChat({
                 }`}
               >
                 <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" multiple onChange={handleAttach} className="hidden" />
+                {voiceDraft ? (
+                  <div className="flex-1 min-w-0 rounded-[22px] bg-white dark:bg-[#202c33] px-3 py-3 shadow-sm space-y-3">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={toggleReviewPlay}
+                        aria-label={reviewPlaying ? "Pause preview" : "Play preview"}
+                        className="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0"
+                      >
+                        {reviewPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 translate-x-[1px]" />}
+                      </button>
+                      <div className="flex-1 min-w-0 flex items-center gap-[3px] h-8" aria-hidden>
+                        {Array.from({ length: 32 }, (_, i) => {
+                          const h = 5 + ((i * 37 + voiceDraft.secs * 13) % 15);
+                          const played = reviewTime > 0 && i / 32 <= reviewTime / Math.max(voiceDraft.secs, 1);
+                          return (
+                            <span
+                              key={i}
+                              className={`flex-1 rounded-full ${played ? "bg-emerald-400" : "bg-zinc-400/60 dark:bg-zinc-500/60"}`}
+                              style={{ height: `${h}px` }}
+                            />
+                          );
+                        })}
+                      </div>
+                      <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
+                        {fmtMMSS(voiceDraft.secs)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setViewOnceMode((v) => !v)}
+                        title={viewOnceMode ? "View once: ON" : "View once: OFF"}
+                        aria-label="Toggle view once voice note"
+                        className={`w-8 h-8 rounded-full border-2 border-dashed text-xs font-bold flex items-center justify-center shrink-0 transition ${
+                          viewOnceMode
+                            ? "border-emerald-400 text-emerald-400 bg-emerald-500/10"
+                            : "border-zinc-400/70 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        1
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={discardVoiceDraft}
+                        aria-label="Discard voice note"
+                        className="w-11 h-11 rounded-full bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 flex items-center justify-center shrink-0"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resumeVoice}
+                        className="flex-1 h-11 rounded-full bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#e9edef] text-sm font-semibold flex items-center justify-center gap-2"
+                      >
+                        <Mic className="w-4 h-4" /> Resume
+                      </button>
+                      <button
+                        type="button"
+                        onClick={sendVoiceDraft}
+                        aria-label="Send voice note"
+                        className="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shrink-0 active:scale-95 transition"
+                      >
+                        <Send className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <audio
+                      ref={reviewAudioRef}
+                      src={voiceDraft.url}
+                      onTimeUpdate={(e) => setReviewTime(e.currentTarget.currentTime)}
+                      onEnded={() => {
+                        setReviewPlaying(false);
+                        setReviewTime(0);
+                      }}
+                      className="hidden"
+                    />
+                  </div>
+                ) : (
+                  <>
                 <div
                   onPointerUp={(e) => {
                     // Tapping anywhere on the pill focuses the composer (never a dead tap),
@@ -1821,6 +2033,23 @@ export default function WhatsAppChat({
                     "bg-white text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]"
                   }`}
                 >
+                  {recording && (
+                    <div className="flex items-center gap-2 px-1 pt-2 w-full">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                      <span className="text-xs font-mono text-rose-400 shrink-0">{fmtMMSS(recSecs)}</span>
+                      <span className="flex-1 min-w-0 text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        Recording… tap stop to review before sending
+                      </span>
+                      <button
+                        type="button"
+                        onClick={cancelRecording}
+                        aria-label="Cancel recording"
+                        className="p-1 text-zinc-400 hover:text-red-400 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
                   {pendingMedia.length > 0 && (
                     <div className="flex items-center gap-2 px-1 pt-2 w-full">
                       <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto py-1">
@@ -1939,10 +2168,13 @@ export default function WhatsAppChat({
                     type="button"
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={toggleVoice}
-                    className={`w-11 h-11 mb-0.5 rounded-full flex items-center justify-center shrink-0 ${recording ? "bg-rose-500 text-white animate-pulse" : "bg-emerald-600 text-white"}`}
+                    aria-label={recording ? "Stop recording and review" : "Record voice note"}
+                    className={`w-11 h-11 mb-0.5 rounded-full flex items-center justify-center shrink-0 ${recording ? "bg-rose-500 text-white" : "bg-emerald-600 text-white"}`}
                   >
-                    <Mic className="w-4 h-4" />
+                    {recording ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-4 h-4" />}
                   </button>
+                )}
+                  </>
                 )}
               </form>
               </>
