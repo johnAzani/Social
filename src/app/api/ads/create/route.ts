@@ -26,6 +26,14 @@ export async function POST(req: Request) {
   const budget = Math.floor(Number(body.budget_cents || 0));
   const cpv = Math.floor(Number(body.cpv_cents ?? 2));
   const sharePct = Math.max(0, Math.min(100, Math.floor(Number(body.creator_share_pct ?? 50))));
+  // Audience demographics: '' / 0 mean "everyone".
+  const rawGender = String(body.target_gender || "").trim().toLowerCase();
+  const targetGender = rawGender === "female" || rawGender === "male" || rawGender === "other" ? rawGender : "";
+  const targetAgeMin = Math.max(0, Math.min(120, Math.floor(Number(body.target_age_min || 0))));
+  const targetAgeMax = Math.max(0, Math.min(120, Math.floor(Number(body.target_age_max || 0))));
+  if (targetAgeMin > 0 && targetAgeMax > 0 && targetAgeMin > targetAgeMax) {
+    return NextResponse.json({ error: "Age targeting: minimum must be ≤ maximum" }, { status: 400 });
+  }
   const headline = String(body.headline || "").trim().slice(0, MAX_HEADLINE);
   const brandLogo = cleanUrl(body.brand_logo_url);
   const ctaText = String(body.cta_text || "Visit").trim().slice(0, 24) || "Visit";
@@ -143,8 +151,8 @@ export async function POST(req: Request) {
       );
     }
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
-       VALUES (?, ?, ?, 'sponsored_poll', 'pending', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, 0, 0, ?, ?, ?)`,
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, target_gender, target_age_min, target_age_max, post_id, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+       VALUES (?, ?, ?, 'sponsored_poll', 'pending', 'image', ?, ?, ?, ?, '', ?, 0, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
       campaignId,
       advertiser,
       "",
@@ -155,6 +163,9 @@ export async function POST(req: Request) {
       budget,
       cpv,
       sharePct,
+      targetGender,
+      targetAgeMin,
+      targetAgeMax,
       postId,
       now,
       now,
@@ -164,8 +175,8 @@ export async function POST(req: Request) {
     await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user sponsored_poll by ${advertiser} ($${(budget / 100).toFixed(2)} funded)`);
   } else {
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 0, ?, ?, ?)`,
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, target_gender, target_age_min, target_age_max, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
       campaignId,
       advertiser,
       "",
@@ -179,6 +190,9 @@ export async function POST(req: Request) {
       budget,
       cpv,
       sharePct,
+      targetGender,
+      targetAgeMin,
+      targetAgeMax,
       now,
       now,
       me.id

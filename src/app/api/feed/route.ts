@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { matchesDemographics } from "@/lib/ads";
 import { getDb, SqlParam } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
@@ -339,6 +340,17 @@ export async function GET(req: Request) {
       const ints = String(rec.boost_target_interests || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       const hay = `${viewerBio} ${String(rec.content || "").toLowerCase()}`;
       if (ints.length > 0 && !ints.some((i) => hay.includes(i))) return 0;
+      if (
+        !matchesDemographics(
+          {
+            target_gender: String(rec.boost_target_gender || ""),
+            target_age_min: Number(rec.boost_target_age_min || 0),
+            target_age_max: Number(rec.boost_target_age_max || 0),
+          },
+          me || {}
+        )
+      )
+        return 0;
       const tier = String(rec.boost_tier || "72h");
       if (tier.startsWith("custom:")) {
         const cents = Number(tier.slice(7)) || 300;

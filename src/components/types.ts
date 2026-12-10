@@ -6,6 +6,9 @@ export interface User {
   bio: string;
   location: string;
   website: string;
+  /** Private ad-targeting demographics — never rendered publicly. */
+  gender?: string;
+  birth_year?: number;
   /** Validated external links shown on the profile (stored as JSON). */
   social_links?: { url: string; label: string }[];
   avatar_url: string;
