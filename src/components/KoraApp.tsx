@@ -92,6 +92,7 @@ import {
 } from "@/lib/upload-categories";
 import WhatsAppChat from "./WhatsAppChat";
 import ProfileQrModal from "./ProfileQrModal";
+import QrScannerModal from "./QrScannerModal";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
@@ -1175,14 +1176,12 @@ export default function KoraApp() {
   // Shared links ( /?poll=<id> | /?quiz=<id> | /?event=<id> ) open the group
   // chat and the right modal once the person is signed in and a member.
   const [chatDeepLink, setChatDeepLink] = useState<{ kind: "poll" | "quiz" | "event"; id: string } | null>(null);
-  useEffect(() => {
-    if (!me || typeof window === "undefined") return;
-    const sp = new URLSearchParams(window.location.search);
-    const kind = (["poll", "quiz", "event"] as const).find((k) => sp.get(k));
-    const id = kind ? String(sp.get(kind) || "") : "";
-    if (!kind || !id) return;
-    let cancelled = false;
-    (async () => {
+  const openShareDeepLink = useCallback(
+    async (kind: "poll" | "quiz" | "event", id: string) => {
+      if (!me) {
+        setAuthModal("login");
+        return;
+      }
       try {
         const res = await fetch(`/api/public/shares?type=${kind}&id=${encodeURIComponent(id)}`, { cache: "no-store" });
         if (!res.ok) {
@@ -1190,7 +1189,6 @@ export default function KoraApp() {
           return;
         }
         const d = await res.json();
-        if (cancelled) return;
         if (!d.is_member) {
           showToast(d.join_code ? "Join the group first to take part" : "You're not a member of that group");
           return;
@@ -1198,14 +1196,88 @@ export default function KoraApp() {
         setActiveConvId(d.conversation_id);
         setChatDeepLink({ kind, id });
       } catch {
-        // offline
+        showToast("Could not open that link");
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [me]
+  );
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const kind = (["poll", "quiz", "event"] as const).find((k) => sp.get(k));
+    const id = kind ? String(sp.get(kind) || "") : "";
+    if (!kind || !id) return;
+    void openShareDeepLink(kind, id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me]);
+
+  // QR scanner results: route Kora links into the app, copy plain text,
+  // open anything else in a new tab.
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+  const handleScannedValue = async (value: string) => {
+    setQrScanOpen(false);
+    const trimmed = value.trim();
+    let url: URL | null = null;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      url = null;
+    }
+    if (!url) {
+      showToast(`Scanned: ${trimmed.slice(0, 50)}`);
+      try {
+        await navigator.clipboard.writeText(trimmed);
+        showToast("Text copied to clipboard");
+      } catch {
+        // clipboard unavailable
+      }
+      return;
+    }
+    if (url.origin === window.location.origin) {
+      const uMatch = url.pathname.match(/^\/u\/([^/]+)\/?$/);
+      if (uMatch) {
+        if (!me) return setAuthModal("login");
+        openProfile(decodeURIComponent(uMatch[1]));
+        return;
+      }
+      const inviteMatch = url.pathname.match(/^\/invite\/([^/]+)\/?$/);
+      const joinCode = inviteMatch ? decodeURIComponent(inviteMatch[1]) : url.searchParams.get("invite");
+      if (joinCode) {
+        if (!me) return setAuthModal("login");
+        const res = await fetch("/api/conversations/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invite_code: joinCode }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok) {
+          setActiveConvId(d.conversation_id);
+          showToast("Joined the group ✓");
+        } else {
+          showToast(d.error || "Could not join that group");
+        }
+        return;
+      }
+      for (const kind of ["poll", "quiz", "event"] as const) {
+        const m2 = url.pathname.match(new RegExp(`^/${kind}/([^/]+)/?$`));
+        const id = m2 ? decodeURIComponent(m2[1]) : url.searchParams.get(kind);
+        if (id) {
+          await openShareDeepLink(kind, id);
+          return;
+        }
+      }
+      const uParam = url.searchParams.get("u");
+      if (uParam) {
+        if (!me) return setAuthModal("login");
+        openProfile(uParam.replace(/^@/, ""));
+        return;
+      }
+      window.location.href = url.pathname + url.search;
+      return;
+    }
+    window.open(url.href, "_blank", "noopener,noreferrer");
+  };
 
   // Handle ?invite=<code> group invite links
   useEffect(() => {
@@ -7298,6 +7370,18 @@ export default function KoraApp() {
           username={qrProfile.username}
           displayName={qrProfile.display_name}
           onClose={() => setQrProfile(null)}
+          showToast={showToast}
+          onScan={() => {
+            setQrProfile(null);
+            setQrScanOpen(true);
+          }}
+        />
+      )}
+
+      {qrScanOpen && (
+        <QrScannerModal
+          onResult={(v) => void handleScannedValue(v)}
+          onClose={() => setQrScanOpen(false)}
           showToast={showToast}
         />
       )}

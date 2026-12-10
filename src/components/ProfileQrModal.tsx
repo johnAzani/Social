@@ -22,11 +22,13 @@ export default function ProfileQrModal({
   displayName,
   onClose,
   showToast,
+  onScan,
 }: {
   username: string;
   displayName: string;
   onClose: () => void;
   showToast: (msg: string) => void;
+  onScan?: () => void;
 }) {
   const [themeIdx, setThemeIdx] = useState(0);
   const [qrUrl, setQrUrl] = useState("");
@@ -130,9 +132,21 @@ export default function ProfileQrModal({
         >
           Color
         </button>
-        <span className="p-2 text-white/80" aria-hidden>
-          <ScanLine className="w-6 h-6" />
-        </span>
+        {onScan ? (
+          <button
+            type="button"
+            onClick={onScan}
+            aria-label="Scan a QR code"
+            title="Scan a QR code"
+            className="p-2 text-white/80 hover:text-white active:scale-95 transition"
+          >
+            <ScanLine className="w-6 h-6" />
+          </button>
+        ) : (
+          <span className="p-2 text-white/80" aria-hidden>
+            <ScanLine className="w-6 h-6" />
+          </span>
+        )}
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center gap-5 px-6 pb-10">
