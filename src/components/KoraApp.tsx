@@ -20,6 +20,7 @@ import {
   Repeat2,
   Bookmark,
   Share2,
+  QrCode,
   Trash2,
   Flag,
   Plus,
@@ -90,6 +91,7 @@ import {
   type UploadCategoryKey,
 } from "@/lib/upload-categories";
 import WhatsAppChat from "./WhatsAppChat";
+import ProfileQrModal from "./ProfileQrModal";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
@@ -465,6 +467,7 @@ export default function KoraApp() {
   const [savingPostEdit, setSavingPostEdit] = useState(false);
   const [sharePost, setSharePost] = useState<Post | null>(null);
   const [avatarLightbox, setAvatarLightbox] = useState<{ url: string; name: string } | null>(null);
+  const [qrProfile, setQrProfile] = useState<{ username: string; display_name: string } | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -3009,6 +3012,16 @@ export default function KoraApp() {
     setView("profile");
   };
 
+  // Shared profile links (/?u=<username>, from QR codes or /u/<username>)
+  useEffect(() => {
+    if (!me || typeof window === "undefined") return;
+    const u = new URLSearchParams(window.location.search).get("u")?.trim().replace(/^@/, "");
+    if (!u) return;
+    setProfileUsername(u);
+    setView("profile");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
+
   const startChat = async (username: string) => {
     if (!me) {
       setAuthModal("login");
@@ -4435,6 +4448,14 @@ export default function KoraApp() {
                       <Avatar name={profileData.display_name} url={profileData.avatar_url} size="lg" />
                     </button>
                     <div className="flex flex-wrap items-center gap-2 pt-1 sm:pt-0">
+                      <button
+                        onClick={() => setQrProfile({ username: profileData.username, display_name: profileData.display_name })}
+                        title="Share this profile with a QR code"
+                        aria-label="Share profile via QR code"
+                        className="px-3 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold flex items-center gap-1"
+                      >
+                        <QrCode className="w-3.5 h-3.5" /> QR
+                      </button>
                       {me?.id === profileData.id ? (
                         <>
                           <button
@@ -7271,6 +7292,15 @@ export default function KoraApp() {
           </div>
         );
       })()}
+
+      {qrProfile && (
+        <ProfileQrModal
+          username={qrProfile.username}
+          displayName={qrProfile.display_name}
+          onClose={() => setQrProfile(null)}
+          showToast={showToast}
+        />
+      )}
 
       {avatarLightbox && (
         <div
