@@ -78,6 +78,9 @@ function fmtDateLabel(ts: number): string {
   return d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
 }
 
+/** WhatsApp lets you pick many items at once; cap the batch like it does. */
+const MAX_ATTACH_PER_SEND = 30;
+
 export default function WhatsAppChat({
   me,
   dark,
@@ -122,9 +125,10 @@ export default function WhatsAppChat({
   // Media picked + uploaded but not sent yet. WhatsApp shows a preview with a
   // caption and the view-once toggle there — view-once exists for media only,
   // so the toggle lives on this strip and nowhere else.
-  const [pendingMedia, setPendingMedia] = useState<{ url: string; mime: string } | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<{ url: string; mime: string }[]>([]);
+  const [uploadingAttach, setUploadingAttach] = useState(0);
   useEffect(() => {
-    setPendingMedia(null);
+    setPendingMedia([]);
     setViewOnceMode(false);
   }, [activeConvId]);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
@@ -714,10 +718,23 @@ export default function WhatsAppChat({
       void saveEdit();
       return;
     }
-    if (pendingMedia) {
-      const ok = await sendMessage({ media_url: pendingMedia.url, media_mime: pendingMedia.mime, content: msgText });
-      if (ok) setPendingMedia(null);
-      setMsgText("");
+    if (pendingMedia.length) {
+      const items = pendingMedia;
+      const caption = msgText;
+      const remaining: { url: string; mime: string }[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const ok = await sendMessage({
+          media_url: items[i].url,
+          media_mime: items[i].mime,
+          content: i === 0 ? caption : "",
+        });
+        if (!ok) {
+          remaining.push(...items.slice(i));
+          break;
+        }
+      }
+      setPendingMedia(remaining);
+      if (!remaining.length) setMsgText("");
       const mediaEl = inputRef.current;
       if (mediaEl) {
         mediaEl.style.height = "auto";
@@ -750,22 +767,44 @@ export default function WhatsAppChat({
   }, [msgText]);
 
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.files?.[0];
-    if (!raw || !activeConvId) return;
-    const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("purpose", "chat");
-    const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || "Upload failed");
+    const picked = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!picked.length || !activeConvId) return;
+    const room = MAX_ATTACH_PER_SEND - pendingMedia.length;
+    if (room <= 0) {
+      showToast(`You can send up to ${MAX_ATTACH_PER_SEND} items at once`);
       return;
     }
-    // Stage it: the preview strip (caption + view-once + cancel) decides the send.
-    setPendingMedia({ url: data.asset.url, mime: data.asset.mimeType });
-    setViewOnceMode(false);
-    setTimeout(scrollToBottom, 60);
+    const batch = picked.slice(0, room);
+    if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
+    setUploadingAttach((n) => n + batch.length);
+    const staged: { url: string; mime: string }[] = [];
+    for (const raw of batch) {
+      try {
+        const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("purpose", "chat");
+        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || "Upload failed");
+          continue;
+        }
+        staged.push({ url: data.asset.url, mime: data.asset.mimeType });
+      } catch {
+        showToast("Upload failed");
+      } finally {
+        setUploadingAttach((n) => n - 1);
+      }
+    }
+    if (staged.length) {
+      // Stage them: the preview strip (caption + view-once + cancel) decides the send.
+      setPendingMedia((prev) => [...prev, ...staged]);
+      // View-once is a single-media concept (like WhatsApp) — multi-send drops it.
+      if (pendingMedia.length + staged.length > 1) setViewOnceMode(false);
+      setTimeout(scrollToBottom, 60);
+    }
   };
 
   const toggleVoice = async () => {
@@ -1770,7 +1809,7 @@ export default function WhatsAppChat({
                   "bg-[#efeae2] dark:bg-[#0b141a]"
                 }`}
               >
-                <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" onChange={handleAttach} className="hidden" />
+                <input ref={fileRef} type="file" accept="image/*,video/mp4,video/webm,audio/*" multiple onChange={handleAttach} className="hidden" />
                 <div
                   onPointerUp={(e) => {
                     // Tapping anywhere on the pill focuses the composer (never a dead tap),
@@ -1782,46 +1821,62 @@ export default function WhatsAppChat({
                     "bg-white text-zinc-900 dark:bg-[#202c33] dark:text-[#e9edef]"
                   }`}
                 >
-                  {pendingMedia && (
+                  {pendingMedia.length > 0 && (
                     <div className="flex items-center gap-2 px-1 pt-2 w-full">
-                      {pendingMedia.mime.startsWith("image/") ? (
-                        <img src={pendingMedia.url} alt="Attachment preview" className="w-10 h-10 rounded-lg object-cover shrink-0" />
-                      ) : (
-                        <span className="w-10 h-10 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                          {pendingMedia.mime.startsWith("video/") ? <Film className="w-5 h-5" /> : <Music2 className="w-5 h-5" />}
-                        </span>
+                      <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto py-1">
+                        {pendingMedia.map((pm, i) => (
+                          <div key={`${pm.url}-${i}`} className="relative shrink-0">
+                            {pm.mime.startsWith("image/") ? (
+                              <img src={pm.url} alt={`Attachment ${i + 1}`} className="w-12 h-12 rounded-lg object-cover" />
+                            ) : (
+                              <span className="w-12 h-12 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center">
+                                {pm.mime.startsWith("video/") ? <Film className="w-5 h-5" /> : <Music2 className="w-5 h-5" />}
+                              </span>
+                            )}
+                            <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-emerald-500 text-zinc-950 text-[9px] font-bold flex items-center justify-center">
+                              {i + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPendingMedia(pendingMedia.filter((_, j) => j !== i))}
+                              aria-label={`Remove attachment ${i + 1}`}
+                              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900/90 border border-zinc-600 text-zinc-200 flex items-center justify-center hover:text-red-400"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                        {uploadingAttach > 0 && (
+                          <span className="w-12 h-12 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                            <Loader2 className="w-5 h-5 animate-spin text-zinc-400" />
+                          </span>
+                        )}
+                      </div>
+                      {pendingMedia.length === 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setViewOnceMode((v) => !v)}
+                          title={viewOnceMode ? "View once: ON" : "View once: OFF"}
+                          aria-label="Toggle view once media"
+                          className={`w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 transition ${
+                            viewOnceMode
+                              ? "bg-emerald-500 border-emerald-400 text-zinc-950"
+                              : "border-zinc-500/50 text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          1
+                        </button>
                       )}
-                      <span className="flex-1 min-w-0 text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                        {pendingMedia.mime.startsWith("video/")
-                          ? "Video"
-                          : pendingMedia.mime.startsWith("audio/")
-                          ? "Audio"
-                          : "Photo"}{" "}
-                        ready · caption below
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setViewOnceMode((v) => !v)}
-                        title={viewOnceMode ? "View once: ON" : "View once: OFF"}
-                        aria-label="Toggle view once media"
-                        className={`w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 transition ${
-                          viewOnceMode
-                            ? "bg-emerald-500 border-emerald-400 text-zinc-950"
-                            : "border-zinc-500/50 text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        1
-                      </button>
                       <button
                         type="button"
                         onClick={() => {
-                          setPendingMedia(null);
+                          setPendingMedia([]);
                           setViewOnceMode(false);
                         }}
-                        aria-label="Cancel attachment"
+                        aria-label="Cancel attachments"
                         className="p-1 text-zinc-400 hover:text-red-400 shrink-0"
                       >
-                        <X className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   )}
@@ -1851,7 +1906,7 @@ export default function WhatsAppChat({
                       setTimeout(scrollToBottom, 120);
                       setTimeout(scrollToBottom, 350);
                     }}
-                    placeholder={pendingMedia ? "Add a caption…" : "Message"}
+                    placeholder={pendingMedia.length ? "Add a caption…" : "Message"}
                     className="flex-1 min-w-0 bg-transparent px-1 py-1.5 text-base leading-5 outline-none resize-none max-h-[120px] overflow-y-auto placeholder:text-[#8696a0]"
                   />
                   <button
@@ -1864,15 +1919,20 @@ export default function WhatsAppChat({
                     <Paperclip className="w-5 h-5" />
                   </button>
                 </div>
-                {msgText.trim() || pendingMedia ? (
+                {msgText.trim() || pendingMedia.length ? (
                   <button
                     type="submit"
                     aria-label="Send message"
                     onPointerDown={(e) => e.preventDefault()}
                     onTouchStart={(e) => e.stopPropagation()}
-                    className="w-11 h-11 mb-0.5 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0 active:scale-95 transition"
+                    className="relative w-11 h-11 mb-0.5 rounded-full bg-[#00a884] hover:bg-[#06cf9c] text-white flex items-center justify-center shadow-md shrink-0 active:scale-95 transition"
                   >
                     <Send className="w-4 h-4" />
+                    {pendingMedia.length > 1 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-zinc-900 text-[10px] font-bold flex items-center justify-center border border-zinc-300">
+                        {pendingMedia.length}
+                      </span>
+                    )}
                   </button>
                 ) : (
                   <button
