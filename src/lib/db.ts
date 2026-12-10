@@ -913,6 +913,7 @@ async function initSchema(db: DbClient) {
       deleted_at INTEGER NOT NULL,
       PRIMARY KEY (message_id, user_id)
     )`,
+    "ALTER TABLE users ADD COLUMN social_links TEXT NOT NULL DEFAULT '[]'",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

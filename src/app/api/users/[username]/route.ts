@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { parseSocialLinks } from "@/lib/social-links";
 import { getCurrentUser } from "@/lib/auth";
 
 export async function GET(_req: Request, context: { params: Promise<{ username: string }> }) {
@@ -14,6 +15,7 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
     bio: string;
     location: string;
     website: string;
+    social_links: string;
     avatar_url: string;
     cover_url: string;
     role: string;
@@ -22,6 +24,7 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
     created_at: number;
   }>(
     `SELECT id, username, display_name, bio, location, website, avatar_url, cover_url,
+            COALESCE(social_links, '[]') as social_links,
             role, is_verified, is_private, created_at
      FROM users WHERE username = ? AND is_suspended = 0`,
     username.toLowerCase()
@@ -56,6 +59,7 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
   return NextResponse.json({
     profile: {
       ...profile,
+      social_links: parseSocialLinks(profile.social_links),
       followers_count: followers,
       following_count: following,
       posts_count: postCount,

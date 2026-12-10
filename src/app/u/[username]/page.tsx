@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { BadgeCheck, Link2, Lock } from "lucide-react";
+import SocialLinkRows from "@/components/SocialLinkRows";
+import { effectiveLinks } from "@/lib/social-links";
 
 type PublicProfile = {
   username: string;
@@ -10,6 +12,7 @@ type PublicProfile = {
   bio: string;
   location: string;
   website: string;
+  social_links?: { url: string; label: string }[];
   avatar_url: string;
   is_verified: number;
   is_private: number;
@@ -82,6 +85,7 @@ export default function ProfileSharePage() {
             ) : (
               profile.bio && <p className="text-[12px] text-zinc-300 whitespace-pre-wrap break-words">{profile.bio}</p>
             )}
+            <SocialLinkRows links={effectiveLinks(profile)} className="mt-2 w-full" />
 
             <div className="grid grid-cols-3 gap-2 text-center">
               {[
