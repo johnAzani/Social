@@ -428,7 +428,7 @@ export default function KoraApp() {
     id: string; advertiser_name: string; format: string; status: string; headline: string;
     budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
-    views: number; reach: number; post_id: string | null; created_at: number;
+    views: number; reach: number; conversions: number; post_id: string | null; created_at: number;
   }>>([]);
   const [myAdsBalance, setMyAdsBalance] = useState<number>(0);
   const [myAdsLoading, setMyAdsLoading] = useState(false);
@@ -7726,7 +7726,7 @@ export default function KoraApp() {
               {myAds.length > 0 && (
                 <button
                   onClick={() => {
-                    const head = "campaign_id,advertiser,format,status,budget_usd,spent_usd,refunded_usd,serves,views,view_rate_pct,reach,frequency,clicks,ctr_pct,created_at";
+                    const head = "campaign_id,advertiser,format,status,budget_usd,spent_usd,refunded_usd,serves,views,view_rate_pct,reach,frequency,clicks,ctr_pct,conversions,created_at";
                     const rows = myAds.map((c) => {
                       const imps = Number(c.impressions || 0);
                       const views = Number(c.views || 0);
@@ -7740,7 +7740,7 @@ export default function KoraApp() {
                         (Number(c.refunded_cents || 0) / 100).toFixed(2),
                         imps, views, imps > 0 ? ((views / imps) * 100).toFixed(1) : "0.0",
                         reach, reach > 0 ? (imps / reach).toFixed(2) : "0.00",
-                        clicks, views > 0 ? ((clicks / views) * 100).toFixed(2) : "0.00",
+                        clicks, views > 0 ? ((clicks / views) * 100).toFixed(2) : "0.00", Number(c.conversions || 0),
                         new Date(Number(c.created_at || 0)).toISOString(),
                       ].join(",");
                     });
@@ -7770,6 +7770,7 @@ export default function KoraApp() {
                 const viewRate = imps > 0 ? (views / imps) * 100 : 0;
                 const freq = reach > 0 ? imps / reach : 0;
                 const ctr = views > 0 ? (clicks / views) * 100 : 0;
+                const conversions = Number(c.conversions || 0);
                 const statusCls =
                   c.status === "active" ? "bg-emerald-500/15 text-emerald-400"
                   : c.status === "pending" ? "bg-amber-500/15 text-amber-400"
@@ -7797,8 +7798,22 @@ export default function KoraApp() {
                       <span title="Unique viewers">👥 {reach.toLocaleString()}</span>
                       <span title="Average impressions per viewer">↻ {freq.toFixed(1)}</span>
                       <span title="Clicks and click-through rate on views">👆 {clicks.toLocaleString()}{views > 0 ? ` (${ctr.toFixed(1)}%)` : ""}</span>
+                      <span title="Attributed conversions (7-day click window)">🎯 {conversions.toLocaleString()}{clicks > 0 ? ` (${((conversions / clicks) * 100).toFixed(1)}%)` : ""}</span>
                       {Number(c.refunded_cents || 0) > 0 && <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>}
                     </div>
+                    {c.status === "active" && (
+                      <button
+                        onClick={() => {
+                          const pixel = `${window.location.origin}/api/ads/convert?click=__KORA_CLICK_ID__&event=purchase`;
+                          void navigator.clipboard?.writeText(pixel);
+                          showToast("Conversion pixel copied — put it on your thank-you page");
+                        }}
+                        title="Copy the conversion pixel for your landing page"
+                        className="text-[10px] text-zinc-500 hover:text-emerald-400 underline"
+                      >
+                        copy conversion pixel
+                      </button>
+                    )}
                     {c.status === "rejected" && c.rejection_reason && (
                       <p className="text-[10px] text-rose-300">Rejected: {c.rejection_reason}</p>
                     )}

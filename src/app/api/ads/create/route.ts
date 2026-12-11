@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
 import { AD_FORMATS, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
+import { scanLanding, screenAdText } from "@/lib/ad-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,32 @@ export async function POST(req: Request) {
     ctaUrl = cleanUrl(body.cta_url);
     if (!creativeUrl) return NextResponse.json({ error: "creative_url must be a valid https URL" }, { status: 400 });
     if (!ctaUrl) return NextResponse.json({ error: "cta_url must be a valid https URL" }, { status: 400 });
+  }
+
+  // Ad policy: prohibited categories are refused before any money moves.
+  const policyHits = screenAdText(headline, advertiser, ctaText, question, content, options.join(" "));
+  if (policyHits.length) {
+    return NextResponse.json(
+      { error: `Ad policy: ${policyHits.map((h) => h.label).join("; ")} — not allowed on Kora`, policy: policyHits },
+      { status: 400 }
+    );
+  }
+  // Landing-page scan (reachability + safety flags) for CTA campaigns.
+  let landingScanJson = "";
+  if (!isPoll && ctaUrl) {
+    const scan = await scanLanding(ctaUrl, headline, ctaText);
+    landingScanJson = JSON.stringify(scan);
+    if (!scan.ok) {
+      return NextResponse.json(
+        {
+          error: scan.flags.length
+            ? `Landing page failed checks: ${scan.flags.join("; ")}`
+            : "Landing page unreachable — fix the CTA URL",
+          landing_scan: scan,
+        },
+        { status: 400 }
+      );
+    }
   }
 
   // Escrow: debit the full budget from the wallet up front (atomic).
@@ -215,6 +242,10 @@ export async function POST(req: Request) {
     }
   } catch (notifyErr) {
     console.error("ad_pending_review notification failed (non-fatal)", notifyErr);
+  }
+
+  if (landingScanJson) {
+    await db.run("UPDATE ad_campaigns SET landing_scan = ? WHERE id = ?", landingScanJson, campaignId).catch(() => undefined);
   }
 
   return NextResponse.json({ ok: true, campaignId, status: "pending", funded_cents: budget });
