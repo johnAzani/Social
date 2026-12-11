@@ -8352,7 +8352,7 @@ function EditProfileModal({
   const [bio, setBio] = useState(user.bio);
   const [location, setLocation] = useState(user.location);
   const [gender, setGender] = useState(user.gender || "");
-  const [birthYear, setBirthYear] = useState(String(user.birth_year || ""));
+  const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [links, setLinks] = useState<SocialLink[]>(() => {
     const stored = parseSocialLinks(user.social_links);
     if (stored.length) return stored;
@@ -8415,7 +8415,7 @@ function EditProfileModal({
         website: cleanedLinks[0]?.url ?? "",
         social_links: cleanedLinks,
         gender,
-        birth_year: Number(birthYear) || 0,
+        birth_date: birthDate,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8554,11 +8554,13 @@ function EditProfileModal({
             <option value="other">Other</option>
           </select>
           <input
-            value={birthYear}
-            onChange={(e) => setBirthYear(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
-            inputMode="numeric"
-            placeholder="Birth year (e.g. 1995)"
-            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            type="date"
+            value={birthDate}
+            onChange={(e) => setBirthDate(e.target.value)}
+            min="1900-01-01"
+            max={new Date().toISOString().slice(0, 10)}
+            aria-label="Date of birth"
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm dark:[color-scheme:dark]"
           />
           <p className="text-[10px] text-zinc-400 px-1">
             Never shown on your profile. Used only to decide which ads and boosted posts you see.

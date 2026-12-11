@@ -19,7 +19,7 @@ export async function GET() {
   const row = await db.get<Record<string, unknown>>(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
-            COALESCE(gender, '') as gender, COALESCE(birth_year, 0) as birth_year,
+            COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
@@ -31,6 +31,14 @@ export async function GET() {
   );
 
   return NextResponse.json({ user: row ? { ...row, social_links: parseSocialLinks(row.social_links) } : null });
+}
+
+/** Full ISO date (YYYY-MM-DD), real calendar day, 1900+, not in the future. */
+function isValidBirthDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  if (Number.isNaN(t)) return false;
+  return Number(s.slice(0, 4)) >= 1900 && t <= Date.now();
 }
 
 export async function PATCH(req: Request) {
@@ -46,9 +54,9 @@ export async function PATCH(req: Request) {
   // public landing, QR flows) can trust exactly what is stored.
   const rawGender = body.gender !== undefined ? String(body.gender).trim().toLowerCase() : String((user as { gender?: string }).gender || "");
   const gender = rawGender === "female" || rawGender === "male" || rawGender === "other" ? rawGender : "";
-  const thisYear = new Date().getUTCFullYear();
-  const birthYearIn = body.birth_year !== undefined ? Math.floor(Number(body.birth_year)) : Number((user as { birth_year?: number }).birth_year || 0);
-  const birthYear = Number.isFinite(birthYearIn) && birthYearIn >= 1900 && birthYearIn <= thisYear ? birthYearIn : 0;
+  const birthDateIn =
+    body.birth_date !== undefined ? String(body.birth_date).trim() : String((user as { birth_date?: string }).birth_date || "");
+  const birthDate = isValidBirthDate(birthDateIn) ? birthDateIn : "";
   let socialLinksJson = String((user as { social_links?: string }).social_links ?? "[]");
   if (body.social_links !== undefined) {
     const incoming = Array.isArray(body.social_links) ? body.social_links : [];
@@ -150,7 +158,7 @@ export async function PATCH(req: Request) {
   if (newUsernameUpdatedAt !== null) {
     await db.run(
       `UPDATE users
-       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_year = ?,
+       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
@@ -163,7 +171,7 @@ export async function PATCH(req: Request) {
       coverUrl,
       socialLinksJson,
       gender,
-      birthYear,
+      birthDate,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -175,7 +183,7 @@ export async function PATCH(req: Request) {
   } else {
     await db.run(
       `UPDATE users
-       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_year = ?,
+       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
@@ -186,7 +194,7 @@ export async function PATCH(req: Request) {
       coverUrl,
       socialLinksJson,
       gender,
-      birthYear,
+      birthDate,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -200,7 +208,7 @@ export async function PATCH(req: Request) {
   const updated = await db.get(
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
-            COALESCE(gender, '') as gender, COALESCE(birth_year, 0) as birth_year,
+            COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id

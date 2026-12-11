@@ -8,7 +8,7 @@ export interface User {
   website: string;
   /** Private ad-targeting demographics — never rendered publicly. */
   gender?: string;
-  birth_year?: number;
+  birth_date?: string;
   /** Validated external links shown on the profile (stored as JSON). */
   social_links?: { url: string; label: string }[];
   avatar_url: string;

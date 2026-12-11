@@ -16,7 +16,7 @@ export interface AuthUser {
   website: string;
   /** Private ad-targeting demographics (never public). */
   gender: string;
-  birth_year: number;
+  birth_date: string;
   avatar_url: string;
   cover_url: string;
   role: "user" | "moderator" | "admin";
@@ -91,7 +91,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const now = Date.now();
   const row = await db.get<AuthUser>(
     `SELECT u.id, u.username, u.email, u.display_name, u.bio, u.location, u.website,
-            COALESCE(u.gender, '') as gender, COALESCE(u.birth_year, 0) as birth_year,
+            COALESCE(u.gender, '') as gender, COALESCE(u.birth_date, '') as birth_date,
             u.avatar_url, u.cover_url, u.role, u.is_verified, u.is_private, u.is_suspended,
             COALESCE(u.pro_until, 0) as pro_until,
             COALESCE(u.policy_accepted_version, '') as policy_accepted_version,
