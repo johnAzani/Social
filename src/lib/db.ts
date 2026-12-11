@@ -980,6 +980,10 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE ad_clicks ADD COLUMN creative_id TEXT NOT NULL DEFAULT ''",
     "CREATE INDEX IF NOT EXISTS idx_ad_imp_creative ON ad_impressions(creative_id)",
     "CREATE INDEX IF NOT EXISTS idx_ad_clicks_creative ON ad_clicks(creative_id)",
+    "ALTER TABLE ad_impressions ADD COLUMN rewarded INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ad_impressions ADD COLUMN reward_cents INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN ad_rewards_total_cents INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_ad_imp_reward ON ad_impressions(viewer_key, rewarded, created_at)",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

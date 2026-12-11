@@ -18,6 +18,8 @@ export async function GET() {
             (SELECT COUNT(DISTINCT i.viewer_key) FROM ad_impressions i WHERE i.campaign_id = c.id) AS reach,
             (SELECT COUNT(*) FROM ad_clicks k WHERE k.campaign_id = c.id) AS clicks,
             (SELECT COUNT(*) FROM ad_conversions v WHERE v.campaign_id = c.id) AS conversions,
+            (SELECT COUNT(*) FROM ad_impressions i WHERE i.campaign_id = c.id AND i.rewarded = 1) AS completions,
+            (SELECT COALESCE(SUM(i.reward_cents), 0) FROM ad_impressions i WHERE i.campaign_id = c.id AND i.rewarded = 1) AS rewards_paid_cents,
             (SELECT v.id FROM ad_invoices v WHERE v.campaign_id = c.id ORDER BY v.issued_at DESC LIMIT 1) AS invoice_id
      FROM ad_campaigns c
      WHERE c.created_by_user_id = ?

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
-import { AD_FORMATS, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
+import { AD_FORMATS, FORMAT_CREATIVE_TYPES, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
 import { scanCreative, scanLanding, screenAdText } from "@/lib/ad-policy";
 import { validCategoryIds } from "@/lib/ad-taxonomy";
 import { isSupportedFundCurrency } from "@/lib/fx";
@@ -75,6 +75,13 @@ export async function POST(req: Request) {
     }
   } else {
     if (!["image", "video", "audio"].includes(creativeType)) creativeType = "image";
+    const allowedTypes = FORMAT_CREATIVE_TYPES[format] || [];
+    if (allowedTypes.length > 0 && !allowedTypes.includes(creativeType as "image" | "video" | "audio")) {
+      return NextResponse.json(
+        { error: `${format.replace(/_/g, " ")} campaigns need a ${allowedTypes.join(" or ")} creative` },
+        { status: 400 }
+      );
+    }
     creativeUrl = cleanUrl(body.creative_url);
     ctaUrl = cleanUrl(body.cta_url);
     if (!creativeUrl) return NextResponse.json({ error: "creative_url must be a valid https URL" }, { status: 400 });

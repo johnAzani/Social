@@ -7,11 +7,7 @@ import { MAX_VARIANTS, ensureBaseArm, variantsForCampaign } from "@/lib/ad-varia
 
 export const dynamic = "force-dynamic";
 
-const FORMAT_TYPE: Record<string, "image" | "video" | "audio"> = {
-  image_banner: "image",
-  video_preroll: "video",
-  audio_preroll: "audio",
-};
+import { FORMAT_CREATIVE_TYPES, type AdFormat } from "@/lib/ads";
 
 async function ownedCampaign(db: Awaited<ReturnType<typeof getDb>>, campaignId: string, userId: string) {
   if (!campaignId) return null;
@@ -50,16 +46,19 @@ export async function POST(req: Request) {
   const camp = await ownedCampaign(db, campaignId, me.id);
   if (!camp) return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
 
-  const wantType = FORMAT_TYPE[camp.format];
-  if (!wantType) {
+  const allowed = FORMAT_CREATIVE_TYPES[camp.format as AdFormat] || [];
+  if (allowed.length === 0) {
     return NextResponse.json({ error: "This format has no creative variants (sponsored polls use the poll itself)" }, { status: 400 });
   }
+  const wantType = allowed.includes(String(body.creative_type || "") as "image" | "video" | "audio")
+    ? (String(body.creative_type) as "image" | "video" | "audio")
+    : allowed[0];
   if (camp.status === "ended" || camp.status === "rejected") {
     return NextResponse.json({ error: "That campaign is no longer running" }, { status: 400 });
   }
   if (!creativeUrl) return NextResponse.json({ error: "A creative URL is required" }, { status: 400 });
-  if (String(body.creative_type || wantType) !== wantType) {
-    return NextResponse.json({ error: `This campaign serves ${wantType} creatives` }, { status: 400 });
+  if (body.creative_type && !allowed.includes(String(body.creative_type) as "image" | "video" | "audio")) {
+    return NextResponse.json({ error: `This campaign serves ${allowed.join(" or ")} creatives` }, { status: 400 });
   }
 
   const existing = await variantsForCampaign(camp.id);

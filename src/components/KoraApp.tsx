@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
 import {
+  Gift,
   Home,
   ArrowLeft,
   Compass,
@@ -105,7 +106,7 @@ import {
 import { INTEREST_TAXONOMY } from "@/lib/ad-taxonomy";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
-import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
+import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
@@ -366,6 +367,8 @@ export default function KoraApp() {
   const [stories, setStories] = useState<Story[]>([]);
   const [storyFeed, setStoryFeed] = useState<Story[]>([]);
   const [storyIndex, setStoryIndex] = useState(0);
+  /** Full-screen ad shown between status slides (every 4th advance). */
+  const [showStoryAd, setShowStoryAd] = useState(false);
   const [storyViewers, setStoryViewers] = useState<StoryViewer[]>([]);
   const [storyViewersOpen, setStoryViewersOpen] = useState(false);
   const [storyViewersLoading, setStoryViewersLoading] = useState(false);
@@ -393,6 +396,14 @@ export default function KoraApp() {
   const [boostAgeMax, setBoostAgeMax] = useState("");
   const [paying, setPaying] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [rewardInfo, setRewardInfo] = useState<{
+    remaining_today: number;
+    earned_today_cents: number;
+    earned_total_cents: number;
+    cap_per_day: number;
+    available: boolean;
+  } | null>(null);
+  const [rewardPlayerOpen, setRewardPlayerOpen] = useState(false);
   const [fundAmount, setFundAmount] = useState<number>(5); // in local currency units
   const [fundCustom, setFundCustom] = useState<string>("");
   const [fundCurrency, setFundCurrency] = useState<string>(() => {
@@ -429,7 +440,7 @@ export default function KoraApp() {
     id: string; advertiser_name: string; format: string; status: string; headline: string;
     budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
-    views: number; reach: number; conversions: number; invoice_id: string | null; post_id: string | null; created_at: number;
+    views: number; reach: number; conversions: number; completions?: number; rewards_paid_cents?: number; invoice_id: string | null; post_id: string | null; created_at: number;
     variants?: Array<{
       id: string; creative_type: string; creative_url: string; headline: string; cta_text: string;
       status: string; base: number; impressions: number; views: number; clicks: number;
@@ -734,6 +745,9 @@ export default function KoraApp() {
     }
     if (tx.type === "ad_revenue") {
       return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
+    }
+    if (tx.type === "ad_reward") {
+      return { label: "Rewarded ad · earned", icon: <Gift className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "ad_spend") {
       return { label: "Ad campaign spend", icon: <Megaphone className="w-4 h-4 text-amber-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-amber-300" };
@@ -1069,6 +1083,7 @@ export default function KoraApp() {
     setStoryMenuOpen(false);
     setStoryFeed([]);
     setStoryIndex(0);
+    setShowStoryAd(false);
   }, []);
 
   // Record a view for someone else's status (never count my own view)
@@ -2144,6 +2159,29 @@ export default function KoraApp() {
       // Offline: keep cached balance
     }
   }, []);
+
+  // ---- Rewarded ads (watch-to-earn) ----
+  const loadRewards = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ads/rewards", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as {
+          remaining_today: number;
+          earned_today_cents: number;
+          earned_total_cents: number;
+          cap_per_day: number;
+          available: boolean;
+        };
+        setRewardInfo(d);
+      }
+    } catch {
+      // Offline: hide the earn card counts
+    }
+  }, []);
+
+  useEffect(() => {
+    if (view === "settings" && settingsPage === "wallet") void loadRewards();
+  }, [view, settingsPage, loadRewards]);
 
   // ---- User self-serve ads ----
   const loadMyAds = useCallback(async () => {
@@ -4793,6 +4831,44 @@ export default function KoraApp() {
               </div>
 
                     <div className="space-y-3">
+                      {/* Watch & earn (rewarded ads) */}
+                      <div className="rounded-2xl border border-amber-400/30 bg-amber-500/5 p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold flex items-center gap-1.5">
+                              <Gift className="w-4 h-4 text-amber-400" /> Watch &amp; earn
+                            </div>
+                            <p className={`text-[11px] ${subtleText}`}>
+                              Watch a short ad to the end and keep half of what the advertiser paid.
+                              {rewardInfo
+                                ? ` ${rewardInfo.remaining_today}/${rewardInfo.cap_per_day} left today.`
+                                : ""}
+                            </p>
+                          </div>
+                          {rewardInfo && rewardInfo.earned_total_cents > 0 && (
+                            <span className="shrink-0 text-[10px] font-bold text-emerald-400">
+                              Earned {fmtUsd(rewardInfo.earned_total_cents)} total
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => setRewardPlayerOpen(true)}
+                          disabled={rewardInfo ? !rewardInfo.available || rewardInfo.remaining_today <= 0 : false}
+                          className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-black px-3 py-2.5"
+                        >
+                          {rewardInfo && rewardInfo.remaining_today <= 0
+                            ? "Daily limit reached — back tomorrow"
+                            : rewardInfo && !rewardInfo.available
+                              ? "No rewarded ads right now"
+                              : "▶ Watch an ad to earn"}
+                        </button>
+                        {rewardInfo && rewardInfo.earned_today_cents > 0 && (
+                          <p className={`text-[10px] ${subtleText}`}>
+                            {fmtUsd(rewardInfo.earned_today_cents)} earned today · rewards land in this wallet instantly
+                          </p>
+                        )}
+                      </div>
+
                       {/* Balance card */}
                       <div className="relative overflow-hidden rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-[#104c3a] via-[#0a2e24] to-[#030f0b] p-5 text-white shadow-[0_18px_50px_-12px_rgba(16,185,129,0.45)]">
                         <div aria-hidden className="absolute -top-20 -right-16 w-56 h-56 rounded-full bg-emerald-400/20 blur-3xl" />
@@ -5902,13 +5978,22 @@ export default function KoraApp() {
                   />
                   <select
                     value={adForm.format}
-                    onChange={(e) => setAdForm((f) => ({ ...f, format: e.target.value }))}
+                    onChange={(e) => {
+                      const format = e.target.value;
+                      const type =
+                        format === "audio_preroll" ? "audio"
+                        : format === "video_preroll" || format === "story_interstitial" || format === "rewarded_video" ? "video"
+                        : "image";
+                      setAdForm((f) => ({ ...f, format, creative_type: format === "sponsored_poll" ? f.creative_type : type }));
+                    }}
                     aria-label="Ad format"
                     className={`rounded-lg border px-2 py-2 outline-none ${inputBg}`}
                   >
                     <option value="video_preroll">Video pre-roll (YouTube-style)</option>
                     <option value="audio_preroll">Voice-note pre-roll (audio sponsor)</option>
                     <option value="image_banner">Image post banner (small)</option>
+                    <option value="story_interstitial">Story interstitial (full-screen between statuses)</option>
+                    <option value="rewarded_video">Rewarded ad (viewer earns 50% of the view price)</option>
                     <option value="sponsored_poll">Sponsored poll (feed post)</option>
                   </select>
                   {adForm.format !== "sponsored_poll" ? (
@@ -7077,12 +7162,30 @@ export default function KoraApp() {
         </div>
       )}
 
+      {showStoryAd && <StoryAdSlide onDone={() => setShowStoryAd(false)} />}
+      {rewardPlayerOpen && (
+        <RewardedAdPlayer
+          onClose={() => {
+            setRewardPlayerOpen(false);
+            void loadRewards();
+          }}
+          onReward={() => {
+            void loadWallet();
+            void loadRewards();
+          }}
+        />
+      )}
+
       {/* Story Viewer Modal */}
       {activeStory && (() => {
         const isMine = Boolean(me && activeStory.author_id === me.id);
         const goNext = () => {
-          if (storyIndex < storyFeed.length - 1) setStoryIndex(storyIndex + 1);
-          else closeStoryFeed();
+          if (storyIndex < storyFeed.length - 1) {
+            const next = storyIndex + 1;
+            setStoryIndex(next);
+            // Interstitial every 4th slide (skipped automatically when there's no inventory).
+            if (next % 4 === 0 && !showStoryAd) setShowStoryAd(true);
+          } else closeStoryFeed();
         };
         const goPrev = () => {
           if (storyIndex > 0) setStoryIndex(storyIndex - 1);
@@ -7780,13 +7883,22 @@ export default function KoraApp() {
               />
               <select
                 value={myAdForm.format}
-                onChange={(e) => setMyAdForm((f) => ({ ...f, format: e.target.value }))}
+                onChange={(e) => {
+                  const format = e.target.value;
+                  const type =
+                    format === "audio_preroll" ? "audio"
+                    : format === "video_preroll" || format === "story_interstitial" || format === "rewarded_video" ? "video"
+                    : "image";
+                  setMyAdForm((f) => ({ ...f, format, creative_type: format === "sponsored_poll" ? f.creative_type : type }));
+                }}
                 aria-label="Ad format"
                 className={`col-span-2 rounded-lg border px-2 py-2 outline-none ${inputBg}`}
               >
                 <option value="video_preroll">Video pre-roll ad (plays before videos)</option>
                 <option value="audio_preroll">Voice-note pre-roll (plays before voice notes)</option>
                 <option value="image_banner">Image banner (small ad under image posts)</option>
+                <option value="story_interstitial">Story interstitial (full-screen between statuses)</option>
+                <option value="rewarded_video">Rewarded ad (viewers earn half the view price)</option>
                 <option value="sponsored_poll">Sponsored poll (your poll in the feed)</option>
               </select>
 
@@ -8000,7 +8112,7 @@ export default function KoraApp() {
               {myAds.length > 0 && (
                 <button
                   onClick={() => {
-                    const head = "campaign_id,advertiser,format,status,budget_usd,spent_usd,refunded_usd,serves,views,view_rate_pct,reach,frequency,clicks,ctr_pct,conversions,created_at";
+                    const head = "campaign_id,advertiser,format,status,budget_usd,spent_usd,refunded_usd,serves,views,view_rate_pct,reach,frequency,clicks,ctr_pct,conversions,rewarded_completions,rewards_paid_usd,created_at";
                     const rows = myAds.map((c) => {
                       const imps = Number(c.impressions || 0);
                       const views = Number(c.views || 0);
@@ -8015,6 +8127,7 @@ export default function KoraApp() {
                         imps, views, imps > 0 ? ((views / imps) * 100).toFixed(1) : "0.0",
                         reach, reach > 0 ? (imps / reach).toFixed(2) : "0.00",
                         clicks, views > 0 ? ((clicks / views) * 100).toFixed(2) : "0.00", Number(c.conversions || 0),
+                        Number(c.completions || 0), (Number(c.rewards_paid_cents || 0) / 100).toFixed(2),
                         new Date(Number(c.created_at || 0)).toISOString(),
                       ].join(",");
                     });
@@ -8045,6 +8158,8 @@ export default function KoraApp() {
                 const freq = reach > 0 ? imps / reach : 0;
                 const ctr = views > 0 ? (clicks / views) * 100 : 0;
                 const conversions = Number(c.conversions || 0);
+                const completions = Number(c.completions || 0);
+                const rewardsPaid = Number(c.rewards_paid_cents || 0);
                 const statusCls =
                   c.status === "active" ? "bg-emerald-500/15 text-emerald-400"
                   : c.status === "pending" ? "bg-amber-500/15 text-amber-400"
@@ -8073,6 +8188,11 @@ export default function KoraApp() {
                       <span title="Average impressions per viewer">↻ {freq.toFixed(1)}</span>
                       <span title="Clicks and click-through rate on views">👆 {clicks.toLocaleString()}{views > 0 ? ` (${ctr.toFixed(1)}%)` : ""}</span>
                       <span title="Attributed conversions (7-day click window)">🎯 {conversions.toLocaleString()}{clicks > 0 ? ` (${((conversions / clicks) * 100).toFixed(1)}%)` : ""}</span>
+                      {c.format === "rewarded_video" && (
+                        <span title="Rewarded completions paid out to viewers">
+                          🎁 {completions.toLocaleString()} rewarded{rewardsPaid > 0 ? ` (${fmtUsd(rewardsPaid)} paid)` : ""}
+                        </span>
+                      )}
                       {Number(c.refunded_cents || 0) > 0 && <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>}
                     </div>
                     {c.status === "active" && (
