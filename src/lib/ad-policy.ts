@@ -49,6 +49,53 @@ export interface LandingScan {
   error?: string;
 }
 
+/** LEAN-style creative limits (IAB): light payloads, correct type, https. */
+const CREATIVE_MAX_BYTES: Record<string, number> = {
+  image: 200_000, // 200 KB
+  audio: 5_000_000,
+  video: 15_000_000,
+};
+
+export interface CreativeScan {
+  ok: boolean;
+  bytes: number;
+  contentType: string;
+  flags: string[];
+  scannedAt: number;
+}
+
+/** Validate a creative URL: reachable, right media type, within LEAN weight limits. */
+export async function scanCreative(rawUrl: string, creativeType: string): Promise<CreativeScan> {
+  const scannedAt = Date.now();
+  const fail = (flags: string[], bytes = 0, contentType = ""): CreativeScan => ({ ok: false, bytes, contentType, flags, scannedAt });
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return fail(["invalid url"]);
+  }
+  if (url.protocol !== "https:") return fail(["creative must be https"]);
+  if (isBlockedHost(url.hostname)) return fail(["blocked host"]);
+  try {
+    const res = await fetch(url.href, { signal: AbortSignal.timeout(10000), headers: { "user-agent": "KoraAdScanner/1.0 (creative-check)" } });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return fail([`http ${res.status}`]);
+    }
+    const contentType = String(res.headers.get("content-type") || "").split(";")[0].trim();
+    const len = Number(res.headers.get("content-length") || 0);
+    await res.body?.cancel().catch(() => undefined);
+    const want = creativeType === "video" ? "video/" : creativeType === "audio" ? "audio/" : "image/";
+    const flags: string[] = [];
+    if (contentType && !contentType.startsWith(want)) flags.push(`content-type ${contentType || "unknown"} is not ${want.slice(0, -1)}`);
+    const max = CREATIVE_MAX_BYTES[creativeType] || CREATIVE_MAX_BYTES.image;
+    if (len > 0 && len > max) flags.push(`creative too heavy (${Math.round(len / 1024)} KB > ${Math.round(max / 1024)} KB LEAN limit)`);
+    return { ok: flags.length === 0, bytes: len, contentType, flags, scannedAt };
+  } catch {
+    return fail(["unreachable"]);
+  }
+}
+
 /**
  * Fetch the CTA landing page and run safety checks: reachable, sane scheme/host,
  * no redirects into blocked hosts, no prohibited-category copy, no password

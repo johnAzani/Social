@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
 import { AD_FORMATS, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
-import { scanLanding, screenAdText } from "@/lib/ad-policy";
+import { scanCreative, scanLanding, screenAdText } from "@/lib/ad-policy";
 import { validCategoryIds } from "@/lib/ad-taxonomy";
 import { isSupportedFundCurrency } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
@@ -109,6 +109,16 @@ export async function POST(req: Request) {
     );
   }
 
+  // Flight schedule + dayparting (server-local hours window, e.g. "8-20").
+  const startsAt = body.starts_at ? Math.max(0, Math.floor(Number(body.starts_at))) : 0;
+  const endsAt = body.ends_at ? Math.max(0, Math.floor(Number(body.ends_at))) : 0;
+  if (startsAt && endsAt && endsAt <= startsAt) {
+    return NextResponse.json({ error: "Flight end must be after its start" }, { status: 400 });
+  }
+  const rawHours = String(body.active_hours || "").trim();
+  const hm = /^(\d{1,2})-(\d{1,2})$/.exec(rawHours);
+  const activeHours = hm && Number(hm[1]) <= 23 && Number(hm[2]) <= 24 && Number(hm[2]) > Number(hm[1]) ? `${Number(hm[1])}-${Number(hm[2])}` : "";
+
   // Ad policy: prohibited categories are refused before any money moves.
   const policyHits = screenAdText(headline, advertiser, ctaText, question, content, options.join(" "));
   if (policyHits.length) {
@@ -117,6 +127,19 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
+  // LEAN creative validation (type + weight limits) before money moves.
+  let creativeScanJson = "";
+  if (!isPoll && creativeUrl) {
+    const cscan = await scanCreative(creativeUrl, creativeType);
+    creativeScanJson = JSON.stringify(cscan);
+    if (!cscan.ok) {
+      return NextResponse.json(
+        { error: `Creative failed checks: ${cscan.flags.join("; ") || "unreachable"}`, creative_scan: cscan },
+        { status: 400 }
+      );
+    }
+  }
+
   // Landing-page scan (reachability + safety flags) for CTA campaigns.
   let landingScanJson = "";
   if (!isPoll && ctaUrl) {
@@ -276,7 +299,17 @@ export async function POST(req: Request) {
   }
 
   await db
-    .run("UPDATE ad_campaigns SET landing_scan = ?, target_segment = ?, target_interests = ? WHERE id = ?", landingScanJson, targetSegment, storedInterests, campaignId)
+    .run(
+      "UPDATE ad_campaigns SET landing_scan = ?, creative_scan = ?, target_segment = ?, target_interests = ?, starts_at = ?, ends_at = ?, active_hours = ? WHERE id = ?",
+      landingScanJson,
+      creativeScanJson,
+      targetSegment,
+      storedInterests,
+      startsAt,
+      endsAt,
+      activeHours,
+      campaignId
+    )
     .catch(() => undefined);
 
   // Invoice (multi-currency display): booked at funding time with the live FX quote.

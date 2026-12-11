@@ -5,6 +5,7 @@ import { deleteAccountCascade } from "@/lib/account-deletion";
 import { MAX_SOCIAL_LINKS, normalizeSocialUrl, parseSocialLinks, type SocialLink } from "@/lib/social-links";
 import { AD_CONSENT_VERSION } from "@/lib/ads";
 import { isSupportedFundCurrency } from "@/lib/fx";
+import { validCategoryIds } from "@/lib/ad-taxonomy";
 
 /**
  * The signed-in account, including notification preferences.
@@ -25,6 +26,7 @@ export async function GET() {
             COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
             COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
+            COALESCE(ads_on_my_content, 1) as ads_on_my_content, COALESCE(ad_blocked_categories, '') as ad_blocked_categories,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
@@ -97,6 +99,20 @@ export async function PATCH(req: Request) {
       kybSubmittedAt = Date.now();
     }
   }
+  const adsOnMyContent =
+    body.ads_on_my_content !== undefined
+      ? body.ads_on_my_content
+        ? 1
+        : 0
+      : Number((user as { ads_on_my_content?: number }).ads_on_my_content ?? 1);
+  const adBlockedCategories =
+    body.ad_blocked_categories !== undefined
+      ? validCategoryIds(
+          Array.isArray(body.ad_blocked_categories)
+            ? body.ad_blocked_categories.map((x: unknown) => String(x))
+            : String(body.ad_blocked_categories || "").split(",")
+        ).join(",")
+      : String((user as { ad_blocked_categories?: string }).ad_blocked_categories || "");
   let socialLinksJson = String((user as { social_links?: string }).social_links ?? "[]");
   if (body.social_links !== undefined) {
     const incoming = Array.isArray(body.social_links) ? body.social_links : [];
@@ -200,6 +216,7 @@ export async function PATCH(req: Request) {
       `UPDATE users
        SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
+           ads_on_my_content = ?, ad_blocked_categories = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
@@ -224,6 +241,8 @@ export async function PATCH(req: Request) {
       kybBusiness,
       kybRegistration,
       kybSubmittedAt,
+      adsOnMyContent,
+      adBlockedCategories,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -237,6 +256,7 @@ export async function PATCH(req: Request) {
       `UPDATE users
        SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
+           ads_on_my_content = ?, ad_blocked_categories = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
@@ -259,6 +279,8 @@ export async function PATCH(req: Request) {
       kybBusiness,
       kybRegistration,
       kybSubmittedAt,
+      adsOnMyContent,
+      adBlockedCategories,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -276,6 +298,7 @@ export async function PATCH(req: Request) {
             COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
             COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
+            COALESCE(ads_on_my_content, 1) as ads_on_my_content, COALESCE(ad_blocked_categories, '') as ad_blocked_categories,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id

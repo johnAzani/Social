@@ -20,6 +20,8 @@ export interface User {
   kyb_business?: string;
   kyb_registration?: string;
   kyb_submitted_at?: number;
+  ads_on_my_content?: number;
+  ad_blocked_categories?: string;
   /** Validated external links shown on the profile (stored as JSON). */
   social_links?: { url: string; label: string }[];
   avatar_url: string;
