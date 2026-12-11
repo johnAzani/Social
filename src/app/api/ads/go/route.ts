@@ -22,8 +22,8 @@ export async function GET(req: Request) {
 
   const db = await getDb();
   const imp = serve
-    ? await db.get<{ campaign_id: string; post_id: string | null }>(
-        "SELECT campaign_id, post_id FROM ad_impressions WHERE id = ?",
+    ? await db.get<{ campaign_id: string; post_id: string | null; creative_id: string }>(
+        "SELECT campaign_id, post_id, COALESCE(creative_id, '') as creative_id FROM ad_impressions WHERE id = ?",
         serve
       )
     : null;
@@ -37,13 +37,14 @@ export async function GET(req: Request) {
   const me = await getCurrentUser();
   const clickId = newId("clk");
   await db.run(
-    "INSERT INTO ad_clicks (id, campaign_id, user_id, post_id, created_at, serve_id) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ad_clicks (id, campaign_id, user_id, post_id, created_at, serve_id, creative_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
     clickId,
     camp.id,
     me?.id || null,
     imp?.post_id || null,
     Date.now(),
-    serve
+    serve,
+    imp?.creative_id || ""
   );
 
   const dest = new URL(target);

@@ -430,11 +430,18 @@ export default function KoraApp() {
     budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
     views: number; reach: number; conversions: number; invoice_id: string | null; post_id: string | null; created_at: number;
+    variants?: Array<{
+      id: string; creative_type: string; creative_url: string; headline: string; cta_text: string;
+      status: string; base: number; impressions: number; views: number; clicks: number;
+    }>;
   }>>([]);
   const [myAdsBalance, setMyAdsBalance] = useState<number>(0);
   const [myAdsKyb, setMyAdsKyb] = useState<{ status: string; lifetime: number; threshold: number }>({ status: "", lifetime: 0, threshold: 200000 });
   const [kybBusiness, setKybBusiness] = useState("");
   const [kybReg, setKybReg] = useState("");
+  const [variantsOpen, setVariantsOpen] = useState<Record<string, boolean>>({});
+  const [variantDrafts, setVariantDrafts] = useState<Record<string, { url: string; headline: string; cta: string }>>({});
+  const [variantBusy, setVariantBusy] = useState(false);
   const [adminKyb, setAdminKyb] = useState<Array<{ id: string; username: string; kyb_business: string; kyb_registration: string; kyb_submitted_at: number; lifetime_spend_cents: number }>>([]);
   const [myAdsLoading, setMyAdsLoading] = useState(false);
   const [myAdForm, setMyAdForm] = useState({
@@ -2282,6 +2289,59 @@ export default function KoraApp() {
       void loadWallet();
     },
     [loadMyAds, loadWallet]
+  );
+
+  const addAdVariant = useCallback(
+    async (campaignId: string) => {
+      const draft = variantDrafts[campaignId] || { url: "", headline: "", cta: "" };
+      if (!draft.url.trim()) {
+        showToast("A creative URL is required");
+        return;
+      }
+      setVariantBusy(true);
+      try {
+        const res = await fetch("/api/ads/creatives", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            campaign_id: campaignId,
+            creative_url: draft.url,
+            headline: draft.headline,
+            cta_text: draft.cta,
+          }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          showToast(d.error || "Could not add the variant");
+          return;
+        }
+        setVariantDrafts((all) => ({ ...all, [campaignId]: { url: "", headline: "", cta: "" } }));
+        setVariantsOpen((all) => ({ ...all, [campaignId]: true }));
+        showToast("Variant added — traffic is being split across your creatives");
+        void loadMyAds();
+      } finally {
+        setVariantBusy(false);
+      }
+    },
+    [variantDrafts, loadMyAds]
+  );
+
+  const variantAction = useCallback(
+    async (id: string, action: string) => {
+      const res = await fetch("/api/ads/creatives", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showToast(d.error || "Could not update the variant");
+        return;
+      }
+      showToast(action === "promote" ? "That creative now takes all the traffic" : action === "retire" ? "Variant retired" : action === "reset" ? "Test reopened — traffic split evenly again" : "Variant restored");
+      void loadMyAds();
+    },
+    [loadMyAds]
   );
 
 
@@ -8049,6 +8109,122 @@ export default function KoraApp() {
                         End &amp; refund unspent
                       </button>
                     )}
+                  {c.format !== "sponsored_poll" && (
+                    <div className="space-y-1.5">
+                      <button
+                        onClick={() => setVariantsOpen((all) => ({ ...all, [c.id]: !all[c.id] }))}
+                        className="text-[10px] font-bold text-zinc-400 hover:text-emerald-400"
+                      >
+                        {variantsOpen[c.id] ? "▾" : "▸"} Creative A/B test ({(c.variants || []).length || 1})
+                      </button>
+                      {variantsOpen[c.id] && (
+                        <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-2 space-y-1.5">
+                          {(c.variants || []).length === 0 ? (
+                            <p className="text-[10px] text-zinc-500">
+                              Serving the campaign's own creative. Add a variant to start an A/B test — traffic splits
+                              evenly, then the better CTR wins automatically.
+                            </p>
+                          ) : (
+                            (c.variants || []).map((v) => {
+                              const vViews = Number(v.views || 0);
+                              const vClicks = Number(v.clicks || 0);
+                              const vCtr = vViews > 0 ? (vClicks / vViews) * 100 : 0;
+                              const badge =
+                                v.status === "winner" ? "bg-emerald-500/15 text-emerald-400"
+                                : v.status === "retired" ? "bg-zinc-700/40 text-zinc-500"
+                                : "bg-sky-500/15 text-sky-400";
+                              return (
+                                <div key={v.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
+                                  <span className={`rounded px-1.5 py-0.5 font-bold uppercase ${badge}`}>
+                                    {v.status === "winner" ? "Winner" : v.status === "retired" ? "Retired" : Number(v.base) === 1 ? "Original" : "Testing"}
+                                  </span>
+                                  <span className="truncate max-w-[42vw] text-zinc-300">{v.headline || v.creative_url}</span>
+                                  <span className="text-zinc-500">
+                                    {Number(v.impressions || 0)} imps · {vClicks} clicks · {vCtr.toFixed(1)}% CTR
+                                  </span>
+                                  {v.status === "retired" ? (
+                                    <button onClick={() => void variantAction(v.id, "restore")} className="ml-auto text-emerald-400 font-bold">
+                                      Restore
+                                    </button>
+                                  ) : (
+                                    <span className="ml-auto flex gap-2">
+                                      {v.status !== "winner" && (
+                                        <button onClick={() => void variantAction(v.id, "promote")} className="text-emerald-400 font-bold">
+                                          Promote
+                                        </button>
+                                      )}
+                                      <button onClick={() => void variantAction(v.id, "retire")} className="text-rose-300 font-bold">
+                                        Retire
+                                      </button>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                          {(c.status === "active" || c.status === "paused" || c.status === "pending") && (
+                            <div className="space-y-1.5 pt-1 border-t border-zinc-800">
+                              <input
+                                value={(variantDrafts[c.id] || { url: "" }).url}
+                                onChange={(e) =>
+                                  setVariantDrafts((all) => ({
+                                    ...all,
+                                    [c.id]: { ...(all[c.id] || { url: "", headline: "", cta: "" }), url: e.target.value },
+                                  }))
+                                }
+                                placeholder="New creative URL (image/video/audio)"
+                                className={`w-full rounded-lg border px-2 py-1.5 text-[10px] ${inputBg}`}
+                              />
+                              <div className="flex gap-1.5">
+                                <input
+                                  value={(variantDrafts[c.id] || { headline: "" }).headline}
+                                  onChange={(e) =>
+                                    setVariantDrafts((all) => ({
+                                      ...all,
+                                      [c.id]: { ...(all[c.id] || { url: "", headline: "", cta: "" }), headline: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Headline (optional)"
+                                  className={`flex-1 rounded-lg border px-2 py-1.5 text-[10px] ${inputBg}`}
+                                />
+                                <input
+                                  value={(variantDrafts[c.id] || { cta: "" }).cta}
+                                  onChange={(e) =>
+                                    setVariantDrafts((all) => ({
+                                      ...all,
+                                      [c.id]: { ...(all[c.id] || { url: "", headline: "", cta: "" }), cta: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="CTA (optional)"
+                                  className={`w-24 rounded-lg border px-2 py-1.5 text-[10px] ${inputBg}`}
+                                />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => void addAdVariant(c.id)}
+                                  disabled={variantBusy}
+                                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold px-2.5 py-1 text-[10px]"
+                                >
+                                  Add variant
+                                </button>
+                                {(c.variants || []).some((v) => v.status === "winner") && (
+                                  <button
+                                    onClick={() => void variantAction((c.variants || []).find((v) => v.status === "winner")!.id, "reset")}
+                                    className="text-[10px] font-bold text-zinc-400 hover:text-sky-400"
+                                  >
+                                    Reopen test
+                                  </button>
+                                )}
+                                <span className="text-[9px] text-zinc-500">
+                                  Up to 4 variants · auto-promotes after 200 impressions with a 20% CTR lead
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   </div>
                 );
               })}
