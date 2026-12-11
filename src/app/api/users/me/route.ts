@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { destroySession, getCurrentUser, logAudit } from "@/lib/auth";
 import { deleteAccountCascade } from "@/lib/account-deletion";
 import { MAX_SOCIAL_LINKS, normalizeSocialUrl, parseSocialLinks, type SocialLink } from "@/lib/social-links";
+import { AD_CONSENT_VERSION } from "@/lib/ads";
 
 /**
  * The signed-in account, including notification preferences.
@@ -20,6 +21,7 @@ export async function GET() {
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
+            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
@@ -57,6 +59,23 @@ export async function PATCH(req: Request) {
   const birthDateIn =
     body.birth_date !== undefined ? String(body.birth_date).trim() : String((user as { birth_date?: string }).birth_date || "");
   const birthDate = isValidBirthDate(birthDateIn) ? birthDateIn : "";
+  const personalizedAds =
+    body.personalized_ads !== undefined
+      ? body.personalized_ads
+        ? 1
+        : 0
+      : Number((user as { personalized_ads?: number }).personalized_ads ?? 1);
+  let adConsentAt = Number((user as { ad_consent_at?: number }).ad_consent_at || 0);
+  let adConsentVersion = String((user as { ad_consent_version?: string }).ad_consent_version || "");
+  if (body.ad_consent !== undefined) {
+    if (body.ad_consent) {
+      adConsentAt = Date.now();
+      adConsentVersion = AD_CONSENT_VERSION;
+    } else {
+      adConsentAt = 0;
+      adConsentVersion = "";
+    }
+  }
   let socialLinksJson = String((user as { social_links?: string }).social_links ?? "[]");
   if (body.social_links !== undefined) {
     const incoming = Array.isArray(body.social_links) ? body.social_links : [];
@@ -158,7 +177,7 @@ export async function PATCH(req: Request) {
   if (newUsernameUpdatedAt !== null) {
     await db.run(
       `UPDATE users
-       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?,
+       SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
@@ -172,6 +191,9 @@ export async function PATCH(req: Request) {
       socialLinksJson,
       gender,
       birthDate,
+      personalizedAds,
+      adConsentAt,
+      adConsentVersion,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -183,7 +205,7 @@ export async function PATCH(req: Request) {
   } else {
     await db.run(
       `UPDATE users
-       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?,
+       SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
@@ -195,6 +217,9 @@ export async function PATCH(req: Request) {
       socialLinksJson,
       gender,
       birthDate,
+      personalizedAds,
+      adConsentAt,
+      adConsentVersion,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -209,6 +234,7 @@ export async function PATCH(req: Request) {
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
+            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id

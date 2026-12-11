@@ -9,6 +9,9 @@ export interface User {
   /** Private ad-targeting demographics — never rendered publicly. */
   gender?: string;
   birth_date?: string;
+  personalized_ads?: number;
+  ad_consent_at?: number;
+  ad_consent_version?: string;
   /** Validated external links shown on the profile (stored as JSON). */
   social_links?: { url: string; label: string }[];
   avatar_url: string;

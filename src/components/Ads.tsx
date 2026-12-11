@@ -7,9 +7,15 @@
  * into their Kora wallet (see src/lib/ads.ts).
  */
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, Megaphone, Mic } from "lucide-react";
+import { ExternalLink, Megaphone, Mic, Triangle, X as XIcon } from "lucide-react";
 
 export interface AdCreative {
+  /** Reserved impression id — charged only when the viewability beacon fires. */
+  serveId?: string;
+  /** Transparency: why this viewer matched the campaign. */
+  whyReasons?: string[];
+  /** Whether personalisation was active for this viewer at serve time. */
+  personalized?: boolean;
   campaignId: string;
   advertiser: string;
   format: string;
@@ -41,6 +47,134 @@ function useServedAd(format: string, postId: string | null) {
     };
   }, [format, postId]);
   return ad;
+}
+
+/**
+ * MRC-style viewability: calls onFire once the element has been ≥50% in viewport
+ * for `needMs` (1s display, 2s video/audio). No observer support = no fire = no charge.
+ */
+function useViewableTimer<T extends HTMLElement>(active: boolean, needMs: number, onFire: () => void) {
+  const ref = useRef<T | null>(null);
+  const firedRef = useRef(false);
+  const fireRef = useRef(onFire);
+  fireRef.current = onFire;
+  useEffect(() => {
+    if (!active || firedRef.current) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    let timer: number | null = null;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          const visible = en.isIntersecting && en.intersectionRatio >= 0.5;
+          if (visible && timer === null && !firedRef.current) {
+            timer = window.setTimeout(() => {
+              firedRef.current = true;
+              fireRef.current();
+            }, needMs);
+          } else if (!visible && timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        }
+      },
+      { threshold: [0, 0.5, 1] }
+    );
+    obs.observe(el);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      obs.disconnect();
+    };
+  }, [active, needMs]);
+  return ref;
+}
+
+/** Viewability beacon for a reserved serve token. */
+function useViewBeacon<T extends HTMLElement = HTMLDivElement>(ad: AdCreative | null, active: boolean) {
+  const needMs = ad && (ad.creativeType === "video" || ad.creativeType === "audio") ? 2000 : 1000;
+  return useViewableTimer<T>(active, needMs, () => {
+    if (!ad?.serveId) return;
+    fetch("/api/ads/view", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serveId: ad.serveId }),
+    }).catch(() => {});
+  });
+}
+
+/** AdChoices-style triangle + "Why am I seeing this ad?" transparency sheet. */
+function AdInfoMenu({ ad }: { ad: AdCreative }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState<"" | "off" | "on">("");
+  const setPersonalized = async (on: boolean) => {
+    try {
+      const res = await fetch("/api/users/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(on ? { personalized_ads: true, ad_consent: true } : { personalized_ads: false }),
+      });
+      if (res.ok) setSaved(on ? "on" : "off");
+    } catch {
+      // best effort
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Why am I seeing this ad?"
+        title="Why am I seeing this ad?"
+        className="inline-flex items-center justify-center w-4 h-4 rounded-sm border border-current/40 text-[9px] leading-none opacity-80 hover:opacity-100 shrink-0"
+      >
+        <Triangle className="w-2.5 h-2.5" />
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[70] bg-black/70 flex items-end sm:items-center justify-center" onClick={() => setOpen(false)}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-[#222e35] bg-white dark:bg-[#111b21] text-zinc-900 dark:text-zinc-100 p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-bold">Why you're seeing this ad</h4>
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="p-1 text-zinc-400 hover:text-zinc-200">
+                <XIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-xs text-zinc-600 dark:text-zinc-300 list-disc pl-4">
+              {(ad.whyReasons && ad.whyReasons.length ? ad.whyReasons : ["Untargeted campaign — shown to everyone"]).map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Ads on Kora are always labelled. Your gender and date of birth are private settings used only for ad matching — never shown on your profile.
+            </p>
+            {saved === "off" ? (
+              <p className="text-[11px] font-semibold text-emerald-400">Personalised ads are off. Future ads will be untargeted.</p>
+            ) : saved === "on" ? (
+              <p className="text-[11px] font-semibold text-emerald-400">Personalised ads are on.</p>
+            ) : ad.personalized ? (
+              <button
+                type="button"
+                onClick={() => void setPersonalized(false)}
+                className="w-full py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                Turn off personalised ads
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void setPersonalized(true)}
+                className="w-full py-2 rounded-xl border border-zinc-300 dark:border-zinc-700 text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                Turn on personalised ads (consents to targeting)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 /** Fire-and-forget ad click logging. */
@@ -114,17 +248,19 @@ export function VideoAdFrame({
   const [adDone, setAdDone] = useState(false);
   const showAd = Boolean(ad) && !adDone;
   const left = useCountdown(showAd, 5);
+  const viewRef = useViewBeacon(ad, showAd);
 
   return (
     <div className="relative">
       <video {...videoProps} />
       {showAd && ad && (
-        <div className="absolute inset-0 z-10 flex flex-col bg-black text-white select-none">
+        <div ref={viewRef} className="absolute inset-0 z-10 flex flex-col bg-black text-white select-none">
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <div className="flex items-center gap-2 min-w-0">
               <BrandMark ad={ad} />
               <span className="text-[11px] font-semibold text-zinc-200 truncate max-w-[45%]">{ad.advertiser}</span>
               <AdLabel />
+              <AdInfoMenu ad={ad} />
             </div>
             <span className="text-[10px] text-zinc-400 shrink-0">
               {left > 0 ? `Video in ${left}` : "Sponsored"}
@@ -170,6 +306,7 @@ export function AudioAdFrame({ postId, url }: { postId: string; url: string }) {
   const [adDone, setAdDone] = useState(false);
   const showAd = Boolean(ad) && !adDone;
   const left = useCountdown(showAd, 5);
+  const viewRef = useViewBeacon(ad, showAd);
   const sponsorAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -191,13 +328,14 @@ export function AudioAdFrame({ postId, url }: { postId: string; url: string }) {
   }
 
   return (
-    <div className="p-3 bg-amber-500/10 border border-amber-500/30">
+    <div ref={viewRef} className="p-3 bg-amber-500/10 border border-amber-500/30">
       <div className="flex items-center gap-2">
         <BrandMark ad={ad} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <AdLabel />
             <span className="text-[9px] uppercase tracking-wide text-amber-300/80 font-bold">Sponsored</span>
+            <AdInfoMenu ad={ad} />
           </div>
           <div className="text-[11px] font-semibold truncate mt-0.5">{ad.headline || ad.advertiser}</div>
         </div>
@@ -224,9 +362,11 @@ export function AudioAdFrame({ postId, url }: { postId: string; url: string }) {
 
 export function ImageBannerAd({ postId }: { postId: string }) {
   const ad = useServedAd("image_banner", postId);
+  const viewRef = useViewBeacon<HTMLAnchorElement>(ad, Boolean(ad));
   if (!ad) return null;
   return (
     <a
+      ref={viewRef}
       href={ad.ctaUrl}
       target="_blank"
       rel="noopener noreferrer sponsored"
@@ -238,6 +378,7 @@ export function ImageBannerAd({ postId }: { postId: string }) {
         <div className="flex items-center gap-1.5">
           <AdLabel />
           <span className="text-[9px] uppercase tracking-wide text-zinc-500">Sponsored</span>
+          <AdInfoMenu ad={ad} />
         </div>
         <div className="text-[11px] font-semibold truncate mt-0.5">{ad.headline || ad.advertiser}</div>
       </div>
@@ -264,15 +405,13 @@ export function SponsoredPostStrip({ postId, campaignId }: { postId: string; cam
 
 /** Monetized impression ping for ad posts rendered in the feed. Renders nothing. */
 export function AdImpressionPing({ campaignId, postId }: { campaignId: string; postId: string }) {
-  const firedRef = useRef(false);
-  useEffect(() => {
-    if (firedRef.current) return;
-    firedRef.current = true;
+  // Fires only once the sponsored post is actually in view (≥50% for 1s).
+  const ref = useViewableTimer<HTMLDivElement>(true, 1000, () => {
     fetch("/api/ads/impression", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ campaignId, postId }),
     }).catch(() => {});
-  }, [campaignId, postId]);
-  return null;
+  });
+  return <div ref={ref} aria-hidden className="h-px w-full" />;
 }
