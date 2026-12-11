@@ -50,6 +50,7 @@ interface CampaignRow {
   created_at?: number;
   created_by_user_id?: string;
   target_segment?: string;
+  active_hours?: string;
 }
 
 const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
@@ -121,15 +122,30 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const db = await getDb();
   const now = Date.now();
 
-  // Never serve an ad on the creator's own content (would fake monetized views)
-  if (me && postId) {
-    const own = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
-    if (own?.author_id === me.id) return null;
+  // Publisher controls: creators can switch ads off on their content entirely,
+  // or block interest categories they don't want monetizing their posts.
+  // (Serving on your own content is still forbidden — it would fake monetized views.)
+  let publisherGate: { adsOn: number; blocked: string[] } | null = null;
+  if (postId) {
+    const author = await db.get<{ author_id: string; ads_on_my_content: number; ad_blocked_categories: string }>(
+      `SELECT p.author_id, COALESCE(u.ads_on_my_content, 1) as ads_on_my_content, COALESCE(u.ad_blocked_categories, '') as ad_blocked_categories
+       FROM posts p JOIN users u ON u.id = p.author_id WHERE p.id = ?`,
+      postId
+    );
+    if (author) {
+      if (me && author.author_id === me.id) return null;
+      if (Number(author.ads_on_my_content) === 0) return null;
+      publisherGate = {
+        adsOn: Number(author.ads_on_my_content),
+        blocked: String(author.ad_blocked_categories || "").split(",").map((s) => s.trim()).filter(Boolean),
+      };
+    }
   }
 
   const candidates = await db.all<CampaignRow>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
             budget_cents, spent_cents, starts_at, ends_at, created_at, created_by_user_id, COALESCE(target_segment, '') as target_segment,
+            COALESCE(active_hours, '') as active_hours,
             COALESCE(target_locations, '') as target_locations,
             COALESCE(target_gender, '') as target_gender,
             COALESCE(target_age_min, 0) as target_age_min,
@@ -212,8 +228,22 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
       if (!userLocation || !hit) continue;
       reasons.push(`Your profile location matches “${hit}”`);
     }
+    // Dayparting: "8-20" style local-hour window; empty = all day.
+    const hours = String(c.active_hours || "");
+    if (hours) {
+      const [hs, he] = hours.split("-").map((x) => Number(x));
+      const hr = new Date(now).getHours();
+      if (Number.isFinite(hs) && Number.isFinite(he) && he > hs && (hr < hs || hr >= he)) continue;
+    }
     const im = interestMatch(String(c.target_interests || ""), viewerTags, interestHaystack);
     if (!im.matched) continue;
+    if (publisherGate && publisherGate.blocked.length) {
+      const campIds = String(c.target_interests || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const clash = campIds.some((id) => publisherGate!.blocked.includes(id)) ||
+        // untargeted campaigns still respect a creator who blocked the post's own context? keep: only category clashes
+        false;
+      if (clash) continue;
+    }
     if (im.via) reasons.push(`Matches your interest category: ${im.via}`);
     const seg = String(c.target_segment || "");
     if (seg && !(await segmentMatches(seg, c.created_by_user_id || "", me, viewerTags))) continue;

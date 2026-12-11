@@ -443,6 +443,7 @@ export default function KoraApp() {
     brand_logo_url: "", question: "", options: "Yes,No", content: "",
     target_gender: "", target_age_min: "", target_age_max: "",
     target_interests: "", target_segment: "",
+    starts_at: "", ends_at: "", active_hours: "",
   });
   const [myAdSaving, setMyAdSaving] = useState(false);
   const [myAdUploading, setMyAdUploading] = useState(false);
@@ -1706,6 +1707,9 @@ export default function KoraApp() {
     content: "",
     target_interests: "",
     target_segment: "",
+    starts_at: "",
+    ends_at: "",
+    active_hours: "",
   });
   const [adSaving, setAdSaving] = useState(false);
 
@@ -2038,6 +2042,9 @@ export default function KoraApp() {
     try {
       const f = adForm;
       const payload: Record<string, unknown> = {
+        starts_at: f.starts_at ? Date.parse(f.starts_at) : 0,
+        ends_at: f.ends_at ? Date.parse(f.ends_at) : 0,
+        active_hours: f.active_hours,
         target_gender: f.target_gender,
         target_age_min: Number(f.target_age_min) || 0,
         target_age_max: Number(f.target_age_max) || 0,
@@ -2213,6 +2220,9 @@ export default function KoraApp() {
         target_age_max: Number(f.target_age_max) || 0,
         target_interests: f.target_interests,
         target_segment: f.target_segment,
+        starts_at: f.starts_at ? Date.parse(f.starts_at) : 0,
+        ends_at: f.ends_at ? Date.parse(f.ends_at) : 0,
+        active_hours: f.active_hours,
       };
       if (f.format === "sponsored_poll") {
         payload.question = f.question;
@@ -5969,6 +5979,50 @@ export default function KoraApp() {
                   <p className="text-[10px] text-zinc-400">
                     Gender/age match each viewer's private ad preferences; viewers who haven't set them never match a gender/age target.
                   </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="datetime-local"
+                      value={adForm.starts_at}
+                      onChange={(e) => setAdForm((f) => ({ ...f, starts_at: e.target.value }))}
+                      aria-label="Flight start"
+                      className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                    />
+                    <input
+                      type="datetime-local"
+                      value={adForm.ends_at}
+                      onChange={(e) => setAdForm((f) => ({ ...f, ends_at: e.target.value }))}
+                      aria-label="Flight end"
+                      className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                    />
+                  </div>
+                  <select
+                    value={adForm.active_hours}
+                    onChange={(e) => setAdForm((f) => ({ ...f, active_hours: e.target.value }))}
+                    aria-label="Dayparting window"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  >
+                    <option value="">Hours: all day</option>
+                    <option value="6-12">Hours: morning (06–12)</option>
+                    <option value="9-17">Hours: workday (09–17)</option>
+                    <option value="12-18">Hours: afternoon (12–18)</option>
+                    <option value="18-24">Hours: evening (18–24)</option>
+                  </select>
+                  <select
+                    value={adForm.target_segment}
+                    onChange={(e) => setAdForm((f) => ({ ...f, target_segment: e.target.value }))}
+                    aria-label="First-party audience segment"
+                    className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                  >
+                    <option value="">Segment: none (open audience)</option>
+                    <option value="followers">Segment: my followers</option>
+                    <option value="clickers">Segment: past ad clickers</option>
+                    <option value="converters">Segment: past converters</option>
+                    <option value="lookalike">Segment: lookalike of my clickers</option>
+                  </select>
+                  <InterestChips
+                    value={adForm.target_interests}
+                    onChange={(v) => setAdForm((f) => ({ ...f, target_interests: v }))}
+                  />
                   <button
                     onClick={() => void submitAdForm()}
                     disabled={adSaving}
@@ -7773,6 +7827,50 @@ export default function KoraApp() {
                 placeholder="Creator share %"
                 className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
               />
+              <div className="flex gap-2">
+                <input
+                  type="datetime-local"
+                  value={myAdForm.starts_at}
+                  onChange={(e) => setMyAdForm((f) => ({ ...f, starts_at: e.target.value }))}
+                  aria-label="Flight start"
+                  className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                />
+                <input
+                  type="datetime-local"
+                  value={myAdForm.ends_at}
+                  onChange={(e) => setMyAdForm((f) => ({ ...f, ends_at: e.target.value }))}
+                  aria-label="Flight end"
+                  className={`flex-1 rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+                />
+              </div>
+              <select
+                value={myAdForm.active_hours}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, active_hours: e.target.value }))}
+                className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              >
+                <option value="">Hours: all day</option>
+                <option value="6-12">Hours: morning (06–12)</option>
+                <option value="9-17">Hours: workday (09–17)</option>
+                <option value="12-18">Hours: afternoon (12–18)</option>
+                <option value="18-24">Hours: evening (18–24)</option>
+              </select>
+              <select
+                value={myAdForm.target_segment}
+                onChange={(e) => setMyAdForm((f) => ({ ...f, target_segment: e.target.value }))}
+                className={`rounded-lg border px-2.5 py-2 outline-none focus:border-amber-500 ${inputBg}`}
+              >
+                <option value="">Segment: none (open audience)</option>
+                <option value="followers">Segment: my followers</option>
+                <option value="clickers">Segment: past ad clickers</option>
+                <option value="converters">Segment: past converters</option>
+                <option value="lookalike">Segment: lookalike of my clickers</option>
+              </select>
+              <div className="col-span-full">
+                <InterestChips
+                  value={myAdForm.target_interests}
+                  onChange={(v) => setMyAdForm((f) => ({ ...f, target_interests: v }))}
+                />
+              </div>
               <button
                 onClick={() => void submitMyAd()}
                 disabled={myAdSaving || myAdUploading}
@@ -8110,12 +8208,7 @@ export default function KoraApp() {
                 placeholder="Target locations (optional, e.g. Abuja, Lagos)"
                 className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
               />
-              <input
-                value={boostInterests}
-                onChange={(e) => setBoostInterests(e.target.value)}
-                placeholder="Target interests (optional, e.g. tech, music)"
-                className={`w-full px-3 py-2 rounded-xl border text-xs ${inputBg}`}
-              />
+              <InterestChips value={boostInterests} onChange={setBoostInterests} />
               <select
                 value={boostAudience}
                 onChange={(e) => setBoostAudience(e.target.value as "all" | "verified" | "pro")}
@@ -8568,6 +8661,8 @@ function EditProfileModal({
   const [businessName, setBusinessName] = useState(user.business_name || "");
   const [taxId, setTaxId] = useState(user.tax_id || "");
   const [billingCountry, setBillingCountry] = useState(user.billing_country || "");
+  const [adsOnMyContent, setAdsOnMyContent] = useState(Number(user.ads_on_my_content ?? 1) === 1);
+  const [adBlockedCats, setAdBlockedCats] = useState(user.ad_blocked_categories || "");
   const [adConsent, setAdConsent] = useState(Number(user.ad_consent_at || 0) > 0);
   const [links, setLinks] = useState<SocialLink[]>(() => {
     const stored = parseSocialLinks(user.social_links);
@@ -8638,6 +8733,8 @@ function EditProfileModal({
         business_name: businessName,
         tax_id: taxId,
         billing_country: billingCountry,
+        ads_on_my_content: adsOnMyContent,
+        ad_blocked_categories: adBlockedCats,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8841,6 +8938,22 @@ function EditProfileModal({
               placeholder="Country"
               className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
             />
+          </div>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-emerald-400">Monetisation of my content</div>
+          <label className="flex items-start gap-2 text-xs px-1">
+            <input
+              type="checkbox"
+              checked={adsOnMyContent}
+              onChange={(e) => setAdsOnMyContent(e.target.checked)}
+              className="mt-0.5 accent-emerald-500"
+            />
+            <span>Allow ads on my posts (you earn the creator share of every verified view).</span>
+          </label>
+          <div>
+            <p className="text-[10px] text-zinc-400 px-1 mb-1">Block these categories from monetising your posts:</p>
+            <InterestChips value={adBlockedCats} onChange={setAdBlockedCats} />
           </div>
         </div>
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
