@@ -984,6 +984,24 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE ad_impressions ADD COLUMN reward_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN ad_rewards_total_cents INTEGER NOT NULL DEFAULT 0",
     "CREATE INDEX IF NOT EXISTS idx_ad_imp_reward ON ad_impressions(viewer_key, rewarded, created_at)",
+    // ── Staff access control (RBAC) ─────────────────────────────────────────────
+    // One row per employee who has been granted console access. `users.role`
+    // stays untouched: 'admin' remains the owner and always resolves to every
+    // permission, so this table can never lock the owner out. A preset supplies
+    // the base set; perms_add / perms_remove are comma-separated per-person
+    // overrides on top of it (see src/lib/staff.ts). Deleting the row revokes
+    // everything at once.
+    `CREATE TABLE IF NOT EXISTS staff_access (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      preset TEXT NOT NULL DEFAULT '',
+      perms_add TEXT NOT NULL DEFAULT '',
+      perms_remove TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      granted_by TEXT NOT NULL DEFAULT '',
+      granted_at INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_staff_access_preset ON staff_access(preset)",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

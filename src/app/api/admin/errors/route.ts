@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * GET /api/admin/errors — tracked errors for the admin console.
@@ -16,9 +17,8 @@ import { getCurrentUser, logAudit } from "@/lib/auth";
  * Admin-only; errors never expose themselves to ordinary users.
  */
 export async function GET(req: Request) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("reports.view");
+  if (guardRes || !user) return guardRes;
 
   const url = new URL(req.url);
   const limit = Math.min(100, Math.max(10, Number(url.searchParams.get("limit") || 50)));
@@ -79,9 +79,8 @@ export async function GET(req: Request) {
  * logger reopens a resolved group if it fires again.
  */
 export async function PATCH(req: Request) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("reports.act");
+  if (guardRes || !user) return guardRes;
 
   const body = await req.json().catch(() => ({}));
   const nextStatus = body.status === "open" ? "open" : "resolved";
@@ -115,9 +114,8 @@ export async function PATCH(req: Request) {
  * reason about. If an error is still happening it comes straight back.
  */
 export async function DELETE() {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("reports.act");
+  if (guardRes || !user) return guardRes;
 
   const db = await getDb();
   const res = await db.run("DELETE FROM error_events");

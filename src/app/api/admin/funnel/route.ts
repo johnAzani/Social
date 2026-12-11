@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * GET /api/admin/funnel — where new accounts stop.
@@ -16,9 +16,8 @@ import { getCurrentUser } from "@/lib/auth";
  * and should be read accordingly rather than acted on.
  */
 export async function GET(req: Request) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("growth.view");
+  if (guardRes || !user) return guardRes;
 
   const days = Math.min(365, Math.max(1, Number(new URL(req.url).searchParams.get("cohort_days") || 30)));
   const since = Date.now() - days * 24 * 60 * 60 * 1000;

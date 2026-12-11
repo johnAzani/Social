@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * GET /api/admin/money — the money that needs a human.
@@ -62,9 +62,8 @@ function parseMeta(raw: string | null): Record<string, unknown> {
 }
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("money.view");
+  if (guardRes || !user) return guardRes;
 
   const db = await getDb();
   const now = Date.now();

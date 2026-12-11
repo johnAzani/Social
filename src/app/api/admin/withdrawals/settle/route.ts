@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
 import { settleWithdrawals } from "@/lib/withdrawals";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * Resolve pending withdrawals now.
@@ -12,10 +13,8 @@ import { settleWithdrawals } from "@/lib/withdrawals";
  * same guarded logic the sweep uses, so pressing it twice cannot pay twice.
  */
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user: user, res: guardRes } = await requirePermission("money.settle");
+  if (guardRes || !user) return guardRes;
 
   const body = await req.json().catch(() => ({}));
   const id = String(body.id || "").trim();

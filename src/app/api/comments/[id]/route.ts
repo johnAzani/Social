@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { can, effectivePermissions } from "@/lib/staff";
 
 type CommentRow = { id: string; post_id: string; author_id: string; content: string };
 
@@ -45,7 +46,9 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   if (!comment) return NextResponse.json({ error: "Comment not found" }, { status: 404 });
 
   const post = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", comment.post_id);
-  const allowed = comment.author_id === me.id || post?.author_id === me.id || me.role === "admin";
+  let allowed = comment.author_id === me.id || post?.author_id === me.id;
+  // Removing somebody else's comment is a Trust & Safety capability, not a role.
+  if (!allowed) allowed = can(await effectivePermissions(me), "reports.act");
   if (!allowed) {
     return NextResponse.json({ error: "You can only delete your own comment" }, { status: 403 });
   }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * GET /api/admin/reports/:id/content — staff-only re-read of a reported message
@@ -14,9 +15,8 @@ import { getCurrentUser, logAudit } from "@/lib/auth";
  * message, not to learn who else is in the chat.
  */
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("reports.act");
+  if (guardRes || !user) return guardRes;
 
   const { id: reportId } = await context.params;
   const db = await getDb();

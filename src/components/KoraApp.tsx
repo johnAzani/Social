@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
 import {
   Gift,
@@ -70,6 +70,7 @@ import type {
   Conversation,
   Message,
   NotificationItem,
+  StaffAccess,
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
@@ -110,10 +111,26 @@ import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpres
 import SeeMoreText from "./SeeMoreText";
 import AdminOverview from "./AdminOverview";
 import AdminCampaignDrilldown from "./AdminCampaignDrilldown";
+import AdminStaff from "./AdminStaff";
 
 /** Admin console sub-sections (kept in nav order). */
 const ADMIN_SECTIONS = ["chats", "media", "growth", "ads", "money", "safety", "people"] as const;
 type AdminSection = (typeof ADMIN_SECTIONS)[number];
+
+/**
+ * Which capability each console section needs. Default-deny: no grant, no section
+ * — the pill is not rendered, the body is not rendered, and the API behind it 403s
+ * anyway. Keep in step with src/lib/staff.ts.
+ */
+const SECTION_PERMISSION: Record<AdminSection, string> = {
+  chats: "chats.view",
+  media: "media.manage",
+  growth: "growth.view",
+  ads: "ads.view",
+  money: "money.view",
+  safety: "reports.view",
+  people: "users.view",
+};
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
@@ -653,6 +670,43 @@ export default function KoraApp() {
   const [adminSection, setAdminSection] = useState<AdminSection>("chats");
   /** Campaign id whose drill-down report is open (also deep-linkable). */
   const [adminCampaignId, setAdminCampaignId] = useState<string>("");
+  /**
+   * What the signed-in person may do in the console, as resolved by the server.
+   * Deliberately NOT hydrated from the offline cache: a stale grant should never
+   * be the reason a section renders. Owners are recognised from `me.role` alone,
+   * so they keep working even before this resolves.
+   */
+  const [staffAccess, setStaffAccess] = useState<StaffAccess | null>(null);
+  /**
+   * May the signed-in person do this? Owners hold everything; staff hold exactly
+   * what was granted. The server enforces the same list, so this only decides what
+   * to render — a tampered client gains nothing.
+   */
+  const canDo = useCallback(
+    (permission: string) =>
+      Boolean(me && (me.role === "admin" || (staffAccess?.permissions || []).includes(permission))),
+    [me, staffAccess]
+  );
+
+  /** Does this person get the console at all? */
+  const isStaff = Boolean(me && (me.role === "admin" || (staffAccess?.permissions || []).length > 0));
+
+  /**
+   * A section is reachable if the person holds its capability. People has two
+   * doors: the directory needs users.view, and managing who has access needs
+   * staff.manage — an owner who granted only the latter must still get in.
+   */
+  const sectionAllowed = useCallback(
+    (section: AdminSection) =>
+      section === "people" ? canDo("users.view") || canDo("staff.manage") : canDo(SECTION_PERMISSION[section]),
+    [canDo]
+  );
+
+  const permittedSections = useMemo(
+    () => ADMIN_SECTIONS.filter((section) => sectionAllowed(section)),
+    [sectionAllowed]
+  );
+
   /** Mirror the admin tab/section into the query string (bookmarkable, back-button safe). */
   const pushAdminUrl = useCallback(
     (tab: "overview" | "console", section?: AdminSection, campaignId?: string) => {
@@ -699,6 +753,22 @@ export default function KoraApp() {
     setAdminCampaignId("");
     pushAdminUrl("console", adminSection, "");
   }, [pushAdminUrl, adminSection]);
+
+  /**
+   * Land somewhere this person is allowed to be. Without it a Finance hire opening
+   * the console would sit on an empty Chats section, and anybody without
+   * overview.view would open on a tab that 403s.
+   */
+  useEffect(() => {
+    if (!isStaff || permittedSections.length === 0) return;
+    if (adminTab === "overview" && !canDo("overview.view")) {
+      goAdminSection(permittedSections[0]);
+      return;
+    }
+    if (adminTab === "console" && !permittedSections.includes(adminSection)) {
+      goAdminSection(permittedSections[0]);
+    }
+  }, [isStaff, adminTab, adminSection, permittedSections, canDo, goAdminSection]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -890,6 +960,7 @@ export default function KoraApp() {
         const data = await res.json();
         const serverUser: User | null = data.user || null;
         if (typeof data.policy_version === "string") setPolicyVersion(data.policy_version);
+        setStaffAccess((data.staff as StaffAccess | null) || null);
         setMe((prev) => (JSON.stringify(prev) === JSON.stringify(serverUser) ? prev : serverUser));
         cacheSet("me", serverUser);
         if (serverUser) {
@@ -3443,7 +3514,7 @@ export default function KoraApp() {
               >
                 <UserIcon className="w-3.5 h-3.5" /> View @{post.author_username}
               </button>
-              {(me?.id === post.author_id || me?.role === "admin") && (
+              {(me?.id === post.author_id || canDo("reports.act")) && (
                 <button
                   onClick={() => {
                     setOpenPostMenuId(null);
@@ -3924,7 +3995,7 @@ export default function KoraApp() {
             </button>
           )}
 
-          {me?.role === "admin" && (
+          {isStaff && (
             <button
               onClick={() => {
                 setView("admin");
@@ -5580,7 +5651,9 @@ export default function KoraApp() {
                     { id: "overview", label: "Overview", hint: "KPIs, trends, health, audit" },
                     { id: "console", label: "Console", hint: "Chats, media, funnel, ads, money, safety, people" },
                   ] as const
-                ).map((t) => (
+                )
+                  .filter((t) => t.id === "console" || canDo("overview.view"))
+                  .map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -5601,11 +5674,16 @@ export default function KoraApp() {
                 </span>
               </div>
 
-              {adminTab === "overview" && (
-                <AdminOverview onOpenConsole={() => goAdminTab("console")} onOpenCampaign={openCampaignReport} />
+              {adminTab === "overview" && canDo("overview.view") && (
+                <AdminOverview
+                  onOpenConsole={() => goAdminTab("console")}
+                  onOpenCampaign={canDo("ads.view") ? openCampaignReport : undefined}
+                />
               )}
 
-              {adminCampaignId && <AdminCampaignDrilldown campaignId={adminCampaignId} onClose={closeCampaignReport} />}
+              {adminCampaignId && canDo("ads.view") && (
+                <AdminCampaignDrilldown campaignId={adminCampaignId} onClose={closeCampaignReport} />
+              )}
 
               {adminTab === "console" && (
             <div className="space-y-4">
@@ -5615,30 +5693,57 @@ export default function KoraApp() {
                 <h2 className="text-lg font-bold flex items-center gap-2">
                   <Shield className="w-5 h-5 text-amber-400" /> Admin & Safety Console
                 </h2>
-                <button
-                  onClick={async () => {
-                    const res = await fetch("/api/admin", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ action: "trigger_backup" }),
-                    });
-                    const d = await res.json();
-                    showToast(`Backup status: ${d.result?.status || "done"}`);
-                    void loadAdmin();
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Database className="w-3.5 h-3.5" /> Archive Snapshot
-                </button>
+                {canDo("system.backup") && (
+                  <button
+                    onClick={async () => {
+                      const res = await fetch("/api/admin", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "trigger_backup" }),
+                      });
+                      const d = await res.json();
+                      showToast(`Backup status: ${d.result?.status || "done"}`);
+                      void loadAdmin();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Database className="w-3.5 h-3.5" /> Archive Snapshot
+                  </button>
+                )}
               </div>
+
+              {/* Who you are in here. Staff see their own grant, so a panel that is
+                  missing is never a mystery — and the note says the API agrees. */}
+              {staffAccess && !staffAccess.is_owner && (
+                <div className={`rounded-2xl border p-3 space-y-1.5 ${cardBg}`}>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold">Your access: {staffAccess.preset_label}</span>
+                    <span className={`text-[10px] ${subtleText}`}>{staffAccess.permissions.length} capabilities</span>
+                  </div>
+                  {staffAccess.preset_summary && <p className={`text-[10px] ${subtleText}`}>{staffAccess.preset_summary}</p>}
+                  <div className="flex flex-wrap gap-1">
+                    {staffAccess.permissions.map((perm) => (
+                      <span key={perm} className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold text-emerald-500">
+                        {perm}
+                      </span>
+                    ))}
+                  </div>
+                  {staffAccess.note && <p className={`text-[10px] italic ${subtleText}`}>“{staffAccess.note}”</p>}
+                  <p className={`text-[10px] ${subtleText}`}>
+                    Areas you cannot see are refused by the API too, not just hidden here. Ask an owner to change this.
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: "Users", val: adminData.stats.users },
-                  { label: "Posts", val: adminData.stats.posts },
-                  { label: "Circles", val: adminData.stats.communities },
-                  { label: "Open Reports", val: adminData.stats.open_reports },
-                ].map((s) => (
+                  { label: "Users", val: adminData.stats.users, perm: "" },
+                  { label: "Posts", val: adminData.stats.posts, perm: "" },
+                  { label: "Circles", val: adminData.stats.communities, perm: "" },
+                  { label: "Open Reports", val: adminData.stats.open_reports, perm: "reports.view" },
+                ]
+                  .filter((s) => !s.perm || canDo(s.perm))
+                  .map((s) => (
                   <div key={s.label} className={`rounded-2xl border p-3.5 ${cardBg}`}>
                     <div className={`text-xs ${subtleText}`}>{s.label}</div>
                     <div className="text-2xl font-black mt-1">{String(s.val)}</div>
@@ -5658,7 +5763,9 @@ export default function KoraApp() {
                     { id: "safety", label: "Safety", count: Number(adminData.stats.open_reports || 0) + errorOpenCount },
                     { id: "people", label: "People", count: adminData.users.length },
                   ] as const
-                ).map((s) => (
+                )
+                  .filter((s) => sectionAllowed(s.id))
+                  .map((s) => (
                   <button
                     key={s.id}
                     type="button"
@@ -5685,7 +5792,7 @@ export default function KoraApp() {
               </div>
 
               {/* ---- chats section ---- */}
-              {adminSection === "chats" && (
+              {adminSection === "chats" && sectionAllowed("chats") && (
                 <>
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -5873,7 +5980,7 @@ export default function KoraApp() {
               )}
 
               {/* ---- media section ---- */}
-              {adminSection === "media" && (
+              {adminSection === "media" && sectionAllowed("media") && (
                 <>
               {/* Media upload controls + storage monitor */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
@@ -6075,7 +6182,7 @@ export default function KoraApp() {
               )}
 
               {/* ---- growth section ---- */}
-              {adminSection === "growth" && (
+              {adminSection === "growth" && sectionAllowed("growth") && (
                 <>
               {/* ---- New-user funnel — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
@@ -6135,7 +6242,7 @@ export default function KoraApp() {
               )}
 
               {/* ---- ads section ---- */}
-              {adminSection === "ads" && (
+              {adminSection === "ads" && sectionAllowed("ads") && (
                 <>
               {/* ---- Kora Ads (house ads) — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
@@ -6148,6 +6255,7 @@ export default function KoraApp() {
                   </p>
                 </div>
 
+                {canDo("ads.manage") && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <input
                     value={adForm.advertiser_name}
@@ -6355,8 +6463,9 @@ export default function KoraApp() {
                     {adSaving ? "Creating…" : "Create campaign"}
                   </button>
                 </div>
+                )}
 
-                {adminKyb.length > 0 && (
+                {adminKyb.length > 0 && canDo("kyb.review") && (
                   <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
                     <div className="text-[11px] font-bold text-amber-300">KYB verification queue ({adminKyb.length})</div>
                     {adminKyb.map((k) => (
@@ -6467,7 +6576,7 @@ export default function KoraApp() {
                             >
                               Report
                             </button>
-                            {c.status === "pending" && (
+                            {c.status === "pending" && canDo("ads.manage") && (
                               <>
                                 <button
                                   onClick={() => void flipAdStatus(c.id, "active")}
@@ -6487,7 +6596,7 @@ export default function KoraApp() {
                                 </button>
                               </>
                             )}
-                            {c.status === "active" && (
+                            {c.status === "active" && canDo("ads.manage") && (
                               <button
                                 onClick={() => void flipAdStatus(c.id, "paused")}
                                 className="px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-400"
@@ -6495,7 +6604,7 @@ export default function KoraApp() {
                                 Pause
                               </button>
                             )}
-                            {c.status === "paused" && (
+                            {c.status === "paused" && canDo("ads.manage") && (
                               <button
                                 onClick={() => void flipAdStatus(c.id, "active")}
                                 className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-400"
@@ -6503,7 +6612,7 @@ export default function KoraApp() {
                                 Resume
                               </button>
                             )}
-                            {c.status !== "ended" && (
+                            {c.status !== "ended" && canDo("ads.manage") && (
                               <button
                                 onClick={() => void flipAdStatus(c.id, "ended")}
                                 className="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400"
@@ -6522,7 +6631,7 @@ export default function KoraApp() {
               )}
 
               {/* ---- money section ---- */}
-              {adminSection === "money" && (
+              {adminSection === "money" && sectionAllowed("money") && (
                 <>
               {/* ---- Money that needs a human ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
@@ -6598,14 +6707,16 @@ export default function KoraApp() {
                                       }`}
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                disabled={moneyBusy === w.id}
-                                onClick={() => void settleMoneyRow(w.id)}
-                                className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-300 text-[10px] font-bold disabled:opacity-50"
-                              >
-                                {moneyBusy === w.id ? "Asking…" : "Ask Flutterwave"}
-                              </button>
+                              {canDo("money.settle") && (
+                                <button
+                                  type="button"
+                                  disabled={moneyBusy === w.id}
+                                  onClick={() => void settleMoneyRow(w.id)}
+                                  className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-300 text-[10px] font-bold disabled:opacity-50"
+                                >
+                                  {moneyBusy === w.id ? "Asking…" : "Ask Flutterwave"}
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -6632,14 +6743,16 @@ export default function KoraApp() {
                                   {pv.reason} · {pv.age_minutes < 60 ? `${pv.age_minutes}m` : `${Math.floor(pv.age_minutes / 60)}h`} ago
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                disabled={moneyBusy === pv.id}
-                                onClick={() => void settleMoneyRow(pv.id)}
-                                className="shrink-0 px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-300 text-[10px] font-bold disabled:opacity-50"
-                              >
-                                {moneyBusy === pv.id ? "Re-checking…" : "Re-check"}
-                              </button>
+                              {canDo("money.settle") && (
+                                <button
+                                  type="button"
+                                  disabled={moneyBusy === pv.id}
+                                  onClick={() => void settleMoneyRow(pv.id)}
+                                  className="shrink-0 px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-300 text-[10px] font-bold disabled:opacity-50"
+                                >
+                                  {moneyBusy === pv.id ? "Re-checking…" : "Re-check"}
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -6724,7 +6837,7 @@ export default function KoraApp() {
               )}
 
               {/* ---- safety section ---- */}
-              {adminSection === "safety" && (
+              {adminSection === "safety" && sectionAllowed("safety") && (
                 <>
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <div className="flex items-center justify-between">
@@ -6739,7 +6852,7 @@ export default function KoraApp() {
                     >
                       Refresh
                     </button>
-                    {errorOpenCount > 0 && (
+                    {errorOpenCount > 0 && canDo("reports.act") && (
                       <button
                         type="button"
                         onClick={() => void setErrorStatus("all", "resolved")}
@@ -6805,17 +6918,19 @@ export default function KoraApp() {
                     <div key={e.id} className="text-[11px] p-2 rounded-xl bg-zinc-800/40 space-y-0.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="font-semibold text-rose-300 break-words min-w-0">{e.message}</div>
-                        <button
-                          type="button"
-                          onClick={() => void setErrorStatus([e.id], e.status === "resolved" ? "open" : "resolved")}
-                          className={`shrink-0 text-[10px] font-bold underline underline-offset-2 ${
-                            e.status === "resolved"
-                              ? "text-zinc-400 hover:text-zinc-200"
-                              : "text-emerald-400 hover:text-emerald-300"
-                          }`}
-                        >
-                          {e.status === "resolved" ? "Reopen" : "Resolve"}
-                        </button>
+                        {canDo("reports.act") && (
+                          <button
+                            type="button"
+                            onClick={() => void setErrorStatus([e.id], e.status === "resolved" ? "open" : "resolved")}
+                            className={`shrink-0 text-[10px] font-bold underline underline-offset-2 ${
+                              e.status === "resolved"
+                                ? "text-zinc-400 hover:text-zinc-200"
+                                : "text-emerald-400 hover:text-emerald-300"
+                            }`}
+                          >
+                            {e.status === "resolved" ? "Reopen" : "Resolve"}
+                          </button>
+                        )}
                       </div>
                       <div className={`${subtleText} break-words`}>
                         {e.method} {e.path || "(no path)"} · {e.source}
@@ -6899,7 +7014,7 @@ export default function KoraApp() {
                           </div>
                         )}
                       </div>
-                      {r.status === "open" && (
+                      {r.status === "open" && canDo("reports.act") && (
                         <button
                           onClick={async () => {
                             await fetch("/api/admin", {
@@ -6922,8 +7037,15 @@ export default function KoraApp() {
               )}
 
               {/* ---- people section ---- */}
-              {adminSection === "people" && (
+              {adminSection === "people" && sectionAllowed("people") && (
                 <>
+              {/* Granting and reviewing employee access — the reason this section exists. */}
+              {canDo("staff.manage") && (
+                <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                  <AdminStaff me={staffAccess} onChanged={() => void loadAdmin()} />
+                </div>
+              )}
+              {canDo("users.view") && (
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <h3 className="text-xs font-bold uppercase text-emerald-400">Users Management</h3>
                 {adminData.users.map((u) => {
@@ -6941,7 +7063,7 @@ export default function KoraApp() {
                         {offCount > 0 && u.role !== "admin" ? <span className="ml-2 text-amber-400/80">{offCount} CATEGOR{offCount === 1 ? "Y" : "IES"} OFF</span> : null}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {u.role !== "admin" && (
+                        {u.role !== "admin" && canDo("users.manage") && (
                           <button
                             onClick={() => setUserCategoryOpen(expanded ? null : uid)}
                             title="Per-category media switches for this user"
@@ -6952,7 +7074,7 @@ export default function KoraApp() {
                             <ChevronRight className={`w-3.5 h-3.5 transition-transform ${expanded ? "rotate-90" : ""}`} />
                           </button>
                         )}
-                      {u.role !== "admin" && (
+                      {u.role !== "admin" && canDo("users.manage") && (
                         <button
                           onClick={async () => {
                             const next = !mediaOff;
@@ -6973,7 +7095,7 @@ export default function KoraApp() {
                           {mediaOff ? "Media on" : "Media off"}
                         </button>
                       )}
-                      {u.role !== "admin" && (
+                      {u.role !== "admin" && canDo("users.manage") && (
                         <button
                           onClick={async () => {
                             await fetch("/api/admin", {
@@ -6990,7 +7112,7 @@ export default function KoraApp() {
                       )}
                       </div>
                     </div>
-                    {expanded && u.role !== "admin" && (
+                    {expanded && u.role !== "admin" && canDo("users.manage") && (
                       <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-900/50 p-2.5">
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                           {UPLOAD_CATEGORIES.map((c) => {
@@ -7021,6 +7143,7 @@ export default function KoraApp() {
                   );
                 })}
               </div>
+              )}
                 </>
               )}
 

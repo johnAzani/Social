@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { AD_FORMATS, type AdFormat } from "@/lib/ads";
+import { requirePermission, type Permission } from "@/lib/staff";
 
 const MAX_NAME = 80;
 const MAX_HEADLINE = 120;
@@ -13,17 +14,13 @@ function cleanUrl(raw: unknown): string {
   return /^https?:\/\/.+/i.test(v) ? v : "";
 }
 
-function adminGuard() {
-  return getCurrentUser().then((user) => {
-    if (!user || user.role !== "admin") {
-      return { user: null, res: NextResponse.json({ error: "Admin access required" }, { status: 403 }) };
-    }
-    return { user, res: null };
-  });
+/** Listing campaigns is a read; creating one moves money and needs the write grant. */
+function adminGuard(permission: Permission) {
+  return requirePermission(permission);
 }
 
 export async function GET() {
-  const { res } = await adminGuard();
+  const { res } = await adminGuard("ads.view");
   if (res) return res;
   const db = await getDb();
   const campaigns = await db.all(
@@ -40,7 +37,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const { user, res } = await adminGuard();
+  const { user, res } = await adminGuard("ads.manage");
   if (res || !user) return res;
 
   const body = await req.json().catch(() => ({}));

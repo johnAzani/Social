@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCloudflareBindings, getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { can, effectivePermissions } from "@/lib/staff";
 
 /**
  * Serves an uploaded asset.
@@ -43,7 +44,13 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       return NextResponse.json({ error: "Sign in to view this file" }, { status: 401 });
     }
 
-    let allowed = user.id === asset.uploader_id || user.role === "admin";
+    let allowed = user.id === asset.uploader_id;
+    if (!allowed) {
+      // Staff reach a gated file only through the capability that needs it:
+      // support reading a chat, finance settling a store dispute.
+      const perms = await effectivePermissions(user);
+      allowed = purpose === "chat" ? can(perms, "chats.view") : can(perms, "money.settle");
+    }
 
     if (!allowed && purpose === "store") {
       // Buyer of any product that delivers this very file. An order row only

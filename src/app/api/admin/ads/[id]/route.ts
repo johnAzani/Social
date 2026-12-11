@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
 import { refundCampaignUnspent, type CampaignFundingRow } from "@/lib/ads";
 import { labelFor } from "@/lib/ad-taxonomy";
+import { requirePermission } from "@/lib/staff";
 
 export const dynamic = "force-dynamic";
 
@@ -41,10 +42,8 @@ function parseScan(raw: string): Row | null {
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user, res: guardRes } = await requirePermission("ads.manage");
+  if (guardRes || !user) return guardRes;
   const { id } = await ctx.params;
   const body = await req.json().catch(() => ({}));
   const status = String(body.status || "").trim();
@@ -104,10 +103,8 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
  * invoices, placements, and an aggregated (never per-viewer) audience breakdown.
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const me = await getCurrentUser();
-  if (!me || me.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user: me, res: guardRes } = await requirePermission("ads.view");
+  if (guardRes || !me) return guardRes;
   const { id } = await ctx.params;
   const campaignId = String(id || "").slice(0, 64);
   const db = await getDb();

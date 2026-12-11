@@ -1,59 +1,83 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
+import { can, requireStaff, type Permission } from "@/lib/staff";
 import { isTelegramConfigured, sendTelegramArchive } from "@/lib/telegram";
 import { UPLOAD_CATEGORY_KEYS } from "@/lib/upload-categories";
 import { settleWithdrawals } from "@/lib/withdrawals";
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user, permissions, res: guardRes } = await requireStaff();
+  if (guardRes || !user) return guardRes;
+  const allowed = (p: Permission) => can(permissions, p);
 
   const db = await getDb();
   const stats = {
     users: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM users"))?.c || 0),
     posts: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM posts"))?.c || 0),
     communities: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM communities"))?.c || 0),
-    open_reports: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM reports WHERE status = 'open'"))?.c || 0),
-    media_assets: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM media_assets"))?.c || 0),
     telegram_configured: isTelegramConfigured(),
     // Money we are holding but have not confirmed as paid out. Non-zero here is a
     // to-do list, not a rounding error: each row is a creator waiting.
-    pending_withdrawals: Number(
-      (await db.get<{ c: number }>(
-        "SELECT COUNT(*) as c FROM transactions WHERE type = 'withdrawal' AND status = 'pending_payout'"
-      ))?.c || 0
-    ),
   };
+  // Queue depths belong to the team that works them: a Support hire has no reason to
+  // see how many payouts are stuck, and Finance has no reason to see the report
+  // backlog. Omitted rather than zeroed, so a missing number is never read as "clear".
+  if (allowed("reports.view")) {
+    Object.assign(stats, {
+      open_reports: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM reports WHERE status = 'open'"))?.c || 0),
+    });
+  }
+  if (allowed("media.manage")) {
+    Object.assign(stats, {
+      media_assets: Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM media_assets"))?.c || 0),
+    });
+  }
+  if (allowed("money.view")) {
+    Object.assign(stats, {
+      pending_withdrawals: Number(
+        (await db.get<{ c: number }>(
+          "SELECT COUNT(*) as c FROM transactions WHERE type = 'withdrawal' AND status = 'pending_payout'"
+        ))?.c || 0
+      ),
+    });
+  }
 
-  const withdrawals = await db.all(
-    `SELECT t.id, t.tx_ref, t.amount_cents, t.status, t.created_at, t.metadata_json,
-            u.username
-     FROM transactions t LEFT JOIN users u ON u.id = t.user_id
-     WHERE t.type = 'withdrawal' AND t.status IN ('pending_payout', 'refunded')
-     ORDER BY t.created_at DESC LIMIT 20`
-  );
+  const withdrawals = allowed("money.view")
+    ? await db.all(
+        `SELECT t.id, t.tx_ref, t.amount_cents, t.status, t.created_at, t.metadata_json,
+                u.username
+         FROM transactions t LEFT JOIN users u ON u.id = t.user_id
+         WHERE t.type = 'withdrawal' AND t.status IN ('pending_payout', 'refunded')
+         ORDER BY t.created_at DESC LIMIT 20`
+      )
+    : [];
 
-  const reports = await db.all(
-    `SELECT r.*, u.username as reporter_username
-     FROM reports r JOIN users u ON u.id = r.reporter_id
-     ORDER BY r.created_at DESC LIMIT 30`
-  );
+  const reports = allowed("reports.view")
+    ? await db.all(
+        `SELECT r.*, u.username as reporter_username
+         FROM reports r JOIN users u ON u.id = r.reporter_id
+         ORDER BY r.created_at DESC LIMIT 30`
+      )
+    : [];
 
-  const users = await db.all(
+  // The directory carries email addresses, so it is gated as a whole.
+  const users = allowed("users.view")
+    ? await db.all(
     `SELECT id, username, email, display_name, role, is_verified, is_suspended,
             COALESCE(media_uploads_enabled, 1) as media_uploads_enabled,
             ${UPLOAD_CATEGORY_KEYS.map((k) => `COALESCE(${k}, 1) as ${k}`).join(", ")},
             created_at
      FROM users ORDER BY created_at DESC LIMIT 50`
-  );
+    )
+    : [];
 
   // Media upload settings (global master switch + granular category switches)
-  const settingRows = await db.all<{ key: string; value: string }>(
+  const settingRows = allowed("media.manage")
+    ? await db.all<{ key: string; value: string }>(
     `SELECT key, value FROM app_settings WHERE key LIKE 'upload_%_enabled' OR key = 'media_uploads_enabled'`
-  );
+    )
+    : [];
   const flagMap = new Map(settingRows.map((r) => [r.key, String(r.value) !== "0"]));
   const settings: Record<string, boolean> = {
     media_uploads_enabled: flagMap.get("media_uploads_enabled") ?? true,
@@ -63,10 +87,13 @@ export async function GET() {
   }
 
   // Storage monitor (media held by Kora; page views billed from the same R2 free tier)
-  const storage = await db.get<{ assets: number; bytes: number }>(
-    "SELECT COUNT(*) as assets, COALESCE(SUM(size_bytes), 0) as bytes FROM media_assets"
-  );
-  const byKind = await db.all<{ kind: string; assets: number; bytes: number }>(
+  const storage = allowed("media.manage")
+    ? await db.get<{ assets: number; bytes: number }>(
+        "SELECT COUNT(*) as assets, COALESCE(SUM(size_bytes), 0) as bytes FROM media_assets"
+      )
+    : undefined;
+  const byKind = allowed("media.manage")
+    ? await db.all<{ kind: string; assets: number; bytes: number }>(
     `SELECT
        CASE
          WHEN mime_type LIKE 'image/%' THEN 'image'
@@ -78,15 +105,18 @@ export async function GET() {
        COALESCE(SUM(size_bytes), 0) as bytes
      FROM media_assets
      GROUP BY kind`
-  );
-  const largest = await db.all<{ id: string; filename: string; mime_type: string; size_bytes: number; created_at: number; username: string }>(
+    )
+    : [];
+  const largest = allowed("media.manage")
+    ? await db.all<{ id: string; filename: string; mime_type: string; size_bytes: number; created_at: number; username: string }>(
     `SELECT m.id, m.filename, m.mime_type, m.size_bytes, m.created_at,
             COALESCE(u.username, 'unknown') as username
      FROM media_assets m
      LEFT JOIN users u ON u.id = m.uploader_id
      ORDER BY m.size_bytes DESC
      LIMIT 6`
-  );
+    )
+    : [];
   const R2_FREE_LIMIT_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB/month R2 free tier
   const media = {
     assets: Number(storage?.assets || 0),
@@ -96,20 +126,50 @@ export async function GET() {
     largest,
   };
 
-  const auditLogs = await db.all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 30");
-  const backups = await db.all("SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 15");
+  // The audit trail is for people who can act on accounts; snapshots are for whoever
+  // owns the platform's recovery.
+  const auditLogs = allowed("users.manage")
+    ? await db.all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 30")
+    : [];
+  const backups = allowed("system.backup")
+    ? await db.all("SELECT * FROM backup_records ORDER BY created_at DESC LIMIT 15")
+    : [];
 
-  return NextResponse.json({ stats, reports, users, auditLogs, backups, settings, media, withdrawals });
+  return NextResponse.json({
+    stats,
+    reports,
+    users,
+    auditLogs,
+    backups,
+    settings: allowed("media.manage") ? settings : {},
+    media: allowed("media.manage") ? media : null,
+    withdrawals,
+    // Echoed so the console renders exactly what this person may do.
+    permissions: [...permissions],
+  });
 }
 
+/** Which capability each console action needs. Enforced once, before dispatch. */
+const ACTION_PERMISSIONS: Record<string, Permission> = {
+  toggle_media_uploads: "media.manage",
+  toggle_upload_category: "media.manage",
+  toggle_user_upload_category: "users.manage",
+  toggle_user_media_uploads: "users.manage",
+  toggle_suspend: "users.manage",
+  resolve_report: "reports.act",
+  trigger_backup: "system.backup",
+};
+
 export async function POST(req: Request) {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user, permissions, res: guardRes } = await requireStaff();
+  if (guardRes || !user) return guardRes;
 
   const body = await req.json();
   const action = String(body.action || "");
+  const needed = ACTION_PERMISSIONS[action];
+  if (needed && !can(permissions, needed)) {
+    return NextResponse.json({ error: `Missing permission: ${needed}`, required_permission: needed }, { status: 403 });
+  }
   const db = await getDb();
 
   if (action === "toggle_media_uploads") {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
+import { can, effectivePermissions } from "@/lib/staff";
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -11,7 +12,8 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   const post = await db.get<{ id: string; author_id: string }>("SELECT id, author_id FROM posts WHERE id = ?", id);
 
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
-  if (post.author_id !== user.id && user.role !== "admin" && user.role !== "moderator") {
+  // Moderators hold reports.act; the old role check gave it to them implicitly.
+  if (post.author_id !== user.id && !can(await effectivePermissions(user), "reports.act")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

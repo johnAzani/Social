@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getCloudflareBindings, getDb } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import {
   AD_CONSENT_VERSION,
   FREQ_CAP_PER_DAY,
@@ -12,6 +11,7 @@ import {
 } from "@/lib/ads";
 import { MAX_VARIANTS, PROMOTE_MIN_IMPRESSIONS, VARIANT_EXPLORE_RATE } from "@/lib/ad-variants";
 import { isTelegramConfigured } from "@/lib/telegram";
+import { requirePermission } from "@/lib/staff";
 
 export const dynamic = "force-dynamic";
 
@@ -47,10 +47,8 @@ function seriesOf(rows: Row[], dates: string[], valueKey: string): number[] {
  * edge cache so numbers are never stale-shared between admins.
  */
 export async function GET(req: Request) {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user: user, res: guardRes } = await requirePermission("overview.view");
+  if (guardRes || !user) return guardRes;
 
   const rawDays = Number(new URL(req.url).searchParams.get("days") || 30);
   const days = Math.max(7, Math.min(90, Number.isFinite(rawDays) ? Math.round(rawDays) : 30));

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { can, effectivePermissions } from "@/lib/staff";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -13,7 +14,7 @@ export async function GET() {
   );
 
   let platformRevenue = 0;
-  if (user.role === "admin") {
+  if (can(await effectivePermissions(user), "money.view")) {
     const platRow = await db.get<{ total: number }>(
       "SELECT COALESCE(SUM(platform_fee_cents), 0) as total FROM transactions WHERE status = 'completed'"
     );
