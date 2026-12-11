@@ -149,6 +149,14 @@ function AdInfoMenu({ ad }: { ad: AdCreative }) {
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
               Ads on Kora are always labelled. Your gender and date of birth are private settings used only for ad matching — never shown on your profile.
             </p>
+            <a
+              href="/ads/library"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block text-[11px] font-bold text-emerald-400 hover:underline"
+            >
+              View this ad in the public Ad Library ↗
+            </a>
             {saved === "off" ? (
               <p className="text-[11px] font-semibold text-emerald-400">Personalised ads are off. Future ads will be untargeted.</p>
             ) : saved === "on" ? (
@@ -177,17 +185,14 @@ function AdInfoMenu({ ad }: { ad: AdCreative }) {
   );
 }
 
-/** Fire-and-forget ad click logging. */
-async function logClick(campaignId: string, postId: string | null) {
-  try {
-    await fetch("/api/ads/click", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ campaignId, postId }),
-    });
-  } catch {
-    // best effort
-  }
+/**
+ * Click-tracker URL: the server mints a click id linked to the served impression
+ * and 302s to the campaign's own CTA with ?koracid=<clickId> appended, so the
+ * advertiser's conversion pixel (/api/ads/convert) can attribute outcomes.
+ */
+function clickTrackUrl(ad: AdCreative): string {
+  if (!ad.serveId) return ad.ctaUrl;
+  return `/api/ads/go?serve=${encodeURIComponent(ad.serveId)}&url=${encodeURIComponent(ad.ctaUrl)}`;
 }
 
 function useCountdown(active: boolean, seconds: number) {
@@ -223,10 +228,9 @@ function AdLabel() {
 function AdCta({ ad, postId, className = "" }: { ad: AdCreative; postId: string | null; className?: string }) {
   return (
     <a
-      href={ad.ctaUrl}
+      href={clickTrackUrl(ad)}
       target="_blank"
       rel="noopener noreferrer sponsored"
-      onClick={() => void logClick(ad.campaignId, postId)}
       className={`inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-1.5 transition ${className}`}
     >
       {ad.ctaText || "Visit"}
@@ -367,10 +371,9 @@ export function ImageBannerAd({ postId }: { postId: string }) {
   return (
     <a
       ref={viewRef}
-      href={ad.ctaUrl}
+      href={clickTrackUrl(ad)}
       target="_blank"
       rel="noopener noreferrer sponsored"
-      onClick={() => void logClick(ad.campaignId, postId)}
       className="mt-2 flex items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/5 hover:bg-amber-500/10 px-2.5 py-2 transition"
     >
       <BrandMark ad={ad} />
