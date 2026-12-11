@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
 import { settleCharge } from "@/lib/payments/settle";
 import { sweepReversals } from "@/lib/payments/reversals";
 import { settleWithdrawals } from "@/lib/withdrawals";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * POST /api/admin/payments/settle — make one stuck payment make sense.
@@ -24,9 +25,8 @@ import { settleWithdrawals } from "@/lib/withdrawals";
  * caller does not have to know whether it is a withdrawal, a charge or a reversal.
  */
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("money.settle");
+  if (guardRes || !user) return guardRes;
 
   const body = await req.json().catch(() => ({}));
   const id = String(body.id || "").trim();

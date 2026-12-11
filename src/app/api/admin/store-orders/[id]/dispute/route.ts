@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, createNotification, logAudit } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 /**
  * Admin-only dispute resolution for a store order.
@@ -26,9 +27,8 @@ import { getCurrentUser, createNotification, logAudit } from "@/lib/auth";
  * twice.
  */
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { user: user, res: guardRes } = await requirePermission("money.settle");
+  if (guardRes || !user) return guardRes;
 
   const { id: orderId } = await context.params;
   const body = await req.json().catch(() => ({}));

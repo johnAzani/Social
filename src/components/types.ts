@@ -40,6 +40,22 @@ export interface User {
   created_at: number;
 }
 
+/**
+ * What the signed-in person may do in the admin console, as resolved by the
+ * server (src/lib/staff.ts). `null` means no console access at all. The client
+ * uses it to render only what is permitted; the API enforces the same list, so a
+ * tampered client gains nothing.
+ */
+export interface StaffAccess {
+  is_owner: boolean;
+  preset: string;
+  preset_label: string;
+  preset_summary: string;
+  note: string;
+  granted_at: number;
+  permissions: string[];
+}
+
 export interface Profile extends User {
   followers_count: number;
   following_count: number;

@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser, logAudit } from "@/lib/auth";
+import { logAudit } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 export const dynamic = "force-dynamic";
 
-async function adminGuard() {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return { user: null, res: NextResponse.json({ error: "Admin access required" }, { status: 403 }) };
-  }
-  return { user, res: null };
+/** Reviewing business verification is a single capability, for both handlers. */
+function adminGuard() {
+  return requirePermission("kyb.review");
 }
 
 /** Pending business-verification (KYB) submissions from advertisers. */

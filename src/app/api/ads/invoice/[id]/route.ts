@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { can, effectivePermissions } from "@/lib/staff";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     String(id).slice(0, 64)
   );
   if (!row) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-  if (row.user_id !== me.id && me.role !== "admin") {
+  if (row.user_id !== me.id && !can(await effectivePermissions(me), "money.view")) {
     return NextResponse.json({ error: "Not your invoice" }, { status: 403 });
   }
   return NextResponse.json({ invoice: row });

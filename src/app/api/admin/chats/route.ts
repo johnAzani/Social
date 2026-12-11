@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/staff";
 
 export async function GET() {
-  const user = await getCurrentUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
-  }
+  const { user: user, res: guardRes } = await requirePermission("chats.view");
+  if (guardRes || !user) return guardRes;
 
   const db = await getDb();
   const conversations = await db.all<{
