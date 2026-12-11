@@ -3,6 +3,7 @@ import { getDb, newId, type SqlParam } from "./db";
 import { getCurrentUser } from "./auth";
 import { clientIp } from "./clientIp";
 import { interestMatch, tagsForText } from "./ad-taxonomy";
+import { pickCreativeArm } from "./ad-variants";
 
 export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "sponsored_poll";
 export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
@@ -10,6 +11,8 @@ export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_
 export interface AdCreative {
   /** Reserved (uncharged) impression id; the client's viewability beacon charges it. */
   serveId?: string;
+  /** Which A/B creative variant was served ("" = the campaign's own creative). */
+  creativeId?: string;
   /** Transparency: why this viewer matched this campaign. */
   whyReasons?: string[];
   /** Whether personalisation was allowed for this viewer at serve time. */
@@ -304,22 +307,26 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const camp = winner.c;
   const auctionPrice = price;
 
+  // A/B creative rotation: the campaign may carry several variants; every served
+  // impression is attributed to the one actually shown.
+  const arm = await pickCreativeArm(camp).catch(() => null);
   const creative: AdCreative = {
     campaignId: camp.id,
     advertiser: camp.advertiser_name,
     format: camp.format,
-    creativeType: camp.creative_type,
-    creativeUrl: camp.creative_url,
-    headline: camp.headline,
+    creativeType: arm?.creative_type || camp.creative_type,
+    creativeUrl: arm?.creative_url || camp.creative_url,
+    headline: arm?.headline || camp.headline,
     brandLogoUrl: camp.brand_logo_url,
-    ctaText: camp.cta_text || "Visit",
+    ctaText: arm?.cta_text || camp.cta_text || "Visit",
     ctaUrl: camp.cta_url,
+    creativeId: arm?.id || "",
   };
 
 
   // Reserve the impression; the client's viewability beacon (/api/ads/view) charges it
   // only after the creative was actually seen (MRC-style viewability).
-  creative.serveId = await recordServe(camp, format, postId, viewerKey, me?.id || null, auctionPrice);
+  creative.serveId = await recordServe(camp, format, postId, viewerKey, me?.id || null, auctionPrice, creative.creativeId || "");
   creative.whyReasons = reasonsByCamp.get(camp.id) || [];
   creative.personalized = canPersonalize;
   return creative;
@@ -399,12 +406,13 @@ async function recordServe(
   postId: string | null,
   viewerKey: string,
   viewerId: string | null,
-  priceCents: number
+  priceCents: number,
+  creativeId = ""
 ): Promise<string> {
   const db = await getDb();
   const id = newId("adi");
   await db.run(
-    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at, charged, price_cents) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 0, ?)",
+    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at, charged, price_cents, creative_id) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 0, ?, ?)",
     id,
     camp.id,
     viewerId,
@@ -412,7 +420,8 @@ async function recordServe(
     format,
     viewerKey,
     Date.now(),
-    Math.max(0, Math.floor(priceCents))
+    Math.max(0, Math.floor(priceCents)),
+    creativeId
   );
   return id;
 }

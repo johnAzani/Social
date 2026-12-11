@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { variantsForAdvertiser } from "@/lib/ad-variants";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,33 @@ export async function GET() {
     me.id
   );
   const kyb = await db.get<{ kyb_status: string }>("SELECT COALESCE(kyb_status, '') as kyb_status FROM users WHERE id = ?", me.id);
+  // A/B creative variants with their own impressions/clicks/CTR per campaign.
+  const variantMap = await variantsForAdvertiser(me.id).catch(() => ({} as Record<string, unknown[]>));
+  const withVariants = campaigns.map((c) => ({
+    ...(c as Record<string, unknown>),
+    variants: (variantMap[String((c as Record<string, unknown>).id)] || []).map((v) => {
+      const r = v as Record<string, unknown>;
+      return {
+        id: String(r.id),
+        creative_type: String(r.creative_type),
+        creative_url: String(r.creative_url),
+        headline: String(r.headline),
+        cta_text: String(r.cta_text),
+        status: String(r.status),
+        base: Number(r.base || 0),
+        impressions: Number(r.impressions || 0),
+        views: Number(r.views || 0),
+        clicks: Number(r.clicks || 0),
+      };
+    }),
+  }));
+
   const lifetime = await db.get<{ s: number }>(
     "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ?",
     me.id
   );
   return NextResponse.json({
-    campaigns,
+    campaigns: withVariants,
     wallet_balance_cents: Number(wallet?.wallet_balance_cents || 0),
     kyb_status: String(kyb?.kyb_status || ""),
     lifetime_spend_cents: Number(lifetime?.s || 0),
