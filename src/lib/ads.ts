@@ -48,14 +48,20 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
  * the configured share of the view cost straight into their Kora wallet.
  * Returns the creative to render, or null when nothing is eligible / viewer is the creator.
  */
-/** Age in whole years from a birth year, or null when unknown/implausible. */
-export function viewerAge(birthYear: number, now = number_now()): number | null {
-  if (!birthYear || birthYear < 1900) return null;
-  const age = new Date(now).getUTCFullYear() - birthYear;
+/** Exact age in whole years from a full ISO birth date, or null when unknown/implausible. */
+export function viewerAge(birthDate: string, now = Date.now()): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(birthDate || "").trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  if (Number.isNaN(Date.parse(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`))) return null;
+  const nowD = new Date(now);
+  let age = nowD.getUTCFullYear() - y;
+  const hadBirthday = nowD.getUTCMonth() + 1 > mo || (nowD.getUTCMonth() + 1 === mo && nowD.getUTCDate() >= d);
+  if (!hadBirthday) age -= 1;
   return age >= 0 && age < 130 ? age : null;
-}
-function number_now(): number {
-  return Date.now();
 }
 
 /**
@@ -65,14 +71,14 @@ function number_now(): number {
  */
 export function matchesDemographics(
   t: { target_gender?: string; target_age_min?: number; target_age_max?: number },
-  viewer: { gender?: string | null; birth_year?: number | null }
+  viewer: { gender?: string | null; birth_date?: string | null }
 ): boolean {
   const g = String(t.target_gender || "").toLowerCase();
   if (g && String(viewer.gender || "").toLowerCase() !== g) return false;
   const min = Number(t.target_age_min || 0);
   const max = Number(t.target_age_max || 0);
   if (min > 0 || max > 0) {
-    const age = viewerAge(Number(viewer.birth_year || 0));
+    const age = viewerAge(String(viewer.birth_date || ""));
     if (age === null) return false;
     if (min > 0 && age < min) return false;
     if (max > 0 && age > max) return false;

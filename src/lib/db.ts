@@ -922,6 +922,8 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE posts ADD COLUMN boost_target_gender TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE posts ADD COLUMN boost_target_age_min INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN boost_target_age_max INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN birth_date TEXT NOT NULL DEFAULT ''",
+    "UPDATE users SET birth_date = printf('%04d-01-01', birth_year) WHERE birth_year > 0 AND birth_date = ''",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it
