@@ -4,6 +4,7 @@ import { destroySession, getCurrentUser, logAudit } from "@/lib/auth";
 import { deleteAccountCascade } from "@/lib/account-deletion";
 import { MAX_SOCIAL_LINKS, normalizeSocialUrl, parseSocialLinks, type SocialLink } from "@/lib/social-links";
 import { AD_CONSENT_VERSION } from "@/lib/ads";
+import { isSupportedFundCurrency } from "@/lib/fx";
 
 /**
  * The signed-in account, including notification preferences.
@@ -22,6 +23,8 @@ export async function GET() {
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
             COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
+            COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
+            COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at,
             COALESCE(notify_enabled, 1) as notify_enabled,
             COALESCE(notify_social, 1) as notify_social,
@@ -74,6 +77,24 @@ export async function PATCH(req: Request) {
     } else {
       adConsentAt = 0;
       adConsentVersion = "";
+    }
+  }
+  const billingCurrencyRaw = body.billing_currency !== undefined ? String(body.billing_currency).trim().toUpperCase() : String((user as { billing_currency?: string }).billing_currency || "USD");
+  const billingCurrency = isSupportedFundCurrency(billingCurrencyRaw) ? billingCurrencyRaw : "USD";
+  const businessName = body.business_name !== undefined ? String(body.business_name).trim().slice(0, 150) : String((user as { business_name?: string }).business_name || "");
+  const taxId = body.tax_id !== undefined ? String(body.tax_id).trim().slice(0, 60) : String((user as { tax_id?: string }).tax_id || "");
+  const billingCountry = body.billing_country !== undefined ? String(body.billing_country).trim().slice(0, 60) : String((user as { billing_country?: string }).billing_country || "");
+  let kybStatus = String((user as { kyb_status?: string }).kyb_status || "");
+  let kybBusiness = String((user as { kyb_business?: string }).kyb_business || "");
+  let kybRegistration = String((user as { kyb_registration?: string }).kyb_registration || "");
+  let kybSubmittedAt = Number((user as { kyb_submitted_at?: number }).kyb_submitted_at || 0);
+  if (body.kyb && typeof body.kyb === "object") {
+    const k = body.kyb as { business?: unknown; registration?: unknown };
+    kybBusiness = String(k.business || "").trim().slice(0, 150);
+    kybRegistration = String(k.registration || "").trim().slice(0, 80);
+    if (kybBusiness && kybRegistration) {
+      kybStatus = "pending";
+      kybSubmittedAt = Date.now();
     }
   }
   let socialLinksJson = String((user as { social_links?: string }).social_links ?? "[]");
@@ -178,6 +199,7 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE users
        SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
+           billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
@@ -194,6 +216,14 @@ export async function PATCH(req: Request) {
       personalizedAds,
       adConsentAt,
       adConsentVersion,
+      billingCurrency,
+      businessName,
+      taxId,
+      billingCountry,
+      kybStatus,
+      kybBusiness,
+      kybRegistration,
+      kybSubmittedAt,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -206,6 +236,7 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE users
        SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
+           billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
            is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
@@ -220,6 +251,14 @@ export async function PATCH(req: Request) {
       personalizedAds,
       adConsentAt,
       adConsentVersion,
+      billingCurrency,
+      businessName,
+      taxId,
+      billingCountry,
+      kybStatus,
+      kybBusiness,
+      kybRegistration,
+      kybSubmittedAt,
       isPrivate,
       requireGroupApproval,
       tipsEnabled,
@@ -235,6 +274,8 @@ export async function PATCH(req: Request) {
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
             COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
+            COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
+            COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
             role, is_verified, COALESCE(pro_until, 0) as pro_until, is_private, COALESCE(require_group_approval, 1) as require_group_approval, COALESCE(tips_enabled, 0) as tips_enabled, data_saver, created_at${notifySelect}
      FROM users WHERE id = ?`,
     user.id

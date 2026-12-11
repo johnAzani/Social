@@ -12,6 +12,14 @@ export interface User {
   personalized_ads?: number;
   ad_consent_at?: number;
   ad_consent_version?: string;
+  billing_currency?: string;
+  business_name?: string;
+  tax_id?: string;
+  billing_country?: string;
+  kyb_status?: string;
+  kyb_business?: string;
+  kyb_registration?: string;
+  kyb_submitted_at?: number;
   /** Validated external links shown on the profile (stored as JSON). */
   social_links?: { url: string; label: string }[];
   avatar_url: string;

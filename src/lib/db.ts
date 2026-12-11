@@ -939,6 +939,27 @@ async function initSchema(db: DbClient) {
       created_at INTEGER NOT NULL
     )`,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_conversions_click_event ON ad_conversions(click_id, event)",
+    "ALTER TABLE ad_campaigns ADD COLUMN target_segment TEXT NOT NULL DEFAULT ''",
+    `CREATE TABLE IF NOT EXISTS ad_invoices (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'USD',
+      fx_rate REAL NOT NULL DEFAULT 1,
+      business_name TEXT NOT NULL DEFAULT '',
+      tax_id TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '',
+      issued_at INTEGER NOT NULL
+    )`,
+    "ALTER TABLE users ADD COLUMN billing_currency TEXT NOT NULL DEFAULT 'USD'",
+    "ALTER TABLE users ADD COLUMN business_name TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN billing_country TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN kyb_status TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN kyb_business TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN kyb_registration TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN kyb_submitted_at INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

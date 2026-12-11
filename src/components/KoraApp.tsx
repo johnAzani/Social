@@ -102,6 +102,7 @@ import {
   platformName,
   type SocialLink,
 } from "@/lib/social-links";
+import { INTEREST_TAXONOMY } from "@/lib/ad-taxonomy";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing } from "./Ads";
@@ -428,15 +429,20 @@ export default function KoraApp() {
     id: string; advertiser_name: string; format: string; status: string; headline: string;
     budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
-    views: number; reach: number; conversions: number; post_id: string | null; created_at: number;
+    views: number; reach: number; conversions: number; invoice_id: string | null; post_id: string | null; created_at: number;
   }>>([]);
   const [myAdsBalance, setMyAdsBalance] = useState<number>(0);
+  const [myAdsKyb, setMyAdsKyb] = useState<{ status: string; lifetime: number; threshold: number }>({ status: "", lifetime: 0, threshold: 200000 });
+  const [kybBusiness, setKybBusiness] = useState("");
+  const [kybReg, setKybReg] = useState("");
+  const [adminKyb, setAdminKyb] = useState<Array<{ id: string; username: string; kyb_business: string; kyb_registration: string; kyb_submitted_at: number; lifetime_spend_cents: number }>>([]);
   const [myAdsLoading, setMyAdsLoading] = useState(false);
   const [myAdForm, setMyAdForm] = useState({
     advertiser_name: "", format: "video_preroll", creative_type: "video", creative_url: "",
     headline: "", cta_url: "", cta_text: "Visit", budget_usd: "10", cpv_usd: "0.02", creator_share_pct: "50",
     brand_logo_url: "", question: "", options: "Yes,No", content: "",
     target_gender: "", target_age_min: "", target_age_max: "",
+    target_interests: "", target_segment: "",
   });
   const [myAdSaving, setMyAdSaving] = useState(false);
   const [myAdUploading, setMyAdUploading] = useState(false);
@@ -1698,6 +1704,8 @@ export default function KoraApp() {
     target_age_min: "",
     target_age_max: "",
     content: "",
+    target_interests: "",
+    target_segment: "",
   });
   const [adSaving, setAdSaving] = useState(false);
 
@@ -2018,6 +2026,11 @@ export default function KoraApp() {
       const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
       setAdminAds(adsJson.campaigns || []);
     }
+    const kybRes = await fetch("/api/admin/kyb");
+    if (kybRes.ok) {
+      const kybJson = (await kybRes.json()) as { pending: typeof adminKyb };
+      setAdminKyb(kybJson.pending || []);
+    }
   }, [loadErrors, loadFunnel, loadMoney, loadAdminChats]);
 
   const submitAdForm = useCallback(async (): Promise<void> => {
@@ -2028,6 +2041,8 @@ export default function KoraApp() {
         target_gender: f.target_gender,
         target_age_min: Number(f.target_age_min) || 0,
         target_age_max: Number(f.target_age_max) || 0,
+        target_interests: f.target_interests,
+        target_segment: f.target_segment,
         advertiser_name: f.advertiser_name,
         format: f.format,
         creative_type: f.creative_type,
@@ -2122,9 +2137,20 @@ export default function KoraApp() {
     try {
       const res = await fetch("/api/ads/mine", { cache: "no-store" });
       if (res.ok) {
-        const d = (await res.json()) as { campaigns: typeof myAds; wallet_balance_cents: number };
+        const d = (await res.json()) as {
+          campaigns: typeof myAds;
+          wallet_balance_cents: number;
+          kyb_status?: string;
+          lifetime_spend_cents?: number;
+          kyb_threshold_cents?: number;
+        };
         setMyAds(d.campaigns || []);
         setMyAdsBalance(Number(d.wallet_balance_cents || 0));
+        setMyAdsKyb({
+          status: String(d.kyb_status || ""),
+          lifetime: Number(d.lifetime_spend_cents || 0),
+          threshold: Number(d.kyb_threshold_cents || 200000),
+        });
       }
     } finally {
       setMyAdsLoading(false);
@@ -2182,6 +2208,11 @@ export default function KoraApp() {
         cpv_cents: Math.max(1, Math.round((parseFloat(f.cpv_usd) || 0) * 100)),
         creator_share_pct: Number(f.creator_share_pct || 0),
         brand_logo_url: f.brand_logo_url,
+        target_gender: f.target_gender,
+        target_age_min: Number(f.target_age_min) || 0,
+        target_age_max: Number(f.target_age_max) || 0,
+        target_interests: f.target_interests,
+        target_segment: f.target_segment,
       };
       if (f.format === "sponsored_poll") {
         payload.question = f.question;
@@ -5947,6 +5978,45 @@ export default function KoraApp() {
                   </button>
                 </div>
 
+                {adminKyb.length > 0 && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
+                    <div className="text-[11px] font-bold text-amber-300">KYB verification queue ({adminKyb.length})</div>
+                    {adminKyb.map((k) => (
+                      <div key={k.id} className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-semibold">@{k.username}</span>
+                        <span className="text-zinc-300">{k.kyb_business}</span>
+                        <span className="text-zinc-500">reg {k.kyb_registration}</span>
+                        <span className="text-zinc-500">spend {fmtUsd(Number(k.lifetime_spend_cents || 0))}</span>
+                        <button
+                          onClick={async () => {
+                            const res = await fetch("/api/admin/kyb", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ user_id: k.id, action: "approve" }),
+                            });
+                            if (res.ok) void loadAdmin();
+                          }}
+                          className="ml-auto rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2 py-1"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={async () => {
+                            const res = await fetch("/api/admin/kyb", {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ user_id: k.id, action: "reject" }),
+                            });
+                            if (res.ok) void loadAdmin();
+                          }}
+                          className="rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-bold px-2 py-1"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-2">
                   {adminAds.length === 0 ? (
                     <p className={`text-[11px] ${subtleText}`}>
@@ -7723,6 +7793,52 @@ export default function KoraApp() {
                 <h4 className="text-[11px] font-black uppercase tracking-wider text-amber-400">My campaigns</h4>
                 {myAdsLoading && <span className="text-[10px] text-zinc-500">Loading…</span>}
               </div>
+              {myAdsKyb.lifetime + 0 > myAdsKyb.threshold && myAdsKyb.status !== "verified" && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1.5 text-[11px]">
+                  {myAdsKyb.status === "pending" ? (
+                    <p className="text-amber-300 font-semibold">
+                      Business verification (KYB) in review — required because lifetime ad spend passes $2,000.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-amber-300 font-semibold">
+                        Business verification (KYB) required — lifetime ad spend passes $2,000. New campaigns are blocked until verified.
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          value={kybBusiness}
+                          onChange={(e) => setKybBusiness(e.target.value)}
+                          placeholder="Registered business name"
+                          className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] ${inputBg}`}
+                        />
+                        <input
+                          value={kybReg}
+                          onChange={(e) => setKybReg(e.target.value)}
+                          placeholder="Registration / CAC number"
+                          className={`flex-1 rounded-lg border px-2 py-1.5 text-[11px] ${inputBg}`}
+                        />
+                      </div>
+                      <button
+                        onClick={async () => {
+                          if (!kybBusiness.trim() || !kybReg.trim()) return;
+                          const res = await fetch("/api/users/me", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ kyb: { business: kybBusiness, registration: kybReg } }),
+                          });
+                          if (res.ok) {
+                            showToast("KYB submitted — an admin will review it");
+                            void loadMyAds();
+                          }
+                        }}
+                        className="rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold px-2.5 py-1.5"
+                      >
+                        Submit for verification
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
               {myAds.length > 0 && (
                 <button
                   onClick={() => {
@@ -7816,6 +7932,16 @@ export default function KoraApp() {
                     )}
                     {c.status === "rejected" && c.rejection_reason && (
                       <p className="text-[10px] text-rose-300">Rejected: {c.rejection_reason}</p>
+                    )}
+                    {c.invoice_id && (
+                      <a
+                        href={`/ads/invoice/${c.invoice_id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] font-bold text-zinc-400 hover:text-emerald-400 border border-zinc-700 rounded-lg px-2.5 py-1"
+                      >
+                        Invoice ↗
+                      </a>
                     )}
                     {(c.status === "active" || c.status === "paused" || c.status === "pending") && (
                       <button
@@ -8384,6 +8510,34 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
   );
 }
 
+/** Taxonomy interest picker (IAB-style categories replace free-text keywords). */
+function InterestChips({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const selected = value ? value.split(",").filter(Boolean) : [];
+  return (
+    <div className="flex flex-wrap gap-1">
+      {INTEREST_TAXONOMY.map((c) => {
+        const on = selected.includes(c.id);
+        return (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() =>
+              onChange(on ? selected.filter((x) => x !== c.id).join(",") : [...selected, c.id].slice(0, 8).join(","))
+            }
+            className={`text-[9px] rounded-full px-2 py-1 border transition ${
+              on
+                ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
+                : "border-zinc-700 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {c.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function platformNameForDraft(raw: string): string {
   return platformName(normalizeSocialUrl(raw) || "https://example.com");
 }
@@ -8410,6 +8564,10 @@ function EditProfileModal({
   const [gender, setGender] = useState(user.gender || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [personalizedAds, setPersonalizedAds] = useState(Number(user.personalized_ads ?? 1) === 1);
+  const [billingCurrency, setBillingCurrency] = useState(user.billing_currency || "USD");
+  const [businessName, setBusinessName] = useState(user.business_name || "");
+  const [taxId, setTaxId] = useState(user.tax_id || "");
+  const [billingCountry, setBillingCountry] = useState(user.billing_country || "");
   const [adConsent, setAdConsent] = useState(Number(user.ad_consent_at || 0) > 0);
   const [links, setLinks] = useState<SocialLink[]>(() => {
     const stored = parseSocialLinks(user.social_links);
@@ -8476,6 +8634,10 @@ function EditProfileModal({
         birth_date: birthDate,
         personalized_ads: personalizedAds,
         ad_consent: adConsent,
+        billing_currency: billingCurrency,
+        business_name: businessName,
+        tax_id: taxId,
+        billing_country: billingCountry,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8646,6 +8808,40 @@ function EditProfileModal({
             />
             <span>Personalised ads — without this you only see untargeted campaigns.</span>
           </label>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-emerald-400">Billing & tax (for ad invoices)</div>
+          <select
+            value={billingCurrency}
+            onChange={(e) => setBillingCurrency(e.target.value)}
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          >
+            {FUND_CURRENCIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                Invoice in {c.code} — {c.label}
+              </option>
+            ))}
+          </select>
+          <input
+            value={businessName}
+            onChange={(e) => setBusinessName(e.target.value)}
+            placeholder="Business name (for invoices)"
+            className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          />
+          <div className="flex gap-2">
+            <input
+              value={taxId}
+              onChange={(e) => setTaxId(e.target.value)}
+              placeholder="Tax / VAT ID (optional)"
+              className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            />
+            <input
+              value={billingCountry}
+              onChange={(e) => setBillingCountry(e.target.value)}
+              placeholder="Country"
+              className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            />
+          </div>
         </div>
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Save Profile
