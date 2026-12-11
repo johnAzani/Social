@@ -109,6 +109,11 @@ import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
 import AdminOverview from "./AdminOverview";
+import AdminCampaignDrilldown from "./AdminCampaignDrilldown";
+
+/** Admin console sub-sections (kept in nav order). */
+const ADMIN_SECTIONS = ["chats", "media", "growth", "ads", "money", "safety", "people"] as const;
+type AdminSection = (typeof ADMIN_SECTIONS)[number];
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
@@ -644,6 +649,82 @@ export default function KoraApp() {
   // Admin state
   /** Admin console tabs: the aggregated overview, or the full operational console. */
   const [adminTab, setAdminTab] = useState<"overview" | "console">("overview");
+  /** Console sub-sections — deep-linkable so ops staff can bookmark a queue. */
+  const [adminSection, setAdminSection] = useState<AdminSection>("chats");
+  /** Campaign id whose drill-down report is open (also deep-linkable). */
+  const [adminCampaignId, setAdminCampaignId] = useState<string>("");
+  /** Mirror the admin tab/section into the query string (bookmarkable, back-button safe). */
+  const pushAdminUrl = useCallback(
+    (tab: "overview" | "console", section?: AdminSection, campaignId?: string) => {
+      if (typeof window === "undefined") return;
+      const q = new URLSearchParams(window.location.search);
+      q.set("admin", tab);
+      if (tab === "console" && section) q.set("section", section);
+      else q.delete("section");
+      if (campaignId) q.set("campaign", campaignId);
+      else q.delete("campaign");
+      window.history.replaceState(null, "", `${window.location.pathname}?${q.toString()}`);
+    },
+    []
+  );
+
+  const goAdminTab = useCallback(
+    (tab: "overview" | "console") => {
+      setAdminTab(tab);
+      pushAdminUrl(tab, tab === "console" ? adminSection : undefined);
+    },
+    [pushAdminUrl, adminSection]
+  );
+
+  const goAdminSection = useCallback(
+    (section: AdminSection) => {
+      setAdminSection(section);
+      setAdminTab("console");
+      pushAdminUrl("console", section);
+    },
+    [pushAdminUrl]
+  );
+
+  /** Open (or close) the per-campaign report from either admin surface. */
+  const openCampaignReport = useCallback(
+    (campaignId: string) => {
+      setAdminCampaignId(campaignId);
+      setAdminTab("console");
+      pushAdminUrl("console", "ads", campaignId);
+    },
+    [pushAdminUrl]
+  );
+
+  const closeCampaignReport = useCallback(() => {
+    setAdminCampaignId("");
+    pushAdminUrl("console", adminSection, "");
+  }, [pushAdminUrl, adminSection]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const apply = () => {
+      const q = new URLSearchParams(window.location.search);
+      const tab = q.get("admin");
+      const section = q.get("section") as AdminSection | null;
+      const campaign = (q.get("campaign") || "").slice(0, 64);
+      if (campaign) setAdminCampaignId(campaign);
+      const nextSection = section && ADMIN_SECTIONS.includes(section) ? section : null;
+      if (campaign) {
+        if (nextSection) setAdminSection(nextSection);
+        else setAdminSection("ads");
+        setAdminTab("console");
+      } else if (nextSection) {
+        setAdminSection(nextSection);
+        setAdminTab("console");
+      } else if (tab === "overview" || tab === "console") {
+        setAdminTab(tab);
+      }
+    };
+    apply();
+    window.addEventListener("popstate", apply);
+    return () => window.removeEventListener("popstate", apply);
+  }, []);
+
   const [adminData, setAdminData] = useState<{
     stats: Record<string, number | boolean>;
     reports: Array<Record<string, unknown>>;
@@ -5503,7 +5584,7 @@ export default function KoraApp() {
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setAdminTab(t.id)}
+                    onClick={() => goAdminTab(t.id)}
                     aria-current={adminTab === t.id}
                     title={t.hint}
                     className={`rounded-xl px-3 py-2 text-xs font-black transition border ${
@@ -5520,10 +5601,92 @@ export default function KoraApp() {
                 </span>
               </div>
 
-              {adminTab === "overview" && <AdminOverview onOpenConsole={() => setAdminTab("console")} />}
+              {adminTab === "overview" && (
+                <AdminOverview onOpenConsole={() => goAdminTab("console")} onOpenCampaign={openCampaignReport} />
+              )}
+
+              {adminCampaignId && <AdminCampaignDrilldown campaignId={adminCampaignId} onClose={closeCampaignReport} />}
 
               {adminTab === "console" && (
             <div className="space-y-4">
+
+              {/* Console header */}
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold flex items-center gap-2">
+                  <Shield className="w-5 h-5 text-amber-400" /> Admin & Safety Console
+                </h2>
+                <button
+                  onClick={async () => {
+                    const res = await fetch("/api/admin", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "trigger_backup" }),
+                    });
+                    const d = await res.json();
+                    showToast(`Backup status: ${d.result?.status || "done"}`);
+                    void loadAdmin();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Database className="w-3.5 h-3.5" /> Archive Snapshot
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: "Users", val: adminData.stats.users },
+                  { label: "Posts", val: adminData.stats.posts },
+                  { label: "Circles", val: adminData.stats.communities },
+                  { label: "Open Reports", val: adminData.stats.open_reports },
+                ].map((s) => (
+                  <div key={s.label} className={`rounded-2xl border p-3.5 ${cardBg}`}>
+                    <div className={`text-xs ${subtleText}`}>{s.label}</div>
+                    <div className="text-2xl font-black mt-1">{String(s.val)}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Sub-navigation: every section is deep-linkable (?admin=console&section=…) */}
+              <div className="sticky top-16 z-20 -mx-1 px-1 py-1.5 flex gap-1.5 flex-wrap items-center">
+                {(
+                  [
+                    { id: "chats", label: "Chats", count: adminChats.length },
+                    { id: "media", label: "Media", count: Number(adminData.stats.media_assets || 0) },
+                    { id: "growth", label: "Growth", count: 0 },
+                    { id: "ads", label: "Ads", count: adminAds.length },
+                    { id: "money", label: "Money", count: Number(adminData.stats.pending_withdrawals || 0) },
+                    { id: "safety", label: "Safety", count: Number(adminData.stats.open_reports || 0) + errorOpenCount },
+                    { id: "people", label: "People", count: adminData.users.length },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => goAdminSection(s.id)}
+                    aria-current={adminSection === s.id}
+                    className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      adminSection === s.id
+                        ? "border-emerald-500 bg-emerald-500 text-zinc-950"
+                        : "border-zinc-300 bg-white/80 text-zinc-600 hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/70 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                    }`}
+                  >
+                    {s.label}
+                    {s.count > 0 && (
+                      <span
+                        className={`ml-1 rounded-md px-1 text-[9px] font-black tabular-nums ${
+                          adminSection === s.id ? "bg-zinc-950/25 text-zinc-950" : "bg-zinc-500/15 text-zinc-500"
+                        }`}
+                      >
+                        {s.count > 99 ? "99+" : s.count}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {/* ---- chats section ---- */}
+              {adminSection === "chats" && (
+                <>
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
@@ -5706,27 +5869,12 @@ export default function KoraApp() {
                   </div>
                 </div>
               )}
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <Shield className="w-5 h-5 text-amber-400" /> Admin & Safety Console
-                </h2>
-                <button
-                  onClick={async () => {
-                    const res = await fetch("/api/admin", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ action: "trigger_backup" }),
-                    });
-                    const d = await res.json();
-                    showToast(`Backup status: ${d.result?.status || "done"}`);
-                    void loadAdmin();
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Database className="w-3.5 h-3.5" /> Archive Snapshot
-                </button>
-              </div>
+                </>
+              )}
 
+              {/* ---- media section ---- */}
+              {adminSection === "media" && (
+                <>
               {/* Media upload controls + storage monitor */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between gap-3">
@@ -5923,21 +6071,12 @@ export default function KoraApp() {
                   })()}
                 </div>
               )}
+                </>
+              )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  { label: "Users", val: adminData.stats.users },
-                  { label: "Posts", val: adminData.stats.posts },
-                  { label: "Circles", val: adminData.stats.communities },
-                  { label: "Open Reports", val: adminData.stats.open_reports },
-                ].map((s) => (
-                  <div key={s.label} className={`rounded-2xl border p-3.5 ${cardBg}`}>
-                    <div className={`text-xs ${subtleText}`}>{s.label}</div>
-                    <div className="text-2xl font-black mt-1">{String(s.val)}</div>
-                  </div>
-                ))}
-              </div>
-
+              {/* ---- growth section ---- */}
+              {adminSection === "growth" && (
+                <>
               {/* ---- New-user funnel — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between">
@@ -5992,7 +6131,12 @@ export default function KoraApp() {
                   </div>
                 )}
               </div>
+                </>
+              )}
 
+              {/* ---- ads section ---- */}
+              {adminSection === "ads" && (
+                <>
               {/* ---- Kora Ads (house ads) — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div>
@@ -6315,6 +6459,14 @@ export default function KoraApp() {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openCampaignReport(c.id)}
+                              title="Full report: pacing, variants, audience, placements, invoices, audit"
+                              className="px-2.5 py-1 rounded-lg border border-zinc-700 text-zinc-300 font-bold hover:bg-zinc-800"
+                            >
+                              Report
+                            </button>
                             {c.status === "pending" && (
                               <>
                                 <button
@@ -6366,7 +6518,12 @@ export default function KoraApp() {
                   )}
                 </div>
               </div>
+                </>
+              )}
 
+              {/* ---- money section ---- */}
+              {adminSection === "money" && (
+                <>
               {/* ---- Money that needs a human ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between">
@@ -6563,7 +6720,12 @@ export default function KoraApp() {
                   </div>
                 )}
               </div>
+                </>
+              )}
 
+              {/* ---- safety section ---- */}
+              {adminSection === "safety" && (
+                <>
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase text-rose-400">
@@ -6756,7 +6918,12 @@ export default function KoraApp() {
                   ))
                 )}
               </div>
+                </>
+              )}
 
+              {/* ---- people section ---- */}
+              {adminSection === "people" && (
+                <>
               <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
                 <h3 className="text-xs font-bold uppercase text-emerald-400">Users Management</h3>
                 {adminData.users.map((u) => {
@@ -6854,6 +7021,9 @@ export default function KoraApp() {
                   );
                 })}
               </div>
+                </>
+              )}
+
             </div>
               )}
             </div>

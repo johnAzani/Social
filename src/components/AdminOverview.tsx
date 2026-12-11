@@ -9,7 +9,8 @@
  * health with queue aging, top lists and the audit trail. Everything is read-only
  * here; actions live in the Console tab.
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CARD, SUBTLE, ago, compact, hours, pct1, usd, BarChart, Delta, Kpi, LineChart, Section } from "./AdminUi";
 
 type Queue = {
   name: string;
@@ -55,126 +56,6 @@ type Overview = {
   config: Record<string, unknown>;
 };
 
-const usd = (cents: unknown) => `$${(Number(cents || 0) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-const compact = (v: unknown) => Number(v || 0).toLocaleString();
-const pct1 = (v: unknown) => `${Number(v || 0).toFixed(1)}%`;
-const hours = (v: unknown) => {
-  const h = Number(v || 0);
-  if (h <= 0) return "—";
-  return h >= 48 ? `${(h / 24).toFixed(1)}d` : `${h.toFixed(1)}h`;
-};
-const ago = (ts: unknown) => {
-  const t = Number(ts || 0);
-  if (!t) return "never";
-  const mins = Math.round((Date.now() - t) / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  if (mins < 1440) return `${Math.round(mins / 60)}h ago`;
-  return `${Math.round(mins / 1440)}d ago`;
-};
-
-const CARD = "rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950";
-const SUBTLE = "text-zinc-500 dark:text-zinc-400";
-
-function Delta({ value, invert = false }: { value: number; invert?: boolean }) {
-  const v = Number(value || 0);
-  if (!Number.isFinite(v) || Math.abs(v) < 0.05) return <span className={`text-[10px] ${SUBTLE}`}>flat</span>;
-  const up = v > 0;
-  const good = invert ? !up : up;
-  return (
-    <span className={`text-[10px] font-bold ${good ? "text-emerald-500" : "text-rose-500"}`}>
-      {up ? "▲" : "▼"} {Math.abs(v).toFixed(1)}%
-    </span>
-  );
-}
-
-function Kpi({
-  label,
-  value,
-  hint,
-  delta,
-  invert,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  delta?: number;
-  invert?: boolean;
-  tone?: "default" | "good" | "warn" | "bad";
-}) {
-  const toneCls =
-    tone === "good" ? "text-emerald-500" : tone === "warn" ? "text-amber-500" : tone === "bad" ? "text-rose-500" : "text-zinc-900 dark:text-zinc-100";
-  return (
-    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-2.5 dark:border-zinc-800/80 dark:bg-zinc-900/40">
-      <div className={`text-[10px] uppercase tracking-wide ${SUBTLE}`}>{label}</div>
-      <div className="flex items-baseline gap-1.5">
-        <span className={`text-lg font-black tabular-nums leading-tight ${toneCls}`}>{value}</span>
-        {delta !== undefined && <Delta value={delta} invert={invert} />}
-      </div>
-      {hint && <div className={`text-[10px] ${SUBTLE} truncate`}>{hint}</div>}
-    </div>
-  );
-}
-
-function Section({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className={`${CARD} p-3.5 space-y-2.5`}>
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h3 className="text-xs font-black uppercase tracking-wide text-emerald-500 dark:text-emerald-400">{title}</h3>
-        {right}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/** Minimal SVG line chart (no chart dependency — the bundle stays lean). */
-function LineChart({ series, labels, height = 64, color = "#10b981" }: { series: number[]; labels: string[]; height?: number; color?: string }) {
-  const w = 300;
-  const max = Math.max(1, ...series);
-  const pts = series.map((v, i) => {
-    const x = series.length > 1 ? (i / (series.length - 1)) * w : 0;
-    const y = height - (v / max) * (height - 6) - 3;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const area = `0,${height} ${pts.join(" ")} ${w},${height}`;
-  return (
-    <div>
-      <svg viewBox={`0 0 ${w} ${height}`} className="w-full" style={{ height }} preserveAspectRatio="none" role="img">
-        <polygon points={area} fill={color} opacity={0.12} />
-        <polyline points={pts.join(" ")} fill="none" stroke={color} strokeWidth={1.8} vectorEffect="non-scaling-stroke" />
-      </svg>
-      <div className={`flex justify-between text-[9px] ${SUBTLE} tabular-nums`}>
-        <span>{labels[0] || ""}</span>
-        <span>peak {compact(max)}</span>
-        <span>{labels[labels.length - 1] || ""}</span>
-      </div>
-    </div>
-  );
-}
-
-/** Minimal SVG bar chart. */
-function BarChart({ series, labels, height = 64, color = "#f59e0b" }: { series: number[]; labels: string[]; height?: number; color?: string }) {
-  const max = Math.max(1, ...series);
-  const bw = 300 / Math.max(1, series.length);
-  return (
-    <div>
-      <svg viewBox={`0 0 300 ${height}`} className="w-full" style={{ height }} preserveAspectRatio="none" role="img">
-        {series.map((v, i) => {
-          const h = (v / max) * (height - 4);
-          return <rect key={i} x={i * bw + 0.6} y={height - h} width={Math.max(0.8, bw - 1.2)} height={Math.max(v > 0 ? 1 : 0, h)} fill={color} opacity={v > 0 ? 0.85 : 0.15} rx={0.6} />;
-        })}
-      </svg>
-      <div className={`flex justify-between text-[9px] ${SUBTLE} tabular-nums`}>
-        <span>{labels[0] || ""}</span>
-        <span>peak {compact(max)}</span>
-        <span>{labels[labels.length - 1] || ""}</span>
-      </div>
-    </div>
-  );
-}
-
 const SEV_CLS: Record<Queue["severity"], string> = {
   clear: "bg-zinc-500/15 text-zinc-500",
   ok: "bg-emerald-500/15 text-emerald-500",
@@ -182,7 +63,13 @@ const SEV_CLS: Record<Queue["severity"], string> = {
   critical: "bg-rose-500/15 text-rose-500",
 };
 
-export default function AdminOverview({ onOpenConsole }: { onOpenConsole?: () => void }) {
+export default function AdminOverview({
+  onOpenConsole,
+  onOpenCampaign,
+}: {
+  onOpenConsole?: () => void;
+  onOpenCampaign?: (campaignId: string) => void;
+}) {
   const [days, setDays] = useState(30);
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -472,8 +359,20 @@ export default function AdminOverview({ onOpenConsole }: { onOpenConsole?: () =>
                         {c.advertiser_name}
                         <span className={`${SUBTLE} font-normal`}> · {c.format.replace(/_/g, " ")} · {c.status}</span>
                       </span>
-                      <span className={`${SUBTLE} tabular-nums shrink-0`}>
-                        {usd(c.spent_cents)} / {usd(c.budget_cents)} · {compact(c.views)} views
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <span className={`${SUBTLE} tabular-nums`}>
+                          {usd(c.spent_cents)} / {usd(c.budget_cents)} · {compact(c.views)} views
+                        </span>
+                        {onOpenCampaign && (
+                          <button
+                            type="button"
+                            title="Open the full campaign report"
+                            onClick={() => onOpenCampaign(c.id)}
+                            className="rounded-md border border-zinc-300 px-1.5 py-0.5 text-[9px] font-bold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                          >
+                            Report ↗
+                          </button>
+                        )}
                       </span>
                     </div>
                   ))}
