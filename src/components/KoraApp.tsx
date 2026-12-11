@@ -108,6 +108,7 @@ import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
+import AdminOverview from "./AdminOverview";
 import StoreModal from "./StoreModal";
 import ApkUpdateDialog from "./ApkUpdateDialog";
 import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
@@ -641,6 +642,8 @@ export default function KoraApp() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Admin state
+  /** Admin console tabs: the aggregated overview, or the full operational console. */
+  const [adminTab, setAdminTab] = useState<"overview" | "console">("overview");
   const [adminData, setAdminData] = useState<{
     stats: Record<string, number | boolean>;
     reports: Array<Record<string, unknown>>;
@@ -5489,6 +5492,38 @@ export default function KoraApp() {
 
           {view === "admin" && adminData && (
             <div className="space-y-4">
+              {/* Console navigation */}
+              <div className="sticky top-16 z-30 -mx-1 px-1 py-1.5 flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: "overview", label: "Overview", hint: "KPIs, trends, health, audit" },
+                    { id: "console", label: "Console", hint: "Chats, media, funnel, ads, money, safety, people" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setAdminTab(t.id)}
+                    aria-current={adminTab === t.id}
+                    title={t.hint}
+                    className={`rounded-xl px-3 py-2 text-xs font-black transition border ${
+                      adminTab === t.id
+                        ? "bg-emerald-500 border-emerald-500 text-zinc-950"
+                        : "border-zinc-300 bg-white/80 text-zinc-600 hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/70 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                <span className={`text-[10px] ml-1 ${"text-zinc-500 dark:text-zinc-400"}`}>
+                  {adminTab === "overview" ? "Aggregated live from the platform database" : "Operational tools · actions are audit-logged"}
+                </span>
+              </div>
+
+              {adminTab === "overview" && <AdminOverview onOpenConsole={() => setAdminTab("console")} />}
+
+              {adminTab === "console" && (
+            <div className="space-y-4">
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
@@ -6819,6 +6854,8 @@ export default function KoraApp() {
                   );
                 })}
               </div>
+            </div>
+              )}
             </div>
           )}
         </main>
