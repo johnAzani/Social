@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { matchesDemographics } from "@/lib/ads";
+import { interestMatch, tagsForText } from "@/lib/ad-taxonomy";
 import { getDb, SqlParam } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
@@ -330,6 +331,7 @@ export async function GET(req: Request) {
     const now = Date.now();
     const viewerLoc = String((me as { location?: string } | null)?.location || "").toLowerCase();
     const viewerBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
+    const viewerTags = tagsForText(viewerBio);
     const boostPoints = (rec: Record<string, unknown>) => {
       if (Number(rec.boosted_until || 0) <= now) return 0;
       const aud = String(rec.boost_target_audience || "all").toLowerCase();
@@ -337,9 +339,8 @@ export async function GET(req: Request) {
       if (aud === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) return 0;
       const locs = String(rec.boost_target_locations || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       if (locs.length > 0 && (!viewerLoc || !locs.some((l) => viewerLoc.includes(l)))) return 0;
-      const ints = String(rec.boost_target_interests || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       const hay = `${viewerBio} ${String(rec.content || "").toLowerCase()}`;
-      if (ints.length > 0 && !ints.some((i) => hay.includes(i))) return 0;
+      if (!interestMatch(String(rec.boost_target_interests || ""), viewerTags, hay).matched) return 0;
       if (
         !matchesDemographics(
           {

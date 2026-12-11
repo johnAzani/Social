@@ -4,6 +4,9 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
 import { AD_FORMATS, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
 import { scanLanding, screenAdText } from "@/lib/ad-policy";
+import { validCategoryIds } from "@/lib/ad-taxonomy";
+import { isSupportedFundCurrency } from "@/lib/fx";
+import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +79,34 @@ export async function POST(req: Request) {
     ctaUrl = cleanUrl(body.cta_url);
     if (!creativeUrl) return NextResponse.json({ error: "creative_url must be a valid https URL" }, { status: 400 });
     if (!ctaUrl) return NextResponse.json({ error: "cta_url must be a valid https URL" }, { status: 400 });
+  }
+
+  // Interests are taxonomy categories now (legacy free-text is dropped);
+  // segments are first-party audiences (followers/clickers/converters/lookalike).
+  const rawInterests = Array.isArray(body.target_interests)
+    ? body.target_interests.map((x: unknown) => String(x))
+    : String(body.target_interests || "").split(",");
+  const interestIds = validCategoryIds(rawInterests);
+  const storedInterests = interestIds.join(",");
+  const rawSegment = String(body.target_segment || "").trim().toLowerCase();
+  const targetSegment = ["followers", "clickers", "converters", "lookalike"].includes(rawSegment) ? rawSegment : "";
+
+  // KYB: advertisers crossing $2,000 lifetime spend must be verified (or awaiting review).
+  const KYB_THRESHOLD_CENTS = 200_000;
+  const kybRow = await db.get<{ kyb_status: string }>(
+    "SELECT COALESCE(kyb_status, '') as kyb_status FROM users WHERE id = ?",
+    me.id
+  );
+  const lifetime = await db.get<{ s: number }>(
+    "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ?",
+    me.id
+  );
+  const kybStatus = String(kybRow?.kyb_status || "");
+  if (Number(lifetime?.s || 0) + budget > KYB_THRESHOLD_CENTS && kybStatus !== "verified" && kybStatus !== "pending") {
+    return NextResponse.json(
+      { error: "kyb_required", detail: "Business verification (KYB) is required before funding campaigns above $2,000 lifetime spend." },
+      { status: 400 }
+    );
   }
 
   // Ad policy: prohibited categories are refused before any money moves.
@@ -244,8 +275,39 @@ export async function POST(req: Request) {
     console.error("ad_pending_review notification failed (non-fatal)", notifyErr);
   }
 
-  if (landingScanJson) {
-    await db.run("UPDATE ad_campaigns SET landing_scan = ? WHERE id = ?", landingScanJson, campaignId).catch(() => undefined);
+  await db
+    .run("UPDATE ad_campaigns SET landing_scan = ?, target_segment = ?, target_interests = ? WHERE id = ?", landingScanJson, targetSegment, storedInterests, campaignId)
+    .catch(() => undefined);
+
+  // Invoice (multi-currency display): booked at funding time with the live FX quote.
+  try {
+    const bill = await db.get<{ billing_currency: string; business_name: string; tax_id: string; billing_country: string }>(
+      "SELECT COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country FROM users WHERE id = ?",
+      me.id
+    );
+    let currency = String(bill?.billing_currency || "USD").toUpperCase();
+    if (!isSupportedFundCurrency(currency)) currency = "USD";
+    let fxRate = 1;
+    if (currency !== "USD") {
+      const quote = await getFlutterwaveTransferRate({ sourceCurrency: "USD", destinationCurrency: currency, destinationAmount: Math.max(1, budget / 100) });
+      if (quote && Number.isFinite(quote.rate) && quote.rate > 0) fxRate = quote.rate;
+      else currency = "USD"; // display-only fallback; money always moves in USD cents
+    }
+    await db.run(
+      "INSERT INTO ad_invoices (id, campaign_id, user_id, amount_cents, currency, fx_rate, business_name, tax_id, country, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      newId("inv"),
+      campaignId,
+      me.id,
+      budget,
+      currency,
+      fxRate,
+      String(bill?.business_name || ""),
+      String(bill?.tax_id || ""),
+      String(bill?.billing_country || ""),
+      now
+    );
+  } catch (invErr) {
+    console.error("ad invoice booking failed (non-fatal)", invErr);
   }
 
   return NextResponse.json({ ok: true, campaignId, status: "pending", funded_cents: budget });

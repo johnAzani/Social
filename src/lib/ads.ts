@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getDb, newId, type SqlParam } from "./db";
 import { getCurrentUser } from "./auth";
 import { clientIp } from "./clientIp";
+import { interestMatch, tagsForText } from "./ad-taxonomy";
 
 export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "sponsored_poll";
 export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
@@ -47,6 +48,8 @@ interface CampaignRow {
   starts_at?: number;
   ends_at?: number;
   created_at?: number;
+  created_by_user_id?: string;
+  target_segment?: string;
 }
 
 const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
@@ -126,7 +129,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   const candidates = await db.all<CampaignRow>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
-            budget_cents, spent_cents, starts_at, ends_at, created_at,
+            budget_cents, spent_cents, starts_at, ends_at, created_at, created_by_user_id, COALESCE(target_segment, '') as target_segment,
             COALESCE(target_locations, '') as target_locations,
             COALESCE(target_gender, '') as target_gender,
             COALESCE(target_age_min, 0) as target_age_min,
@@ -155,6 +158,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const userLocation = String((me as { location?: string } | null)?.location || "").toLowerCase();
   const userBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
   const interestHaystack = `${postContext} ${userBio}`.trim();
+  const viewerTags = tagsForText(userBio);
 
   // Frequency cap per campaign+viewer for today (UTC).
   const dayStart = new Date(now).setUTCHours(0, 0, 0, 0);
@@ -208,15 +212,15 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
       if (!userLocation || !hit) continue;
       reasons.push(`Your profile location matches “${hit}”`);
     }
-    const ints = String(c.target_interests || "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    if (ints.length > 0) {
-      const hit = ints.find((i) => interestHaystack.includes(i));
-      if (!hit) continue;
-      reasons.push(`Matches an interest you follow or this post's topic: “${hit}”`);
-    }
+    const im = interestMatch(String(c.target_interests || ""), viewerTags, interestHaystack);
+    if (!im.matched) continue;
+    if (im.via) reasons.push(`Matches your interest category: ${im.via}`);
+    const seg = String(c.target_segment || "");
+    if (seg && !(await segmentMatches(seg, c.created_by_user_id || "", me, viewerTags))) continue;
+    if (seg === "followers") reasons.push("You follow this advertiser on Kora");
+    if (seg === "clickers") reasons.push("You interacted with this advertiser's ads before");
+    if (seg === "converters") reasons.push("You took an action on this advertiser's site before");
+    if (seg === "lookalike") reasons.push("You're similar to this advertiser's best customers");
     if (!reasons.length) {
       reasons.push(
         canPersonalize
@@ -289,6 +293,61 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   creative.whyReasons = reasonsByCamp.get(camp.id) || [];
   creative.personalized = canPersonalize;
   return creative;
+}
+
+/**
+ * First-party segments: followers of the advertiser, past clickers, past
+ * converters, or lookalikes (viewers sharing the seed audience's top interest
+ * tags). Consent-gated upstream — these only run for personalised viewers.
+ */
+async function segmentMatches(
+  seg: string,
+  ownerId: string,
+  me: { id: string } | null,
+  viewerTags: string[]
+): Promise<boolean> {
+  if (!me || !ownerId) return false;
+  const db = await getDb();
+  if (seg === "followers") {
+    return Boolean(await db.get("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", me.id, ownerId));
+  }
+  if (seg === "clickers") {
+    return Boolean(
+      await db.get(
+        "SELECT 1 FROM ad_clicks k JOIN ad_campaigns c ON c.id = k.campaign_id WHERE k.user_id = ? AND c.created_by_user_id = ? LIMIT 1",
+        me.id,
+        ownerId
+      )
+    );
+  }
+  if (seg === "converters") {
+    return Boolean(
+      await db.get(
+        `SELECT 1 FROM ad_conversions v
+         JOIN ad_clicks k ON k.id = v.click_id
+         JOIN ad_campaigns c ON c.id = k.campaign_id
+         WHERE k.user_id = ? AND c.created_by_user_id = ? LIMIT 1`,
+        me.id,
+        ownerId
+      )
+    );
+  }
+  if (seg === "lookalike") {
+    const seeds = await db.all<{ bio: string }>(
+      `SELECT COALESCE(u.bio, '') as bio FROM ad_clicks k
+       JOIN ad_campaigns c ON c.id = k.campaign_id
+       JOIN users u ON u.id = k.user_id
+       WHERE c.created_by_user_id = ? AND k.user_id IS NOT NULL
+       GROUP BY u.id LIMIT 200`,
+      ownerId
+    );
+    if (!seeds.length) return false;
+    const counts = new Map<string, number>();
+    for (const s of seeds) for (const t of tagsForText(s.bio)) counts.set(t, (counts.get(t) || 0) + 1);
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t]) => t);
+    return top.some((t) => viewerTags.includes(t));
+  }
+  return true;
 }
 
 /** Even-flight pacing gate: spend may run at most 25% ahead of linear pace. */
