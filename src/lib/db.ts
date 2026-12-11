@@ -928,6 +928,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN personalized_ads INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN ad_consent_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN ad_consent_version TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE ad_impressions ADD COLUMN price_cents INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it
