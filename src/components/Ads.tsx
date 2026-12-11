@@ -7,7 +7,7 @@
  * into their Kora wallet (see src/lib/ads.ts).
  */
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, Megaphone, Mic, Triangle, X as XIcon } from "lucide-react";
+import { ExternalLink, Gift, Megaphone, Mic, Triangle, X as XIcon } from "lucide-react";
 
 export interface AdCreative {
   /** Reserved impression id — charged only when the viewability beacon fires. */
@@ -417,4 +417,233 @@ export function AdImpressionPing({ campaignId, postId }: { campaignId: string; p
     }).catch(() => {});
   });
   return <div ref={ref} aria-hidden className="h-px w-full" />;
+}
+
+/* ---------- Rewarded ads (watch-to-earn) ---------- */
+
+/**
+ * Full-screen rewarded ad. The viewer opted in from the wallet, watches to the end,
+ * and earns a share of what the advertiser paid — but only for a verified completion:
+ * the viewability beacon charges the serve first, then /api/ads/reward pays out once
+ * per serve (server enforces ownership, minimum watch time and a daily cap).
+ */
+export function RewardedAdPlayer({ onClose, onReward }: { onClose: () => void; onReward: (cents: number) => void }) {
+  const [ad, setAd] = useState<AdCreative | null>(null);
+  const [state, setState] = useState<"loading" | "watching" | "claiming" | "paid" | "denied" | "none">("loading");
+  const [earned, setEarned] = useState(0);
+  const [msg, setMsg] = useState("");
+  const needSec = ad && ad.creativeType === "video" ? 16 : 12;
+  const left = useCountdown(state === "watching", needSec);
+  const viewRef = useViewBeacon<HTMLDivElement>(ad, state === "watching");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/ads/serve?format=rewarded_video", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { ad: null }))
+      .then((d) => {
+        if (cancelled) return;
+        const served = (d as { ad: AdCreative | null }).ad;
+        if (served) setAd(served);
+        else setState("none");
+      })
+      .catch(() => {
+        if (!cancelled) setState("none");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Watching starts as soon as a creative lands — that is what the viewer opted into.
+  useEffect(() => {
+    if (ad && state === "loading") setState("watching");
+  }, [ad, state]);
+
+  const claim = async (attempt: number) => {
+    if (!ad?.serveId) return;
+    setState("claiming");
+    const res = await fetch("/api/ads/reward", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serveId: ad.serveId }),
+    }).catch(() => null);
+    const d = (res ? await res.json().catch(() => ({})) : {}) as { rewarded?: boolean; reward_cents?: number; error?: string };
+    if (res?.ok && d.rewarded) {
+      const cents = Number(d.reward_cents || 0);
+      setEarned(cents);
+      setState("paid");
+      onReward(cents);
+      return;
+    }
+    const reason = String(d.error || "");
+    if (attempt < 2 && reason.includes("not verified")) {
+      window.setTimeout(() => void claim(attempt + 1), 1500);
+      return;
+    }
+    setMsg(reason || "Reward unavailable");
+    setState("denied");
+  };
+
+  useEffect(() => {
+    if (state === "watching" && left === 0) void claim(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, left]);
+
+  const pct = state === "watching" ? Math.round(((needSec - left) / needSec) * 100) : state === "paid" ? 100 : 0;
+
+  return (
+    <div className="fixed inset-0 z-[70] bg-black text-white flex flex-col select-none">
+      <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          {ad ? <BrandMark ad={ad} /> : null}
+          <span className="text-[11px] font-semibold truncate max-w-[45vw]">{ad?.advertiser || "Kora Ads"}</span>
+          <AdLabel />
+          {ad ? <AdInfoMenu ad={ad} /> : null}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[10px] text-amber-300 font-bold">
+            {state === "watching" ? `Reward in ${left}s` : state === "paid" ? "Reward paid" : "Rewarded ad"}
+          </span>
+          <button onClick={onClose} aria-label="Close rewarded ad" className="p-1.5 rounded-lg hover:bg-white/10">
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="h-1 mx-3 rounded-full bg-white/15 overflow-hidden">
+        <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+      </div>
+
+      <div ref={viewRef} className="flex-1 flex items-center justify-center overflow-hidden px-3 py-4">
+        {state === "loading" ? (
+          <p className="text-xs text-zinc-400">Loading your rewarded ad…</p>
+        ) : state === "none" ? (
+          <div className="text-center space-y-2">
+            <p className="text-sm font-bold">No rewarded ads right now</p>
+            <p className="text-[11px] text-zinc-400">Come back later — advertisers fill this slot by the hour.</p>
+          </div>
+        ) : state === "paid" ? (
+          <div className="text-center space-y-2">
+            <Gift className="w-10 h-10 text-emerald-400 mx-auto" />
+            <p className="text-lg font-black text-emerald-400">+${(earned / 100).toFixed(2)}</p>
+            <p className="text-[11px] text-zinc-300">Added to your Kora Wallet. Thanks for watching!</p>
+          </div>
+        ) : state === "denied" ? (
+          <div className="text-center space-y-2">
+            <p className="text-sm font-bold text-rose-300">No reward this time</p>
+            <p className="text-[11px] text-zinc-400">{msg}</p>
+          </div>
+        ) : ad && (ad.creativeType === "video" ? (
+          <video src={ad.creativeUrl} autoPlay muted playsInline className="max-h-full w-full object-contain" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={ad.creativeUrl} alt={ad.headline || ad.advertiser} className="max-h-full w-full object-contain" />
+        ))}
+      </div>
+
+      <div className="px-3 pb-4 space-y-2 bg-zinc-950/80 pt-3">
+        {ad && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold leading-tight line-clamp-1">{ad.headline || ad.advertiser}</div>
+              <div className="text-[9px] text-zinc-400 uppercase tracking-wide">
+                {state === "watching" ? "Stay on this screen to earn" : "Sponsored"}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <AdCta ad={ad} postId={null} />
+              {state === "paid" || state === "denied" || state === "none" ? (
+                <button
+                  onClick={onClose}
+                  className="text-[11px] font-bold text-white/90 border border-white/30 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+                >
+                  Done
+                </button>
+              ) : (
+                <span className="text-[10px] tabular-nums text-zinc-400 min-w-10 text-center">
+                  {state === "claiming" ? "…" : `0:${String(left).padStart(2, "0")}`}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+        {state === "none" && (
+          <button
+            onClick={onClose}
+            className="w-full text-[11px] font-bold text-white/90 border border-white/30 rounded-lg px-2.5 py-1.5 hover:bg-white/10"
+          >
+            Close
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Story interstitial ---------- */
+
+/**
+ * Full-screen ad between status/story slides: same transparency chrome as every other
+ * surface, charged by the viewability beacon (2s in view), auto-advances after 5s.
+ */
+export function StoryAdSlide({ onDone }: { onDone: () => void }) {
+  const ad = useServedAd("story_interstitial", null);
+  const [loaded, setLoaded] = useState(false);
+  const [gone, setGone] = useState(false);
+  const left = useCountdown(Boolean(ad) && !gone, 5);
+  const viewRef = useViewBeacon<HTMLDivElement>(ad, Boolean(ad) && !gone);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setLoaded(true), 2500);
+    return () => clearTimeout(t);
+  }, []);
+
+  // No inventory: don't hold the viewer in an empty slide.
+  useEffect(() => {
+    if (loaded && !ad) onDone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, ad]);
+
+  useEffect(() => {
+    if (ad && left === 0) onDone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ad, left]);
+
+  if (!ad) return null;
+  return (
+    <div ref={viewRef} className="fixed inset-0 z-[65] bg-black text-white flex flex-col select-none">
+      <div className="h-0.5 mx-3 mt-2 rounded-full bg-white/25 overflow-hidden">
+        <div className="h-full bg-white transition-all duration-1000" style={{ width: `${((5 - left) / 5) * 100}%` }} />
+      </div>
+      <div className="flex items-center justify-between gap-2 px-4 pt-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <BrandMark ad={ad} />
+          <div className="min-w-0">
+            <div className="text-xs font-bold truncate">{ad.advertiser}</div>
+            <div className="text-[10px] opacity-80 flex items-center gap-1.5">
+              Sponsored <AdLabel /> <AdInfoMenu ad={ad} />
+            </div>
+          </div>
+        </div>
+        <button onClick={onDone} aria-label="Skip ad" className="p-1.5 rounded-lg hover:bg-white/10 shrink-0">
+          <XIcon className="w-4 h-4" />
+        </button>
+      </div>
+      <div className="flex-1 flex items-center justify-center overflow-hidden px-3 py-4">
+        {ad.creativeType === "video" ? (
+          <video src={ad.creativeUrl} autoPlay muted playsInline className="max-h-full w-full object-contain" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={ad.creativeUrl} alt={ad.headline || ad.advertiser} className="max-h-full w-full object-contain" />
+        )}
+      </div>
+      <div className="px-4 pb-6 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-bold leading-tight line-clamp-2">{ad.headline || ad.advertiser}</div>
+          <div className="text-[10px] opacity-70">{left > 0 ? `Next in ${left}s` : "Swipe to continue"}</div>
+        </div>
+        <AdCta ad={ad} postId={null} className="shrink-0" />
+      </div>
+    </div>
+  );
 }

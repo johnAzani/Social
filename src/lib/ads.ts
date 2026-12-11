@@ -5,8 +5,32 @@ import { clientIp } from "./clientIp";
 import { interestMatch, tagsForText } from "./ad-taxonomy";
 import { pickCreativeArm } from "./ad-variants";
 
-export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "sponsored_poll";
-export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
+export type AdFormat =
+  | "video_preroll"
+  | "audio_preroll"
+  | "image_banner"
+  | "sponsored_poll"
+  | "story_interstitial"
+  | "rewarded_video";
+export const AD_FORMATS: AdFormat[] = [
+  "video_preroll",
+  "audio_preroll",
+  "image_banner",
+  "sponsored_poll",
+  "story_interstitial",
+  "rewarded_video",
+];
+
+/** Which creative media types each format accepts (enforced at creation and per variant). */
+export const FORMAT_CREATIVE_TYPES: Record<AdFormat, Array<"image" | "video" | "audio">> = {
+  // A pre-roll may be a video or a static card — the player renders both.
+  video_preroll: ["video", "image"],
+  audio_preroll: ["audio"],
+  image_banner: ["image"],
+  story_interstitial: ["image", "video"],
+  rewarded_video: ["image", "video"],
+  sponsored_poll: [],
+};
 
 export interface AdCreative {
   /** Reserved (uncharged) impression id; the client's viewability beacon charges it. */
@@ -61,6 +85,14 @@ const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once p
 export const FREQ_CAP_PER_DAY = 3;
 /** How long a reserved impression waits for its viewability beacon before it can't be charged. */
 export const VIEW_BEACON_WINDOW_MS = 10 * 60 * 1000;
+/** Rewarded ads: share of the price the viewer earns back on a verified completion. */
+export const REWARD_SHARE_PCT = 50;
+/** Rewarded ads: completions a viewer may claim per UTC day. */
+export const REWARD_CAP_PER_DAY = 10;
+/** Rewarded ads: minimum time between serve and claim, so a completion can't be instant. */
+export const REWARD_MIN_ELAPSED_MS = 15 * 1000;
+/** Rewarded ads: a serve stops being claimable after this. */
+export const REWARD_WINDOW_MS = 60 * 60 * 1000;
 /** Version string recorded with each ad-targeting consent grant. */
 export const AD_CONSENT_VERSION = "v1";
 
@@ -506,6 +538,123 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
 
   await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
   return { charged: true };
+}
+
+/**
+ * Rewarded ads: the viewer earns a share of the price the advertiser paid, but only for a
+ * verified completion — the impression must already be charged (viewability beacon fired),
+ * belong to this viewer, be a rewarded_video serve, and be old enough that nobody can claim
+ * instantly. The row is claimed first (rewarded 0→1) so a double-tap can't pay twice, then
+ * the daily cap is checked before any money moves.
+ */
+export async function claimReward(
+  serveId: string,
+  me: { id: string } | null,
+  req: Request
+): Promise<{ rewarded: boolean; reward_cents?: number; reason?: string }> {
+  const db = await getDb();
+  const now = Date.now();
+  const row = await db.get<{
+    id: string;
+    charged: number;
+    rewarded: number;
+    campaign_id: string;
+    user_id: string | null;
+    viewer_key: string;
+    created_at: number;
+    price_cents: number;
+    cost_cents: number;
+    format: string;
+  }>(
+    `SELECT id, charged, COALESCE(rewarded, 0) as rewarded, campaign_id, user_id, viewer_key, created_at,
+            price_cents, cost_cents, format
+     FROM ad_impressions WHERE id = ?`,
+    serveId
+  );
+  if (!row) return { rewarded: false, reason: "unknown serve" };
+  if (row.format !== "rewarded_video") return { rewarded: false, reason: "not a rewarded ad" };
+
+  const viewerKey = adViewerKey(req, me?.id || null);
+  const owner = me?.id || null;
+  if (owner && row.user_id && row.user_id !== owner) return { rewarded: false, reason: "not your serve" };
+  if (!owner && row.viewer_key !== viewerKey) return { rewarded: false, reason: "not your serve" };
+  if (Number(row.charged) !== 1) return { rewarded: false, reason: "view not verified yet" };
+  if (Number(row.rewarded) === 1) return { rewarded: false, reason: "already rewarded" };
+  const age = now - Number(row.created_at);
+  if (age > REWARD_WINDOW_MS) return { rewarded: false, reason: "this ad expired" };
+  if (age < REWARD_MIN_ELAPSED_MS) return { rewarded: false, reason: "watch the ad to the end" };
+
+  const dayStart = new Date(now).setUTCHours(0, 0, 0, 0);
+  const today = await db.get<{ n: number; cents: number }>(
+    "SELECT COUNT(*) as n, COALESCE(SUM(reward_cents), 0) as cents FROM ad_impressions WHERE viewer_key = ? AND rewarded = 1 AND created_at >= ?",
+    row.viewer_key,
+    dayStart
+  );
+  if (Number(today?.n || 0) >= REWARD_CAP_PER_DAY) {
+    return { rewarded: false, reason: `Daily reward limit reached (${REWARD_CAP_PER_DAY}) — come back tomorrow` };
+  }
+
+  const paid = Math.max(0, Number(row.cost_cents || 0) || Number(row.price_cents || 0));
+  const reward = Math.max(1, Math.round((paid * REWARD_SHARE_PCT) / 100));
+
+  const claim = await db.run(
+    "UPDATE ad_impressions SET rewarded = 1, reward_cents = ? WHERE id = ? AND rewarded = 0",
+    reward,
+    row.id
+  );
+  if (claim.changes < 1) return { rewarded: false, reason: "already rewarded" };
+
+  if (owner) {
+    await db.run(
+      "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, ad_rewards_total_cents = COALESCE(ad_rewards_total_cents, 0) + ?, updated_at = ? WHERE id = ?",
+      reward,
+      reward,
+      now,
+      owner
+    );
+    await db.run(
+      `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
+       VALUES (?, ?, ?, ?, NULL, 'ad_reward', ?, 0, ?, 'USD', 'completed', ?)`,
+      newId("tx"),
+      `adr_${crypto.randomBytes(12).toString("hex")}`,
+      owner,
+      owner,
+      reward,
+      reward,
+      now
+    );
+  }
+  return { rewarded: true, reward_cents: reward };
+}
+
+/** Today's rewarded-ad position for the signed-in viewer (wallet "Watch & earn" card). */
+export async function rewardStatus(me: { id: string } | null, req: Request): Promise<{
+  signed_in: boolean;
+  remaining_today: number;
+  earned_today_cents: number;
+  earned_total_cents: number;
+  cap_per_day: number;
+}> {
+  const db = await getDb();
+  const now = Date.now();
+  const dayStart = new Date(now).setUTCHours(0, 0, 0, 0);
+  const viewerKey = adViewerKey(req, me?.id || null);
+  const today = await db.get<{ n: number; cents: number }>(
+    "SELECT COUNT(*) as n, COALESCE(SUM(reward_cents), 0) as cents FROM ad_impressions WHERE viewer_key = ? AND rewarded = 1 AND created_at >= ?",
+    viewerKey,
+    dayStart
+  );
+  const total = me
+    ? await db.get<{ cents: number }>("SELECT COALESCE(ad_rewards_total_cents, 0) as cents FROM users WHERE id = ?", me.id)
+    : null;
+  const claimed = Number(today?.n || 0);
+  return {
+    signed_in: Boolean(me),
+    remaining_today: Math.max(0, REWARD_CAP_PER_DAY - claimed),
+    earned_today_cents: Number(today?.cents || 0),
+    earned_total_cents: Number(total?.cents || 0),
+    cap_per_day: REWARD_CAP_PER_DAY,
+  };
 }
 
 /**
