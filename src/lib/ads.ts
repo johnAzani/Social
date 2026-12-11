@@ -168,11 +168,14 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   let postContext = "";
   if (postId) {
-    const postRow = await db.get<{ content: string; category: string }>(
-      "SELECT COALESCE(content, '') as content, COALESCE(category, '') as category FROM posts WHERE id = ?",
+    // Posts have no category column of their own — the interest context comes from the
+    // post text plus its community's name/category (LEFT JOIN: feed posts have none).
+    const postRow = await db.get<{ content: string; community: string; category: string }>(
+      `SELECT COALESCE(p.content, '') as content, COALESCE(cm.name, '') as community, COALESCE(cm.category, '') as category
+       FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id WHERE p.id = ?`,
       postId
     );
-    postContext = `${postRow?.content || ""} ${postRow?.category || ""}`.toLowerCase();
+    postContext = `${postRow?.content || ""} ${postRow?.community || ""} ${postRow?.category || ""}`.toLowerCase();
   }
   const userLocation = String((me as { location?: string } | null)?.location || "").toLowerCase();
   const userBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
