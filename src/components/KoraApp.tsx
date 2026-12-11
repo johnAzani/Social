@@ -8353,6 +8353,8 @@ function EditProfileModal({
   const [location, setLocation] = useState(user.location);
   const [gender, setGender] = useState(user.gender || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
+  const [personalizedAds, setPersonalizedAds] = useState(Number(user.personalized_ads ?? 1) === 1);
+  const [adConsent, setAdConsent] = useState(Number(user.ad_consent_at || 0) > 0);
   const [links, setLinks] = useState<SocialLink[]>(() => {
     const stored = parseSocialLinks(user.social_links);
     if (stored.length) return stored;
@@ -8416,6 +8418,8 @@ function EditProfileModal({
         social_links: cleanedLinks,
         gender,
         birth_date: birthDate,
+        personalized_ads: personalizedAds,
+        ad_consent: adConsent,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
       }),
@@ -8565,6 +8569,27 @@ function EditProfileModal({
           <p className="text-[10px] text-zinc-400 px-1">
             Never shown on your profile. Used only to decide which ads and boosted posts you see.
           </p>
+          <label className="flex items-start gap-2 text-xs px-1">
+            <input
+              type="checkbox"
+              checked={adConsent}
+              onChange={(e) => setAdConsent(e.target.checked)}
+              className="mt-0.5 accent-emerald-500"
+            />
+            <span>
+              I consent to Kora using these preferences to choose ads I see
+              {adConsent && user.ad_consent_version ? ` (consent ${user.ad_consent_version})` : ""}.
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-xs px-1">
+            <input
+              type="checkbox"
+              checked={personalizedAds}
+              onChange={(e) => setPersonalizedAds(e.target.checked)}
+              className="mt-0.5 accent-emerald-500"
+            />
+            <span>Personalised ads — without this you only see untargeted campaigns.</span>
+          </label>
         </div>
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Save Profile

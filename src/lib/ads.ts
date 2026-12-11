@@ -7,6 +7,12 @@ export type AdFormat = "video_preroll" | "audio_preroll" | "image_banner" | "spo
 export const AD_FORMATS: AdFormat[] = ["video_preroll", "audio_preroll", "image_banner", "sponsored_poll"];
 
 export interface AdCreative {
+  /** Reserved (uncharged) impression id; the client's viewability beacon charges it. */
+  serveId?: string;
+  /** Transparency: why this viewer matched this campaign. */
+  whyReasons?: string[];
+  /** Whether personalisation was allowed for this viewer at serve time. */
+  personalized?: boolean;
   campaignId: string;
   advertiser: string;
   format: AdFormat;
@@ -39,6 +45,12 @@ interface CampaignRow {
 }
 
 const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
+/** MRC-style frequency cap: served impressions per campaign+viewer per UTC day. */
+export const FREQ_CAP_PER_DAY = 3;
+/** How long a reserved impression waits for its viewability beacon before it can't be charged. */
+export const VIEW_BEACON_WINDOW_MS = 10 * 60 * 1000;
+/** Version string recorded with each ad-targeting consent grant. */
+export const AD_CONSENT_VERSION = "v1";
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -129,31 +141,77 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   const userBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
   const interestHaystack = `${postContext} ${userBio}`.trim();
 
-  const matching = candidates.filter((c) => {
-    if (!matchesDemographics(c, me || {})) return false;
+  // Frequency cap per campaign+viewer for today (UTC).
+  const dayStart = new Date(now).setUTCHours(0, 0, 0, 0);
+  const freqRows = await db.all<{ campaign_id: string; c: number }>(
+    "SELECT campaign_id, COUNT(*) as c FROM ad_impressions WHERE viewer_key = ? AND created_at >= ? GROUP BY campaign_id",
+    viewerKey,
+    dayStart
+  );
+  const freq = new Map(freqRows.map((r) => [r.campaign_id, Number(r.c || 0)]));
+
+  // Personalisation requires an account with consent granted and the switch on.
+  // Signed-out viewers and opted-out users only ever see untargeted campaigns.
+  const canPersonalize =
+    Boolean(me) &&
+    Number((me as { personalized_ads?: number }).personalized_ads ?? 1) === 1 &&
+    Number((me as { ad_consent_at?: number }).ad_consent_at || 0) > 0;
+
+  const matching: CampaignRow[] = [];
+  const reasonsByCamp = new Map<string, string[]>();
+  for (const c of candidates) {
+    if ((freq.get(c.id) || 0) >= FREQ_CAP_PER_DAY) continue;
+    const hasAnyTarget =
+      Boolean(String(c.target_gender || "")) ||
+      Number(c.target_age_min || 0) > 0 ||
+      Number(c.target_age_max || 0) > 0 ||
+      Boolean(String(c.target_locations || "").trim()) ||
+      Boolean(String(c.target_interests || "").trim()) ||
+      String(c.target_audience || "all").toLowerCase() !== "all";
+    if (!canPersonalize && hasAnyTarget) continue;
+    const reasons: string[] = [];
+    if (!matchesDemographics(c, me || {})) continue;
+    if (String(c.target_gender || "")) {
+      reasons.push(`Your private gender setting matches this advertiser's audience`);
+    }
+    if (Number(c.target_age_min || 0) > 0 || Number(c.target_age_max || 0) > 0) {
+      reasons.push(
+        `Your age falls inside the advertiser's range (${Number(c.target_age_min || 0) || "any"}–${Number(c.target_age_max || 0) || "any"})`
+      );
+    }
     const audience = String(c.target_audience || "all").toLowerCase();
-    if (audience === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) {
-      return false;
-    }
-    if (audience === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) {
-      return false;
-    }
+    if (audience === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) continue;
+    if (audience === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) continue;
+    if (audience === "verified") reasons.push("The advertiser chose to reach verified accounts");
+    if (audience === "pro") reasons.push("The advertiser chose to reach Kora Pro subscribers");
     const locs = String(c.target_locations || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    if (locs.length > 0 && (!userLocation || !locs.some((l) => userLocation.includes(l)))) {
-      return false;
+    if (locs.length > 0) {
+      const hit = locs.find((l) => userLocation.includes(l));
+      if (!userLocation || !hit) continue;
+      reasons.push(`Your profile location matches “${hit}”`);
     }
     const ints = String(c.target_interests || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
-    if (ints.length > 0 && (!interestHaystack || !ints.some((i) => interestHaystack.includes(i)))) {
-      return false;
+    if (ints.length > 0) {
+      const hit = ints.find((i) => interestHaystack.includes(i));
+      if (!hit) continue;
+      reasons.push(`Matches an interest you follow or this post's topic: “${hit}”`);
     }
-    return true;
-  });
+    if (!reasons.length) {
+      reasons.push(
+        canPersonalize
+          ? "Broad campaign — no personalisation was used to show you this ad"
+          : "Untargeted campaign — shown to everyone"
+      );
+    }
+    matching.push(c);
+    reasonsByCamp.set(c.id, reasons);
+  }
 
   if (!matching.length) return null;
   const camp = matching[Math.floor(Math.random() * matching.length)];
@@ -170,10 +228,113 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
     ctaUrl: camp.cta_url,
   };
 
-  // Dedupe: same viewer + campaign + post within 30 min — still show the ad, don't charge again
-  const charged = await recordImpression(camp, format, postId, viewerKey, me?.id || null, postId ? true : true);
-  void charged;
+
+  // Reserve the impression; the client's viewability beacon (/api/ads/view) charges it
+  // only after the creative was actually seen (MRC-style viewability).
+  creative.serveId = await recordServe(camp, format, postId, viewerKey, me?.id || null);
+  creative.whyReasons = reasonsByCamp.get(camp.id) || [];
+  creative.personalized = canPersonalize;
   return creative;
+}
+
+/** Insert an uncharged served-impression row and return its id (the serve token). */
+async function recordServe(
+  camp: CampaignRow,
+  format: AdFormat,
+  postId: string | null,
+  viewerKey: string,
+  viewerId: string | null
+): Promise<string> {
+  const db = await getDb();
+  const id = newId("adi");
+  await db.run(
+    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at, charged) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 0)",
+    id,
+    camp.id,
+    viewerId,
+    postId || null,
+    format,
+    viewerKey,
+    Date.now()
+  );
+  return id;
+}
+
+/**
+ * Viewability beacon: charges a reserved impression exactly once. The row is claimed
+ * first (charged 0→1) so concurrent beacons can never double-charge, then the budget
+ * is debited and the creator paid their share — same money path as recordImpression.
+ */
+export async function chargeView(serveId: string): Promise<{ charged: boolean; reason?: string }> {
+  const db = await getDb();
+  const now = Date.now();
+  const row = await db.get<{
+    id: string;
+    charged: number;
+    campaign_id: string;
+    post_id: string | null;
+    user_id: string | null;
+    created_at: number;
+  }>("SELECT id, charged, campaign_id, post_id, user_id, created_at FROM ad_impressions WHERE id = ?", serveId);
+  if (!row) return { charged: false, reason: "unknown serve" };
+  if (Number(row.charged) === 1) return { charged: false, reason: "already charged" };
+  if (now - Number(row.created_at) > VIEW_BEACON_WINDOW_MS) return { charged: false, reason: "beacon window expired" };
+
+  const claim = await db.run("UPDATE ad_impressions SET charged = 1 WHERE id = ? AND charged = 0", row.id);
+  if (claim.changes < 1) return { charged: false, reason: "already charged" };
+
+  const camp = await db.get<CampaignRow & { status: string }>(
+    "SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct, status FROM ad_campaigns WHERE id = ?",
+    row.campaign_id
+  );
+  if (!camp || camp.status !== "active") return { charged: false, reason: "campaign not active" };
+
+  const cost = Math.max(0, Math.floor(camp.cpv_cents));
+  const postId = row.post_id;
+  const share = postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
+  const fee = cost - share;
+
+  const charge = await db.run(
+    "UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ? AND spent_cents + ? <= budget_cents",
+    cost,
+    now,
+    camp.id,
+    cost
+  );
+  if (charge.changes < 1) {
+    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+    return { charged: false, reason: "budget exhausted" };
+  }
+  await db.run("UPDATE ad_impressions SET cost_cents = ?, creator_share_cents = ? WHERE id = ?", cost, share, row.id);
+
+  if (share > 0 && postId) {
+    const postRow = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
+    const creatorId = postRow?.author_id || null;
+    if (creatorId) {
+      await db.run(
+        "UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ? WHERE id = ?",
+        share,
+        now,
+        creatorId
+      );
+      await db.run(
+        `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'USD', 'completed', ?)`,
+        newId("tx"),
+        `adv_${crypto.randomBytes(12).toString("hex")}`,
+        row.user_id || creatorId,
+        creatorId,
+        postId,
+        cost,
+        fee,
+        share,
+        now
+      );
+    }
+  }
+
+  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+  return { charged: true };
 }
 
 /**
@@ -289,8 +450,9 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   }
 
   const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
-            COALESCE(target_gender, '') as target_gender, COALESCE(target_age_min, 0) as target_age_min, COALESCE(target_age_max, 0) as target_age_max
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct, status,
+            COALESCE(target_gender, '') as target_gender, COALESCE(target_age_min, 0) as target_age_min, COALESCE(target_age_max, 0) as target_age_max,
+            COALESCE(target_locations, '') as target_locations, COALESCE(target_interests, '') as target_interests, COALESCE(target_audience, 'all') as target_audience
      FROM ad_campaigns
      WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
@@ -303,6 +465,27 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   if (!camp) return false;
   // Off-target viewers see the post organically but never cost the advertiser.
   if (!matchesDemographics(camp, me || {})) return false;
+  // Frequency cap + consent gate (same rules as serveAd).
+  const dayStart = new Date(now).setUTCHours(0, 0, 0, 0);
+  const seen = await db.get<{ c: number }>(
+    "SELECT COUNT(*) as c FROM ad_impressions WHERE campaign_id = ? AND viewer_key = ? AND created_at >= ?",
+    camp.id,
+    viewerKey,
+    dayStart
+  );
+  if (Number(seen?.c || 0) >= FREQ_CAP_PER_DAY) return false;
+  const canPersonalize =
+    Boolean(me) &&
+    Number((me as { personalized_ads?: number }).personalized_ads ?? 1) === 1 &&
+    Number((me as { ad_consent_at?: number }).ad_consent_at || 0) > 0;
+  const hasAnyTarget =
+    Boolean(String(camp.target_gender || "")) ||
+    Number(camp.target_age_min || 0) > 0 ||
+    Number(camp.target_age_max || 0) > 0 ||
+    Boolean(String(camp.target_locations || "").trim()) ||
+    Boolean(String(camp.target_interests || "").trim()) ||
+    String(camp.target_audience || "all").toLowerCase() !== "all";
+  if (!canPersonalize && hasAnyTarget) return false;
   return recordImpression(camp, "sponsored_poll", postId, viewerKey, me?.id || null, false);
 }
 
