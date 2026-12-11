@@ -428,7 +428,7 @@ export default function KoraApp() {
     id: string; advertiser_name: string; format: string; status: string; headline: string;
     budget_cents: number; spent_cents: number; refunded_cents: number; cpv_cents: number;
     creator_share_pct: number; rejection_reason: string; impressions: number; clicks: number;
-    post_id: string | null; created_at: number;
+    views: number; reach: number; post_id: string | null; created_at: number;
   }>>([]);
   const [myAdsBalance, setMyAdsBalance] = useState<number>(0);
   const [myAdsLoading, setMyAdsLoading] = useState(false);
@@ -7723,6 +7723,39 @@ export default function KoraApp() {
                 <h4 className="text-[11px] font-black uppercase tracking-wider text-amber-400">My campaigns</h4>
                 {myAdsLoading && <span className="text-[10px] text-zinc-500">Loading…</span>}
               </div>
+              {myAds.length > 0 && (
+                <button
+                  onClick={() => {
+                    const head = "campaign_id,advertiser,format,status,budget_usd,spent_usd,refunded_usd,serves,views,view_rate_pct,reach,frequency,clicks,ctr_pct,created_at";
+                    const rows = myAds.map((c) => {
+                      const imps = Number(c.impressions || 0);
+                      const views = Number(c.views || 0);
+                      const reach = Number(c.reach || 0);
+                      const clicks = Number(c.clicks || 0);
+                      const q = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
+                      return [
+                        c.id, q(c.advertiser_name), c.format, c.status,
+                        (Number(c.budget_cents || 0) / 100).toFixed(2),
+                        (Number(c.spent_cents || 0) / 100).toFixed(2),
+                        (Number(c.refunded_cents || 0) / 100).toFixed(2),
+                        imps, views, imps > 0 ? ((views / imps) * 100).toFixed(1) : "0.0",
+                        reach, reach > 0 ? (imps / reach).toFixed(2) : "0.00",
+                        clicks, views > 0 ? ((clicks / views) * 100).toFixed(2) : "0.00",
+                        new Date(Number(c.created_at || 0)).toISOString(),
+                      ].join(",");
+                    });
+                    const blob = new Blob([`${head}\n${rows.join("\n")}\n`], { type: "text/csv" });
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `kora-ads-${new Date().toISOString().slice(0, 10)}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="text-[10px] font-bold text-emerald-400 border border-emerald-500/40 rounded-lg px-2.5 py-1"
+                >
+                  Export CSV
+                </button>
+              )}
               {myAds.length === 0 && !myAdsLoading && (
                 <p className={`text-[11px] ${subtleText}`}>No campaigns yet.</p>
               )}
@@ -7732,6 +7765,11 @@ export default function KoraApp() {
                 const pct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
                 const imps = Number(c.impressions || 0);
                 const clicks = Number(c.clicks || 0);
+                const views = Number(c.views || 0);
+                const reach = Number(c.reach || 0);
+                const viewRate = imps > 0 ? (views / imps) * 100 : 0;
+                const freq = reach > 0 ? imps / reach : 0;
+                const ctr = views > 0 ? (clicks / views) * 100 : 0;
                 const statusCls =
                   c.status === "active" ? "bg-emerald-500/15 text-emerald-400"
                   : c.status === "pending" ? "bg-amber-500/15 text-amber-400"
@@ -7754,8 +7792,11 @@ export default function KoraApp() {
                     </div>
                     <div className="text-[10px] text-zinc-400 flex flex-wrap gap-x-3 gap-y-0.5">
                       <span>Spent {fmtUsd(spent)} / {fmtUsd(budget)}</span>
-                      <span>👁 {imps.toLocaleString()}</span>
-                      <span>👆 {clicks.toLocaleString()}{imps > 0 ? ` (${((clicks / imps) * 100).toFixed(1)}%)` : ""}</span>
+                      <span title="Served impressions">👁 {imps.toLocaleString()}</span>
+                      <span title="Viewable (charged) impressions">✅ {views.toLocaleString()}{imps > 0 ? ` (${viewRate.toFixed(0)}%)` : ""}</span>
+                      <span title="Unique viewers">👥 {reach.toLocaleString()}</span>
+                      <span title="Average impressions per viewer">↻ {freq.toFixed(1)}</span>
+                      <span title="Clicks and click-through rate on views">👆 {clicks.toLocaleString()}{views > 0 ? ` (${ctr.toFixed(1)}%)` : ""}</span>
                       {Number(c.refunded_cents || 0) > 0 && <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>}
                     </div>
                     {c.status === "rejected" && c.rejection_reason && (

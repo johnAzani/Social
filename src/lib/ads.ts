@@ -42,6 +42,11 @@ interface CampaignRow {
   target_age_max?: number;
   target_interests?: string;
   target_audience?: string;
+  budget_cents?: number;
+  spent_cents?: number;
+  starts_at?: number;
+  ends_at?: number;
+  created_at?: number;
 }
 
 const DEDUPE_MS = 30 * 60 * 1000; // same viewer + campaign + post counts once per 30 minutes
@@ -51,6 +56,15 @@ export const FREQ_CAP_PER_DAY = 3;
 export const VIEW_BEACON_WINDOW_MS = 10 * 60 * 1000;
 /** Version string recorded with each ad-targeting consent grant. */
 export const AD_CONSENT_VERSION = "v1";
+
+// Auction priors (Bayesian smoothing): a brand-new campaign starts at the
+// house view-rate / CTR and earns its true score as data arrives.
+const PVIEW_PRIOR = 0.7;
+const PVIEW_WEIGHT = 5;
+const PCTR_PRIOR = 0.02;
+const PCTR_WEIGHT = 20;
+/** 1-in-10 serves explores a random eligible campaign so new advertisers can learn. */
+const EXPLORE_RATE = 0.1;
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -112,6 +126,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   const candidates = await db.all<CampaignRow>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
+            budget_cents, spent_cents, starts_at, ends_at, created_at,
             COALESCE(target_locations, '') as target_locations,
             COALESCE(target_gender, '') as target_gender,
             COALESCE(target_age_min, 0) as target_age_min,
@@ -214,7 +229,46 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   }
 
   if (!matching.length) return null;
-  const camp = matching[Math.floor(Math.random() * matching.length)];
+
+  // Linear pacing: a campaign may not spend faster than 125% of its even
+  // flight pace, so budgets last the whole flight instead of dying at dawn.
+  const paced = matching.filter((c) => pacingAllowed(c, now));
+  if (!paced.length) return null;
+
+  // eCPM-ranked auction: score = bid x predicted view-rate x quality(CTR).
+  const ph = paced.map(() => "?").join(",");
+  const statRows = await db.all<{ campaign_id: string; serves: number; views: number }>(
+    `SELECT campaign_id, COUNT(*) as serves, COALESCE(SUM(charged), 0) as views
+     FROM ad_impressions WHERE campaign_id IN (${ph}) GROUP BY campaign_id`,
+    ...paced.map((c) => c.id)
+  );
+  const clickRows = await db.all<{ campaign_id: string; c: number }>(
+    `SELECT campaign_id, COUNT(*) as c FROM ad_clicks WHERE campaign_id IN (${ph}) GROUP BY campaign_id`,
+    ...paced.map((c) => c.id)
+  );
+  const stats = new Map(statRows.map((r) => [r.campaign_id, r]));
+  const clicks = new Map(clickRows.map((r) => [r.campaign_id, Number(r.c || 0)]));
+  const scored = paced.map((c) => {
+    const st = stats.get(c.id);
+    const serves = Number(st?.serves || 0);
+    const views = Number(st?.views || 0);
+    const kl = clicks.get(c.id) || 0;
+    const pView = (views + PVIEW_WEIGHT * PVIEW_PRIOR) / (serves + PVIEW_WEIGHT);
+    const pCTR = (kl + PCTR_WEIGHT * PCTR_PRIOR) / (views + PCTR_WEIGHT);
+    const quality = Math.max(0.75, Math.min(1.3, pCTR / PCTR_PRIOR));
+    return { c, pView, score: Math.max(1, Math.floor(c.cpv_cents)) * pView * quality };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const winner = Math.random() < EXPLORE_RATE ? scored[Math.floor(Math.random() * scored.length)] : scored[0];
+  // Generalised second price: the minimum bid that would still have won,
+  // converted back through the winner's view-rate; floored and capped.
+  const runner = scored.find((s) => s !== winner);
+  const bid = Math.max(1, Math.floor(winner.c.cpv_cents));
+  const price = runner
+    ? Math.max(MIN_CPV_CENTS, Math.min(bid, Math.round(runner.score / Math.max(winner.pView, 0.01))))
+    : bid;
+  const camp = winner.c;
+  const auctionPrice = price;
 
   const creative: AdCreative = {
     campaignId: camp.id,
@@ -231,31 +285,45 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   // Reserve the impression; the client's viewability beacon (/api/ads/view) charges it
   // only after the creative was actually seen (MRC-style viewability).
-  creative.serveId = await recordServe(camp, format, postId, viewerKey, me?.id || null);
+  creative.serveId = await recordServe(camp, format, postId, viewerKey, me?.id || null, auctionPrice);
   creative.whyReasons = reasonsByCamp.get(camp.id) || [];
   creative.personalized = canPersonalize;
   return creative;
 }
 
-/** Insert an uncharged served-impression row and return its id (the serve token). */
+/** Even-flight pacing gate: spend may run at most 25% ahead of linear pace. */
+function pacingAllowed(c: CampaignRow, now: number): boolean {
+  const budget = Number(c.budget_cents || 0);
+  const spent = Number(c.spent_cents || 0);
+  if (budget <= 0) return true;
+  const start = Number(c.starts_at || 0) || Number(c.created_at || now);
+  const end = Number(c.ends_at || 0) || start + 7 * 24 * 3600 * 1000;
+  if (end <= start) return true;
+  const frac = Math.min(1, Math.max(0, (now - start) / (end - start)));
+  return spent <= budget * frac * 1.25 + Number(c.cpv_cents || 0);
+}
+
+/** Insert an uncharged served-impression row (with its auction price) and return its id. */
 async function recordServe(
   camp: CampaignRow,
   format: AdFormat,
   postId: string | null,
   viewerKey: string,
-  viewerId: string | null
+  viewerId: string | null,
+  priceCents: number
 ): Promise<string> {
   const db = await getDb();
   const id = newId("adi");
   await db.run(
-    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at, charged) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 0)",
+    "INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents, viewer_key, created_at, charged, price_cents) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, 0, ?)",
     id,
     camp.id,
     viewerId,
     postId || null,
     format,
     viewerKey,
-    Date.now()
+    Date.now(),
+    Math.max(0, Math.floor(priceCents))
   );
   return id;
 }
@@ -275,7 +343,8 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
     post_id: string | null;
     user_id: string | null;
     created_at: number;
-  }>("SELECT id, charged, campaign_id, post_id, user_id, created_at FROM ad_impressions WHERE id = ?", serveId);
+    price_cents: number;
+  }>("SELECT id, charged, campaign_id, post_id, user_id, created_at, price_cents FROM ad_impressions WHERE id = ?", serveId);
   if (!row) return { charged: false, reason: "unknown serve" };
   if (Number(row.charged) === 1) return { charged: false, reason: "already charged" };
   if (now - Number(row.created_at) > VIEW_BEACON_WINDOW_MS) return { charged: false, reason: "beacon window expired" };
@@ -289,7 +358,8 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
   );
   if (!camp || camp.status !== "active") return { charged: false, reason: "campaign not active" };
 
-  const cost = Math.max(0, Math.floor(camp.cpv_cents));
+  // Auction price wins when present (second-price); legacy rows fall back to bid.
+  const cost = Math.max(0, Number(row.price_cents || 0) > 0 ? Number(row.price_cents) : Math.floor(camp.cpv_cents));
   const postId = row.post_id;
   const share = postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
   const fee = cost - share;
