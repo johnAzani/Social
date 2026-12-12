@@ -119,6 +119,13 @@ jobs:
       - name: Load states suite
         run: npm run test:load-states
 
+      # The chat list row: day-aware stamp (time / Yesterday / weekday / date),
+      # unread rows stamped in the badge green, photo avatars with an initials
+      # fallback. Pure render suite, no server needed; above the push suite like
+      # the other render suites.
+      - name: Chat list suite
+        run: npm run test:chat-list
+
       - name: Web push delivery suite
         run: npm run test:push
       # Appearance and notification preferences: the storage contract and the one

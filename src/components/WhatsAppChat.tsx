@@ -73,6 +73,29 @@ function fmtTime(ts: number): string {
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/**
+ * The list stamp answers "when?" the way a reader glances at it: a clock time for
+ * today, "Yesterday" for yesterday, a weekday for the rest of this week, a date
+ * after that. A raw clock time from three days ago makes the reader do calendar
+ * arithmetic on every row of every glance at the list — which is exactly what the
+ * message pane's day dividers already refuse to do. Calendar-day based, not a
+ * rolling 24h window: 23:59 last night is "Yesterday" at 00:01, not "in 23 hours".
+ * `nowMs` is injectable so the boundaries are testable.
+ */
+export function fmtListStamp(ts: number, nowMs: number = Date.now()): string {
+  const dayOf = (t: number) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  // Round, because a midnight-to-midnight gap across a DST change is 23 or 25
+  // hours, and truncating that would call yesterday "today".
+  const daysAgo = Math.round((dayOf(nowMs) - dayOf(ts)) / 86400000);
+  if (daysAgo <= 0) return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (daysAgo === 1) return "Yesterday";
+  if (daysAgo < 7) return new Date(ts).toLocaleDateString([], { weekday: "long" });
+  return new Date(ts).toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
 function fmtDateLabel(ts: number): string {
   const d = new Date(ts);
   const now = new Date();
@@ -1261,32 +1284,50 @@ export default function WhatsAppChat({
                   ? "🎤 Voice note"
                   : "Tap to start chatting";
 
+                const unread = Number(c.unread_count || 0);
                 return (
                   <button
                     key={c.id}
                     onClick={() => {
-                      setInitialUnreadCount(Number(c.unread_count || 0));
+                      setInitialUnreadCount(unread);
                       setActiveConvId(c.id);
                     }}
                     className={`w-full flex items-center gap-3 p-3 text-left transition ${
                       activeConvId === c.id ? "bg-emerald-600/15" : "hover:bg-zinc-800/30"
                     }`}
                   >
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                      {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
-                    </div>
+                    {/* The peer's photo when they have one; the initials disc is the
+                        fallback, not the only option the row ever had. */}
+                    {c.peer_avatar ? (
+                      <img
+                        src={c.peer_avatar}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/10"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                        {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold truncate">{c.peer_name}</span>
                         {c.last_message_at && (
-                          <span className={`text-[10px] shrink-0 ${subtle}`}>{fmtTime(c.last_message_at)}</span>
+                          /* Unread rows stamp in green, the same green as the badge:
+                             "how old is this?" and "do I owe this a reply?" are one
+                             glance, not two. Read rows stay in the muted colour. */
+                          <span className={`text-[10px] shrink-0 ${unread > 0 ? "text-emerald-500 font-bold" : subtle}`}>
+                            {fmtListStamp(c.last_message_at)}
+                          </span>
                         )}
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <span className={`text-xs truncate ${subtle}`}>{preview}</span>
-                        {Number(c.unread_count || 0) > 0 && (
+                        {unread > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">
-                            {c.unread_count}
+                            {unread}
                           </span>
                         )}
                       </div>
