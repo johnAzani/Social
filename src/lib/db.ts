@@ -407,6 +407,16 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
     FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
+  `CREATE TABLE IF NOT EXISTS typing_state (
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    -- 'text' while the composer holds words, 'recording' while the mic is held.
+    mode TEXT NOT NULL DEFAULT 'text',
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, user_id),
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
   `CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

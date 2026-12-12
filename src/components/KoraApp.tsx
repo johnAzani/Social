@@ -703,6 +703,8 @@ export default function KoraApp() {
   const [msgsLoadedFor, setMsgsLoadedFor] = useState<string | null>(null);
   /** How many members of the open conversation are online, per the 3.5s poll. */
   const [membersOnline, setMembersOnline] = useState<number | null>(null);
+  /** Who on the other side is composing or recording, per the same poll. */
+  const [peerTyping, setPeerTyping] = useState<{ name: string; mode: string }[]>([]);
   /** Which conversation `messages` currently holds, and which load is newest. */
   const msgsConvRef = useRef<string | null>(null);
   const msgsReqIdRef = useRef(0);
@@ -2030,6 +2032,7 @@ export default function KoraApp() {
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
     const switching = msgsConvRef.current !== convId;
     if (switching) setMembersOnline(null);
+    if (switching) setPeerTyping([]);
     if (cached.length > 0) setMessages(cached);
     else if (switching) setMessages([]);
     // A failure belongs to the conversation it happened on. Carried into the next
@@ -2059,15 +2062,19 @@ export default function KoraApp() {
         // keeps the last number it was told, and a conversation switch clears it
         // so a stale count can never label the next group.
         if (typeof data.members_online === "number") setMembersOnline(data.members_online);
+        if (Array.isArray(data.typing)) setPeerTyping(data.typing);
       } else {
         const failure = httpFailure(res.status);
         if (failure) setMsgsFailure(failure);
+        // An indicator nobody is refreshing is a claim nobody is making.
+        setPeerTyping([]);
       }
     } catch (err) {
       // Superseded by a newer chat, or unmounted — the newer load owns the pane.
       if (isAbort(err)) return;
       if (reqId !== msgsReqIdRef.current) return;
       setMsgsFailure(failureOf(err));
+      setPeerTyping([]);
     } finally {
       if (reqId === msgsReqIdRef.current) setMsgsLoading(false);
     }
@@ -4971,6 +4978,17 @@ export default function KoraApp() {
               messagesFailure={msgsFailure}
               messagesLoadedFor={msgsLoadedFor}
               membersOnline={membersOnline}
+              peerTyping={peerTyping}
+              onTyping={(mode) => {
+                if (!activeConvId) return;
+                // A heartbeat, not a message: it must never surface an error, and
+                // a dropped one simply means no indicator until the next keystroke.
+                void fetchWithTimeout(`/api/conversations/${activeConvId}/typing`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ mode }),
+                }).catch(() => {});
+              }}
               onReloadConversations={loadConversations}
               onReloadMessages={loadMessages}
               onRequireLogin={() => setAuthModal("login")}

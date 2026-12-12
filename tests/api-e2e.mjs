@@ -191,6 +191,7 @@ async function run() {
   const mid = rowOf(await api("/api/conversations", {}, cookie));
   assert.equal(mid.last_message_delivered, 1, "their heartbeat after my message means delivered");
   assert.equal(mid.last_message_read, 0, "a heartbeat is not a read");
+  let amaraCookie = "";
   {
     // A session for the seeded recipient: googleUser() only creates fresh users, and
     // amara_dev already exists, so her session row is inserted the same way hers
@@ -212,7 +213,8 @@ async function run() {
     );
     try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
     db.close();
-    const opened = await api(`/api/conversations/${cnv.data.id}/messages`, {}, `kora_session=${token}`);
+    amaraCookie = `kora_session=${token}`;
+    const opened = await api(`/api/conversations/${cnv.data.id}/messages`, {}, amaraCookie);
     assert.equal(opened.status, 200, "the recipient opens the chat");
   }
   const after = rowOf(await api("/api/conversations", {}, cookie));
@@ -221,6 +223,73 @@ async function run() {
   // The open chat's poll carries the live headcount, reader included.
   const open = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
   assert.ok(Number(open.data.members_online) >= 1, "the reader's own heartbeat counts them online");
+
+  // 9c. Typing heartbeats: her composer signals, then her mic; my open chat's poll
+  // carries both — and an expired heartbeat carries nothing at all.
+  const typ = await api(
+    `/api/conversations/${cnv.data.id}/typing`,
+    { method: "POST", body: JSON.stringify({ mode: "text" }) },
+    amaraCookie
+  );
+  assert.equal(typ.status, 200, "a member's typing heartbeat is accepted");
+  const poll1 = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  // Her display name is whatever the seed chose ("Amara Okafor" under the demo
+  // seed, "amara dev" under the bare one) — the assertion reads it, not guesses it.
+  {
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    const who = db.prepare("SELECT display_name FROM users WHERE username = 'amara_dev'").get();
+    db.close();
+    assert.deepEqual(poll1.data.typing, [{ name: who.display_name, mode: "text" }], "the poll must carry her typing");
+  }
+  await api(`/api/conversations/${cnv.data.id}/typing`, { method: "POST", body: JSON.stringify({ mode: "recording" }) }, amaraCookie);
+  const poll2 = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.equal(poll2.data.typing.length, 1, "one person, one heartbeat row");
+  assert.equal(poll2.data.typing[0].mode, "recording", "the mic heartbeat must replace the composer one");
+  {
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    db.prepare("UPDATE typing_state SET expires_at = 1 WHERE conversation_id = ?").run(cnv.data.id);
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+  }
+  const poll3 = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.deepEqual(poll3.data.typing, [], "an expired heartbeat must say nothing");
+  // A heartbeat followed by a sent message is stale: the message is the stronger
+  // signal, and the indicator must not outstay it.
+  await api(`/api/conversations/${cnv.data.id}/typing`, { method: "POST", body: JSON.stringify({ mode: "text" }) }, amaraCookie);
+  await api(`/api/conversations/${cnv.data.id}/messages`, { method: "POST", body: JSON.stringify({ content: "Sent, not typing" }) }, amaraCookie);
+  const poll4 = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.deepEqual(poll4.data.typing, [], "a sent message must retire the heartbeat that preceded it");
+  // A seeded user who is NOT in this conversation: a session row, not googleUser,
+  // because a fixed fresh username would collide with the last run's leftovers.
+  let tundeCookie = "";
+  {
+    const crypto = await import("node:crypto");
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    const token = crypto.randomBytes(32).toString("hex");
+    db.prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(
+      `ses_${crypto.randomBytes(9).toString("hex")}`,
+      "usr_tunde",
+      crypto.createHash("sha256").update(token).digest("hex"),
+      "e2e-tunde",
+      Date.now() + 864e5,
+      Date.now()
+    );
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+    tundeCookie = `kora_session=${token}`;
+  }
+  const denied = await api(
+    `/api/conversations/${cnv.data.id}/typing`,
+    { method: "POST", body: JSON.stringify({ mode: "text" }) },
+    tundeCookie
+  );
+  assert.equal(denied.status, 403, "a non-member must not claim a seat at the keyboard");
 
   // 10. Search
   const srch = await api(`/api/search?q=${encodeURIComponent("KoraTest")}`);

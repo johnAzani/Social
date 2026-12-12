@@ -89,6 +89,21 @@ function fmtTime(ts: number): string {
  * past an hour "1:00:00". Empty when there is nothing to time, so the label reads
  * "Voice message" rather than "Voice message ()".
  */
+export type Typer = { name: string; mode: string };
+
+/**
+ * The header's typing line. A direct chat needs no name — there is only one
+ * person it could be. A group does, because "typing…" with six people in the
+ * room is a riddle. Recording outranks nothing here: the freshest heartbeat
+ * wins at the query, and one line is all a header has.
+ */
+export function formatTyping(typers: Typer[] | null | undefined, isGroup: boolean): string {
+  const first = (typers || [])[0];
+  if (!first) return "";
+  const doing = first.mode === "recording" ? "recording audio…" : "typing…";
+  return isGroup && first.name ? `${first.name} is ${doing}` : doing;
+}
+
 export function fmtDuration(ms: number | null | undefined): string {
   const total = Math.max(0, Math.round(Number(ms || 0) / 1000));
   if (!total) return "";
@@ -143,6 +158,8 @@ export default function WhatsAppChat({
   messagesFailure,
   messagesLoadedFor,
   membersOnline,
+  peerTyping,
+  onTyping,
   onReloadConversations,
   onReloadMessages,
   onRequireLogin,
@@ -169,6 +186,10 @@ export default function WhatsAppChat({
   messagesLoadedFor: string | null;
   /** How many members are online right now, from the open chat's poll. */
   membersOnline?: number | null;
+  /** Live heartbeats from the other side: composing text or holding the mic. */
+  peerTyping?: Typer[] | null;
+  /** Fire a typing heartbeat for the open conversation. Throttled inside. */
+  onTyping?: (mode: "text" | "recording") => void;
   onReloadConversations: () => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
@@ -217,6 +238,29 @@ export default function WhatsAppChat({
   const [forwardFilter, setForwardFilter] = useState("");
   const [forwarding, setForwarding] = useState(false);
   const [recording, setRecording] = useState(false);
+  // Typing heartbeats, throttled: every keystroke must not become a POST. One
+  // every 2s while the activity continues; the server-side ttl (6s) covers the
+  // gap plus the reader's 3.5s poll.
+  const typingSentAtRef = useRef<Record<string, number>>({});
+  const onTypingRef = useRef(onTyping);
+  onTypingRef.current = onTyping;
+  const signalTyping = (mode: "text" | "recording") => {
+    if (!me || !onTypingRef.current) return;
+    const now = Date.now();
+    if (now - (typingSentAtRef.current[mode] || 0) < 2000) return;
+    typingSentAtRef.current[mode] = now;
+    onTypingRef.current(mode);
+  };
+  // Holding the mic is a continuous activity, so it heartbeats on a timer for as
+  // long as the recording runs — and stops the moment it ends, letting the ttl
+  // retire the indicator on the other side.
+  useEffect(() => {
+    if (!recording) return;
+    signalTyping("recording");
+    const t = setInterval(() => signalTyping("recording"), 2000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording]);
   const [recSecs, setRecSecs] = useState(0);
   // WhatsApp's review sheet: stopped-but-kept recording awaiting play/resume/send.
   const [voiceDraft, setVoiceDraft] = useState<{ url: string; secs: number } | null>(null);
@@ -373,6 +417,7 @@ export default function WhatsAppChat({
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const typingLabel = formatTyping(peerTyping, Boolean(activeConv?.is_group));
 
   const submitReport = useCallback(
     async (targetType: "message" | "conversation", targetId: string, reason: string) => {
@@ -1483,13 +1528,18 @@ export default function WhatsAppChat({
                     </div>
                     <div
                       className={`text-[11px] leading-tight truncate ${
+                        typingLabel !== "" ||
                         (!activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online") ||
                         (activeConv.is_group && Number(membersOnline || 0) > 0)
                           ? "text-emerald-400 font-semibold"
                           : "text-emerald-100 dark:text-[#8696a0]"
                       }`}
                     >
-                      {activeConv.is_group
+                      {/* "typing…" outranks presence and headcount: it is the only
+                          one of the three that is happening *right now*. */}
+                      {typingLabel !== ""
+                        ? typingLabel
+                        : activeConv.is_group
                         ? `${activeConv.member_count || 2} members${
                             membersOnline != null ? ` · ${membersOnline} online` : ""
                           }`
@@ -2365,6 +2415,9 @@ export default function WhatsAppChat({
                     spellCheck
                     onChange={(e) => {
                       setMsgText(e.target.value);
+                      // Words in the box are the signal; an emptied box simply
+                      // stops heartbeating and the indicator retires on its ttl.
+                      if (e.target.value) signalTyping("text");
                       const el = e.currentTarget;
                       el.style.height = "auto";
                       el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
