@@ -28,6 +28,9 @@ export async function GET() {
     last_message: string | null;
     last_message_mime: string | null;
     last_message_at: number | null;
+    last_message_sender: string | null;
+    others_read_at: number | null;
+    last_message_duration_ms: number | null;
     unread_count: number;
     store_id?: string;
     store_handle?: string | null;
@@ -43,20 +46,43 @@ export async function GET() {
             (SELECT CASE WHEN COALESCE(m.is_deleted, 0) = 1 OR COALESCE(m.deleted_for_everyone, 0) = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
             (SELECT m.media_mime FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_mime,
             (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at,
-            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at AND COALESCE(m.is_system, 0) = 0) as unread_count
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at AND COALESCE(m.is_system, 0) = 0) as unread_count,
+            -- Whose message heads the row. System rows head the row as text but are
+            -- nobody's for receipt purposes, so they report no sender.
+            (SELECT CASE WHEN COALESCE(m.is_system, 0) = 1 THEN NULL ELSE m.sender_id END
+               FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_sender,
+            -- The least-advanced read cursor among the people I am talking to: a
+            -- message of mine is "read" only once EVERYONE else in the chat has
+            -- read past it, which is what a blue double tick has always meant.
+            (SELECT MIN(cm2.last_read_at) FROM conversation_members cm2
+              WHERE cm2.conversation_id = c.id AND cm2.user_id != ?) as others_read_at,
+            -- Duration of the media the row previews, so a voice note can say
+            -- (0:01) in the list instead of making the reader open the chat.
+            (SELECT ma.duration_ms FROM messages m
+              JOIN media_assets ma ON m.media_url = '/api/media/' || ma.id
+              WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_duration_ms
      FROM conversations c
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
      ORDER BY c.updated_at DESC`,
+    user.id,
     user.id,
     user.id
   );
 
   const enriched = await Promise.all(
     convs.map(async (c) => {
+      // Receipts for the message heading the row. "Read" is the other side's read
+      // cursor having passed it; delivery is not tracked anywhere in this schema,
+      // so the list offers two truths (sent, read) and never a third it cannot keep.
+      const mine = Boolean(c.last_message_sender) && c.last_message_sender === user.id && c.last_message_at != null;
+      const read = mine && c.others_read_at != null && Number(c.others_read_at) >= Number(c.last_message_at);
+      const receipts = { last_message_mine: mine ? 1 : 0, last_message_read: read ? 1 : 0 };
       if (c.is_group) {
         return {
           ...c,
+          ...receipts,
+          peer_status_unviewed: 0,
           store_handle: c.store_handle || "",
           store_name: c.store_name || "",
           peer_id: "",
@@ -74,8 +100,24 @@ export async function GET() {
         c.id,
         user.id
       );
+      // A ring around the peer's face when they have a live status I have not
+      // seen yet — the same nudge the status rail's green rings give, brought to
+      // the list. Viewed statuses ring nothing here: the rail is where history
+      // lives, the list only says "there is something new".
+      const unviewed = peer
+        ? await db.get<{ n: number }>(
+            `SELECT COUNT(*) as n FROM stories s
+              WHERE s.author_id = ? AND s.expires_at > ?
+                AND NOT EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?)`,
+            peer.id,
+            Date.now(),
+            user.id
+          )
+        : null;
       return {
         ...c,
+        ...receipts,
+        peer_status_unviewed: Number(unviewed?.n || 0) > 0 ? 1 : 0,
         peer_id: peer?.id || "",
         peer_username: peer?.username || "",
         peer_name: peer?.display_name || "Chat",
