@@ -45,11 +45,74 @@ export type LoadPhase = "loading" | "failed" | "empty" | "ready";
 /**
  * The one decision every list surface makes. Pure, so it can be tested against
  * every combination instead of being implied by a chain of ternaries in JSX.
+ *
+ * The order is the point, and it is not the obvious one:
+ *
+ *   1. `wrongTarget` — the knowledge on screen belongs to something else (another
+ *      chat, another profile), so nothing is known about *this* target yet. That is
+ *      a load in flight even when the flags say otherwise, and it outranks
+ *      everything: rendering the previous target's content in the new target's
+ *      frame is showing somebody the wrong data.
+ *   2. `count > 0` — **content beats a spinner, always.** A placeholder stands in
+ *      for content that is not there yet; when it is there, replacing it with a
+ *      skeleton takes the screen backwards. Refreshes are routine here — an open
+ *      chat is polled every 3.5s and the chat list reloads on every send — so a
+ *      rule that lets a refresh empty the screen makes real content blink out
+ *      during ordinary use. A refresh deserves an overlay (`isStale`), not a
+ *      takeover.
+ *   3. `loading`, then `failed`, then `empty`: with nothing on screen, a load in
+ *      flight outranks a failure (a retry shows its skeleton rather than the error
+ *      it is retrying), and a failure outranks empty because an empty list is a
+ *      fact about the world while a failed request is not a fact about anything.
  */
-export function loadPhase(state: { loading: boolean; failed: boolean; count: number }): LoadPhase {
+export function loadPhase(state: {
+  loading: boolean;
+  failed: boolean;
+  count: number;
+  wrongTarget?: boolean;
+}): LoadPhase {
+  if (state.wrongTarget) return "loading";
+  if (state.count > 0) return "ready";
   if (state.loading) return "loading";
   if (state.failed) return "failed";
-  return state.count > 0 ? "ready" : "empty";
+  return "empty";
+}
+
+/** Content on screen whose last refresh failed, so it may no longer be current. */
+export function isStale(state: { failed: boolean; count: number }): boolean {
+  return state.failed && state.count > 0;
+}
+
+export type TargetPhase = "pending" | "ready" | "failed" | "missing";
+
+/**
+ * The same decision for a surface showing ONE thing — a profile, a conversation —
+ * where "empty" is not a state but an answer: *this does not exist*.
+ *
+ * `loadedFor` is the target the current knowledge belongs to. Until it matches the
+ * target on screen, nothing is known yet, so the answer is `pending` and never
+ * `missing`. That distinction is the whole function: without it, the frame between
+ * a navigation and the effect that fetches tells the reader the person they just
+ * tapped does not exist — and it says so on every profile view, because effects run
+ * after paint.
+ */
+export function targetPhase(state: {
+  loadedFor: string | null;
+  target: string | null;
+  ready: boolean;
+  failed: boolean;
+  loading?: boolean;
+}): TargetPhase {
+  if (!state.target) return "missing";
+  if (state.loadedFor !== state.target) return "pending";
+  // Content beats a spinner, here as in loadPhase: a refresh of the profile already
+  // on screen — after a follow, say — must not replace it with a skeleton.
+  if (state.ready) return "ready";
+  // Nothing on screen and a retry in flight: pending, not the failure it is retrying
+  // and certainly not "missing", which is an answer only a finished load can give.
+  if (state.loading) return "pending";
+  if (state.failed) return "failed";
+  return "missing";
 }
 
 /** Placeholder shapes, keyed by the surface they stand in for. */

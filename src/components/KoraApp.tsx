@@ -75,7 +75,7 @@ import type {
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
-import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, useSlowHint } from "./LoadStates";
+import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
 import {
   DEFAULT_APPEARANCE,
@@ -450,6 +450,8 @@ export default function KoraApp() {
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const feedReqIdRef = useRef(0);
   const feedAbortRef = useRef<AbortController | null>(null);
+  /** The feed key the current `feedFailure` belongs to, if any. */
+  const feedFailedKeyRef = useRef<string | null>(null);
   // Mirror of `me` so callbacks read the latest user without re-creating themselves.
   const meRef = useRef<User | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
@@ -691,6 +693,13 @@ export default function KoraApp() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [msgsLoading, setMsgsLoading] = useState(false);
   const [msgsFailure, setMsgsFailure] = useState<NetFailure | null>(null);
+  /**
+   * Which conversation the messages on screen belong to. The pane compares it with
+   * the open chat before trusting what it is holding: without that, the frame
+   * between opening a chat and the effect that fetches it renders the *previous*
+   * chat's messages, or claims a brand-new conversation has no messages in it.
+   */
+  const [msgsLoadedFor, setMsgsLoadedFor] = useState<string | null>(null);
   /** Which conversation `messages` currently holds, and which load is newest. */
   const msgsConvRef = useRef<string | null>(null);
   const msgsReqIdRef = useRef(0);
@@ -710,7 +719,27 @@ export default function KoraApp() {
   const [profileFailure, setProfileFailure] = useState<NetFailure | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [profilePostsFailure, setProfilePostsFailure] = useState<NetFailure | null>(null);
+  /**
+   * Which username the profile knowledge on screen actually belongs to.
+   *
+   * Without this the view cannot tell "we have not asked yet" from "we asked and
+   * there is nobody there" — and since the fetch is fired from an effect, which
+   * runs after paint, the first frame of *every* profile navigation answered
+   * "We couldn't find that profile" for a person who exists. Tapping your own
+   * avatar is the most common navigation in the app, so that frame was not rare.
+   */
+  const [profileLoadedFor, setProfileLoadedFor] = useState<string | null>(null);
+  const profileLoadedForRef = useRef<string | null>(null);
+  const profileReqIdRef = useRef(0);
   const profileSlow = useSlowHint(profileLoading);
+  /** Nothing is "not found" until a load for *this* username has finished. */
+  const profilePhase = targetPhase({
+    loadedFor: profileLoadedFor,
+    target: profileUsername,
+    ready: Boolean(profileData),
+    failed: Boolean(profileFailure),
+    loading: profileLoading,
+  });
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   // Settings is a hub, so the shell remembers which page is open. Kept on the shell
   // rather than inside the hub because the wallet lives in the shell's own JSX (it
@@ -1148,6 +1177,14 @@ export default function KoraApp() {
       setLoadingPosts(true);
     }
     setFeedRefreshing(true);
+    // A failure describes the feed key it happened on. Carrying it into another tab
+    // would label that tab's cached posts as stale before anything was asked of it;
+    // clearing it on every attempt at the *same* key would make the strip blink each
+    // time the reader retries. So it is dropped only when the key changes.
+    if (feedFailedKeyRef.current !== cacheKey) {
+      feedFailedKeyRef.current = null;
+      setFeedFailure(null);
+    }
     // A tab switch must not inherit the previous tab's cursor.
     feedCursorRef.current = null;
     setHasMore(false);
@@ -1176,6 +1213,7 @@ export default function KoraApp() {
       if (res.ok) {
         const data = await res.json();
         if (reqId !== feedReqIdRef.current) return;
+        feedFailedKeyRef.current = null;
         setFeedFailure(null);
         const fresh: Post[] = data.posts || [];
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
@@ -1195,7 +1233,10 @@ export default function KoraApp() {
         // to load, so it now renders as one — unless the status is an answer
         // (401/403), which the auth flow owns rather than this panel.
         const failure = httpFailure(res.status);
-        if (failure) setFeedFailure(failure);
+        if (failure) {
+          feedFailedKeyRef.current = cacheKey;
+          setFeedFailure(failure);
+        }
       }
     } catch (err) {
       // Superseded by a newer load, or unmounted: the newer request owns the
@@ -1204,6 +1245,7 @@ export default function KoraApp() {
       if (reqId !== feedReqIdRef.current) return;
       // Cached posts stay on screen — losing them because a refresh failed would
       // be worse than showing last-known content and saying it isn't current.
+      feedFailedKeyRef.current = cacheKey;
       setFeedFailure(failureOf(err));
     } finally {
       if (reqId === feedReqIdRef.current) {
@@ -1943,7 +1985,13 @@ export default function KoraApp() {
   }, []);
 
   const loadConversations = useCallback(async () => {
-    if (!me) return;
+    // Declining to load is not the same as loading. Without this the flag keeps the
+    // value it was initialised with, and a list that is ever rendered for a signed-out
+    // visitor shows a skeleton that no request will ever replace.
+    if (!me) {
+      setConvsLoading(false);
+      return;
+    }
     const cached = cacheGet<Conversation[]>("conversations", []);
     if (cached.length > 0) setConversations(cached);
     setConvsLoading(true);
@@ -1977,11 +2025,22 @@ export default function KoraApp() {
     msgsAbortRef.current = controller;
 
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
+    const switching = msgsConvRef.current !== convId;
     if (cached.length > 0) setMessages(cached);
-    else if (msgsConvRef.current !== convId) setMessages([]);
+    else if (switching) setMessages([]);
+    // A failure belongs to the conversation it happened on. Carried into the next
+    // one it would explain the wrong chat's blank pane — and clearing it on every
+    // attempt instead would make the strip blink on each 3.5s poll, so it is cleared
+    // exactly when the reader moves to a different conversation.
+    if (switching) setMsgsFailure(null);
     msgsConvRef.current = convId;
+    // From this moment whatever is on screen is about this conversation — cached,
+    // or deliberately empty — so the pane may render it.
+    setMsgsLoadedFor(convId);
     setMsgsLoading(true);
-    setMsgsFailure(null);
+    // The failure is cleared on success only. An open chat is polled every 3.5s, and
+    // clearing it at the start of each attempt would make a "not updating" strip
+    // blink on and off for as long as the connection is down.
     try {
       const res = await fetchWithTimeout(`/api/conversations/${convId}/messages`, { signal: controller.signal });
       if (reqId !== msgsReqIdRef.current) return;
@@ -2007,10 +2066,21 @@ export default function KoraApp() {
   }, []);
 
   const loadProfile = useCallback(async (username: string) => {
+    const reqId = ++profileReqIdRef.current;
     setProfileLoading(true);
     setProfileFailure(null);
     setProfileMissing(false);
     setProfilePostsFailure(null);
+    // Moving to a different person invalidates everything on screen. Keeping the
+    // previous profile would be worse than a skeleton: a 404 for the new target
+    // leaves the old data in place, and the phase would then call that "ready" and
+    // render somebody else's profile under the new name.
+    if (profileLoadedForRef.current !== username) {
+      profileLoadedForRef.current = null;
+      setProfileLoadedFor(null);
+      setProfileData(null);
+      setProfilePosts([]);
+    }
     try {
       // allSettled, not all: the header and the posts are two requests, and one
       // timing out should not take the other's content down with it.
@@ -2019,6 +2089,7 @@ export default function KoraApp() {
         fetchWithTimeout(`/api/feed?username=${encodeURIComponent(username)}`),
       ]);
 
+      if (reqId !== profileReqIdRef.current) return;
       if (profile.status === "fulfilled") {
         const res = profile.value;
         if (res.status === 404) {
@@ -2048,7 +2119,13 @@ export default function KoraApp() {
         setProfilePostsFailure(failureOf(posts.reason));
       }
     } finally {
-      setProfileLoading(false);
+      if (reqId === profileReqIdRef.current) {
+        setProfileLoading(false);
+        // The load for this username has finished, whatever it found. Only now may
+        // the view say "ready" or "missing" about it.
+        profileLoadedForRef.current = username;
+        setProfileLoadedFor(username);
+      }
     }
   }, []);
 
@@ -4454,7 +4531,11 @@ export default function KoraApp() {
                   <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
                     {/* Statuses still arriving: rings the shape of the ones that are
                         coming, so the rail keeps its height instead of collapsing. */}
-                    {storiesLoading && storyGroups.length === 0 ? (
+                    {/* Gated on `stories`, not `storyGroups`: the groups exclude the
+                        reader's own statuses, so somebody whose only status is their own
+                        would watch placeholder rings appear on every load and resolve
+                        into nothing. */}
+                    {storiesLoading && stories.length === 0 ? (
                       <Skeleton rows={4} shape="avatar" label="Loading statuses" />
                     ) : null}
                     {/* My Status: my own 24h status lives inside this circle (never as a separate item) */}
@@ -4939,6 +5020,7 @@ export default function KoraApp() {
               messages={messages}
               messagesLoading={msgsLoading}
               messagesFailure={msgsFailure}
+              messagesLoadedFor={msgsLoadedFor}
               onReloadConversations={loadConversations}
               onReloadMessages={loadMessages}
               onRequireLogin={() => setAuthModal("login")}
@@ -5133,14 +5215,14 @@ export default function KoraApp() {
 
           {/* PROFILE VIEW — loading, failed, or genuinely absent. Each says what
               it is; none of them is a blank screen. */}
-          {view === "profile" && !profileData ? (
-            profileLoading ? (
+          {view === "profile" && profilePhase !== "ready" ? (
+            profilePhase === "pending" ? (
               <div className="space-y-4 py-2">
                 <Skeleton rows={1} shape="card" label="Loading this profile" rowClassName="h-44" />
                 <Skeleton rows={3} shape="card" label="Loading posts" />
                 <SlowHint visible={profileSlow} />
               </div>
-            ) : profileFailure ? (
+            ) : profilePhase === "failed" ? (
               <LoadFailed
                 reason={profileFailure}
                 onRetry={profileUsername ? () => void loadProfile(profileUsername) : null}
@@ -5168,7 +5250,7 @@ export default function KoraApp() {
             )
           ) : null}
 
-          {view === "profile" && profileData && (
+          {view === "profile" && profilePhase === "ready" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
                 <div className="h-32 bg-gradient-to-r from-[#075e54] via-[#128c7e] to-[#00a884] relative overflow-hidden">
@@ -5235,7 +5317,12 @@ export default function KoraApp() {
                             onClick={async () => {
                               if (!me) return setAuthModal("login");
                               await fetch(`/api/users/${profileData.username}/follow`, { method: "POST" });
-                              void loadProfile(profileData.username);
+                              // Refresh the target that is on screen. Recording the load
+                              // against `profileData.username` instead would strand the view
+                              // in "pending" whenever the two differ — a deep link with
+                              // different casing is enough — because the phase only trusts
+                              // knowledge filed under the name being looked at.
+                              void loadProfile(profileUsername || profileData.username);
                             }}
                             className={`px-4 py-1.5 rounded-xl text-xs font-semibold ${
                               profileData.is_following || profileData.follow_requested
@@ -5265,7 +5352,7 @@ export default function KoraApp() {
                               if (!me) return setAuthModal("login");
                               await fetch(`/api/users/${profileData.username}/block`, { method: "POST" });
                               showToast(profileData.is_blocked ? "User unblocked" : "User blocked");
-                              void loadProfile(profileData.username);
+                              void loadProfile(profileUsername || profileData.username);
                             }}
                             className="px-3 py-1.5 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold"
                           >
@@ -9194,6 +9281,11 @@ export default function KoraApp() {
                   type="button"
                   onClick={() => {
                     setTipModal(null);
+                    // Named, or the profile view has no target to load: it used to
+                    // arrive here with whatever username was left over, or none, and
+                    // now that the view distinguishes "unknown" from "absent" an
+                    // unnamed target has nothing to show.
+                    if (me) setProfileUsername(me.username);
                     setView("profile");
                     showToast("Fund your wallet to tip creators");
                   }}

@@ -32,7 +32,15 @@ const React = (await import("react")).default;
 const { renderToStaticMarkup } = await import("react-dom/server");
 const h = React.createElement;
 
-const { loadPhase, Skeleton, SlowHint, LoadFailed, StaleStrip } = await import("../src/components/LoadStates.tsx");
+const {
+  loadPhase,
+  isStale,
+  targetPhase,
+  Skeleton,
+  SlowHint,
+  LoadFailed,
+  StaleStrip,
+} = await import("../src/components/LoadStates.tsx");
 const {
   fetchWithTimeout,
   NetError,
@@ -110,13 +118,20 @@ say("loadPhase: the four states, exhaustively");
 const TRUTH = [
   // loading, failed, count → phase
   [true, false, 0, "loading"],
-  [true, false, 5, "loading"],
-  [true, true, 0, "loading"], // a retry in flight is loading, not failed
-  [true, true, 5, "loading"],
   [false, true, 0, "failed"], // the case that used to render "no posts yet"
-  [false, true, 5, "failed"], // stale data plus a failed refresh is still failed
+  [true, true, 0, "loading"], // a retry in flight is loading, not failed
   [false, false, 0, "empty"],
   [false, false, 5, "ready"],
+  // Content on screen outranks everything below it. These three rows are the
+  // regression: the first version of this function returned "loading" / "failed" for
+  // them, so a refresh emptied the screen. This app polls an open chat every 3.5s
+  // and reloads the chat list on every send, every read receipt and every edit,
+  // which turned that into a reader's own messages being replaced by placeholders
+  // several times a minute — reported as "UI misbehaving for existing users",
+  // because only users who *have* conversations could see it.
+  [true, false, 5, "ready"],
+  [true, true, 5, "ready"],
+  [false, true, 5, "ready"],
 ];
 for (const [loading, failedFlag, count, want] of TRUTH) {
   check(`loading=${loading} failed=${failedFlag} count=${count} → ${want}`, () =>
@@ -124,8 +139,87 @@ for (const [loading, failedFlag, count, want] of TRUTH) {
   );
 }
 
+check("a refresh never empties a screen that has content", () => {
+  for (const count of [1, 5, 200]) {
+    for (const loading of [true, false]) {
+      for (const failed of [true, false]) {
+        assert.equal(
+          loadPhase({ loading, failed, count }),
+          "ready",
+          `count=${count} loading=${loading} failed=${failed}`
+        );
+      }
+    }
+  }
+});
+
+check("knowledge about a different target counts as nothing known yet", () => {
+  // Opening chat B while `messages` still holds chat A: not "ready" (that is the
+  // wrong data), and not "empty" (a claim about a chat nobody has asked about).
+  assert.equal(loadPhase({ loading: false, failed: false, count: 12, wrongTarget: true }), "loading");
+  assert.equal(loadPhase({ loading: false, failed: false, count: 0, wrongTarget: true }), "loading");
+});
+
+check("wrongTarget outranks content, because that content is the wrong content", () => {
+  assert.equal(loadPhase({ loading: false, failed: false, count: 40, wrongTarget: false }), "ready");
+  assert.equal(loadPhase({ loading: false, failed: false, count: 40, wrongTarget: true }), "loading");
+});
+
 check("a failed load with nothing cached is never 'empty'", () => {
   assert.notEqual(loadPhase({ loading: false, failed: true, count: 0 }), "empty");
+});
+
+say("isStale: what a refresh gets instead of a takeover");
+
+check("a refresh in flight does not change what belongs on screen", () => {
+  // The property the removed `isRefreshing` helper described, asserted directly: a
+  // load in flight over content is still `ready`. There is deliberately no exported
+  // predicate for it, because nothing renders one — a helper with no caller is dead
+  // weight in the bundle and a promise the UI does not keep.
+  assert.equal(loadPhase({ loading: true, failed: false, count: 5 }), "ready");
+  assert.equal(loadPhase({ loading: true, failed: false, count: 0 }), "loading");
+});
+
+check("content is stale only when a refresh failed and there is content", () => {
+  assert.equal(isStale({ failed: true, count: 5 }), true);
+  assert.equal(isStale({ failed: true, count: 0 }), false, "nothing on screen is a failure, not staleness");
+  assert.equal(isStale({ failed: false, count: 5 }), false);
+});
+
+check("staleness and a load in flight can both be true, and content still wins", () => {
+  const state = { loading: true, failed: true, count: 8 };
+  assert.equal(isStale({ failed: state.failed, count: state.count }), true);
+  assert.equal(loadPhase(state), "ready");
+});
+
+say("targetPhase: 'we have not asked yet' is not 'it does not exist'");
+
+const TARGET_TRUTH = [
+  // loadedFor, target, ready, failed, loading → phase
+  [null, "amara", false, false, false, "pending"], // the frame before the effect runs
+  [null, "amara", false, false, true, "pending"],
+  ["tunde", "amara", false, false, false, "pending"], // knowledge about someone else
+  ["tunde", "amara", true, false, false, "pending"], // a stale profile is not this one
+  ["amara", "amara", true, false, false, "ready"],
+  ["amara", "amara", true, true, true, "ready"], // content beats a spinner on a retry
+  ["amara", "amara", false, true, false, "failed"],
+  ["amara", "amara", false, true, true, "pending"], // retrying: not the failure it retries
+  ["amara", "amara", false, false, false, "missing"], // asked, and nobody is there
+  [null, null, false, false, false, "missing"], // no target to ask about
+];
+for (const [loadedFor, target, ready, failed, loading, want] of TARGET_TRUTH) {
+  check(
+    `loadedFor=${loadedFor} target=${target} ready=${ready} failed=${failed} loading=${loading} → ${want}`,
+    () => assert.equal(targetPhase({ loadedFor, target, ready, failed, loading }), want)
+  );
+}
+
+check("a target nobody has asked about is never 'missing'", () => {
+  // The profile flash: effects run after paint, so every navigation has a frame
+  // where nothing has been asked yet. It must not claim the person is absent —
+  // tapping your own avatar is the most common navigation in the app.
+  assert.notEqual(targetPhase({ loadedFor: null, target: "amara", ready: false, failed: false }), "missing");
+  assert.equal(targetPhase({ loadedFor: "amara", target: "amara", ready: false, failed: false }), "missing");
 });
 
 check("the phase decision covers every combination", () => {
@@ -515,6 +609,181 @@ check("a server failure renders differently from a dropped connection", () => {
   assert.match(network, /cloud-off/);
 });
 
+/* ── the chat surfaces, under the refreshes ordinary use produces ─────────── */
+
+// The reported bug, reproduced against the real component rather than the
+// primitive: an open chat is polled every 3.5s and the conversation list is
+// reloaded on every send, read receipt and edit. When `loadPhase` let a load in
+// flight outrank content that was already on screen, each of those replaced the
+// reader's own messages with placeholders. Measured before the fix: the list row
+// vanished (`listRowVisible: false`), the unread badge went with it, and nine
+// skeleton rows took over the pane.
+//
+// Only a user who *has* conversations could see any of it, which is why an
+// empty-state-focused suite sailed through it.
+
+say("Chat surfaces: a refresh must not take the screen over");
+
+const CHAT_ME = { id: "u1", username: "amara_dev", display_name: "Amara", avatar_url: "", role: "user" };
+const CONV = {
+  id: "c1",
+  peer_name: "Tunde",
+  peer_username: "tunde_creates",
+  peer_avatar: "",
+  is_group: 0,
+  last_message: "See you at 6",
+  last_message_at: Date.now(),
+  unread_count: 2,
+  title: "",
+  participants: "",
+  member_count: 2,
+  message_count: 12,
+  last_message_mime: "",
+};
+const MSG = {
+  id: "m1",
+  sender_id: "u2",
+  content: "Hello from Tunde",
+  created_at: Date.now(),
+  media_url: "",
+  media_mime: "",
+  is_system: 0,
+  is_deleted: 0,
+  reactions: "",
+  pinned_at: 0,
+};
+
+const WhatsAppChat = (await import("../src/components/WhatsAppChat.tsx")).default;
+
+const CHAT_BASE = {
+  me: CHAT_ME,
+  dark: false,
+  dataSaver: false,
+  conversations: [CONV],
+  activeConvId: "c1",
+  setActiveConvId: () => {},
+  messages: [MSG],
+  messagesLoadedFor: "c1",
+  onReloadConversations: () => {},
+  onReloadMessages: () => {},
+  onRequireLogin: () => {},
+  showToast: () => {},
+  conversationsFailure: null,
+  messagesFailure: null,
+  conversationsLoading: false,
+  messagesLoading: false,
+};
+
+/**
+ * "See you at 6" appears only in a conversation-list row (the last-message
+ * preview) and "Hello from Tunde" only in a message bubble, so each is an
+ * unambiguous marker for "that content is still on screen".
+ */
+function paintChat(overrides) {
+  const html = render(h(WhatsAppChat, { ...CHAT_BASE, ...overrides }));
+  return {
+    html,
+    listRow: html.includes("See you at 6"),
+    bubble: html.includes("Hello from Tunde"),
+    skeletons: (html.match(/animate-pulse/g) || []).length,
+    live: (html.match(/aria-label="Loading[^"]*"/g) || []),
+    stale: html.includes("Showing the last copy that loaded"),
+    emptyChat: html.includes("No messages in this conversation yet"),
+    noChats: html.includes("No conversations yet"),
+    retry: html.includes("Try again"),
+  };
+}
+
+const idle = paintChat({});
+check("with everything loaded, both lists show their content", () => {
+  assert.equal(idle.listRow, true, "the conversation row is missing");
+  assert.equal(idle.bubble, true, "the message bubble is missing");
+  assert.equal(idle.skeletons, 0, "a loaded chat should have no placeholders");
+  assert.deepEqual(idle.live, [], "a loaded chat should announce no loading");
+});
+
+const refreshing = paintChat({ conversationsLoading: true, messagesLoading: true });
+check("a refresh in flight leaves the reader's own content on screen", () => {
+  assert.equal(refreshing.listRow, true, "the conversation list was replaced by a skeleton");
+  assert.equal(refreshing.bubble, true, "the messages were replaced by a skeleton");
+  assert.deepEqual(refreshing.live, [], "a refresh must not announce 'Loading…' over content that is visible");
+});
+
+check("a refresh injects no placeholders at all", () => {
+  // Before the fix this was 9: five for the list, four above the open conversation,
+  // on a poll that runs every 3.5 seconds.
+  assert.equal(refreshing.skeletons, 0, `${refreshing.skeletons} skeleton rows during a routine refresh`);
+});
+
+// The two cold loads are separate fixtures: with no conversations there is no
+// active chat, so the message pane is not rendered at all and cannot be asserted on.
+const coldList = paintChat({ conversations: [], conversationsLoading: true });
+check("a cold chat list shows placeholders, not 'no conversations'", () => {
+  assert.ok(coldList.skeletons >= 5, `expected list skeletons, saw ${coldList.skeletons}`);
+  assert.ok(coldList.live.includes('aria-label="Loading your chats"'), "the list does not announce its load");
+  assert.equal(coldList.noChats, false, "a cold load claims there are no conversations");
+});
+
+const coldPane = paintChat({ messages: [], messagesLoading: true });
+check("a cold message pane shows placeholders, not 'no messages yet'", () => {
+  assert.ok(coldPane.skeletons >= 4, `expected pane skeletons, saw ${coldPane.skeletons}`);
+  assert.ok(coldPane.live.includes('aria-label="Loading this conversation"'), "the pane does not announce its load");
+  assert.equal(coldPane.emptyChat, false, "a cold load claims the conversation is empty");
+  assert.equal(coldPane.listRow, true, "loading the pane must not disturb the list");
+});
+
+const staleChat = paintChat({ conversationsFailure: "offline", messagesFailure: "timeout" });
+check("a failed refresh keeps the content and says it may not be current", () => {
+  assert.equal(staleChat.listRow, true, "the list was taken away because a refresh failed");
+  assert.equal(staleChat.bubble, true, "the messages were taken away because a refresh failed");
+  assert.equal(staleChat.stale, true, "nothing tells the reader the content is last-known");
+  assert.ok((staleChat.html.match(/Showing the last copy that loaded/g) || []).length >= 2, "both surfaces should be labelled");
+});
+
+check("the conversation's stale strip sits outside its scroller", () => {
+  // The pane auto-scrolls to the newest message, so a strip placed at the top of the
+  // message list is scrolled out of sight the moment it appears — which is exactly
+  // when it matters. It has to be pinned above the scrolling region.
+  const strip = staleChat.html.lastIndexOf("Showing the last copy that loaded");
+  const scroller = staleChat.html.indexOf("overscroll-contain");
+  assert.ok(scroller > -1, "the message scroller is not in the markup");
+  assert.ok(strip > -1, "no stale strip rendered");
+  // The list's own strip is inside its (short, non-auto-scrolled) container; the
+  // conversation's must come after the scroller opens, i.e. be the pinned one.
+  const first = staleChat.html.indexOf("Showing the last copy that loaded");
+  assert.ok(first < scroller, "the chat-list strip should sit above its own list");
+  assert.ok(strip !== first, "only one strip rendered — expected one per surface");
+});
+
+const failedCold = paintChat({ conversations: [], messages: [], conversationsFailure: "network", messagesFailure: "network" });
+check("a failed first load offers a reason and a retry, not an empty claim", () => {
+  assert.equal(failedCold.noChats, false, "a failed load claims there are no conversations");
+  assert.equal(failedCold.emptyChat, false, "a failed load claims the chat is empty");
+  assert.equal(failedCold.retry, true, "no way to try again");
+  assert.match(failedCold.html, /role="alert"/);
+});
+
+const wrongChat = paintChat({ messagesLoadedFor: "c0" });
+check("messages belonging to another conversation are never rendered", () => {
+  // The frame between opening chat c1 and the effect that fetches it still holds
+  // c0's messages. Rendering them puts one person's words under another's name.
+  assert.equal(wrongChat.bubble, false, "the previous conversation's messages are on screen");
+  assert.ok(wrongChat.skeletons > 0, "the pane should be loading the right conversation");
+  assert.equal(wrongChat.emptyChat, false, "it claimed the new chat is empty instead of loading it");
+});
+
+const emptyChat = paintChat({ messages: [], messagesLoading: false, messagesFailure: null });
+check("a conversation that really is empty says so, and only then", () => {
+  assert.equal(emptyChat.emptyChat, true);
+  assert.equal(emptyChat.listRow, true, "the list should be untouched by the empty pane");
+});
+
+const signedOut = render(h(WhatsAppChat, { ...CHAT_BASE, me: null }));
+check("a signed-out visitor is invited in, not shown a spinner that never ends", () => {
+  assert.match(signedOut, /Sign in to Chat/);
+  assert.doesNotMatch(signedOut, /animate-pulse/, "the signed-out card should not be loading anything");
+});
+
 /* ── the real first paint ────────────────────────────────────────────────── */
 
 // Everything above renders the primitives in isolation. This renders the actual
@@ -716,6 +985,57 @@ check("the feed keeps cached posts when a refresh fails", () => {
   assert.doesNotMatch(body, /setPosts\(\[\]\)[\s\S]{0,400}failureOf/, "a failure clears the cached feed");
 });
 
+check("a chat's failure does not follow the reader into the next chat", () => {
+  const body = loaderBody(APP, "loadMessages");
+  assert.match(body, /const switching = msgsConvRef\.current !== convId/, "no notion of moving between chats");
+  assert.match(body, /if \(switching\) setMsgsFailure\(null\)/, "one chat's failure explains the next chat's blank pane");
+  assert.doesNotMatch(
+    body,
+    /setMsgsLoading\(true\);\s*setMsgsFailure\(null\)/,
+    "the failure is cleared on every attempt, so the strip blinks on each 3.5s poll"
+  );
+});
+
+check("the status rail's placeholders are gated on stories, not on other people's", () => {
+  // `storyGroups` excludes the reader's own statuses, so somebody whose only status
+  // is their own would watch rings appear on every load and resolve into nothing.
+  assert.match(APP, /storiesLoading && stories\.length === 0/);
+  assert.doesNotMatch(APP, /storiesLoading && storyGroups\.length === 0/);
+});
+
+check("the profile body renders only for the person being looked at", () => {
+  assert.match(APP, /view === "profile" && profilePhase !== "ready" \?/, "no phase-driven states");
+  assert.match(APP, /view === "profile" && profilePhase === "ready" && profileData &&/, "the body still trusts profileData alone");
+  assert.match(APP, /profileLoadedFor,/, "nothing records which profile the knowledge belongs to");
+});
+
+check("a follow or a block refreshes the profile that is on screen", () => {
+  assert.doesNotMatch(
+    APP,
+    /loadProfile\(profileData\.username\)/,
+    "files the load under a name that may not be the target on screen, which strands the view in pending"
+  );
+  assert.match(APP, /loadProfile\(profileUsername \|\| profileData\.username\)/);
+});
+
+check("the wallet shortcut names the profile it opens", () => {
+  const at = APP.indexOf("Fund your wallet to tip creators");
+  assert.ok(at > -1, "the wallet shortcut moved");
+  const before = APP.slice(Math.max(0, at - 600), at);
+  assert.match(before, /setProfileUsername\(me\.username\)/, "it opens the profile view with no target to load");
+});
+
+check("a declined load does not leave a spinner running", () => {
+  const body = loaderBody(APP, "loadConversations");
+  assert.match(body, /if \(!me\) \{\s*setConvsLoading\(false\);/, "signing out leaves the list loading forever");
+});
+
+check("a feed failure is filed under the tab it happened on", () => {
+  const body = loaderBody(APP, "loadFeed");
+  assert.match(body, /feedFailedKeyRef\.current !== cacheKey/, "the previous tab's failure labels this tab's cached posts");
+  assert.match(body, /feedFailedKeyRef\.current = cacheKey/, "the failure is not attributed to a key, so it blinks on retry");
+});
+
 check("switching chats cannot leave the previous conversation on screen", () => {
   const body = loaderBody(APP, "loadMessages");
   assert.match(body, /msgsConvRef/, "no record of which conversation is on screen");
@@ -780,6 +1100,49 @@ check("the connection banner listens to requests, not only to navigator.onLine",
 check("a search with no hits is not reported as having no chats", () => {
   assert.match(CHAT, /filter\.trim\(\) \?/, "a filtered-empty list still claims there are no conversations");
   assert.match(CHAT, /Nothing matches/, "no copy for an unmatched search");
+});
+
+/* ── the shared-profile page ─────────────────────────────────────────────── */
+
+// /u/<username> is reached from a shared link or a QR code, usually on a phone that
+// is mid-handover between networks. It cannot be rendered in this harness — the
+// loader resolves real files, and `next/navigation` is not one it can resolve — so
+// these are source assertions, and they are labelled as such rather than dressed up
+// as behaviour.
+
+say("Shared-profile page: source assertions (not renderable in this harness)");
+
+const PROFILE_PAGE = readFileSync(new URL("../src/app/u/[username]/page.tsx", import.meta.url), "utf8");
+const pageCode = PROFILE_PAGE.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+
+check("it cannot sit on 'Loading profile…' forever", () => {
+  assert.match(pageCode, /fetchWithTimeout\(/, "still a bare fetch, so a hang has no deadline");
+});
+
+check("a 404 is an answer and a 500 is our fault, and they are told apart", () => {
+  assert.match(pageCode, /r\.status === 404/, "no distinct handling of a genuine absence");
+  assert.match(pageCode, /httpFailure\(r\.status\)/, "non-404 statuses are not classified");
+  assert.match(pageCode, /failureOf\(/, "transport failures are not classified");
+  assert.doesNotMatch(pageCode, /throw new Error\(d\.error \|\| "Profile not found"\)/, "every status still collapses into 'not found'");
+});
+
+check("it offers a way to try again", () => {
+  assert.match(pageCode, /onRetry=\{\(\) => setAttempt\(/, "no retry");
+  assert.match(pageCode, /\[username, attempt\]\)/, "the retry does not re-run the effect");
+});
+
+check("a superseded load cannot paint over the current one", () => {
+  assert.match(pageCode, /let cancelled = false/);
+  assert.match(pageCode, /cancelled = true/);
+  assert.match(pageCode, /if \(cancelled\) return/);
+});
+
+check("its placeholders are legible on a card that is dark on every device", () => {
+  // The shared primitives follow the document theme; this card does not. Without the
+  // scoped attribute their light arms (white tiles, near-black text) land on #0b141a.
+  assert.match(pageCode, /data-kora-theme="dark"/);
+  assert.match(pageCode, /<Skeleton/);
+  assert.match(pageCode, /<LoadFailed/);
 });
 
 console.log(`\n${passed}/${passed + failed} load-state checks passed${skipped ? ` (${skipped} skipped)` : ""}`);

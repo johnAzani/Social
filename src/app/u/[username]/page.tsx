@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { BadgeCheck, Link2, Lock } from "lucide-react";
 import SocialLinkRows from "@/components/SocialLinkRows";
+import { LoadFailed, Skeleton } from "@/components/LoadStates";
+import { failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { effectiveLinks } from "@/lib/social-links";
 
 type PublicProfile = {
@@ -28,19 +30,51 @@ export default function ProfileSharePage() {
   const username = params?.username || "";
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  /** A real answer: there is no such profile. Rendered as text, not as a fault. */
   const [error, setError] = useState("");
+  /** A load that did not produce an answer, classified so the copy can be honest. */
+  const [failure, setFailure] = useState<NetFailure | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!username) return;
-    fetch(`/api/users/${encodeURIComponent(username)}`, { cache: "no-store" })
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    setFailure(null);
+    // Timed, because this page is reached from a shared link or a QR code — often on
+    // a phone that is mid-handover between networks. A bare fetch that hangs left
+    // "Loading profile…" on screen forever with nothing to tap.
+    fetchWithTimeout(`/api/users/${encodeURIComponent(username)}`, { cache: "no-store" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || "Profile not found");
+        if (cancelled) return;
+        if (r.status === 404) {
+          setError(typeof d.error === "string" && d.error ? d.error : "This profile doesn't exist.");
+          return;
+        }
+        if (!r.ok) {
+          // A 500 is not "profile not found". Every non-ok status used to be thrown
+          // into the same message, which told the reader the person did not exist
+          // when what had actually happened was that our server dropped the request.
+          const f = httpFailure(r.status);
+          if (f) setFailure(f);
+          else setError(typeof d.error === "string" && d.error ? d.error : "This profile isn't available.");
+          return;
+        }
         setProfile(d.profile as PublicProfile);
       })
-      .catch((err: Error) => setError(err.message || "Profile not found"))
-      .finally(() => setLoading(false));
-  }, [username]);
+      .catch((err: unknown) => {
+        if (cancelled || isAbort(err)) return;
+        setFailure(failureOf(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [username, attempt]);
 
   const copyLink = async () => {
     try {
@@ -57,8 +91,29 @@ export default function ProfileSharePage() {
           Kora<span className="text-emerald-400">.</span>
         </span>
 
-        {loading && <div className="py-10 text-xs text-zinc-400">Loading profile…</div>}
-        {error && <div className="py-10 text-xs text-rose-400 font-semibold">{error}</div>}
+        {/* This card is dark by design on every device, while the shared load-state
+            primitives follow the document's theme. Scoping them to a dark subtree is
+            what keeps their text and placeholders legible on it. */}
+        <div data-kora-theme="dark">
+          {loading && (
+            <div className="py-6 space-y-3">
+              {/* Centred by a wrapper: the skeleton's own row is a full-width flex
+                  box, so a justify class on the status element would do nothing. */}
+              <div className="flex justify-center">
+                <Skeleton rows={1} shape="avatar" label="Loading this profile" />
+              </div>
+              <Skeleton rows={2} shape="line" label="Loading profile details" />
+            </div>
+          )}
+          {failure && !loading && (
+            <LoadFailed
+              reason={failure}
+              onRetry={() => setAttempt((n) => n + 1)}
+              title="This profile didn't load"
+            />
+          )}
+        </div>
+        {error && !failure && <div className="py-10 text-xs text-rose-400 font-semibold">{error}</div>}
 
         {profile && (
           <>
