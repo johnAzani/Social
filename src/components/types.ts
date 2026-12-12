@@ -180,6 +180,7 @@ export interface Conversation {
   /** Whether the message heading the row is mine, and whether it has been read. */
   last_message_mine?: number;
   last_message_read?: number;
+  last_message_delivered?: number;
   /** Duration of the previewed media, for the (0:01) beside a voice note. */
   last_message_duration_ms?: number | null;
   /** The peer has a live status I have not seen: ring their face in the list. */

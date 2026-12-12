@@ -179,6 +179,18 @@ async function run() {
   const before = rowOf(await api("/api/conversations", {}, cookie));
   assert.equal(before.last_message_mine, 1, "my own message must head my row");
   assert.equal(before.last_message_read, 0, "nobody on the other side has read it yet");
+  assert.equal(before.last_message_delivered, 0, "no heartbeat on the other side yet: not delivered");
+  // Her app opens — a heartbeat, not a read. The row must move one step, not two.
+  {
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    db.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(Date.now(), "usr_amara");
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+  }
+  const mid = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(mid.last_message_delivered, 1, "their heartbeat after my message means delivered");
+  assert.equal(mid.last_message_read, 0, "a heartbeat is not a read");
   {
     // A session for the seeded recipient: googleUser() only creates fresh users, and
     // amara_dev already exists, so her session row is inserted the same way hers
@@ -205,6 +217,10 @@ async function run() {
   }
   const after = rowOf(await api("/api/conversations", {}, cookie));
   assert.equal(after.last_message_read, 1, "the recipient's read cursor must turn my tick blue");
+  assert.equal(after.last_message_delivered, 0, "read outranks delivered: one message, one state");
+  // The open chat's poll carries the live headcount, reader included.
+  const open = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.ok(Number(open.data.members_online) >= 1, "the reader's own heartbeat counts them online");
 
   // 10. Search
   const srch = await api(`/api/search?q=${encodeURIComponent("KoraTest")}`);
