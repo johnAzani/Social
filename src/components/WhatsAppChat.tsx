@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import SeeMoreText from "./SeeMoreText";
-import { LoadFailed, Skeleton, SlowHint, loadPhase, useSlowHint } from "./LoadStates";
+import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
 import {
   ArrowLeft,
@@ -100,6 +100,7 @@ export default function WhatsAppChat({
   messages,
   messagesLoading,
   messagesFailure,
+  messagesLoadedFor,
   onReloadConversations,
   onReloadMessages,
   onRequireLogin,
@@ -122,6 +123,8 @@ export default function WhatsAppChat({
   messages: Message[];
   messagesLoading: boolean;
   messagesFailure: NetFailure | null;
+  /** Which conversation `messages` belongs to — see the pane's `wrongTarget`. */
+  messagesLoadedFor: string | null;
   onReloadConversations: () => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
@@ -1086,6 +1089,12 @@ export default function WhatsAppChat({
    * these used to have a single `length === 0` branch, so a chat pane whose
    * messages failed to load was indistinguishable from a conversation nobody had
    * written in yet — and on a bad connection the pane was simply blank.
+   *
+   * Content already on screen outranks a load in flight, because both of these are
+   * refreshed constantly during ordinary use: an open chat is polled every 3.5s and
+   * the list is reloaded on every send, every read receipt and every edit. A rule
+   * that let a refresh take the screen over turned each of those into the reader's
+   * own messages being replaced by placeholders.
    */
   const convsPhase = loadPhase({
     loading: conversationsLoading,
@@ -1096,6 +1105,11 @@ export default function WhatsAppChat({
     loading: messagesLoading,
     failed: Boolean(messagesFailure),
     count: messages.length,
+    // Until the pane holds *this* conversation's messages it has nothing to show:
+    // the frame between opening a chat and the effect that fetches it still holds
+    // the previous conversation, and "no messages yet" would be a claim about a
+    // chat nobody has asked about.
+    wrongTarget: messagesLoadedFor !== activeConvId,
   });
   // Slow hints only while the pane is otherwise empty: with cached chats on
   // screen the content is its own reassurance, and a background poll stays quiet.
@@ -1188,6 +1202,11 @@ export default function WhatsAppChat({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/40">
+            {/* A refresh that failed while the list stayed on screen. The list is
+                still worth showing; it just may not be current, so say that. */}
+            {isStale({ failed: Boolean(conversationsFailure), count: filteredConvs.length }) ? (
+              <StaleStrip reason={conversationsFailure} onRetry={onReloadConversations} className="m-2" />
+            ) : null}
             {convsPhase === "loading" ? (
               <div className="p-3 space-y-2">
                 <Skeleton rows={5} shape="row" label="Loading your chats" />
@@ -1479,6 +1498,20 @@ export default function WhatsAppChat({
                 </div>
               )}
 
+              {/* A refresh that failed while the conversation stayed on screen.
+                  Pinned above the scroller rather than inside it: the pane
+                  auto-scrolls to the newest message, so a strip at the top of the
+                  list would be scrolled out of sight immediately — and "these
+                  messages are not updating" is exactly the thing that has to stay
+                  in view while it is true. */}
+              {isStale({ failed: Boolean(messagesFailure), count: messages.length }) ? (
+                <StaleStrip
+                  reason={messagesFailure}
+                  onRetry={activeConvId ? () => onReloadMessages(activeConvId) : null}
+                  className="mx-3 mb-2"
+                />
+              ) : null}
+
               {/* Messages List */}
               <div
                 ref={messagesContainerRef}
@@ -1521,6 +1554,10 @@ export default function WhatsAppChat({
                   </div>
                 ) : null}
                 {(() => {
+                  // Only this conversation's own messages. Rendering them while the
+                  // pane is in any other state is how the previous chat's messages
+                  // end up on screen under the next chat's name.
+                  if (msgsPhase !== "ready") return null;
                   let firstUnreadIdx = -1;
                   if (initialUnreadCount > 0 && messages.length > 0) {
                     let remaining = initialUnreadCount;
