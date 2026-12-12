@@ -25,7 +25,7 @@ const h = React.createElement;
 
 const chatMod = await import("../src/components/WhatsAppChat.tsx");
 const WhatsAppChat = chatMod.default;
-const { fmtListStamp, fmtDuration } = chatMod;
+const { fmtListStamp, fmtDuration, formatTyping } = chatMod;
 
 let passed = 0;
 let failed = 0;
@@ -315,6 +315,39 @@ check("until the poll reports, the header invents no number", () => {
   assert.ok(!html.includes("members ·"), "no half-written subtitle");
 });
 
+say("Typing: the other side, mid-sentence");
+
+// peerTyping is a component prop, not a conversation field, so these paint with
+// prop-level overrides — paintRow()/paintGroup() merge theirs into the row.
+const paintTyped = (over = {}) =>
+  renderToStaticMarkup(h(WhatsAppChat, { ...BASE, conversations: [conv()], ...over }));
+const paintTypedGroup = (over = {}) =>
+  renderToStaticMarkup(
+    h(WhatsAppChat, { ...BASE, conversations: [GROUP_CONV], activeConvId: "g1", messagesLoadedFor: "g1", ...over })
+  );
+
+check("a direct chat header shows typing… in the online green", () => {
+  const html = paintTyped({ peerTyping: [{ name: "Sis Sarah", mode: "text" }] });
+  assert.ok(
+    html.includes("text-emerald-400 font-semibold\">typing…<"),
+    "the typing line is missing or not in the colour that means live"
+  );
+});
+
+check("a group header says who, and recording says what", () => {
+  const typing = paintTypedGroup({ peerTyping: [{ name: "Boss Ebux", mode: "text" }] });
+  assert.ok(typing.includes(">Boss Ebux is typing…<"), "the group typing line is wrong");
+  const rec = paintTypedGroup({ peerTyping: [{ name: "Boss Ebux", mode: "recording" }] });
+  assert.ok(rec.includes(">Boss Ebux is recording audio…<"), "the recording line is wrong");
+});
+
+check("typing outranks the headcount, and silence leaves everything as it was", () => {
+  const typing = paintTypedGroup({ membersOnline: 2, peerTyping: [{ name: "Boss Ebux", mode: "text" }] });
+  assert.ok(!typing.includes("members ·"), "the headcount must yield to the typing line");
+  const quiet = paintTypedGroup({ membersOnline: 2 });
+  assert.ok(quiet.includes("2 members · 2 online"), "with no heartbeat the headcount stands");
+});
+
 say("Wiring: the list fields are computed where the data lives (source assertions)");
 
 const { readFileSync: readRoute } = await import("node:fs");
@@ -322,6 +355,8 @@ const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.
 const MSGS_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/messages/route.ts", import.meta.url), "utf8");
 const WHATSAPP = readRoute(new URL("../src/components/WhatsAppChat.tsx", import.meta.url), "utf8");
 const KORA = readRoute(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
+const PRESENCE = readRoute(new URL("../src/lib/presence.ts", import.meta.url), "utf8");
+const TYPING_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/typing/route.ts", import.meta.url), "utf8");
 
 check("the conversations query reports whose message heads the row", () => {
   assert.match(ROUTE, /as last_message_sender/, "the row's sender is not selected");
@@ -351,10 +386,28 @@ check("presence has one window, shared by the header and the online count", () =
   assert.match(MSGS_ROUTE, /Date\.now\(\) - ONLINE_WINDOW_MS/, "the count does not use the shared window");
 });
 
+check("the typing heartbeat is throttled, sent, and retired by ttl", () => {
+  assert.match(WHATSAPP, /typingSentAtRef\.current\[mode\] \|\| 0\) < 2000/, "every keystroke would become a POST");
+  assert.match(WHATSAPP, /if \(e\.target\.value\) signalTyping\("text"\)/, "the composer never signals");
+  assert.match(WHATSAPP, /const t = setInterval\(\(\) => signalTyping\("recording"\), 2000\)/, "holding the mic must keep heartbeating");
+  assert.match(PRESENCE, /TYPING_TTL_MS = 6 \* 1000/, "the ttl moved away from the shared presence module");
+  assert.match(TYPING_ROUTE, /ON CONFLICT\(conversation_id, user_id\) DO UPDATE/, "a second heartbeat must not insert a second row");
+  assert.match(TYPING_ROUTE, /Date\.now\(\) \+ TYPING_TTL_MS/, "the row must expire on its own");
+  assert.match(MSGS_ROUTE, /ts\.expires_at > \?/, "expired heartbeats must not reach the header");
+  assert.match(MSGS_ROUTE, /m\.created_at >= ts\.expires_at - \?/, "a sent message must retire the heartbeat beside it");
+  assert.match(KORA, /setPeerTyping\(\[\]\);/, "a failed or dead poll must drop the indicator");
+});
+
 check("the poll carries the headcount and the switch clears it", () => {
   assert.match(KORA, /if \(typeof data\.members_online === "number"\) setMembersOnline\(data\.members_online\)/);
   assert.match(KORA, /if \(switching\) setMembersOnline\(null\)/, "a stale count could label the next group");
   assert.match(KORA, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
+});
+
+check("typing arrives on the poll and leaves on the switch", () => {
+  assert.match(KORA, /if \(Array\.isArray\(data\.typing\)\) setPeerTyping\(data\.typing\)/);
+  assert.match(KORA, /if \(switching\) setPeerTyping\(\[\]\)/, "the next chat would inherit this chat's typist");
+  assert.match(KORA, /api\/conversations\/\$\{activeConvId\}\/typing/, "the heartbeat has nowhere to go");
 });
 
 check("the ring is an unviewed live status, asked per peer", () => {

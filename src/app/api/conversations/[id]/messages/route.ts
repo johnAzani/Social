@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
-import { ONLINE_WINDOW_MS } from "@/lib/presence";
+import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 import { logEvent } from "@/lib/analytics";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
@@ -96,10 +96,33 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     };
   });
 
+  // Live typing/recording heartbeats from everyone but the reader. Expiry is
+  // checked here, at read time, so an abandoned indicator cleans itself up on the
+  // next poll instead of needing a sweep.
+  const typers = await db.all<{ name: string; mode: string }>(
+    // A heartbeat whose sender has since SENT is a stale heartbeat: the message
+    // arrival is the stronger signal, and "typing…" beside a message that already
+    // landed is the indicator overstaying by the whole ttl.
+    `SELECT ts.mode, u.display_name as name FROM typing_state ts
+       JOIN users u ON u.id = ts.user_id
+      WHERE ts.conversation_id = ? AND ts.user_id != ? AND ts.expires_at > ?
+        AND NOT EXISTS (
+          SELECT 1 FROM messages m
+           WHERE m.conversation_id = ts.conversation_id
+             AND m.sender_id = ts.user_id
+             AND m.created_at >= ts.expires_at - ?)
+      ORDER BY ts.expires_at DESC`,
+    id,
+    user.id,
+    Date.now(),
+    TYPING_TTL_MS
+  );
+
   return NextResponse.json({
     messages: enriched,
     prev_last_read_at: prevLastReadAt,
     members_online: Number(onlineRow?.n || 0),
+    typing: typers || [],
   });
 }
 
