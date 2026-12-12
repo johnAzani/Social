@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
+import { MAX_AD_AUDIO_SECONDS, MAX_AD_VIDEO_SECONDS, maxAdSecondsFor } from "@/lib/ad-limits";
 import {
   Gift,
   Home,
@@ -203,6 +204,49 @@ type StoryViewer = {
   avatar_url: string;
   viewed_at: number;
 };
+
+/**
+ * Read a media file's length in the browser before uploading it.
+ *
+ * A courtesy, not the gate: the server measures the file's own container and
+ * refuses an over-long creative there, because a length the client reports is a
+ * length the client could invent. What this buys is that an advertiser hears
+ * "too long" immediately instead of after an upload that was never going to be
+ * accepted. A file the browser cannot decode resolves to null and is left for
+ * the server to judge.
+ */
+function readLocalDurationMs(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    let url = "";
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const el = document.createElement(file.type.startsWith("audio/") ? "audio" : "video");
+    const finish = (ms: number | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      el.removeAttribute("src");
+      if (url) URL.revokeObjectURL(url);
+      resolve(ms);
+    };
+    try {
+      url = URL.createObjectURL(file);
+    } catch {
+      finish(null);
+      return;
+    }
+    el.preload = "metadata";
+    el.onloadedmetadata = () => {
+      const secs = Number(el.duration);
+      finish(Number.isFinite(secs) && secs > 0 ? Math.round(secs * 1000) : null);
+    };
+    el.onerror = () => finish(null);
+    timer = setTimeout(() => finish(null), 5000);
+    el.src = url;
+  });
+}
 
 function timeAgo(ts: number): string {
   const diff = Math.max(1, Math.floor((Date.now() - ts) / 1000));
@@ -1850,6 +1894,9 @@ export default function KoraApp() {
     format: string;
     status: string;
     headline: string;
+    /** GET /api/admin/ads selects c.*, so the creative columns are always present. */
+    creative_type: string;
+    creative_url: string;
     budget_cents: number;
     spent_cents: number;
     cpv_cents: number;
@@ -1862,6 +1909,8 @@ export default function KoraApp() {
     owner_username?: string | null;
     rejection_reason?: string;
     refunded_cents?: number;
+    /** Measured length of the creative in ms; absent or 0 when not measured. */
+    creative_duration_ms?: number;
   }
   const [adminAds, setAdminAds] = useState<AdminAdCampaign[]>([]);
   const [adForm, setAdForm] = useState({
@@ -2378,11 +2427,26 @@ export default function KoraApp() {
 
   const uploadAdCreative = useCallback(
     async (file: File, kind: "image" | "video" | "audio") => {
+      // Length is checked here for speed and again on the server for truth. The
+      // cap only exists for media that has a length, so images go straight up.
+      const maxSeconds = maxAdSecondsFor(kind);
+      if (maxSeconds !== null) {
+        const ms = await readLocalDurationMs(file);
+        if (ms !== null && Math.ceil(ms / 1000) > maxSeconds) {
+          showToast(
+            `${kind === "video" ? "Video" : "Audio"} ads run ${maxSeconds} seconds at most — this one is ${fmtVoiceTime(ms / 1000)}. Trim it and upload again.`
+          );
+          return;
+        }
+      }
       setMyAdUploading(true);
       try {
         const fd = new FormData();
         fd.append("file", file);
-        fd.append("purpose", kind === "audio" ? "voice" : "post");
+        // Its own surface, not "post"/"voice": the server applies the ad
+        // duration cap to this purpose, and admins can switch ad uploads off
+        // without touching ordinary posts or voice notes.
+        fd.append("purpose", "ad");
         const res = await fetch("/api/media/upload", { method: "POST", body: fd });
         const d = (await res.json().catch(() => ({}))) as { asset?: { url?: string; mimeType?: string }; error?: string };
         if (!res.ok || !d.asset?.url) {
@@ -6298,12 +6362,22 @@ export default function KoraApp() {
                     <div />
                   )}
                   {adForm.format !== "sponsored_poll" && (
-                    <input
-                      value={adForm.creative_url}
-                      onChange={(e) => setAdForm((f) => ({ ...f, creative_url: e.target.value }))}
-                      placeholder="Creative URL (https:// … mp4 / jpg / mp3)"
-                      className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
-                    />
+                    <>
+                      <input
+                        value={adForm.creative_url}
+                        onChange={(e) => setAdForm((f) => ({ ...f, creative_url: e.target.value }))}
+                        placeholder="Creative URL (https:// … mp4 / jpg / mp3) or /api/media/<id>"
+                        className={`col-span-2 rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
+                      />
+                      {maxAdSecondsFor(adForm.creative_type) !== null && (
+                        <p className="col-span-2 -mt-1 text-[10px] text-zinc-500">
+                          {adForm.creative_type === "video" ? "Video" : "Audio"} creatives run{" "}
+                          {maxAdSecondsFor(adForm.creative_type)}s at most. A campaign created here goes live
+                          immediately, so a link whose length cannot be read is refused rather than waved through —
+                          upload the file to Kora if its host will not say how long it is.
+                        </p>
+                      )}
+                    </>
                   )}
                   {adForm.format === "sponsored_poll" && (
                     <>
@@ -6516,6 +6590,12 @@ export default function KoraApp() {
                       const clicks = Number(c.clicks || 0);
                       const imps = Number(c.impressions || 0);
                       const ctr = imps > 0 ? ((clicks / imps) * 100).toFixed(1) : "0.0";
+                      // Length is measured from the file, so an over-cap badge here
+                      // means a creative that predates the cap (or a cap that was
+                      // later lowered). It keeps serving until somebody acts.
+                      const capSeconds = maxAdSecondsFor(c.creative_type);
+                      const lengthMs = Number(c.creative_duration_ms || 0);
+                      const overCap = capSeconds !== null && lengthMs > 0 && Math.ceil(lengthMs / 1000) > capSeconds;
                       const statusCls =
                         c.status === "active"
                           ? "bg-emerald-500/15 text-emerald-400"
@@ -6543,6 +6623,25 @@ export default function KoraApp() {
                               {c.owner_username && (
                                 <span className="text-[9px] rounded px-1.5 py-0.5 font-bold bg-sky-500/15 text-sky-400">
                                   by @{c.owner_username}
+                                </span>
+                              )}
+                              {capSeconds !== null && lengthMs > 0 && (
+                                <span
+                                  className={`text-[9px] rounded px-1.5 py-0.5 font-bold ${
+                                    overCap ? "bg-rose-500/15 text-rose-400" : "bg-zinc-800 text-zinc-300"
+                                  }`}
+                                  title={overCap ? `Over the ${capSeconds}s maximum for ${c.creative_type} ads` : `Measured from the creative file`}
+                                >
+                                  {fmtVoiceTime(lengthMs / 1000)}
+                                  {overCap ? ` · over ${capSeconds}s cap` : ""}
+                                </span>
+                              )}
+                              {capSeconds !== null && lengthMs <= 0 && (
+                                <span
+                                  className="text-[9px] rounded px-1.5 py-0.5 font-bold bg-zinc-800 text-zinc-500"
+                                  title="This creative was stored before lengths were measured"
+                                >
+                                  length not measured
                                 </span>
                               )}
                             </div>
@@ -8248,6 +8347,10 @@ export default function KoraApp() {
                       }}
                     />
                   </label>
+                  <p className="col-span-2 -mt-1 text-[10px] text-zinc-500">
+                    Video ads run {MAX_AD_VIDEO_SECONDS}s at most, audio ads {MAX_AD_AUDIO_SECONDS}s. Longer files are
+                    refused — the length is read from the file itself, not from what the player reports.
+                  </p>
                   <input
                     value={myAdForm.creative_url}
                     onChange={(e) => setMyAdForm((f) => ({ ...f, creative_url: e.target.value }))}

@@ -99,6 +99,16 @@ jobs:
       - name: Media caching suite
         run: npm run test:media
 
+      # Runs above the push suite on purpose: that step currently fails on main,
+      # and a failed step skips every step after it.
+      - name: Media duration probe suite
+        run: npm run test:duration
+
+      # Needs the running server: it uploads real containers and creates
+      # campaigns with them.
+      - name: Ad duration cap suite
+        run: npm run test:ad-duration
+
       - name: Notifications prompt suite
         run: npm run test:notif
 

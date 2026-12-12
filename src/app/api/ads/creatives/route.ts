@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
-import { scanCreative } from "@/lib/ad-policy";
+import { parseCreativeRef } from "@/lib/ad-policy";
 import { MAX_VARIANTS, ensureBaseArm, variantsForCampaign } from "@/lib/ad-variants";
+import { validateCreative } from "@/lib/ads";
 
 export const dynamic = "force-dynamic";
 
@@ -69,25 +70,33 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "That creative is already in the test" }, { status: 400 });
   }
 
-  // Same LEAN validation a new campaign gets: https, right media type, weight limits.
-  const scan = await scanCreative(creativeUrl, wantType);
-  if (!scan.ok) {
+  // Same LEAN validation a new campaign gets: media type, weight limits and the
+  // duration cap. A variant is a creative in its own right, so a link that is
+  // too long is refused here even when the campaign's own creative was fine.
+  const ref = parseCreativeRef(creativeUrl);
+  if (!ref) {
+    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
+  }
+  const verdict = await validateCreative(db, ref, wantType);
+  if (!verdict.ok) {
     return NextResponse.json(
-      { error: `Creative failed checks: ${scan.flags.join("; ") || "unreachable"}`, creative_scan: scan },
+      { error: verdict.error || "Creative failed checks", creative_scan: verdict.scan },
       { status: 400 }
     );
   }
+  const scan = verdict.scan;
 
   const id = newId("adv");
   await db.run(
-    `INSERT INTO ad_creatives (id, campaign_id, creative_type, creative_url, headline, cta_text, status, base, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?)`,
+    `INSERT INTO ad_creatives (id, campaign_id, creative_type, creative_url, headline, cta_text, status, base, duration_ms, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)`,
     id,
     camp.id,
     wantType,
-    creativeUrl,
+    ref.url,
     headline || camp.headline,
     ctaText || camp.cta_text || "Visit",
+    verdict.durationMs,
     Date.now()
   );
   return NextResponse.json({ id, variants: await variantsForCampaign(camp.id), creative_scan: scan }, { status: 201 });

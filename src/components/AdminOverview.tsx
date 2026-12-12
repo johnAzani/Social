@@ -533,7 +533,7 @@ export default function AdminOverview({
               ))}
             </div>
             <p className={`text-[10px] ${SUBTLE}`}>
-              These limits are compiled into the platform (see src/lib/ads.ts). Changing one is a code change, not a toggle —
+              These limits are compiled into the platform (see src/lib/ads.ts, src/lib/ad-limits.ts and src/lib/ad-variants.ts). Changing one is a code change, not a toggle —
               that is deliberate: money-moving constants should ship with review.
             </p>
           </Section>

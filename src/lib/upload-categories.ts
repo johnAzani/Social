@@ -3,7 +3,8 @@
 //   - type axis   (known from the file's MIME kind):    upload_images_enabled / upload_videos_enabled / upload_audio_enabled
 //   - surface axis (declared by the client as `purpose`): upload_posts_enabled / upload_stories_enabled /
 //                                                         upload_avatars_enabled / upload_covers_enabled /
-//                                                         upload_chat_enabled / upload_voice_enabled
+//                                                         upload_chat_enabled / upload_voice_enabled /
+//                                                         upload_ads_enabled
 // An upload is allowed only when the master switch AND its type switch AND its surface switch
 // are all enabled (platform-wide flag AND per-user flag).
 
@@ -21,6 +22,7 @@ export const UPLOAD_SURFACE_CATEGORIES = [
   { key: "upload_chat_enabled", purpose: "chat", label: "Chat attachments", hint: "Photos/videos/files sent in chats" },
   { key: "upload_voice_enabled", purpose: "voice", label: "Voice notes", hint: "Recorded voice in posts & chats" },
   { key: "upload_store_enabled", purpose: "store", label: "Digital products", hint: "Files sold through your Kora Store (PDF, ZIP, EPUB, media)" },
+  { key: "upload_ads_enabled", purpose: "ad", label: "Ad creatives", hint: "Video, audio or image uploaded to run as an ad — capped at 30 seconds" },
 ] as const;
 
 export const UPLOAD_CATEGORIES = [...UPLOAD_TYPE_CATEGORIES, ...UPLOAD_SURFACE_CATEGORIES] as const;

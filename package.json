@@ -12,6 +12,8 @@
     "test:legal": "node tests/analytics-legal-errors.mjs",
     "test:feed": "node tests/feed-pagination.mjs",
     "test:media": "node tests/media-cache.mjs",
+    "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
+    "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",
     "test:notif": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/notification-prompt.mjs",
     "test:prefs": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/settings-prefs.mjs",
     "test:theme": "node tests/first-paint.mjs",
@@ -30,7 +32,7 @@
     "test:money": "node tests/run-money-visibility.mjs",
     "test:authz": "node tests/authz.mjs",
     "test:wallet": "node tests/wallet-idempotency.mjs",
-    "test:all": "npm run test:api && npm run test:legal && npm run test:feed && npm run test:media && npm run test:notif && npm run test:prefs && npm run test:theme && npm run test:streamed-shell && npm run test:bottomnav && npm run test:backnav && npm run test:settings-ui && npm run test:settings && npm run test:requests && npm run test:push && npm run test:fcm && npm run test:authz && npm run test:wallet && npm run test:payment && npm run test:withdraw && npm run test:settle && npm run test:money"
+    "test:all": "npm run test:api && npm run test:legal && npm run test:feed && npm run test:media && npm run test:duration && npm run test:ad-duration && npm run test:notif && npm run test:prefs && npm run test:theme && npm run test:streamed-shell && npm run test:bottomnav && npm run test:backnav && npm run test:settings-ui && npm run test:settings && npm run test:requests && npm run test:push && npm run test:fcm && npm run test:authz && npm run test:wallet && npm run test:payment && npm run test:withdraw && npm run test:settle && npm run test:money"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { getCloudflareBindings, getDb, newId } from "./db";
+import { durationBreach, durationUnreadableMessage } from "./ad-policy";
+import { probeDurationMs } from "./media-duration";
 
 const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" | "file" }> = {
   "image/jpeg": { ext: ".jpg", maxBytes: 5 * 1024 * 1024, kind: "image" },
@@ -40,6 +42,52 @@ function verifyMagicBytes(buf: Buffer, mime: string): boolean {
   return false;
 }
 
+/**
+ * Read a stored asset's bytes back, from R2 or the local-disk fallback. Null
+ * when the file cannot be read (gone, or no bucket bound in this runtime).
+ */
+async function readStoredBytes(storagePath: string): Promise<Uint8Array | null> {
+  try {
+    if (storagePath.startsWith("r2://")) {
+      const { MEDIA_BUCKET } = await getCloudflareBindings();
+      if (!MEDIA_BUCKET) return null;
+      const obj = await MEDIA_BUCKET.get(storagePath.slice("r2://".length));
+      if (!obj) return null;
+      return new Uint8Array(await obj.arrayBuffer());
+    }
+    const fs = await import("node:fs");
+    if (!fs.existsSync(storagePath)) return null;
+    return new Uint8Array(fs.readFileSync(storagePath));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The measured length of a stored asset in milliseconds, or null.
+ *
+ * Uploads are measured as they arrive, so this is normally a column read. It
+ * falls back to reading the file and probing it — and writes the answer back —
+ * for anything stored before durations were recorded, so an older upload can
+ * still be used as an ad creative instead of being refused as unmeasurable.
+ */
+export async function measureStoredAssetDuration(assetId: string): Promise<number | null> {
+  const db = await getDb();
+  const asset = await db.get<{ storage_path: string; mime_type: string; duration_ms: number }>(
+    "SELECT storage_path, mime_type, COALESCE(duration_ms, 0) as duration_ms FROM media_assets WHERE id = ?",
+    assetId
+  );
+  if (!asset) return null;
+  const stored = Number(asset.duration_ms) || 0;
+  if (stored > 0) return stored;
+  const bytes = await readStoredBytes(asset.storage_path);
+  if (!bytes) return null;
+  const ms = probeDurationMs(bytes, asset.mime_type);
+  if (ms === null || ms <= 0) return null;
+  await db.run("UPDATE media_assets SET duration_ms = ? WHERE id = ?", ms, assetId);
+  return ms;
+}
+
 export async function saveUploadedMedia(
   uploaderId: string,
   file: File,
@@ -63,6 +111,21 @@ export async function saveUploadedMedia(
   // Computed once, here, and stored: serving needs it to answer If-None-Match
   // without re-hashing every request.
   const contentHash = createHash("sha256").update(buffer).digest("hex");
+
+  // Length read out of the file's own container — never a number the client
+  // sent. Stored for every media kind (a voice note or a post video gets an
+  // honest duration too), and enforced for ad creatives, where length is a
+  // policy limit rather than a detail.
+  const timed = spec.kind === "video" || spec.kind === "audio";
+  const durationMs = timed ? probeDurationMs(buffer, file.type) : null;
+  const surface = purpose.trim().toLowerCase();
+  if (surface === "ad" && timed) {
+    // Fail closed. An unreadable duration is not evidence that a file is short,
+    // and this is the one place the bytes are certainly on hand.
+    const breach = durationBreach(spec.kind, durationMs);
+    if (breach) throw new Error(breach.charAt(0).toUpperCase() + breach.slice(1));
+    if (durationMs === null) throw new Error(durationUnreadableMessage(spec.kind));
+  }
 
   const id = newId("med");
   const filename = `${id}${spec.ext}`;
@@ -88,16 +151,17 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
     file.type,
     buffer.length,
     storagePath,
-    purpose.trim().toLowerCase(),
+    surface,
     contentHash,
+    durationMs ?? 0,
     Date.now()
   );
 
@@ -107,5 +171,7 @@ export async function saveUploadedMedia(
     mimeType: file.type,
     kind: spec.kind,
     sizeBytes: buffer.length,
+    /** Milliseconds, or null when the container does not declare a length. */
+    durationMs,
   };
 }

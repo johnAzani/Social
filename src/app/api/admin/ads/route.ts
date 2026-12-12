@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
-import { AD_FORMATS, type AdFormat } from "@/lib/ads";
+import { AD_FORMATS, validateCreative, type AdFormat } from "@/lib/ads";
+import { parseCreativeRef } from "@/lib/ad-policy";
 import { requirePermission, type Permission } from "@/lib/staff";
 
 const MAX_NAME = 80;
@@ -124,20 +125,41 @@ export async function POST(req: Request) {
   if (!["image", "video", "audio"].includes(creativeType)) {
     return NextResponse.json({ error: "creative_type must be image, video or audio" }, { status: 400 });
   }
-  const creativeUrl = cleanUrl(body.creative_url);
-  if (!creativeUrl) {
-    return NextResponse.json({ error: "creative_url must be a valid http(s) URL to " + creativeType }, { status: 400 });
+  // The same LEAN checks an advertiser's campaign gets: media type, weight and
+  // the duration cap. Creating a campaign here is a write grant, not an
+  // exemption from platform policy.
+  const creativeRef = parseCreativeRef(body.creative_url);
+  if (!creativeRef) {
+    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
   }
+  const verdict = await validateCreative(db, creativeRef, creativeType);
+  if (!verdict.ok) {
+    return NextResponse.json({ error: verdict.error || "Creative failed checks", creative_scan: verdict.scan }, { status: 400 });
+  }
+  // A campaign created here goes live straight away, so there is no review step
+  // that would later catch a creative whose length could not be read.
+  if ((verdict.scan?.warnings || []).some((w) => w.includes("could not be verified"))) {
+    return NextResponse.json(
+      {
+        error: `Could not verify how long that ${creativeType} creative is, and campaigns created here go live without review. Upload the file to Kora instead of linking it.`,
+        creative_scan: verdict.scan,
+      },
+      { status: 400 }
+    );
+  }
+  const creativeUrl = creativeRef.url;
+  const creativeDurationMs = verdict.durationMs;
 
   await db.run(
-    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
-     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)`,
+    `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, creative_duration_ms, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)`,
     campaignId,
     advertiser,
     contact,
     format,
     creativeType,
     creativeUrl,
+    creativeDurationMs,
     headline,
     brandLogo,
     ctaText,
