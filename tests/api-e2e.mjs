@@ -173,6 +173,39 @@ async function run() {
   const msg = await api(`/api/conversations/${cnv.data.id}/messages`, { method: "POST", body: JSON.stringify({ content: "Hey Amara!" }) }, cookie);
   assert.equal(msg.status, 201);
 
+  // 9b. Chat-list receipts: my row heads with my message, sent-but-unread until the
+  // recipient's read cursor passes it (GET on the messages advances it), then read.
+  const rowOf = (list) => list.data.conversations.find((x) => x.id === cnv.data.id);
+  const before = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(before.last_message_mine, 1, "my own message must head my row");
+  assert.equal(before.last_message_read, 0, "nobody on the other side has read it yet");
+  {
+    // A session for the seeded recipient: googleUser() only creates fresh users, and
+    // amara_dev already exists, so her session row is inserted the same way hers
+    // would be on login.
+    const crypto = await import("node:crypto");
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    const token = crypto.randomBytes(32).toString("hex");
+    db.prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(
+      `ses_${crypto.randomBytes(9).toString("hex")}`,
+      "usr_amara",
+      crypto.createHash("sha256").update(token).digest("hex"),
+      "e2e-amara",
+      Date.now() + 864e5,
+      Date.now()
+    );
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+    const opened = await api(`/api/conversations/${cnv.data.id}/messages`, {}, `kora_session=${token}`);
+    assert.equal(opened.status, 200, "the recipient opens the chat");
+  }
+  const after = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(after.last_message_read, 1, "the recipient's read cursor must turn my tick blue");
+
   // 10. Search
   const srch = await api(`/api/search?q=${encodeURIComponent("KoraTest")}`);
   assert.ok(srch.data.posts.length >= 1, "Search should find new post");

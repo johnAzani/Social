@@ -25,7 +25,7 @@ const h = React.createElement;
 
 const chatMod = await import("../src/components/WhatsAppChat.tsx");
 const WhatsAppChat = chatMod.default;
-const { fmtListStamp } = chatMod;
+const { fmtListStamp, fmtDuration } = chatMod;
 
 let passed = 0;
 let failed = 0;
@@ -189,8 +189,97 @@ check("a peer with a photo gets their photo; without one, the initials disc", ()
 
 check("the preview stays one line, ellipsised, whatever its length", () => {
   const html = paintRow({ last_message: "Remember the youth will be having their own say at the summit next month" });
-  const m = html.match(/<span class="text-xs truncate[^"]*">Remember the youth[^<]*<\/span>/);
-  assert.ok(m, "the preview span lost its single-line truncation");
+  const outer = html.match(/<span class="text-xs truncate flex items-center gap-1 min-w-0 [^"]*">/);
+  assert.ok(outer, "the preview line lost its single-line flex row");
+  const inner = html.match(/<span class="truncate">Remember the youth[^<]*<\/span>/);
+  assert.ok(inner, "the preview text lost its own truncating span");
+});
+
+say("fmtDuration: the length beside the label");
+
+check("no duration, no parentheses", () => {
+  assert.equal(fmtDuration(null), "");
+  assert.equal(fmtDuration(undefined), "");
+  assert.equal(fmtDuration(0), "");
+});
+
+check("seconds, minutes and hours format the way the list shows them", () => {
+  assert.equal(fmtDuration(1000), "0:01");
+  assert.equal(fmtDuration(65000), "1:05");
+  assert.equal(fmtDuration(600000), "10:00");
+  assert.equal(fmtDuration(3661000), "1:01:01");
+});
+
+say("Receipts: two truths, never a third the server cannot keep");
+
+check("my message, read by the other side: blue double tick", () => {
+  const row = rowSlice(paintRow({ unread_count: 0, last_message_mine: 1, last_message_read: 1 }));
+  assert.ok(row.includes('data-receipt="read"'), "no read receipt on a read message of mine");
+  assert.ok(row.includes("text-sky-400"), "the read receipt is not the blue that means read");
+});
+
+check("my message, not yet read: a single muted tick, not a double", () => {
+  const row = rowSlice(paintRow({ unread_count: 0, last_message_mine: 1, last_message_read: 0 }));
+  assert.ok(row.includes('data-receipt="sent"'), "no sent tick on my unread message");
+  assert.ok(!row.includes('data-receipt="read"'), "an unread message must not wear the read tick");
+  assert.ok(!row.includes("text-sky-400"), "nothing on an unread row is blue");
+});
+
+check("their message: no tick at all — receipts describe my outgoing mail", () => {
+  const row = rowSlice(paintRow());
+  assert.ok(!row.includes("data-receipt"), "a message I did not send must not carry my receipts");
+});
+
+say("Media rows: named and timed in the list");
+
+check("a voice note says how long it is before the chat opens", () => {
+  const row = rowSlice(paintRow({ last_message: "", last_message_mime: "audio/ogg", last_message_duration_ms: 1000 }));
+  assert.ok(row.includes("Voice message (0:01)"), "no timed voice-message label");
+  // The label alone is not the feature: without a receipt on the row, the only
+  // sky-blue thing in it is the mic.
+  assert.ok(row.includes("text-sky-400"), "the voice row carries no mic icon");
+});
+
+check("media without a duration is named, not parenthesised", () => {
+  const video = rowSlice(paintRow({ last_message: "", last_message_mime: "video/mp4", last_message_duration_ms: null }));
+  assert.ok(video.includes("Video"), "no video label");
+  assert.ok(!video.includes("()"), "an empty duration must not leave empty parentheses");
+  const photo = rowSlice(paintRow({ last_message: "", last_message_mime: "image/jpeg", last_message_duration_ms: null }));
+  assert.ok(photo.includes("Photo"), "no photo label");
+});
+
+say("The status ring: something new to see");
+
+check("an unviewed live status rings the peer's face; nothing else does", () => {
+  const ringed = rowSlice(paintRow({ peer_status_unviewed: 1 }));
+  assert.ok(ringed.includes('data-status-ring="unviewed"'), "no ring for an unviewed status");
+  const plain = rowSlice(paintRow({ peer_status_unviewed: 0 }));
+  assert.ok(!plain.includes("data-status-ring"), "a read or absent status must not ring the face");
+});
+
+say("Wiring: the list fields are computed where the data lives (source assertions)");
+
+const { readFileSync: readRoute } = await import("node:fs");
+const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.meta.url), "utf8");
+
+check("the conversations query reports whose message heads the row", () => {
+  assert.match(ROUTE, /as last_message_sender/, "the row's sender is not selected");
+  assert.match(ROUTE, /COALESCE\(m\.is_system, 0\) = 1 THEN NULL/, "system rows must not wear anybody's receipts");
+});
+
+check("read means every other member's cursor has passed the message", () => {
+  assert.match(ROUTE, /MIN\(cm2\.last_read_at\)/, "a group message is 'read' before the slowest member read it");
+  assert.match(ROUTE, /last_message_mine: mine \? 1 : 0/, "the mine/read pair is not computed for the row");
+});
+
+check("the previewed media carries its duration from the asset table", () => {
+  assert.match(ROUTE, /JOIN media_assets ma ON m\.media_url = '\/api\/media\/' \|\| ma\.id/, "no duration join");
+  assert.match(ROUTE, /as last_message_duration_ms/);
+});
+
+check("the ring is an unviewed live status, asked per peer", () => {
+  assert.match(ROUTE, /NOT EXISTS \(SELECT 1 FROM story_views sv WHERE sv\.story_id = s\.id AND sv\.viewer_id = \?\)/);
+  assert.match(ROUTE, /peer_status_unviewed: Number\(unviewed\?\.n \|\| 0\) > 0 \? 1 : 0/);
 });
 
 check("today's row stamps a clock time, older rows a date — on the row itself", () => {

@@ -39,6 +39,7 @@ import {
   Ban,
   MoreVertical,
   Pencil,
+  Camera,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 import { compressImageFile } from "@/lib/compress";
@@ -82,6 +83,22 @@ function fmtTime(ts: number): string {
  * rolling 24h window: 23:59 last night is "Yesterday" at 00:01, not "in 23 hours".
  * `nowMs` is injectable so the boundaries are testable.
  */
+/**
+ * A voice note's length the way the list shows it: "0:01", "1:05", "12:00", and
+ * past an hour "1:00:00". Empty when there is nothing to time, so the label reads
+ * "Voice message" rather than "Voice message ()".
+ */
+export function fmtDuration(ms: number | null | undefined): string {
+  const total = Math.max(0, Math.round(Number(ms || 0) / 1000));
+  if (!total) return "";
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 export function fmtListStamp(ts: number, nowMs: number = Date.now()): string {
   const dayOf = (t: number) => {
     const d = new Date(t);
@@ -1274,17 +1291,49 @@ export default function WhatsAppChat({
               </div>
             ) : (
               filteredConvs.map((c) => {
+                const unread = Number(c.unread_count || 0);
+                const dur = fmtDuration(c.last_message_duration_ms);
+                const mediaKind = c.last_message_mime?.startsWith("image/")
+                  ? "image"
+                  : c.last_message_mime?.startsWith("video/")
+                  ? "video"
+                  : c.last_message_mime?.startsWith("audio/")
+                  ? "audio"
+                  : "";
+                // The row names the media the way the reader thinks of it, with its
+                // length attached when there is one: "Voice message (0:01)" answers
+                // "is this the short one or the long one?" before the chat opens.
                 const preview = c.last_message
                   ? c.last_message
-                  : c.last_message_mime?.startsWith("image/")
-                  ? "📷 Photo"
-                  : c.last_message_mime?.startsWith("video/")
-                  ? "🎬 Video"
-                  : c.last_message_mime?.startsWith("audio/")
-                  ? "🎤 Voice note"
+                  : mediaKind === "image"
+                  ? "Photo"
+                  : mediaKind === "video"
+                  ? `Video${dur ? ` (${dur})` : ""}`
+                  : mediaKind === "audio"
+                  ? `Voice message${dur ? ` (${dur})` : ""}`
                   : "Tap to start chatting";
-
-                const unread = Number(c.unread_count || 0);
+                const mediaIcon =
+                  mediaKind === "audio" ? (
+                    <Mic className="w-3.5 h-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                  ) : mediaKind === "video" ? (
+                    <Film className={`w-3.5 h-3.5 shrink-0 ${subtle}`} aria-hidden="true" />
+                  ) : mediaKind === "image" ? (
+                    <Camera className={`w-3.5 h-3.5 shrink-0 ${subtle}`} aria-hidden="true" />
+                  ) : null;
+                // Receipts for a message of mine: blue double once everyone else has
+                // read it, a single muted tick until then. This app tracks reads, not
+                // delivery, so there is deliberately no double-grey state: a second
+                // tick would be a promise the server cannot keep.
+                const receipt = !c.last_message_mine ? null : c.last_message_read ? (
+                  <span data-receipt="read" className="inline-flex shrink-0 text-sky-400" title="Read">
+                    <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  </span>
+                ) : (
+                  <span data-receipt="sent" className={`inline-flex shrink-0 ${subtle}`} title="Sent">
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  </span>
+                );
+                const statusRing = Number(c.peer_status_unviewed || 0) > 0;
                 return (
                   <button
                     key={c.id}
@@ -1297,8 +1346,29 @@ export default function WhatsAppChat({
                     }`}
                   >
                     {/* The peer's photo when they have one; the initials disc is the
-                        fallback, not the only option the row ever had. */}
-                    {c.peer_avatar ? (
+                        fallback, not the only option the row ever had. A live status
+                        the reader has not seen rings the face in green, the same nudge
+                        the status rail gives — history stays in the rail, the list only
+                        says "there is something new". */}
+                    {statusRing ? (
+                      <div data-status-ring="unviewed" className="p-[2.5px] rounded-full bg-emerald-500 shrink-0">
+                        <div className="rounded-full bg-white dark:bg-zinc-950 p-[2px]">
+                          {c.peer_avatar ? (
+                            <img
+                              src={c.peer_avatar}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              className="w-10 h-10 rounded-full object-cover shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                              {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ) : c.peer_avatar ? (
                       <img
                         src={c.peer_avatar}
                         alt=""
@@ -1324,7 +1394,11 @@ export default function WhatsAppChat({
                         )}
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <span className={`text-xs truncate ${subtle}`}>{preview}</span>
+                        <span className={`text-xs truncate flex items-center gap-1 min-w-0 ${subtle}`}>
+                          {receipt}
+                          {mediaIcon}
+                          <span className="truncate">{preview}</span>
+                        </span>
                         {unread > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">
                             {unread}
