@@ -2,6 +2,8 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import SeeMoreText from "./SeeMoreText";
+import { LoadFailed, Skeleton, SlowHint, loadPhase, useSlowHint } from "./LoadStates";
+import type { NetFailure } from "@/lib/net";
 import {
   ArrowLeft,
   Send,
@@ -91,9 +93,13 @@ export default function WhatsAppChat({
   dark,
   dataSaver,
   conversations,
+  conversationsLoading,
+  conversationsFailure,
   activeConvId,
   setActiveConvId,
   messages,
+  messagesLoading,
+  messagesFailure,
   onReloadConversations,
   onReloadMessages,
   onRequireLogin,
@@ -107,9 +113,15 @@ export default function WhatsAppChat({
   dark: boolean;
   dataSaver: boolean;
   conversations: Conversation[];
+  /** True while the list is loading, cached or not — owned by KoraApp's loader. */
+  conversationsLoading: boolean;
+  /** Why the last load produced nothing, or null when it didn't fail. */
+  conversationsFailure: NetFailure | null;
   activeConvId: string | null;
   setActiveConvId: (id: string | null) => void;
   messages: Message[];
+  messagesLoading: boolean;
+  messagesFailure: NetFailure | null;
   onReloadConversations: () => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
@@ -1069,6 +1081,27 @@ export default function WhatsAppChat({
   const cardBg = "bg-white border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800";
   const subtle = "text-zinc-500 dark:text-zinc-400";
 
+  /**
+   * One decision per list, in the order the states outrank each other. Both of
+   * these used to have a single `length === 0` branch, so a chat pane whose
+   * messages failed to load was indistinguishable from a conversation nobody had
+   * written in yet — and on a bad connection the pane was simply blank.
+   */
+  const convsPhase = loadPhase({
+    loading: conversationsLoading,
+    failed: Boolean(conversationsFailure),
+    count: filteredConvs.length,
+  });
+  const msgsPhase = loadPhase({
+    loading: messagesLoading,
+    failed: Boolean(messagesFailure),
+    count: messages.length,
+  });
+  // Slow hints only while the pane is otherwise empty: with cached chats on
+  // screen the content is its own reassurance, and a background poll stays quiet.
+  const convsSlow = useSlowHint(conversationsLoading && filteredConvs.length === 0);
+  const msgsSlow = useSlowHint(messagesLoading && messages.length === 0);
+
   return (
     <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
       <div className="grid grid-cols-1 sm:grid-cols-12 min-h-[540px]">
@@ -1155,7 +1188,21 @@ export default function WhatsAppChat({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/40">
-            {filteredConvs.length === 0 ? (
+            {convsPhase === "loading" ? (
+              <div className="p-3 space-y-2">
+                <Skeleton rows={5} shape="row" label="Loading your chats" />
+                <SlowHint visible={convsSlow} />
+              </div>
+            ) : convsPhase === "failed" ? (
+              <div className="p-3">
+                <LoadFailed
+                  reason={conversationsFailure}
+                  onRetry={onReloadConversations}
+                  retrying={conversationsLoading}
+                  title="Your chats didn't load"
+                />
+              </div>
+            ) : filteredConvs.length === 0 ? (
               <div className={`p-6 text-center text-xs ${subtle} space-y-2`}>
                 {chatFilter === "unread" ? (
                   <>
@@ -1165,6 +1212,15 @@ export default function WhatsAppChat({
                       className="text-emerald-500 font-semibold hover:underline"
                     >
                       View all chats
+                    </button>
+                  </>
+                ) : filter.trim() ? (
+                  /* A search with no hits is not the same as having no chats, and
+                     telling somebody to start a conversation here is a dead end. */
+                  <>
+                    <p>Nothing matches &ldquo;{filter.trim()}&rdquo;.</p>
+                    <button onClick={() => setFilter("")} className="text-emerald-500 font-semibold hover:underline">
+                      Clear the search
                     </button>
                   </>
                 ) : (
@@ -1444,6 +1500,26 @@ export default function WhatsAppChat({
                   "bg-[#efeae2] dark:bg-[#0b141a]"
                 }`}
               >
+                {msgsPhase === "loading" ? (
+                  <div className="space-y-2.5">
+                    <Skeleton rows={4} shape="row" label="Loading this conversation" />
+                    <SlowHint visible={msgsSlow} />
+                  </div>
+                ) : msgsPhase === "failed" ? (
+                  <LoadFailed
+                    reason={messagesFailure}
+                    onRetry={activeConvId ? () => onReloadMessages(activeConvId) : null}
+                    retrying={messagesLoading}
+                    title="These messages didn't load"
+                  />
+                ) : msgsPhase === "empty" ? (
+                  /* An empty conversation now says so. It used to render nothing
+                     at all, which was also what a failed load looked like. */
+                  <div className={`py-10 text-center text-xs ${subtle} space-y-1`}>
+                    <p>No messages in this conversation yet.</p>
+                    <p>Say hello — it will show up here.</p>
+                  </div>
+                ) : null}
                 {(() => {
                   let firstUnreadIdx = -1;
                   if (initialUnreadCount > 0 && messages.length > 0) {

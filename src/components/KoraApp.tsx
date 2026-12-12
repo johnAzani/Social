@@ -74,6 +74,8 @@ import type {
   StaffAccess,
 } from "./types";
 import { compressImageFile } from "@/lib/compress";
+import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
+import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, useSlowHint } from "./LoadStates";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
 import {
   DEFAULT_APPEARANCE,
@@ -421,6 +423,25 @@ export default function KoraApp() {
   // Core state
   const [posts, setPosts] = useState<Post[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  /**
+   * Why the last feed load produced nothing, or null when it didn't fail.
+   *
+   * Separate from `loadingPosts` on purpose: a failed load and an empty feed are
+   * different facts, and only one of them is a reason to tell somebody there are
+   * no posts. Before this existed, a request that timed out on a cold cache fell
+   * through to "No posts here yet. Be the first to share something!" — a lie told
+   * to exactly the person least able to check it.
+   */
+  const [feedFailure, setFeedFailure] = useState<NetFailure | null>(null);
+  /**
+   * True for the whole load, cached or not. `loadingPosts` only covers the cold
+   * path, so a refresh over cached posts would otherwise be invisible — and an
+   * invisible refresh on a slow connection is indistinguishable from a frozen app.
+   */
+  const [feedRefreshing, setFeedRefreshing] = useState(false);
+  // The hint only fires while the screen is otherwise empty. Cached posts are
+  // their own reassurance, so a slow background refresh stays quiet.
+  const feedSlow = useSlowHint(feedRefreshing && posts.length === 0);
   // Infinite scroll state. `feedCursor` is the keyset cursor returned with the
   // last page; `hasMore` is whether another page exists.
   const [loadingMore, setLoadingMore] = useState(false);
@@ -432,6 +453,8 @@ export default function KoraApp() {
   // Mirror of `me` so callbacks read the latest user without re-creating themselves.
   const meRef = useRef<User | null>(null);
   const [stories, setStories] = useState<Story[]>([]);
+  const [storiesLoading, setStoriesLoading] = useState(true);
+  const [storiesFailure, setStoriesFailure] = useState<NetFailure | null>(null);
   const [storyFeed, setStoryFeed] = useState<Story[]>([]);
   const [storyIndex, setStoryIndex] = useState(0);
   /** Full-screen ad shown between status slides (every 4th advance). */
@@ -522,6 +545,7 @@ export default function KoraApp() {
   const [variantBusy, setVariantBusy] = useState(false);
   const [adminKyb, setAdminKyb] = useState<Array<{ id: string; username: string; kyb_business: string; kyb_registration: string; kyb_submitted_at: number; lifetime_spend_cents: number }>>([]);
   const [myAdsLoading, setMyAdsLoading] = useState(false);
+  const [myAdsFailure, setMyAdsFailure] = useState<NetFailure | null>(null);
   const [myAdForm, setMyAdForm] = useState({
     advertiser_name: "", format: "video_preroll", creative_type: "video", creative_url: "",
     headline: "", cta_url: "", cta_text: "Visit", budget_usd: "10", cpv_usd: "0.02", creator_share_pct: "50",
@@ -578,6 +602,25 @@ export default function KoraApp() {
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [notifLoading, setNotifLoading] = useState(true);
+  const [notifFailure, setNotifFailure] = useState<NetFailure | null>(null);
+  /** Only while the panel is otherwise empty — a background poll stays quiet. */
+  const notifSlow = useSlowHint(notifLoading && notifications.length === 0);
+  /**
+   * Whether to warn about the connection at all.
+   *
+   * `navigator.onLine` on its own is not a network check: it stays true on WiFi
+   * with no upstream, behind a captive portal, and while a request hangs. So the
+   * banner also listens to what a real request did — the feed and the
+   * notifications are the two loads that run everywhere, and either of them
+   * failing to reach us is evidence the reader already has.
+   */
+  const connectionTrouble =
+    isOffline ||
+    feedFailure === "offline" ||
+    feedFailure === "network" ||
+    notifFailure === "offline" ||
+    notifFailure === "network";
   // Read the real permission on the very first render instead of starting at
   // "default". Starting at "default" made the mandatory notifications gate paint
   // for one frame on every refresh for anyone who had ALREADY granted it, then
@@ -597,6 +640,8 @@ export default function KoraApp() {
   const lastNotifIdRef = useRef<string | null>(null);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [convsLoading, setConvsLoading] = useState(true);
+  const [convsFailure, setConvsFailure] = useState<NetFailure | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
 
   // Keep latest values in refs so the Back-button guard is registered exactly once per signed-in user
@@ -644,11 +689,28 @@ export default function KoraApp() {
     };
   }, [me?.id]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [msgsLoading, setMsgsLoading] = useState(false);
+  const [msgsFailure, setMsgsFailure] = useState<NetFailure | null>(null);
+  /** Which conversation `messages` currently holds, and which load is newest. */
+  const msgsConvRef = useRef<string | null>(null);
+  const msgsReqIdRef = useRef(0);
+  const msgsAbortRef = useRef<AbortController | null>(null);
   const [msgText, setMsgText] = useState("");
 
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
   const [profileData, setProfileData] = useState<Profile | null>(null);
   const [profilePosts, setProfilePosts] = useState<Post[]>([]);
+  /**
+   * The profile view used to render only when `profileData` was non-null, so
+   * "still loading", "failed to load" and "no such person" all produced the same
+   * thing: nothing. On a /u/<username> deep link over a bad connection that is a
+   * completely blank screen with no way to retry.
+   */
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileFailure, setProfileFailure] = useState<NetFailure | null>(null);
+  const [profileMissing, setProfileMissing] = useState(false);
+  const [profilePostsFailure, setProfilePostsFailure] = useState<NetFailure | null>(null);
+  const profileSlow = useSlowHint(profileLoading);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   // Settings is a hub, so the shell remembers which page is open. Kept on the shell
   // rather than inside the hub because the wallet lives in the shell's own JSX (it
@@ -999,7 +1061,10 @@ export default function KoraApp() {
       setDataSaver(Boolean(cachedMe.data_saver));
     }
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
+      // With a bare fetch, a hung /api/auth/me never reaches the finally below,
+      // so `meResolved` stays false forever and a signed-in reader is left staring
+      // at a pulsing avatar and a "Sign in" button that does not apply to them.
+      const res = await fetchWithTimeout("/api/auth/me", { cache: "no-store", credentials: "same-origin" });
       if (res.ok) {
         const data = await res.json();
         const serverUser: User | null = data.user || null;
@@ -1082,6 +1147,7 @@ export default function KoraApp() {
       setPosts([]);
       setLoadingPosts(true);
     }
+    setFeedRefreshing(true);
     // A tab switch must not inherit the previous tab's cursor.
     feedCursorRef.current = null;
     setHasMore(false);
@@ -1102,11 +1168,15 @@ export default function KoraApp() {
       const seen = getSeenIds();
       if (seen.length > 0) params.set("seen", seen.slice(0, 100).join(","));
 
-      const res = await fetch(`/api/feed?${params.toString()}`, { signal: controller.signal });
+      // fetchWithTimeout, not fetch: a request that hangs forever is what renders
+      // as a blank screen. It also classifies the failure so the reader is told
+      // which side of the connection broke.
+      const res = await fetchWithTimeout(`/api/feed?${params.toString()}`, { signal: controller.signal });
       if (reqId !== feedReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
         if (reqId !== feedReqIdRef.current) return;
+        setFeedFailure(null);
         const fresh: Post[] = data.posts || [];
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (trendCountry === "auto" && data.meta?.activeCountry) {
@@ -1120,13 +1190,25 @@ export default function KoraApp() {
         setHasMore(Boolean(data.has_more));
         cacheSet(cacheKey, fresh);
         recordSeenIds(fresh);
+      } else {
+        // A 500 used to fall straight through to the empty state. It is a failure
+        // to load, so it now renders as one — unless the status is an answer
+        // (401/403), which the auth flow owns rather than this panel.
+        const failure = httpFailure(res.status);
+        if (failure) setFeedFailure(failure);
       }
     } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") return;
-      // Offline: keep cached posts
+      // Superseded by a newer load, or unmounted: the newer request owns the
+      // screen now, and must not have an error painted over it.
+      if (isAbort(err)) return;
+      if (reqId !== feedReqIdRef.current) return;
+      // Cached posts stay on screen — losing them because a refresh failed would
+      // be worse than showing last-known content and saying it isn't current.
+      setFeedFailure(failureOf(err));
     } finally {
       if (reqId === feedReqIdRef.current) {
         setLoadingPosts(false);
+        setFeedRefreshing(false);
       }
     }
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
@@ -1235,16 +1317,26 @@ export default function KoraApp() {
   const loadStories = useCallback(async () => {
     const cached = cacheGet<Story[]>("stories", []);
     if (cached.length > 0) setStories(cached);
+    setStoriesLoading(true);
     try {
-      const res = await fetch("/api/stories");
+      const res = await fetchWithTimeout("/api/stories");
       if (res.ok) {
         const data = await res.json();
         const fresh = data.stories || [];
         setStories(fresh);
         cacheSet("stories", fresh);
+        setStoriesFailure(null);
+      } else {
+        const failure = httpFailure(res.status);
+        if (failure) setStoriesFailure(failure);
       }
-    } catch {
-      // Offline: keep cached stories
+    } catch (err) {
+      if (isAbort(err)) return;
+      // Cached statuses stay; the rail says the refresh failed rather than
+      // implying nobody has posted.
+      setStoriesFailure(failureOf(err));
+    } finally {
+      setStoriesLoading(false);
     }
   }, []);
 
@@ -1764,9 +1856,16 @@ export default function KoraApp() {
   );
 
   const loadNotifications = useCallback(async () => {
+    setNotifLoading(true);
     try {
-      const res = await fetch("/api/notifications");
-      if (!res.ok) return;
+      const res = await fetchWithTimeout("/api/notifications");
+      if (!res.ok) {
+        // Used to `return` here, which left the panel saying "You're all caught
+        // up" after a 500 — an empty inbox is a fact, a failed request is not.
+        const failure = httpFailure(res.status);
+        if (failure) setNotifFailure(failure);
+        return;
+      }
       const data = await res.json();
       const list: NotificationItem[] = data.notifications || [];
       if (notifInitializedRef.current) {
@@ -1784,8 +1883,12 @@ export default function KoraApp() {
       notifInitializedRef.current = true;
       setNotifications(list);
       setUnreadCount(data.unread_count || 0);
-    } catch {
-      // Offline
+      setNotifFailure(null);
+    } catch (err) {
+      if (isAbort(err)) return;
+      setNotifFailure(failureOf(err));
+    } finally {
+      setNotifLoading(false);
     }
   }, [sendPhoneNotification]);
 
@@ -1795,7 +1898,9 @@ export default function KoraApp() {
     const poll = async () => {
       await loadNotifications();
       try {
-        const res = await fetch("/api/conversations");
+        // Timed like every other read: this fires every 30s, so a request that
+        // hangs forever quietly stacks up behind itself on a bad connection.
+        const res = await fetchWithTimeout("/api/conversations");
         if (!res.ok) return;
         const data = await res.json();
         const convs: Conversation[] = data.conversations || [];
@@ -1841,47 +1946,109 @@ export default function KoraApp() {
     if (!me) return;
     const cached = cacheGet<Conversation[]>("conversations", []);
     if (cached.length > 0) setConversations(cached);
+    setConvsLoading(true);
     try {
-      const res = await fetch("/api/conversations");
+      const res = await fetchWithTimeout("/api/conversations");
       if (res.ok) {
         const data = await res.json();
         const fresh = data.conversations || [];
         setConversations(fresh);
         cacheSet("conversations", fresh);
+        setConvsFailure(null);
+      } else {
+        const failure = httpFailure(res.status);
+        if (failure) setConvsFailure(failure);
       }
-    } catch {
-      // Offline: keep cached conversations
+    } catch (err) {
+      if (isAbort(err)) return;
+      setConvsFailure(failureOf(err));
+    } finally {
+      setConvsLoading(false);
     }
   }, [me]);
 
   const loadMessages = useCallback(async (convId: string) => {
+    // Switching chats must never leave the previous conversation on screen while
+    // the new one loads: on a slow connection that is somebody else's messages
+    // sitting in the wrong chat for as long as the request takes.
+    const reqId = ++msgsReqIdRef.current;
+    msgsAbortRef.current?.abort();
+    const controller = new AbortController();
+    msgsAbortRef.current = controller;
+
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
     if (cached.length > 0) setMessages(cached);
+    else if (msgsConvRef.current !== convId) setMessages([]);
+    msgsConvRef.current = convId;
+    setMsgsLoading(true);
+    setMsgsFailure(null);
     try {
-      const res = await fetch(`/api/conversations/${convId}/messages`);
+      const res = await fetchWithTimeout(`/api/conversations/${convId}/messages`, { signal: controller.signal });
+      if (reqId !== msgsReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqId !== msgsReqIdRef.current) return;
         const fresh = data.messages || [];
         setMessages(fresh);
         cacheSet(`msgs_${convId}`, fresh);
+        setMsgsFailure(null);
+      } else {
+        const failure = httpFailure(res.status);
+        if (failure) setMsgsFailure(failure);
       }
-    } catch {
-      // Offline: keep cached messages
+    } catch (err) {
+      // Superseded by a newer chat, or unmounted — the newer load owns the pane.
+      if (isAbort(err)) return;
+      if (reqId !== msgsReqIdRef.current) return;
+      setMsgsFailure(failureOf(err));
+    } finally {
+      if (reqId === msgsReqIdRef.current) setMsgsLoading(false);
     }
   }, []);
 
   const loadProfile = useCallback(async (username: string) => {
-    const [pRes, fRes] = await Promise.all([
-      fetch(`/api/users/${encodeURIComponent(username)}`),
-      fetch(`/api/feed?username=${encodeURIComponent(username)}`),
-    ]);
-    if (pRes.ok) {
-      const pData = await pRes.json();
-      setProfileData(pData.profile);
-    }
-    if (fRes.ok) {
-      const fData = await fRes.json();
-      setProfilePosts(fData.posts || []);
+    setProfileLoading(true);
+    setProfileFailure(null);
+    setProfileMissing(false);
+    setProfilePostsFailure(null);
+    try {
+      // allSettled, not all: the header and the posts are two requests, and one
+      // timing out should not take the other's content down with it.
+      const [profile, posts] = await Promise.allSettled([
+        fetchWithTimeout(`/api/users/${encodeURIComponent(username)}`),
+        fetchWithTimeout(`/api/feed?username=${encodeURIComponent(username)}`),
+      ]);
+
+      if (profile.status === "fulfilled") {
+        const res = profile.value;
+        if (res.status === 404) {
+          // An answer, not a failure: there is no such person. Saying "check your
+          // connection" here would send the reader chasing a network that works.
+          setProfileMissing(true);
+        } else if (res.ok) {
+          const pData = await res.json();
+          setProfileData(pData.profile);
+        } else {
+          const failure = httpFailure(res.status);
+          if (failure) setProfileFailure(failure);
+        }
+      } else if (!isAbort(profile.reason)) {
+        setProfileFailure(failureOf(profile.reason));
+      }
+
+      if (posts.status === "fulfilled") {
+        if (posts.value.ok) {
+          const fData = await posts.value.json();
+          setProfilePosts(fData.posts || []);
+        } else {
+          const failure = httpFailure(posts.value.status);
+          if (failure) setProfilePostsFailure(failure);
+        }
+      } else if (!isAbort(posts.reason)) {
+        setProfilePostsFailure(failureOf(posts.reason));
+      }
+    } finally {
+      setProfileLoading(false);
     }
   }, []);
 
@@ -1913,6 +2080,9 @@ export default function KoraApp() {
     creative_duration_ms?: number;
   }
   const [adminAds, setAdminAds] = useState<AdminAdCampaign[]>([]);
+  const [adminAdsLoading, setAdminAdsLoading] = useState(false);
+  const [adminAdsFailure, setAdminAdsFailure] = useState<NetFailure | null>(null);
+  const [adminKybFailure, setAdminKybFailure] = useState<NetFailure | null>(null);
   const [adForm, setAdForm] = useState({
     advertiser_name: "",
     format: "video_preroll",
@@ -2206,17 +2376,28 @@ export default function KoraApp() {
     messages: Message[];
   } | null>(null);
   const [adminChatLoading, setAdminChatLoading] = useState(false);
+  const [adminChatsLoading, setAdminChatsLoading] = useState(false);
+  const [adminChatsFailure, setAdminChatsFailure] = useState<NetFailure | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
 
   const loadAdminChats = useCallback(async () => {
+    setAdminChatsLoading(true);
     try {
-      const res = await fetch("/api/admin/chats", { cache: "no-store" });
+      const res = await fetchWithTimeout("/api/admin/chats", { cache: "no-store" });
       if (res.ok) {
         const d = await res.json();
         setAdminChats(d.conversations || []);
+        setAdminChatsFailure(null);
+      } else {
+        const failure = httpFailure(res.status);
+        if (failure) setAdminChatsFailure(failure);
       }
-    } catch {
-      /* ignore */
+    } catch (err) {
+      // Was `catch { /* ignore */ }`: a moderation queue that failed to load
+      // looked exactly like a queue with nothing in it.
+      if (!isAbort(err)) setAdminChatsFailure(failureOf(err));
+    } finally {
+      setAdminChatsLoading(false);
     }
   }, []);
 
@@ -2241,25 +2422,52 @@ export default function KoraApp() {
     void loadMoney();
     void loadAdminChats();
     try {
-      const res = await fetch("/api/admin", { cache: "no-store" });
+      const res = await fetchWithTimeout("/api/admin", { cache: "no-store" });
       if (res.ok) {
         setAdminData(await res.json());
       } else {
         const d = await res.json().catch(() => ({}));
         setAdminError(d.error || `Failed to load Admin Console (${res.status})`);
       }
-    } catch {
-      setAdminError("Network error while loading Admin Console");
+    } catch (err) {
+      // The console body renders only once adminData exists, so a request that
+      // hangs leaves the spinner up indefinitely. Timing out turns it into the
+      // error-and-retry state that is already there.
+      setAdminError(isAbort(err) ? "Network error while loading Admin Console" : failureMessage(failureOf(err)));
     }
-    const adsRes = await fetch("/api/admin/ads");
-    if (adsRes.ok) {
-      const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
-      setAdminAds(adsJson.campaigns || []);
+    // Each sub-list is fetched and failed independently. These two were bare
+    // `await fetch(...)` calls outside any try/catch, so one dropped connection
+    // rejected the whole loader — leaving the console showing "No campaigns yet"
+    // and never even attempting the queue below it.
+    setAdminAdsLoading(true);
+    try {
+      const adsRes = await fetchWithTimeout("/api/admin/ads");
+      if (adsRes.ok) {
+        const adsJson = (await adsRes.json()) as { campaigns: AdminAdCampaign[] };
+        setAdminAds(adsJson.campaigns || []);
+        setAdminAdsFailure(null);
+      } else {
+        const failure = httpFailure(adsRes.status);
+        if (failure) setAdminAdsFailure(failure);
+      }
+    } catch (err) {
+      if (!isAbort(err)) setAdminAdsFailure(failureOf(err));
+    } finally {
+      setAdminAdsLoading(false);
     }
-    const kybRes = await fetch("/api/admin/kyb");
-    if (kybRes.ok) {
-      const kybJson = (await kybRes.json()) as { pending: typeof adminKyb };
-      setAdminKyb(kybJson.pending || []);
+
+    try {
+      const kybRes = await fetchWithTimeout("/api/admin/kyb");
+      if (kybRes.ok) {
+        const kybJson = (await kybRes.json()) as { pending: typeof adminKyb };
+        setAdminKyb(kybJson.pending || []);
+        setAdminKybFailure(null);
+      } else {
+        const failure = httpFailure(kybRes.status);
+        if (failure) setAdminKybFailure(failure);
+      }
+    } catch (err) {
+      if (!isAbort(err)) setAdminKybFailure(failureOf(err));
     }
   }, [loadErrors, loadFunnel, loadMoney, loadAdminChats]);
 
@@ -2391,7 +2599,7 @@ export default function KoraApp() {
   const loadMyAds = useCallback(async () => {
     setMyAdsLoading(true);
     try {
-      const res = await fetch("/api/ads/mine", { cache: "no-store" });
+      const res = await fetchWithTimeout("/api/ads/mine", { cache: "no-store" });
       if (res.ok) {
         const d = (await res.json()) as {
           campaigns: typeof myAds;
@@ -2407,7 +2615,15 @@ export default function KoraApp() {
           lifetime: Number(d.lifetime_spend_cents || 0),
           threshold: Number(d.kyb_threshold_cents || 200000),
         });
+        setMyAdsFailure(null);
+      } else {
+        const failure = httpFailure(res.status);
+        if (failure) setMyAdsFailure(failure);
       }
+    } catch (err) {
+      // No catch here before: the rejection escaped to the caller and the panel
+      // settled on "No campaigns yet." for an advertiser who has campaigns.
+      if (!isAbort(err)) setMyAdsFailure(failureOf(err));
     } finally {
       setMyAdsLoading(false);
     }
@@ -3951,11 +4167,20 @@ export default function KoraApp() {
             )}
           </div>
         </div>
-        {isOffline && (
-          <div className="bg-amber-500/20 border-t border-amber-500/30 text-amber-300 text-[11px] font-semibold text-center py-1 px-3">
-            Offline mode — viewing cached feed &amp; chats. New messages will sync automatically.
+        {/* Connection banner. Driven by what requests actually did as well as by
+            `navigator.onLine`, which stays true behind a captive portal and on
+            WiFi with no upstream — precisely when this banner is needed and
+            precisely when it never used to appear. */}
+        {connectionTrouble ? (
+          <div
+            role="status"
+            className="bg-amber-500/20 border-t border-amber-500/30 text-amber-300 text-[11px] font-semibold text-center py-1 px-3"
+          >
+            {isOffline
+              ? "Offline mode — viewing cached feed & chats. New messages will sync automatically."
+              : "Connection trouble — requests aren't getting through. Anything already loaded stays on screen, and each panel can be retried."}
           </div>
-        )}
+        ) : null}
         {needsPolicyAcceptance && (
           <div className="border-t border-emerald-500/30 bg-emerald-500/10">
             <div className="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
@@ -4222,8 +4447,16 @@ export default function KoraApp() {
 
               {/* Stories Bar (signed-in users only) */}
               {me && (
-                <div className={`rounded-2xl border p-3 ${cardBg}`}>
+                <div className={`rounded-2xl border p-3 ${cardBg} space-y-2`}>
+                  {storiesFailure && stories.length === 0 ? (
+                    <LoadFailed variant="inline" reason={storiesFailure} onRetry={loadStories} retrying={storiesLoading} />
+                  ) : null}
                   <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
+                    {/* Statuses still arriving: rings the shape of the ones that are
+                        coming, so the rail keeps its height instead of collapsing. */}
+                    {storiesLoading && storyGroups.length === 0 ? (
+                      <Skeleton rows={4} shape="avatar" label="Loading statuses" />
+                    ) : null}
                     {/* My Status: my own 24h status lives inside this circle (never as a separate item) */}
                     <div className="relative shrink-0">
                       <button
@@ -4405,19 +4638,28 @@ export default function KoraApp() {
                 </div>
               )}
 
-              {/* Feed List */}
-              {loadingPosts ? (
-                <div className="space-y-3">
-                  {[1, 2, 3].map((n) => (
-                    <div key={n} className={`h-36 rounded-2xl border animate-pulse ${cardBg}`} />
-                  ))}
-                </div>
+              {/* Feed List. The four states of `loadPhase`, in the order they
+                  outrank each other: still loading → failed with nothing cached →
+                  genuinely empty → the feed. Loading wins over failed so a retry
+                  shows its skeleton rather than the error it is retrying. */}
+              {loadingPosts && posts.length === 0 ? (
+                <Skeleton rows={3} shape="card" label="Loading your feed" />
+              ) : feedFailure && posts.length === 0 ? (
+                <LoadFailed
+                  reason={feedFailure}
+                  onRetry={loadFeed}
+                  retrying={feedRefreshing}
+                  title="Your feed didn't load"
+                />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
                   No posts here yet. Be the first to share something!
                 </div>
               ) : (
                 <>
+                  {/* Cached posts with a failed refresh: keep them, say they are
+                      not current, and offer the retry. */}
+                  {feedFailure ? <StaleStrip reason={feedFailure} onRetry={loadFeed} className="mb-3" /> : null}
                   <div className="space-y-3">{posts.map(renderPostCard)}</div>
 
                   {/* Pagination. The sentinel auto-loads on scroll; the button is
@@ -4443,6 +4685,10 @@ export default function KoraApp() {
                   </div>
                 </>
               )}
+              {/* A load that is taking a long time says so, on 2G as well as on a
+                  stalled socket — otherwise the reader cannot tell slow from
+                  frozen, and closes the app. */}
+              <SlowHint visible={feedSlow} />
             </>
           )}
 
@@ -4455,7 +4701,11 @@ export default function KoraApp() {
                   {dataSaver ? "Data Saver: Manual Play" : "Adaptive Streaming"}
                 </span>
               </div>
-              {posts.length === 0 ? (
+              {loadingPosts && posts.length === 0 ? (
+                <Skeleton rows={3} shape="card" label="Loading shorts" />
+              ) : feedFailure && posts.length === 0 ? (
+                <LoadFailed reason={feedFailure} onRetry={loadFeed} retrying={feedRefreshing} title="Shorts didn't load" />
+              ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
                   No videos uploaded yet. Upload an MP4 or WebM clip from the Home composer to launch the Shorts feed!
                 </div>
@@ -4682,9 +4932,13 @@ export default function KoraApp() {
               dataSaver={dataSaver}
               onOpenStore={(handle) => (me ? (setStoreHandle(handle ?? null), setStoreOpen(true)) : setAuthModal("login"))}
               conversations={conversations}
+              conversationsLoading={convsLoading}
+              conversationsFailure={convsFailure}
               activeConvId={activeConvId}
               setActiveConvId={setActiveConvId}
               messages={messages}
+              messagesLoading={msgsLoading}
+              messagesFailure={msgsFailure}
               onReloadConversations={loadConversations}
               onReloadMessages={loadMessages}
               onRequireLogin={() => setAuthModal("login")}
@@ -4732,7 +4986,23 @@ export default function KoraApp() {
                 )}
               </div>
 
-              {notifications.length === 0 ? (
+              {/* "You're all caught up" is a claim that the inbox is empty, so it
+                  is only allowed once a load has actually succeeded. */}
+              {notifLoading && notifications.length === 0 ? (
+                <div className="p-4 space-y-2">
+                  <Skeleton rows={4} shape="row" label="Loading your notifications" />
+                  <SlowHint visible={notifSlow} />
+                </div>
+              ) : notifFailure && notifications.length === 0 ? (
+                <div className="p-4">
+                  <LoadFailed
+                    reason={notifFailure}
+                    onRetry={loadNotifications}
+                    retrying={notifLoading}
+                    title="Your notifications didn't load"
+                  />
+                </div>
+              ) : notifications.length === 0 ? (
                 <div className="py-14 px-6 text-center space-y-2">
                   <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/10 flex items-center justify-center">
                     <Bell className="w-6 h-6 text-emerald-400" />
@@ -4861,7 +5131,43 @@ export default function KoraApp() {
             </div>
           )}
 
-          {/* PROFILE VIEW */}
+          {/* PROFILE VIEW — loading, failed, or genuinely absent. Each says what
+              it is; none of them is a blank screen. */}
+          {view === "profile" && !profileData ? (
+            profileLoading ? (
+              <div className="space-y-4 py-2">
+                <Skeleton rows={1} shape="card" label="Loading this profile" rowClassName="h-44" />
+                <Skeleton rows={3} shape="card" label="Loading posts" />
+                <SlowHint visible={profileSlow} />
+              </div>
+            ) : profileFailure ? (
+              <LoadFailed
+                reason={profileFailure}
+                onRetry={profileUsername ? () => void loadProfile(profileUsername) : null}
+                retrying={profileLoading}
+                title="This profile didn't load"
+              />
+            ) : (
+              <div className={`rounded-2xl border p-10 text-center space-y-1.5 ${cardBg}`}>
+                <div className="text-sm font-bold">We couldn&apos;t find that profile</div>
+                <p className={`text-xs ${subtleText}`}>
+                  {profileMissing
+                    ? "It may have been renamed or removed."
+                    : "Nothing loaded for it. Check the link and try again."}
+                </p>
+                {profileUsername ? (
+                  <button
+                    type="button"
+                    onClick={() => void loadProfile(profileUsername)}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300"
+                  >
+                    Try again
+                  </button>
+                ) : null}
+              </div>
+            )
+          ) : null}
+
           {view === "profile" && profileData && (
             <div className="space-y-4">
               <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
@@ -4994,6 +5300,13 @@ export default function KoraApp() {
               </div>
 
               <div className="space-y-3">
+                {profilePostsFailure && profilePosts.length === 0 ? (
+                  <LoadFailed
+                    variant="inline"
+                    reason={profilePostsFailure}
+                    onRetry={profileUsername ? () => void loadProfile(profileUsername) : null}
+                  />
+                ) : null}
                 {profilePosts.map(renderPostCard)}
               </div>
             </div>
@@ -5908,8 +6221,22 @@ export default function KoraApp() {
                         </div>
                       </button>
                     ))}
-                  {adminChats.length === 0 && (
-                    <div className={`py-4 text-center text-xs ${subtleText}`}>No conversations found.</div>
+                  {adminChatsLoading && adminChats.length === 0 ? (
+                    <Skeleton rows={4} shape="line" label="Loading conversations" className="p-2" />
+                  ) : adminChatsFailure && adminChats.length === 0 ? (
+                    <LoadFailed
+                      variant="inline"
+                      reason={adminChatsFailure}
+                      onRetry={loadAdminChats}
+                      retrying={adminChatsLoading}
+                      className="m-2"
+                    />
+                  ) : (
+                    adminChats.length === 0 && (
+                      <div className={`py-4 text-center text-xs ${subtleText}`}>
+                        {adminChatQuery.trim() ? "No conversations match that search." : "No conversations found."}
+                      </div>
+                    )
                   )}
                 </div>
               </div>
@@ -6539,6 +6866,11 @@ export default function KoraApp() {
                 </div>
                 )}
 
+                {adminKybFailure && adminKyb.length === 0 && canDo("kyb.review") && (
+                  /* The queue hides itself when empty, so a failed load would
+                     silently drop pending verifications off the console. */
+                  <LoadFailed variant="inline" reason={adminKybFailure} onRetry={loadAdmin} retrying={adminAdsLoading} />
+                )}
                 {adminKyb.length > 0 && canDo("kyb.review") && (
                   <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
                     <div className="text-[11px] font-bold text-amber-300">KYB verification queue ({adminKyb.length})</div>
@@ -6579,7 +6911,16 @@ export default function KoraApp() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  {adminAds.length === 0 ? (
+                  {adminAdsLoading && adminAds.length === 0 ? (
+                    <Skeleton rows={3} shape="line" label="Loading campaigns" />
+                  ) : adminAdsFailure && adminAds.length === 0 ? (
+                    <LoadFailed
+                      variant="inline"
+                      reason={adminAdsFailure}
+                      onRetry={loadAdmin}
+                      retrying={adminAdsLoading}
+                    />
+                  ) : adminAds.length === 0 ? (
                     <p className={`text-[11px] ${subtleText}`}>
                       No campaigns yet. Create one above — it starts serving immediately on its surface.
                     </p>
@@ -7256,7 +7597,9 @@ export default function KoraApp() {
         {/* Right Discovery Sidebar (Desktop) */}
         <aside className="hidden md:block md:col-span-3 space-y-4 sticky top-20 h-fit">
           <div className={`rounded-2xl border p-4 text-[11px] space-y-1 ${cardBg} ${subtleText}`}>
-            <div className="font-semibold text-zinc-300">Zero-Cost Edge Stack</div>
+            {/* zinc-300 on this card's white light-mode surface was close to
+                invisible; the heading is now legible in both themes. */}
+            <div className="font-semibold text-zinc-700 dark:text-zinc-300">Zero-Cost Edge Stack</div>
             <p>SQLite/D1 · R2 Media Ready · PWA Installable · Data-Saver Native</p>
           </div>
         </aside>
@@ -8576,8 +8919,17 @@ export default function KoraApp() {
                   Export CSV
                 </button>
               )}
-              {myAds.length === 0 && !myAdsLoading && (
-                <p className={`text-[11px] ${subtleText}`}>No campaigns yet.</p>
+              {myAdsLoading && myAds.length === 0 ? (
+                <Skeleton rows={2} shape="line" label="Loading your campaigns" />
+              ) : myAdsFailure && myAds.length === 0 ? (
+                <LoadFailed
+                  variant="inline"
+                  reason={myAdsFailure}
+                  onRetry={loadMyAds}
+                  retrying={myAdsLoading}
+                />
+              ) : (
+                myAds.length === 0 && <p className={`text-[11px] ${subtleText}`}>No campaigns yet.</p>
               )}
               {myAds.map((c) => {
                 const budget = Number(c.budget_cents || 0);

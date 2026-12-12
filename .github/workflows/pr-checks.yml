@@ -112,6 +112,13 @@ jobs:
       - name: Notifications prompt suite
         run: npm run test:notif
 
+      # Loading, slow, failed and empty as four distinct states. Renders the real
+      # shell, so it also pins the first paint: a load in flight must never render
+      # as "there is nothing here". Pure render suite, no server needed.
+      # Above the push suite for the same reason as the ones before it.
+      - name: Load states suite
+        run: npm run test:load-states
+
       - name: Web push delivery suite
         run: npm run test:push
       # Appearance and notification preferences: the storage contract and the one

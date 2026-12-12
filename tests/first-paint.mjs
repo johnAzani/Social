@@ -311,16 +311,31 @@ try {
   // correct and the second one wrong — the same flash, moved a few milliseconds later.
   const appSource = await readSource("src/components/KoraApp.tsx");
 
+  // Locate the reveal's effect by its first statement and read its dependency list
+  // from the source, instead of hard-coding `}, [appearance.textSize, dark])`. That
+  // literal had already gone stale once — the effect gained `appearanceLoaded` — and
+  // when `indexOf` misses, `slice(start, -1)` quietly returns the rest of the file:
+  // one of these three checks then passed by matching the whole component, and the
+  // other two failed for a reason that had nothing to do with the behaviour.
+  const effectStart = appSource.indexOf("const root = document.documentElement");
+  assert.ok(effectStart > -1, "the appearance effect no longer writes to the document");
+  const depsMatch = /\}, \[([^\]]*)\]\);/.exec(appSource.slice(effectStart));
+  assert.ok(depsMatch, "the appearance effect's dependency list could not be found");
+  const effectBody = appSource.slice(effectStart, effectStart + depsMatch.index);
+  // Strip comments first: the prose around this code mentions `me` and "load", and a
+  // substring match on a comment is how an earlier version of this check failed for
+  // the wrong reason (`documentElement` contains "me").
+  const effectCode = effectBody.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const deps = depsMatch[1];
+
   check("the app clears the pre-paint hide only when it writes the theme", () => {
-    const effect = appSource.slice(appSource.indexOf("const root = document.documentElement"));
-    assert.ok(effect, "the appearance effect no longer writes to the document");
-    const body = effect.slice(0, effect.indexOf("}, [appearance.textSize, dark])"));
-    assert.match(body, /setAttribute\("data-kora-theme"/, "the app never moves the theme attribute");
-    assert.match(body, /colorScheme/, "the app never moves color-scheme, so browser chrome would go stale");
-    assert.match(body, /setAttribute\("data-kora-ready"/, "the app never ends the pre-hydration hide");
+    assert.ok(effectCode.length > 80, "the appearance effect body could not be isolated");
+    assert.match(effectCode, /setAttribute\("data-kora-theme"/, "the app never moves the theme attribute");
+    assert.match(effectCode, /colorScheme/, "the app never moves color-scheme, so browser chrome would go stale");
+    assert.match(effectCode, /data-kora-ready|__koraReveal/, "the app never ends the pre-hydration hide");
     // Order matters: reveal last, after the theme is on the document.
     assert.ok(
-      body.indexOf("data-kora-theme") < body.indexOf("data-kora-ready"),
+      effectCode.indexOf("data-kora-theme") < effectCode.indexOf("data-kora-ready"),
       "the shell is revealed before the theme is applied"
     );
   });
@@ -328,30 +343,19 @@ try {
   check("the app adopts the stored theme before it reveals anything", () => {
     // The reveal must sit in the effect that depends on the adopted appearance, not in
     // one that runs on mount with the documented default.
-    assert.match(
-      appSource,
-      /\}, \[appearance\.textSize, dark\]\);\s*$/m,
-      "the reveal no longer depends on the adopted appearance"
-    );
+    assert.match(deps, /appearance\.textSize/, "the reveal no longer depends on the adopted text size");
+    assert.match(deps, /\bdark\b/, "the reveal no longer depends on the adopted theme");
   });
 
   check("the hide is not dependent on a fetch resolving", () => {
     // `/api/auth/me` is the request the report points at ("before data loads"). The
     // reveal may not be tied to it: it belongs to the effect that adopts the theme.
-    const effectStart = appSource.indexOf("const root = document.documentElement");
-    assert.ok(effectStart > -1, "the appearance effect no longer writes to the document");
-    // Strip comments first: the prose around this code mentions `me` and "load", and a
-    // substring match on a comment is how the previous version of this check failed for
-    // the wrong reason (`documentElement` contains "me").
-    const effect = appSource
-      .slice(effectStart, appSource.indexOf("}, [appearance.textSize, dark])"))
-      .replace(/\/\/[^\n]*/g, "")
-      .replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(
-      effect,
-      /\bme\b|\bloadMe\b|\bfetch\s*\(/,
+      effectCode,
+      /\bme\b|\bloadMe\b|\bmeResolved\b|\bfetch\s*\(/,
       "the reveal now waits on account data; the theme is a device preference and must not depend on the network"
     );
+    assert.doesNotMatch(deps, /\bme\b|meResolved/, "the reveal effect re-runs when account data lands");
   });
 
 } finally {
