@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
+import { isOnlineAt } from "@/lib/presence";
 import {
   ArrowLeft,
   Send,
@@ -141,6 +142,7 @@ export default function WhatsAppChat({
   messagesLoading,
   messagesFailure,
   messagesLoadedFor,
+  membersOnline,
   onReloadConversations,
   onReloadMessages,
   onRequireLogin,
@@ -165,6 +167,8 @@ export default function WhatsAppChat({
   messagesFailure: NetFailure | null;
   /** Which conversation `messages` belongs to — see the pane's `wrongTarget`. */
   messagesLoadedFor: string | null;
+  /** How many members are online right now, from the open chat's poll. */
+  membersOnline?: number | null;
   onReloadConversations: () => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
@@ -356,7 +360,9 @@ export default function WhatsAppChat({
   const formatLastSeen = (ts?: number) => {
     if (!ts) return "";
     const diffMs = Date.now() - ts;
-    if (diffMs < 2 * 60 * 1000) return "online";
+    // The one presence window, from lib/presence: the header, the group online
+    // count and anything future must agree on what "online" means.
+    if (isOnlineAt(ts)) return "online";
     const mins = Math.floor(diffMs / 60000);
     if (mins < 60) return `last seen ${mins}m ago`;
     const d = new Date(ts);
@@ -1328,6 +1334,14 @@ export default function WhatsAppChat({
                   <span data-receipt="read" className="inline-flex shrink-0 text-sky-400" title="Read">
                     <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
+                ) : c.last_message_delivered ? (
+                  /* The same grey double the pane shows for delivered: their app
+                     was open after I sent. The list used to stop at a single tick
+                     here while the bubble two taps away showed two — one message,
+                     one truth, in both places. */
+                  <span data-receipt="delivered" className={`inline-flex shrink-0 ${subtle}`} title="Delivered">
+                    <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  </span>
                 ) : (
                   <span data-receipt="sent" className={`inline-flex shrink-0 ${subtle}`} title="Sent">
                     <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1469,13 +1483,16 @@ export default function WhatsAppChat({
                     </div>
                     <div
                       className={`text-[11px] leading-tight truncate ${
-                        !activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online"
+                        (!activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online") ||
+                        (activeConv.is_group && Number(membersOnline || 0) > 0)
                           ? "text-emerald-400 font-semibold"
                           : "text-emerald-100 dark:text-[#8696a0]"
                       }`}
                     >
                       {activeConv.is_group
-                        ? `${activeConv.member_count || 2} members`
+                        ? `${activeConv.member_count || 2} members${
+                            membersOnline != null ? ` · ${membersOnline} online` : ""
+                          }`
                         : formatLastSeen(activeConv.peer_last_seen) || `@${activeConv.peer_username}`}
                     </div>
                   </div>

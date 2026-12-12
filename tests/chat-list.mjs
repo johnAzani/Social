@@ -230,6 +230,20 @@ check("their message: no tick at all — receipts describe my outgoing mail", ()
   assert.ok(!row.includes("data-receipt"), "a message I did not send must not carry my receipts");
 });
 
+check("my message, their app seen since I sent: the pane's grey double, in the list too", () => {
+  const row = rowSlice(paintRow({ unread_count: 0, last_message_mine: 1, last_message_read: 0, last_message_delivered: 1 }));
+  assert.ok(row.includes('data-receipt="delivered"'), "no delivered tick where the pane shows one");
+  assert.ok(!row.includes("text-sky-400"), "delivered is not read: no blue");
+});
+
+check("one message, one truth: the list and the pane order their ticks alike", () => {
+  // read outranks delivered outranks sent, in both places, so a row and its bubble
+  // can never show different histories of the same message.
+  const read = rowSlice(paintRow({ last_message_mine: 1, last_message_read: 1, last_message_delivered: 1 }));
+  assert.ok(read.includes('data-receipt="read"'), "read must win over delivered");
+  assert.ok(!read.includes('data-receipt="delivered"'), "a read message is not also delivered");
+});
+
 say("Media rows: named and timed in the list");
 
 check("a voice note says how long it is before the chat opens", () => {
@@ -257,10 +271,57 @@ check("an unviewed live status rings the peer's face; nothing else does", () => 
   assert.ok(!plain.includes("data-status-ring"), "a read or absent status must not ring the face");
 });
 
+say("Group header: how many of us are here");
+
+const GROUP_CONV = {
+  id: "g1",
+  peer_name: "Legos life",
+  peer_username: "",
+  peer_avatar: "",
+  is_group: 1,
+  title: "Legos life",
+  last_message: "Hi",
+  last_message_at: NOW - DAY,
+  unread_count: 0,
+  member_count: 2,
+  participants: "",
+  message_count: 3,
+  last_message_mime: "",
+};
+const paintGroup = (over = {}) =>
+  renderToStaticMarkup(
+    h(WhatsAppChat, { ...BASE, conversations: [GROUP_CONV], activeConvId: "g1", messagesLoadedFor: "g1", ...over })
+  );
+
+check("the header counts members and online in one breath", () => {
+  const html = paintGroup({ membersOnline: 1 });
+  assert.ok(
+    html.includes("text-emerald-400 font-semibold\">2 members · 1 online<"),
+    "the online count is missing, muted, or away from the member count"
+  );
+});
+
+check("nobody online is an answer too, and it stays muted", () => {
+  const html = paintGroup({ membersOnline: 0 });
+  assert.ok(
+    html.includes("text-emerald-100 dark:text-[#8696a0]\">2 members · 0 online<"),
+    "zero online must be said, in the muted colour"
+  );
+});
+
+check("until the poll reports, the header invents no number", () => {
+  const html = paintGroup({});
+  assert.ok(html.includes(">2 members<"), "the member count must stand alone before the first poll");
+  assert.ok(!html.includes("members ·"), "no half-written subtitle");
+});
+
 say("Wiring: the list fields are computed where the data lives (source assertions)");
 
 const { readFileSync: readRoute } = await import("node:fs");
 const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.meta.url), "utf8");
+const MSGS_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/messages/route.ts", import.meta.url), "utf8");
+const WHATSAPP = readRoute(new URL("../src/components/WhatsAppChat.tsx", import.meta.url), "utf8");
+const KORA = readRoute(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
 
 check("the conversations query reports whose message heads the row", () => {
   assert.match(ROUTE, /as last_message_sender/, "the row's sender is not selected");
@@ -270,11 +331,30 @@ check("the conversations query reports whose message heads the row", () => {
 check("read means every other member's cursor has passed the message", () => {
   assert.match(ROUTE, /MIN\(cm2\.last_read_at\)/, "a group message is 'read' before the slowest member read it");
   assert.match(ROUTE, /last_message_mine: mine \? 1 : 0/, "the mine/read pair is not computed for the row");
+  assert.match(MSGS_ROUTE, /MIN\(cm\.last_read_at\) as others_read_at/, "the pane must use the same all-members rule");
+});
+
+check("delivered is the other side's heartbeat, in the list and the pane alike", () => {
+  assert.match(ROUTE, /MAX\(u2\.last_seen_at\)/, "no heartbeat is selected for the list");
+  assert.match(ROUTE, /last_message_delivered: delivered \? 1 : 0/);
+  assert.match(MSGS_ROUTE, /MAX\(u\.last_seen_at\) as max_seen_at/, "the pane's delivered proxy moved");
 });
 
 check("the previewed media carries its duration from the asset table", () => {
   assert.match(ROUTE, /JOIN media_assets ma ON m\.media_url = '\/api\/media\/' \|\| ma\.id/, "no duration join");
   assert.match(ROUTE, /as last_message_duration_ms/);
+});
+
+check("presence has one window, shared by the header and the online count", () => {
+  assert.match(WHATSAPP, /import \{ isOnlineAt \} from "@\/lib\/presence"/, "the header rolled its own window");
+  assert.doesNotMatch(WHATSAPP, /diffMs < 2 \* 60 \* 1000/, "a second, private definition of online");
+  assert.match(MSGS_ROUTE, /Date\.now\(\) - ONLINE_WINDOW_MS/, "the count does not use the shared window");
+});
+
+check("the poll carries the headcount and the switch clears it", () => {
+  assert.match(KORA, /if \(typeof data\.members_online === "number"\) setMembersOnline\(data\.members_online\)/);
+  assert.match(KORA, /if \(switching\) setMembersOnline\(null\)/, "a stale count could label the next group");
+  assert.match(KORA, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
 });
 
 check("the ring is an unviewed live status, asked per peer", () => {

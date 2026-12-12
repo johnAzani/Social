@@ -701,6 +701,8 @@ export default function KoraApp() {
    * chat's messages, or claims a brand-new conversation has no messages in it.
    */
   const [msgsLoadedFor, setMsgsLoadedFor] = useState<string | null>(null);
+  /** How many members of the open conversation are online, per the 3.5s poll. */
+  const [membersOnline, setMembersOnline] = useState<number | null>(null);
   /** Which conversation `messages` currently holds, and which load is newest. */
   const msgsConvRef = useRef<string | null>(null);
   const msgsReqIdRef = useRef(0);
@@ -2027,6 +2029,7 @@ export default function KoraApp() {
 
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
     const switching = msgsConvRef.current !== convId;
+    if (switching) setMembersOnline(null);
     if (cached.length > 0) setMessages(cached);
     else if (switching) setMessages([]);
     // A failure belongs to the conversation it happened on. Carried into the next
@@ -2052,6 +2055,10 @@ export default function KoraApp() {
         setMessages(fresh);
         cacheSet(`msgs_${convId}`, fresh);
         setMsgsFailure(null);
+        // The poll carries the group's live headcount; between polls the header
+        // keeps the last number it was told, and a conversation switch clears it
+        // so a stale count can never label the next group.
+        if (typeof data.members_online === "number") setMembersOnline(data.members_online);
       } else {
         const failure = httpFailure(res.status);
         if (failure) setMsgsFailure(failure);
@@ -4963,6 +4970,7 @@ export default function KoraApp() {
               messagesLoading={msgsLoading}
               messagesFailure={msgsFailure}
               messagesLoadedFor={msgsLoadedFor}
+              membersOnline={membersOnline}
               onReloadConversations={loadConversations}
               onReloadMessages={loadMessages}
               onRequireLogin={() => setAuthModal("login")}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
+import { ONLINE_WINDOW_MS } from "@/lib/presence";
 import { logEvent } from "@/lib/analytics";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
@@ -41,16 +42,32 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     user.id
   );
 
-  const peerState = await db.get<{ max_read_at: number | null; max_seen_at: number | null }>(
-    `SELECT MAX(cm.last_read_at) as max_read_at, MAX(u.last_seen_at) as max_seen_at
+  // The read cursor for receipts is the LEAST-advanced one among the people I am
+  // talking to: in a group, my message is read only when even the slowest member
+  // has read past it — the same rule the chat list's blue double tick uses, so a
+  // bubble and its row can never disagree. (MAX here used to turn ticks blue when
+  // ANY member had read, which is not what a double blue tick means.)
+  const peerState = await db.get<{ others_read_at: number | null; max_seen_at: number | null }>(
+    `SELECT MIN(cm.last_read_at) as others_read_at, MAX(u.last_seen_at) as max_seen_at
      FROM conversation_members cm
      JOIN users u ON u.id = cm.user_id
      WHERE cm.conversation_id = ? AND cm.user_id != ?`,
     id,
     user.id
   );
-  const maxReadAt = Number(peerState?.max_read_at || 0);
+  const maxReadAt = Number(peerState?.others_read_at || 0);
   const maxSeenAt = Number(peerState?.max_seen_at || 0);
+
+  // How many members are online right now, for the group header's subtitle.
+  // Counting the reader too: the question is "how many of us are here", and the
+  // reader's own heartbeat is what makes the number move when others arrive.
+  const onlineRow = await db.get<{ n: number }>(
+    `SELECT COUNT(*) as n FROM conversation_members cm
+       JOIN users u ON u.id = cm.user_id
+      WHERE cm.conversation_id = ? AND u.last_seen_at > ?`,
+    id,
+    Date.now() - ONLINE_WINDOW_MS
+  );
 
   const enriched = messages.map((m) => {
     const row = m as {
@@ -79,7 +96,11 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     };
   });
 
-  return NextResponse.json({ messages: enriched, prev_last_read_at: prevLastReadAt });
+  return NextResponse.json({
+    messages: enriched,
+    prev_last_read_at: prevLastReadAt,
+    members_online: Number(onlineRow?.n || 0),
+  });
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {

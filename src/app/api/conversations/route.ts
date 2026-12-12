@@ -30,6 +30,7 @@ export async function GET() {
     last_message_at: number | null;
     last_message_sender: string | null;
     others_read_at: number | null;
+    others_seen_at: number | null;
     last_message_duration_ms: number | null;
     unread_count: number;
     store_id?: string;
@@ -56,6 +57,12 @@ export async function GET() {
             -- read past it, which is what a blue double tick has always meant.
             (SELECT MIN(cm2.last_read_at) FROM conversation_members cm2
               WHERE cm2.conversation_id = c.id AND cm2.user_id != ?) as others_read_at,
+            -- The freshest heartbeat on the other side: this app's long-standing
+            -- proxy for "delivered" (their app was open after I sent), the same
+            -- one the message pane's grey double tick uses.
+            (SELECT MAX(u2.last_seen_at) FROM conversation_members cm3
+              JOIN users u2 ON u2.id = cm3.user_id
+              WHERE cm3.conversation_id = c.id AND cm3.user_id != ?) as others_seen_at,
             -- Duration of the media the row previews, so a voice note can say
             -- (0:01) in the list instead of making the reader open the chat.
             (SELECT ma.duration_ms FROM messages m
@@ -65,6 +72,7 @@ export async function GET() {
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
      ORDER BY c.updated_at DESC`,
+    user.id,
     user.id,
     user.id,
     user.id
@@ -77,7 +85,13 @@ export async function GET() {
       // so the list offers two truths (sent, read) and never a third it cannot keep.
       const mine = Boolean(c.last_message_sender) && c.last_message_sender === user.id && c.last_message_at != null;
       const read = mine && c.others_read_at != null && Number(c.others_read_at) >= Number(c.last_message_at);
-      const receipts = { last_message_mine: mine ? 1 : 0, last_message_read: read ? 1 : 0 };
+      const delivered =
+        mine && !read && c.others_seen_at != null && Number(c.others_seen_at) >= Number(c.last_message_at);
+      const receipts = {
+        last_message_mine: mine ? 1 : 0,
+        last_message_read: read ? 1 : 0,
+        last_message_delivered: delivered ? 1 : 0,
+      };
       if (c.is_group) {
         return {
           ...c,
