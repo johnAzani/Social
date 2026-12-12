@@ -792,6 +792,124 @@ check("a signed-out visitor is invited in, not shown a spinner that never ends",
 // Same harness as tests/bottom-nav.mjs: only `fetch` and the few globals the shell
 // reads are stubbed, and no component is replaced.
 
+say("Stories rail: the reader's own circle is a fixed landmark");
+
+/**
+ * The rail is signed-in-only and `me` arrives from an effect, so KoraApp's server
+ * render never contains it — rendering StoriesRail is the only way to see the load
+ * frame. And the order IS the assertion: a cold load and a settled rail are each
+ * individually correct, so the reported bug ("the upload status was at the wrong
+ * place but went back to the correct place after refreshing") is only visible as
+ * WHERE the reader's own circle sits while placeholders are on screen.
+ */
+const { readFileSync: readRail } = await import("node:fs");
+const RAIL_SRC = readRail(new URL("../src/components/StoriesRail.tsx", import.meta.url), "utf8");
+const StoriesRail = (await import("../src/components/StoriesRail.tsx")).default;
+
+const RAIL_ME = { id: "u1", username: "amara_dev", display_name: "Amara", avatar_url: "", role: "user" };
+const railStory = (id, authorId, username, name) => ({
+  id,
+  author_id: authorId,
+  author_username: username,
+  author_name: name,
+  author_avatar: "",
+  content: "",
+  media_url: "",
+  media_mime: "",
+  bg_color: "",
+  view_count: 0,
+  expires_at: Date.now() + 86400000,
+  created_at: Date.now(),
+});
+
+const RAIL_BASE = {
+  me: RAIL_ME,
+  cardBg: "bg-zinc-900",
+  storiesLoading: false,
+  hasStories: false,
+  storiesFailure: null,
+  myStories: [],
+  storyGroups: [],
+  onRetry: () => {},
+  onMyStatusClick: () => {},
+  onOpenCreate: () => {},
+  onOpenGroup: () => {},
+};
+
+function paintRail(overrides) {
+  const html = render(h(StoriesRail, { ...RAIL_BASE, ...overrides }));
+  const ownLabel = html.includes("Add Story") ? "Add Story" : "My Status";
+  return {
+    html,
+    own: html.indexOf(ownLabel),
+    placeholders: html.indexOf('aria-label="Loading statuses"'),
+    rings: (html.match(/animate-pulse/g) || []).length,
+    // The rail uses LoadFailed's `inline` variant, whose button reads "Retry";
+    // the panel variant's reads "Try again". Wrong marker, wrong verdict.
+    retry: html.includes("Retry"),
+  };
+}
+
+check("on a cold load the placeholders stand BEHIND the reader's own circle", () => {
+  const cold = paintRail({ storiesLoading: true });
+  assert.ok(cold.own > -1, "the upload circle is missing during the load");
+  assert.ok(cold.placeholders > -1, "a cold load shows no placeholders at all");
+  assert.ok(
+    cold.own < cold.placeholders,
+    "placeholders in front of the own circle park the upload button at position five and jump it back when the load resolves"
+  );
+  assert.equal(cold.rings, 4, "the placeholders are the shape of the rings that are coming");
+});
+
+check("a cold load still offers the upload circle, dashed and first", () => {
+  const cold = paintRail({ storiesLoading: true });
+  assert.ok(cold.html.includes("Add Story"), "no own status yet, so the circle is the upload affordance");
+  assert.ok(cold.html.includes("border-dashed"), "the dashed ring is what marks it as the upload circle");
+  assert.ok(!cold.retry, "nothing has failed yet");
+});
+
+check("a settled rail is own circle, then other people, in order", () => {
+  const loaded = paintRail({
+    hasStories: true,
+    myStories: [railStory("s0", "u1", "amara_dev", "Amara")],
+    storyGroups: [
+      [railStory("s1", "u2", "tunde_creates", "Tunde")],
+      [railStory("s2", "u3", "chidi_writes", "Chidi")],
+    ],
+  });
+  const tunde = loaded.html.indexOf("tunde_creates");
+  const chidi = loaded.html.indexOf("chidi_writes");
+  assert.ok(loaded.own > -1 && loaded.own < tunde && tunde < chidi, "rail order is own circle, then authors in order");
+  assert.equal(loaded.placeholders, -1, "nothing is in flight: no placeholders");
+  assert.ok(loaded.html.includes("My Status"), "own live statuses turn the circle into My Status");
+});
+
+check("a refresh over loaded statuses moves nothing and adds nothing", () => {
+  const refreshing = paintRail({
+    storiesLoading: true,
+    hasStories: true,
+    myStories: [railStory("s0", "u1", "amara_dev", "Amara")],
+    storyGroups: [[railStory("s1", "u2", "tunde_creates", "Tunde")]],
+  });
+  assert.equal(refreshing.placeholders, -1, "a refresh must not stand placeholder rings beside live rings");
+  assert.ok(refreshing.own > -1 && refreshing.own < refreshing.html.indexOf("tunde_creates"));
+});
+
+check("a failed cold load says so in the rail instead of pretending", () => {
+  const failed = paintRail({ storiesFailure: "offline" });
+  assert.ok(failed.retry, "a failed load needs a reachable retry");
+  assert.equal(failed.placeholders, -1, "a failure is not a load in flight: no placeholders");
+  assert.ok(failed.own > -1, "the upload circle survives a failure");
+});
+
+check("a settled rail with nobody's statuses is just the one circle", () => {
+  const empty = paintRail({});
+  assert.equal(empty.rings, 0, "nothing loading and nothing loaded: no placeholder rings");
+  assert.equal(empty.placeholders, -1);
+  assert.ok(empty.own > -1);
+  assert.ok(!empty.retry);
+});
+
 say("KoraApp first paint: loading is visible, empty is not claimed");
 
 const ME = {
@@ -999,8 +1117,9 @@ check("a chat's failure does not follow the reader into the next chat", () => {
 check("the status rail's placeholders are gated on stories, not on other people's", () => {
   // `storyGroups` excludes the reader's own statuses, so somebody whose only status
   // is their own would watch rings appear on every load and resolve into nothing.
-  assert.match(APP, /storiesLoading && stories\.length === 0/);
-  assert.doesNotMatch(APP, /storiesLoading && storyGroups\.length === 0/);
+  assert.match(RAIL_SRC, /storiesLoading && !hasStories/, "the rail's gate moved with the rail into StoriesRail");
+  assert.doesNotMatch(RAIL_SRC, /storyGroups\.length === 0/);
+  assert.match(APP, /hasStories=\{stories\.length > 0\}/, "the gate must be fed from what loaded, not from the groups");
 });
 
 check("the profile body renders only for the person being looked at", () => {

@@ -76,6 +76,7 @@ import type {
 import { compressImageFile } from "@/lib/compress";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
+import StoriesRail from "./StoriesRail";
 import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
 import {
   DEFAULT_APPEARANCE,
@@ -4522,85 +4523,26 @@ export default function KoraApp() {
                   </div>
                 )}
 
-              {/* Stories Bar (signed-in users only) */}
+              {/* Stories Bar (signed-in users only). The rail's own file: its one
+                  rule — the reader's circle first, placeholders only in the slots
+                  the incoming rings will occupy — is render-tested there. */}
               {me && (
-                <div className={`rounded-2xl border p-3 ${cardBg} space-y-2`}>
-                  {storiesFailure && stories.length === 0 ? (
-                    <LoadFailed variant="inline" reason={storiesFailure} onRetry={loadStories} retrying={storiesLoading} />
-                  ) : null}
-                  <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
-                    {/* Statuses still arriving: rings the shape of the ones that are
-                        coming, so the rail keeps its height instead of collapsing. */}
-                    {/* Gated on `stories`, not `storyGroups`: the groups exclude the
-                        reader's own statuses, so somebody whose only status is their own
-                        would watch placeholder rings appear on every load and resolve
-                        into nothing. */}
-                    {storiesLoading && stories.length === 0 ? (
-                      <Skeleton rows={4} shape="avatar" label="Loading statuses" />
-                    ) : null}
-                    {/* My Status: my own 24h status lives inside this circle (never as a separate item) */}
-                    <div className="relative shrink-0">
-                      <button
-                        onClick={() => {
-                          if (myStories.length > 0) openStoryFeed(myStories, myStories.length - 1);
-                          else setStoryModalOpen(true);
-                        }}
-                        className="flex flex-col items-center gap-1"
-                      >
-                        <div
-                          className={
-                            myStories.length > 0
-                              ? "p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400"
-                              : "p-0.5 rounded-full border-2 border-dashed border-emerald-500"
-                          }
-                        >
-                          <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
-                            {myStories.length > 0 && me ? (
-                              <Avatar name={me.display_name} url={me.avatar_url} size="md" />
-                            ) : (
-                              <div className="w-10 h-10 rounded-full flex items-center justify-center bg-emerald-500/10 text-emerald-400">
-                                <Plus className="w-5 h-5" />
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-medium">
-                          {myStories.length > 0 ? "My Status" : "Add Story"}
-                        </span>
-                      </button>
-                      {myStories.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setStoryModalOpen(true)}
-                          aria-label="Add to my status"
-                          title="Add to my status"
-                          className="absolute bottom-4 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-white ring-2 ring-[#111b21] flex items-center justify-center active:scale-95 transition"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Everyone else: one circle per author, tap opens that author's statuses in order */}
-                    {storyGroups.map((group, groupIdx) => {
-                      const st = group[group.length - 1];
-                      return (
-                        <button
-                          key={st.author_id}
-                          onClick={() => openStoryFromGroup(groupIdx)}
-                          className="flex flex-col items-center gap-1 shrink-0"
-                        >
-                          <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
-                            <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
-                              <Avatar name={st.author_name} url={st.author_avatar} size="md" />
-                            </div>
-                          </div>
-                          <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <StoriesRail
+                  me={me}
+                  cardBg={cardBg}
+                  storiesLoading={storiesLoading}
+                  hasStories={stories.length > 0}
+                  storiesFailure={storiesFailure}
+                  myStories={myStories}
+                  storyGroups={storyGroups}
+                  onRetry={loadStories}
+                  onMyStatusClick={() => {
+                    if (myStories.length > 0) openStoryFeed(myStories, myStories.length - 1);
+                    else setStoryModalOpen(true);
+                  }}
+                  onOpenCreate={() => setStoryModalOpen(true)}
+                  onOpenGroup={openStoryFromGroup}
+                />
               )}
 
               {/* Active Filter Banner */}
