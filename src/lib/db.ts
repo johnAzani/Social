@@ -425,8 +425,10 @@ const SCHEMA_STATEMENTS = [
     mime_type TEXT NOT NULL,
     size_bytes INTEGER NOT NULL,
     storage_path TEXT NOT NULL,
-    -- Declared upload surface (post/story/avatar/cover/chat/voice/store).
-    -- 'store' assets are paid deliverables and are never publicly readable.
+    -- Declared upload surface (post/story/avatar/cover/chat/voice/store/ad).
+    -- 'store' assets are paid deliverables and are never publicly readable, and
+    -- neither are 'chat' ones; every other surface, including 'ad', is public —
+    -- which is what makes an uploaded creative loadable by the people shown it.
     purpose TEXT NOT NULL DEFAULT '',
     -- SHA-256 of the bytes, computed once at upload. Used as a strong ETag, which
     -- is what makes gated media revalidatable instead of re-downloaded.
@@ -1002,6 +1004,16 @@ async function initSchema(db: DbClient) {
       updated_at INTEGER NOT NULL DEFAULT 0
     )`,
     "CREATE INDEX IF NOT EXISTS idx_staff_access_preset ON staff_access(preset)",
+    // ── Ad creative duration caps ───────────────────────────────────────────────
+    // Measured from the file's own container by src/lib/media-duration.ts and
+    // never taken from the client: a duration the uploader declares is a duration
+    // the uploader can lie about. 0 means "not measured".
+    "ALTER TABLE media_assets ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ad_campaigns ADD COLUMN creative_duration_ms INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE ad_creatives ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
+    // Ad creatives are an upload surface of their own, beside posts/stories/chat,
+    // so they can be switched off platform-wide or per user like any other.
+    "ALTER TABLE users ADD COLUMN upload_ads_enabled INTEGER NOT NULL DEFAULT 1",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

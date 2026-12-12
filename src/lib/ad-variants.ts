@@ -33,6 +33,8 @@ export interface VariantArm {
   cta_text: string;
   status: VariantStatus;
   base: number;
+  /** Measured length of this arm's creative in ms; 0 when it has none. */
+  duration_ms: number;
   created_at: number;
   impressions: number;
   views: number;
@@ -40,7 +42,8 @@ export interface VariantArm {
 }
 
 const ARM_SELECT = `SELECT cr.id, cr.campaign_id, cr.creative_type, cr.creative_url, cr.headline, cr.cta_text,
-       COALESCE(cr.status, 'active') as status, COALESCE(cr.base, 0) as base, cr.created_at,
+       COALESCE(cr.status, 'active') as status, COALESCE(cr.base, 0) as base,
+       COALESCE(cr.duration_ms, 0) as duration_ms, cr.created_at,
        (SELECT COUNT(*) FROM ad_impressions i WHERE i.creative_id = cr.id) AS impressions,
        (SELECT COUNT(*) FROM ad_impressions i WHERE i.creative_id = cr.id AND i.charged = 1) AS views,
        (SELECT COUNT(*) FROM ad_clicks k WHERE k.creative_id = cr.id) AS clicks
@@ -60,20 +63,21 @@ export async function ensureBaseArm(campaignId: string): Promise<void> {
   const db = await getDb();
   const existing = await db.get<{ n: number }>("SELECT COUNT(*) as n FROM ad_creatives WHERE campaign_id = ?", campaignId);
   if (Number(existing?.n || 0) > 0) return;
-  const camp = await db.get<{ creative_type: string; creative_url: string; headline: string; cta_text: string }>(
-    "SELECT creative_type, creative_url, headline, cta_text FROM ad_campaigns WHERE id = ?",
+  const camp = await db.get<{ creative_type: string; creative_url: string; headline: string; cta_text: string; creative_duration_ms: number }>(
+    "SELECT creative_type, creative_url, headline, cta_text, COALESCE(creative_duration_ms, 0) as creative_duration_ms FROM ad_campaigns WHERE id = ?",
     campaignId
   );
   if (!camp?.creative_url) return;
   await db.run(
-    `INSERT INTO ad_creatives (id, campaign_id, creative_type, creative_url, headline, cta_text, status, base, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'active', 1, 0)`,
+    `INSERT INTO ad_creatives (id, campaign_id, creative_type, creative_url, headline, cta_text, status, base, duration_ms, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, 0)`,
     newId("adv"),
     campaignId,
     String(camp.creative_type || "image"),
     camp.creative_url,
     String(camp.headline || ""),
-    String(camp.cta_text || "")
+    String(camp.cta_text || ""),
+    Number(camp.creative_duration_ms) || 0
   );
 }
 

@@ -4,6 +4,8 @@ import { getCurrentUser } from "./auth";
 import { clientIp } from "./clientIp";
 import { interestMatch, tagsForText } from "./ad-taxonomy";
 import { pickCreativeArm } from "./ad-variants";
+import { checkAssetCreative, scanCreative, type AssetCreative, type CreativeRef, type CreativeScan } from "./ad-policy";
+import { measureStoredAssetDuration } from "./media";
 
 export type AdFormat =
   | "video_preroll"
@@ -12,6 +14,58 @@ export type AdFormat =
   | "sponsored_poll"
   | "story_interstitial"
   | "rewarded_video";
+type Db = Awaited<ReturnType<typeof getDb>>;
+
+export interface CreativeVerdict {
+  ok: boolean;
+  /** What to tell the advertiser when ok is false. */
+  error: string | null;
+  /** Stored on the campaign as creative_scan, whichever source it came from. */
+  scan: CreativeScan | null;
+  /** Measured length in ms; 0 when the creative has no length or none was read. */
+  durationMs: number;
+  url: string;
+}
+
+/**
+ * Check a campaign's creative, whichever way it arrived.
+ *
+ * An uploaded asset is verified against the stored file: the media kind has to
+ * match the creative type, the asset has to be publicly servable, and its
+ * measured duration has to fit the cap. A link is fetched and scanned for type,
+ * LEAN weight and duration. Both produce the same CreativeScan, so it can be
+ * stored on the campaign and shown to whoever reviews it without knowing which
+ * path the creative took.
+ */
+export async function validateCreative(db: Db, ref: CreativeRef, creativeType: string): Promise<CreativeVerdict> {
+  if (ref.kind === "url") {
+    const scan = await scanCreative(ref.url, creativeType);
+    return {
+      ok: scan.ok,
+      error: scan.ok ? null : `Creative failed checks: ${scan.flags.join("; ") || "unreachable"}`,
+      scan,
+      durationMs: scan.durationMs ?? 0,
+      url: ref.url,
+    };
+  }
+
+  const asset = await db.get<AssetCreative>(
+    "SELECT mime_type, COALESCE(purpose, '') as purpose, size_bytes, COALESCE(duration_ms, 0) as duration_ms FROM media_assets WHERE id = ?",
+    ref.assetId
+  );
+  if (!asset) {
+    return { ok: false, error: "That uploaded creative is no longer available. Upload it again.", scan: null, durationMs: 0, url: ref.url };
+  }
+  // Stored before durations were recorded: measure it from the file rather than
+  // refusing it as unknown.
+  if (Number(asset.duration_ms) <= 0 && (creativeType === "video" || creativeType === "audio")) {
+    const measured = await measureStoredAssetDuration(ref.assetId);
+    if (measured !== null) asset.duration_ms = measured;
+  }
+  const checked = checkAssetCreative(asset, creativeType);
+  return { ok: checked.ok, error: checked.error, scan: checked.scan, durationMs: checked.durationMs ?? 0, url: ref.url };
+}
+
 export const AD_FORMATS: AdFormat[] = [
   "video_preroll",
   "audio_preroll",

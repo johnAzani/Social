@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ago, compact, pct1, stamp, usd, BarChart, CARD, Kpi, LineChart, Section, ShareBar, SUBTLE } from "./AdminUi";
+import { maxAdSecondsFor } from "@/lib/ad-limits";
 
 type Scan = Record<string, unknown> | null;
 
@@ -26,6 +27,8 @@ type Report = {
     headline: string;
     creative_type: string;
     creative_url: string;
+    /** Measured length of the creative in ms; 0 when it has none or none was read. */
+    creative_duration_ms: number;
     brand_logo_url: string;
     cta_text: string;
     cta_url: string;
@@ -92,6 +95,7 @@ type Report = {
     id: string;
     creative_type: string;
     creative_url: string;
+    duration_ms: number;
     headline: string;
     cta_text: string;
     status: string;
@@ -138,11 +142,24 @@ const STATUS_CLS: Record<string, string> = {
   ended: "bg-zinc-500/15 text-zinc-500",
 };
 
-function Chip({ label, value }: { label: string; value: ReactNode }) {
+/** Milliseconds as m:ss, the way the rest of the console shows a length. */
+function mmss(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function Chip({ label, value, tone }: { label: string; value: ReactNode; tone?: "bad" }) {
+  const bad = tone === "bad";
   return (
-    <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/60 px-2 py-1 dark:border-zinc-800/80 dark:bg-zinc-900/40">
-      <span className={`text-[9px] uppercase tracking-wide ${SUBTLE}`}>{label}</span>
-      <div className="text-[11px] font-bold break-all">{value || "—"}</div>
+    <div
+      className={
+        bad
+          ? "rounded-lg border border-rose-400/60 bg-rose-500/10 px-2 py-1"
+          : "rounded-lg border border-zinc-200/80 bg-zinc-50/60 px-2 py-1 dark:border-zinc-800/80 dark:bg-zinc-900/40"
+      }
+    >
+      <span className={`text-[9px] uppercase tracking-wide ${bad ? "text-rose-500" : SUBTLE}`}>{label}</span>
+      <div className={`text-[11px] font-bold break-all ${bad ? "text-rose-500" : ""}`}>{value || "—"}</div>
     </div>
   );
 }
@@ -386,6 +403,9 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-bold truncate max-w-[40%]">{v.headline || v.id}</span>
                         <span className="text-[9px] uppercase bg-zinc-500/15 text-zinc-500 rounded px-1.5 py-0.5 font-bold">{v.creative_type}</span>
+                        {v.duration_ms > 0 && (
+                          <span className="text-[9px] bg-zinc-500/10 text-zinc-500 rounded px-1.5 py-0.5 font-bold">{mmss(v.duration_ms)}</span>
+                        )}
                         {v.base > 0 && <span className="text-[9px] uppercase bg-sky-500/15 text-sky-500 rounded px-1.5 py-0.5 font-bold">base</span>}
                         {v.status === "winner" && <span className="text-[9px] uppercase bg-emerald-500/15 text-emerald-500 rounded px-1.5 py-0.5 font-bold">winner</span>}
                         {v.status !== "active" && v.status !== "winner" && (
@@ -421,6 +441,22 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                 <ScanView title="Creative scan" scan={data.campaign.scans.creative} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <Chip label="Creative" value={c.creative_url ? `${c.creative_type} → ${c.creative_url}` : "none"} />
+                  {maxAdSecondsFor(c.creative_type) !== null && (
+                    <Chip
+                      label="Length"
+                      value={
+                        c.creative_duration_ms > 0
+                          ? `${mmss(c.creative_duration_ms)} (cap ${maxAdSecondsFor(c.creative_type)}s)`
+                          : "not measured"
+                      }
+                      tone={
+                        c.creative_duration_ms > 0 &&
+                        Math.ceil(c.creative_duration_ms / 1000) > (maxAdSecondsFor(c.creative_type) ?? 0)
+                          ? "bad"
+                          : undefined
+                      }
+                    />
+                  )}
                   <Chip label="Call to action" value={c.cta_url ? `${c.cta_text || "Visit"} → ${c.cta_url}` : "no landing page"} />
                   <Chip label="Headline" value={c.headline || "—"} />
                   <Chip label="Advertiser contact" value={c.contact || "—"} />

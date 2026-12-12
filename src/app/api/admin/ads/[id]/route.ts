@@ -193,7 +193,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
 
   const variants = await db.all<Row>(
     `SELECT cr.id, cr.creative_type, cr.creative_url, cr.headline, cr.cta_text, COALESCE(cr.status, 'active') as status,
-            COALESCE(cr.base, 0) as base, cr.created_at,
+            COALESCE(cr.base, 0) as base, COALESCE(cr.duration_ms, 0) as duration_ms, cr.created_at,
             (SELECT COUNT(*) FROM ad_impressions i WHERE i.creative_id = cr.id) AS impressions,
             (SELECT COUNT(*) FROM ad_impressions i WHERE i.creative_id = cr.id AND i.charged = 1) AS views,
             (SELECT COUNT(*) FROM ad_clicks k WHERE k.creative_id = cr.id) AS clicks
@@ -278,6 +278,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         headline: String(camp.headline || ""),
         creative_type: String(camp.creative_type || ""),
         creative_url: String(camp.creative_url || ""),
+        // Measured from the creative file when it was accepted; 0 when it has no
+        // length or predates measurement.
+        creative_duration_ms: n(camp.creative_duration_ms),
         brand_logo_url: String(camp.brand_logo_url || ""),
         cta_text: String(camp.cta_text || ""),
         cta_url: String(camp.cta_url || ""),
@@ -365,6 +368,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         cta_text: String(v.cta_text),
         status: String(v.status),
         base: n(v.base),
+        duration_ms: n(v.duration_ms),
         impressions: n(v.impressions),
         views: n(v.views),
         clicks: n(v.clicks),

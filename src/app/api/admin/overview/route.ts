@@ -10,6 +10,7 @@ import {
   VIEW_BEACON_WINDOW_MS,
 } from "@/lib/ads";
 import { MAX_VARIANTS, PROMOTE_MIN_IMPRESSIONS, VARIANT_EXPLORE_RATE } from "@/lib/ad-variants";
+import { MAX_AD_AUDIO_SECONDS, MAX_AD_VIDEO_SECONDS } from "@/lib/ad-policy";
 import { isTelegramConfigured } from "@/lib/telegram";
 import { requirePermission } from "@/lib/staff";
 
@@ -433,6 +434,8 @@ export async function GET(req: Request) {
         reward_cap_per_day: REWARD_CAP_PER_DAY,
         kyb_threshold_cents: 200000,
         max_variants_per_campaign: MAX_VARIANTS,
+        max_ad_video_seconds: MAX_AD_VIDEO_SECONDS,
+        max_ad_audio_seconds: MAX_AD_AUDIO_SECONDS,
         variant_explore_rate: VARIANT_EXPLORE_RATE,
         promote_min_impressions: PROMOTE_MIN_IMPRESSIONS,
       },

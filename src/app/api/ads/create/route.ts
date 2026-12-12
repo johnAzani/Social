@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit, createNotification } from "@/lib/auth";
-import { AD_FORMATS, FORMAT_CREATIVE_TYPES, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, type AdFormat } from "@/lib/ads";
-import { scanCreative, scanLanding, screenAdText } from "@/lib/ad-policy";
+import { AD_FORMATS, FORMAT_CREATIVE_TYPES, MIN_CPV_CENTS, MIN_USER_BUDGET_CENTS, validateCreative, type AdFormat } from "@/lib/ads";
+import { parseCreativeRef, scanLanding, screenAdText, type CreativeRef } from "@/lib/ad-policy";
 import { validCategoryIds } from "@/lib/ad-taxonomy";
 import { isSupportedFundCurrency } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
@@ -59,6 +59,7 @@ export async function POST(req: Request) {
   // Validate creative / poll specifics before taking money
   let creativeType = String(body.creative_type || "image").trim();
   let creativeUrl = "";
+  let creativeRef: CreativeRef | null = null;
   let ctaUrl = "";
   let question = "";
   let options: string[] = [];
@@ -82,9 +83,14 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    creativeUrl = cleanUrl(body.creative_url);
+    // A creative is either an https link or something the advertiser uploaded
+    // here — the ad form's upload picker produces /api/media/<id>.
+    creativeRef = parseCreativeRef(body.creative_url);
+    creativeUrl = creativeRef?.url || "";
     ctaUrl = cleanUrl(body.cta_url);
-    if (!creativeUrl) return NextResponse.json({ error: "creative_url must be a valid https URL" }, { status: 400 });
+    if (!creativeRef) {
+      return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
+    }
     if (!ctaUrl) return NextResponse.json({ error: "cta_url must be a valid https URL" }, { status: 400 });
   }
 
@@ -134,14 +140,16 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
-  // LEAN creative validation (type + weight limits) before money moves.
+  // LEAN creative validation (type, weight and duration) before money moves.
   let creativeScanJson = "";
-  if (!isPoll && creativeUrl) {
-    const cscan = await scanCreative(creativeUrl, creativeType);
-    creativeScanJson = JSON.stringify(cscan);
-    if (!cscan.ok) {
+  let creativeDurationMs = 0;
+  if (!isPoll && creativeRef) {
+    const verdict = await validateCreative(db, creativeRef, creativeType);
+    if (verdict.scan) creativeScanJson = JSON.stringify(verdict.scan);
+    creativeDurationMs = verdict.durationMs;
+    if (!verdict.ok) {
       return NextResponse.json(
-        { error: `Creative failed checks: ${cscan.flags.join("; ") || "unreachable"}`, creative_scan: cscan },
+        { error: verdict.error || "Creative failed checks", creative_scan: verdict.scan },
         { status: 400 }
       );
     }
@@ -263,14 +271,15 @@ export async function POST(req: Request) {
     await logAudit(me.id, "ads.create", "ad_campaign", campaignId, `user sponsored_poll by ${advertiser} ($${(budget / 100).toFixed(2)} funded)`);
   } else {
     await db.run(
-      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, target_gender, target_age_min, target_age_max, starts_at, ends_at, created_at, updated_at, created_by_user_id)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
+      `INSERT INTO ad_campaigns (id, advertiser_name, contact, format, status, creative_type, creative_url, creative_duration_ms, headline, brand_logo_url, cta_text, cta_url, budget_cents, spent_cents, cpv_cents, creator_share_pct, target_gender, target_age_min, target_age_max, starts_at, ends_at, created_at, updated_at, created_by_user_id)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
       campaignId,
       advertiser,
       "",
       format,
       creativeType,
       creativeUrl,
+      creativeDurationMs,
       headline,
       brandLogo,
       ctaText,
