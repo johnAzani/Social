@@ -4,12 +4,22 @@ Pre-existing failures and deferred bugs, recorded so they are tracked in the
 repository history instead of living in conversation lore. Add new entries at
 the top; delete an entry only when the fix lands.
 
-## Web push delivery suite: no VAPID keys in CI — OPEN (environmental)
+## Fixed: web push + FCM payload title/tag (was the long-standing CI red)
 
-`test:push` fails with "The app has no usable VAPID keys (status: missing)".
-Standing CI baseline failure; needs a VAPID public/private pair provisioned
-into the CI environment, not a code change. Locally it passes once
-`npx wrangler d1 ...`-free key generation has populated the config.
+For months this was mislabelled "environmental: no VAPID keys in CI". CI does
+mint throwaway keys (`scripts/gen-vapid.mjs --github-env`) and the server does
+read them from `process.env`; what actually failed were two payload
+assertions. `createNotification` hardcoded `BRAND_NAME` as every push title
+and tagged web pushes `${BRAND_SLUG}-act-<type>`, while a chat push must carry
+the sender in the title, the preview as the body, and the
+`elsku-chat-<conversation>` tag the client's tap handler routes on. At base
+the same checks failed with "Kora" / `kora-act-message`, which is how the
+misdiagnosis survived the rebrand. Fixed by optional `pushTitle` / `pushBody`
+/ `pushTag` overrides on `createNotification`, supplied by the messages route;
+FCM inherits them through its `data` spread. The genuinely environmental part
+remains for LOCAL runs only: `test:push` and `test:fcm` refuse with
+"status: missing" unless the server was started with `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY` (see `scripts/gen-vapid.mjs`).
 
 ## Wallet suite: seeded user has tips disabled — OPEN (seed state)
 
