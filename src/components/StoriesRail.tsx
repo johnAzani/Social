@@ -17,6 +17,7 @@
  * load frame at all.
  */
 import React from "react";
+import { BRAND_NAME } from "@/lib/brand";
 import { Plus } from "lucide-react";
 import { LoadFailed, Skeleton } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
@@ -27,7 +28,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
   if (url) {
     return <img src={url} alt={name} loading="lazy" decoding="async" className={`${sz} rounded-full object-cover shrink-0 border border-white/10`} />;
   }
-  const initials = (name || "K").slice(0, 2).toUpperCase();
+  const initials = (name || BRAND_NAME).slice(0, 2).toUpperCase();
   return (
     <div
       className={`${sz} rounded-full bg-gradient-to-br from-[#00a884] via-emerald-500 to-teal-600 text-white font-bold flex items-center justify-center shrink-0`}
