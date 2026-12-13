@@ -789,7 +789,7 @@ function NotificationsPage(props: SettingsProps) {
           </p>
           <p className={`mt-1 text-[11px] leading-relaxed ${s.subtle}`}>
             {notifPerm === "denied"
-              ? "Your browser is holding the permission. Allow notifications for kora.social in its site settings, then come back — these choices apply the moment it is allowed."
+              ? "Your browser is holding the permission. Allow notifications for elsku.com in its site settings, then come back — these choices apply the moment it is allowed."
               : "These choices are saved now. Allow notifications and they take effect immediately — nothing is sent until you do."}
           </p>
           {notifPerm !== "denied" ? (

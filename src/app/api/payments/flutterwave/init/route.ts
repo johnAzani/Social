@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
       redirect_url: redirectUrl,
       webhook_url: webhookUrl,
       customer: {
-        email: user.email || `${user.username}@kora.social`,
+        email: user.email || `${user.username}@elsku.com`,
         name: user.display_name || user.username,
       },
       customizations: {

@@ -4,8 +4,20 @@ import ClientErrorReporter from "@/components/ClientErrorReporter";
 import { themeBootScript } from "@/lib/theme-boot";
 
 export const metadata: Metadata = {
+  // Registered 2026-12-13 (Verisign handle 3181149972_DOMAIN_COM-VRSN). Crawlers
+  // and share-card scrapers do not send a Host header we can trust, so Open
+  // Graph URLs need an absolute base; this is it. The deployed host still wins
+  // at runtime for everything else via KORA_PUBLIC_HOST until cutover.
+  metadataBase: new URL("https://elsku.com"),
   title: "Elsku — Your voice, your circle, zero noise",
   description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
+  openGraph: {
+    type: "website",
+    siteName: "Elsku",
+    title: "Elsku — Your voice, your circle, zero noise",
+    description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
+    url: "/",
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
