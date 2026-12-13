@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     // A throw here is ours, not theirs. Answering 500 asks for a retry in 30
     // minutes — but the sweep is already covering this, so say 200 and log.
-    console.error("[kora] webhook: settle threw, sweep will finish it", err);
+    console.error("[elsku] webhook: settle threw, sweep will finish it", err);
     return NextResponse.json({ ok: true, outcome: "deferred" });
   }
 }

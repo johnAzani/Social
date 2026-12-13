@@ -134,8 +134,8 @@ function describeAgent(ua: string): string {
           ? "Chrome"
           : /Safari\//.test(ua)
             ? "Safari"
-            : /KoraApp/.test(ua)
-              ? "Kora app"
+            : /ElskuApp/.test(ua)
+              ? "Elsku app"
               : "Browser";
   const os = /Android/.test(ua)
     ? "Android"
@@ -280,7 +280,7 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
         <Row
           dark={dark}
           icon={<Wallet className="w-4 h-4" />}
-          title="Kora Wallet"
+          title="Elsku Wallet"
           description="Balance, funding, payouts and every transaction"
           onClick={props.onOpenWallet}
         />
@@ -380,7 +380,7 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
       </button>
 
       <p className={`text-center text-[10px] ${s.faint} pb-2`}>
-        Kora · <a href="/legal/terms" className="underline">Terms</a> ·{" "}
+        Elsku · <a href="/legal/terms" className="underline">Terms</a> ·{" "}
         <a href="/legal/privacy" className="underline">Privacy</a>
       </p>
     </div>
@@ -518,7 +518,7 @@ function AccountPage(props: SettingsProps) {
         </div>
       </Section>
 
-      {/* Honest about what we do not have. Kora signs in with Google only; a password
+      {/* Honest about what we do not have. Elsku signs in with Google only; a password
           field would be a control with nothing behind it. */}
       <Section dark={dark} title="Sign-in & security">
         <Row
@@ -855,7 +855,7 @@ function NotificationsPage(props: SettingsProps) {
                 {
                   key: "marketing" as const,
                   icon: <Megaphone className="w-4 h-4" />,
-                  title: "Tips from Kora",
+                  title: "Tips from Elsku",
                   description: "Occasional product news. Off unless you ask for it.",
                 },
               ].map((row) => (
@@ -899,7 +899,7 @@ function AppearancePage(props: SettingsProps) {
 
   return (
     <div className="space-y-4">
-      <Section dark={dark} title="Theme" description="Applies across Kora on this device.">
+      <Section dark={dark} title="Theme" description="Applies across Elsku on this device.">
         <div className="p-4">
           <Segmented<ThemeMode>
             dark={dark}
@@ -935,7 +935,7 @@ function AppearancePage(props: SettingsProps) {
             ]}
           />
           <p className={`text-[11px] ${s.subtle}`}>
-            Preview: <span className="font-semibold">Kora looks like this.</span>
+            Preview: <span className="font-semibold">Elsku looks like this.</span>
           </p>
         </div>
       </Section>
@@ -1012,7 +1012,7 @@ function DataPage(props: SettingsProps) {
       let bytes = 0;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith("kora_cache_")) bytes += (k.length + (localStorage.getItem(k) || "").length) * 2;
+        if (k && k.startsWith("elsku_cache_")) bytes += (k.length + (localStorage.getItem(k) || "").length) * 2;
       }
       setCacheBytes(bytes);
     } catch {
@@ -1025,7 +1025,7 @@ function DataPage(props: SettingsProps) {
     try {
       if (typeof window !== "undefined") {
         Object.keys(localStorage)
-          .filter((k) => k.startsWith("kora_cache_"))
+          .filter((k) => k.startsWith("elsku_cache_"))
           .forEach((k) => localStorage.removeItem(k));
       }
       setCacheBytes(0);

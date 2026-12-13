@@ -20,7 +20,7 @@ const CRON_SECRET = "kora-test-cron-secret";
 const { server: stubServer } = await startFlwStub(STUB_PORT);
 const env = {
   ...process.env,
-  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-kora-settlement",
+  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-elsku-settlement",
   FLUTTERWAVE_API_BASE: `http://127.0.0.1:${STUB_PORT}`,
   FLUTTERWAVE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   CRON_SECRET,

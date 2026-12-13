@@ -40,14 +40,14 @@ export interface GuardWindow {
 
 /** True when this history entry is the one the guard owns. */
 export function isGuardEntry(state: unknown): boolean {
-  return Boolean(state && typeof state === "object" && (state as { koraGuard?: unknown }).koraGuard);
+  return Boolean(state && typeof state === "object" && (state as { elskuGuard?: unknown }).elskuGuard);
 }
 
 export interface BackGuardOptions {
   /**
    * In-app Back. Return `"consumed"` when the press did something (closed a chat, went
    * back a screen); return `"home"` when there is nowhere left to go, in which case the
-   * page stays put and Back is a no-op — it must never leave Kora.
+   * page stays put and Back is a no-op — it must never leave Elsku.
    */
   onBack: () => "consumed" | "home";
 }
@@ -68,13 +68,13 @@ export function installBackGuard(win: GuardWindow, opts: BackGuardOptions): Back
   const claim = (mode: "push" | "replace") => {
     try {
       if (mode === "push") {
-        win.history.pushState({ koraGuard: true }, "", undefined);
+        win.history.pushState({ elskuGuard: true }, "", undefined);
       } else {
         // With `undefined` as the URL this is a state-only write: the address bar keeps
         // whatever the app has put there (`/post/abc` and the like). The previous code
         // passed `""`, which resolves to the current href and is fine, but `undefined`
         // says what is meant.
-        win.history.replaceState({ koraGuard: true }, "", undefined);
+        win.history.replaceState({ elskuGuard: true }, "", undefined);
       }
     } catch {
       // A sandboxed frame can refuse history writes; then there is nothing to guard and

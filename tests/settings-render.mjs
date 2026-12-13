@@ -120,7 +120,7 @@ console.log("Settings hub — index");
 const index = render(props());
 has(index, "Amara Okafor", "shows whose settings these are");
 has(index, "@amara");
-has(index, "Kora Wallet");
+has(index, "Elsku Wallet");
 for (const label of ["Account", "Privacy &amp; safety", "Notifications", "Appearance", "Data &amp; storage", "Your devices"]) {
   has(index, label, `the index links to ${label.replace("&amp;", "&")}`);
 }
@@ -170,7 +170,7 @@ check("both lists have a loading or empty state rather than blank space", () => 
 console.log("Settings hub — notifications");
 
 const notif = render(props({ initialPage: "notifications" }));
-for (const label of ["Push notifications", "Likes, replies and follows", "Messages", "Money", "Tips from Kora"]) {
+for (const label of ["Push notifications", "Likes, replies and follows", "Messages", "Money", "Tips from Elsku"]) {
   has(notif, label, `the notifications page offers "${label}"`);
 }
 const switches = notif.match(/<button[^>]*role="switch"[^>]*>/g) || [];
@@ -180,7 +180,7 @@ check("the switches carry the stored values", () => {
   assert.equal(checked, 4, `expected 4 on, saw ${checked}`);
 });
 check("marketing reads off by default", () => {
-  const marketing = switches.find((s) => s.includes('aria-label="Tips from Kora"'));
+  const marketing = switches.find((s) => s.includes('aria-label="Tips from Elsku"'));
   assert.ok(marketing && marketing.includes('aria-checked="false"'));
 });
 

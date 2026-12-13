@@ -38,10 +38,10 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = {
 };
 
 const KEYS = {
-  theme: "kora_theme",
-  textSize: "kora_text_size",
-  dateStyle: "kora_date_style",
-  currencyStyle: "kora_currency_style",
+  theme: "elsku_theme",
+  textSize: "elsku_text_size",
+  dateStyle: "elsku_date_style",
+  currencyStyle: "elsku_currency_style",
 } as const;
 
 const THEMES: ThemeMode[] = ["light", "dark", "system"];

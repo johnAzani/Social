@@ -7,15 +7,15 @@ import { requirePermission } from "@/lib/staff";
  * Admin-only dispute resolution for a store order.
  *
  * The product was delivered, so the sale is final — but if the buyer reports the
- * deliverable broken, we do not ask the seller to send money back. Kora pays the
+ * deliverable broken, we do not ask the seller to send money back. Elsku pays the
  * buyer and settles with the seller separately:
  *
  *  1. The buyer is credited the full amount they paid, out of live balances.
  *  2. The seller is debited the share they were paid, which may take their balance
- *     negative (they owe Kora). The buyer's money is never contingent on the
+ *     negative (they owe Elsku). The buyer's money is never contingent on the
  *     seller's spending, which is the whole point of protection here.
- *  3. If Kora's own fee is what makes the seller's share fall short — a refund of a
- *     zero-price or partly-fee'd order cannot cover the buyer — Kora absorbs it.
+ *  3. If Elsku's own fee is what makes the seller's share fall short — a refund of a
+ *     zero-price or partly-fee'd order cannot cover the buyer — Elsku absorbs it.
  *
  * This used to branch on `escrow_cents`, which was written as 0 on every order: the
  * escrow branch could never run, and reading it made the guarantee look stronger
@@ -74,7 +74,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const amount = Math.max(0, Number(order.amount_cents));
   const earning = Math.max(0, Number(order.seller_earning_cents));
   const fromSeller = Math.min(earning, amount);
-  const fromKora = amount - fromSeller;
+  const fromElsku = amount - fromSeller;
   const total = amount;
 
   if (total > 0) {
@@ -119,7 +119,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       userId: order.buyer_id,
       type: "store_dispute",
       entityId: orderId,
-      message: `Dispute resolved: $${(total / 100).toFixed(2)} returned to your Kora Wallet for “${order.product_title}”.`,
+      message: `Dispute resolved: $${(total / 100).toFixed(2)} returned to your Elsku Wallet for “${order.product_title}”.`,
     });
     await createNotification({
       userId: order.seller_id,
@@ -135,6 +135,6 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     ok: true,
     refunded_to_buyer_cents: total,
     from_seller: fromSeller,
-    from_kora: fromKora,
+    from_elsku: fromElsku,
   });
 }

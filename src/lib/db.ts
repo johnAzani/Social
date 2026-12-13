@@ -209,7 +209,7 @@ const SCHEMA_STATEMENTS = [
     cover_url TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'user',
     is_verified INTEGER NOT NULL DEFAULT 0,
-    -- Paid "Kora Pro" badge expiry (ms). 0 = never bought. Independent of
+    -- Paid "Elsku Pro" badge expiry (ms). 0 = never bought. Independent of
     -- is_verified, which only staff can grant for real identity checks.
     pro_until INTEGER NOT NULL DEFAULT 0,
     -- Which version of terms+privacy this account accepted, and when. Empty = never.
@@ -606,7 +606,7 @@ const SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS idx_ad_clicks_campaign ON ad_clicks(campaign_id, created_at DESC)",
-  // ── Kora Store: creator storefronts selling digital products (auto-delivered) ──
+  // ── Elsku Store: creator storefronts selling digital products (auto-delivered) ──
   `CREATE TABLE IF NOT EXISTS stores (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
@@ -669,7 +669,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN username_updated_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN country_code TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
-    // Paid "Kora Pro" badge expiry. Deliberately separate from is_verified,
+    // Paid "Elsku Pro" badge expiry. Deliberately separate from is_verified,
     // which now means "identity confirmed" only.
     "ALTER TABLE users ADD COLUMN pro_until INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE error_events ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
@@ -1048,24 +1048,24 @@ async function initSchema(db: DbClient) {
           deferred.push(sql); // depends on something later in the list
           continue;
         }
-        console.error(`[kora] migration FAILED: ${sql} :: ${msg}`);
+        console.error(`[elsku] migration FAILED: ${sql} :: ${msg}`);
       }
     }
   };
   await runMigrations(additiveMigrations, false);
   if (deferred.length > 0) await runMigrations(deferred, true);
   // ── One-off data migration: NGN integer naira → USD cents (wallet in $) ──
-  // Runs exactly once (tracked in kora_migrations). Legacy databases still have
+  // Runs exactly once (tracked in elsku_migrations). Legacy databases still have
   // the naira columns, so we RENAME them to cents columns and then divide by 15
   // (₦1,500 = $1) in-place — every row converts, and new inserts then validate
   // against NOT NULL constraints correctly. Fresh databases create the cents
   // columns directly, renames no-op via catch, backfill no-ops likewise.
   try {
     await db.run(
-      "CREATE TABLE IF NOT EXISTS kora_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)"
+      "CREATE TABLE IF NOT EXISTS elsku_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)"
     );
     const done = await db.get<{ id: string }>(
-      "SELECT id FROM kora_migrations WHERE id = '2026_12_usd_wallet'"
+      "SELECT id FROM elsku_migrations WHERE id = '2026_12_usd_wallet'"
     );
     if (!done) {
       // One-time conversion rate. Boot-time network calls are unsafe, so this is
@@ -1076,9 +1076,9 @@ async function initSchema(db: DbClient) {
       const rateOk = Number.isFinite(migrationNgnPerUsd) && migrationNgnPerUsd > 0;
       const effRate = rateOk ? migrationNgnPerUsd : 1500;
       if (!rateOk) {
-        console.error(`[kora] KORA_MIGRATION_NGN_PER_USD invalid ("${process.env.KORA_MIGRATION_NGN_PER_USD}") — falling back to 1500`);
+        console.error(`[elsku] KORA_MIGRATION_NGN_PER_USD invalid ("${process.env.KORA_MIGRATION_NGN_PER_USD}") — falling back to 1500`);
       }
-      console.warn(`[kora] one-off USD migration: converting legacy naira balances at ₦${effRate} per $1 (set KORA_MIGRATION_NGN_PER_USD to change for this deploy)`);
+      console.warn(`[elsku] one-off USD migration: converting legacy naira balances at ₦${effRate} per $1 (set KORA_MIGRATION_NGN_PER_USD to change for this deploy)`);
       const renameOrAdd: Array<[string, string, string, string]> = [
         ["users", "wallet_balance_ngn", "wallet_balance_cents", "INTEGER NOT NULL DEFAULT 0"],
         ["transactions", "amount_ngn", "amount_cents", "INTEGER NOT NULL DEFAULT 0"],
@@ -1136,7 +1136,7 @@ async function initSchema(db: DbClient) {
         // no-op
       }
       await db.run(
-        "INSERT INTO kora_migrations (id, applied_at) VALUES ('2026_12_usd_wallet', ?)",
+        "INSERT INTO elsku_migrations (id, applied_at) VALUES ('2026_12_usd_wallet', ?)",
         Date.now()
       );
     }
@@ -1203,14 +1203,14 @@ async function seedIfEmpty(db: DbClient) {
   if (row && Number(row.c) > 0) return;
 
   const now = Date.now();
-  const demoPass = hashPasswordSync("KoraDemo123!");
+  const demoPass = hashPasswordSync("ElskuDemo123!");
 
   const users = [
     {
       id: "usr_admin",
-      username: "kora",
+      username: "elsku",
       email: "admin@kora.social",
-      display_name: "Kora Official",
+      display_name: "Elsku Official",
       bio: "Your voice, your circle, zero noise. Built for speed, low data, and real communities.",
       location: "Lagos & Global",
       website: "https://kora.social",
@@ -1329,7 +1329,7 @@ async function seedIfEmpty(db: DbClient) {
     "pst_welcome",
     "usr_admin",
     null,
-    "Welcome to Kora! 🚀 A fast, zero-noise social platform built for mobile-first communities. Turn on Data Saver in the header anytime to cut bandwidth, explore Circles, post polls, or share 24h Stories. #Kora #Welcome #BuildInPublic",
+    "Welcome to Elsku! 🚀 A fast, zero-noise social platform built for mobile-first communities. Turn on Data Saver in the header anytime to cut bandwidth, explore Circles, post polls, or share 24h Stories. #Elsku #Welcome #BuildInPublic",
     "text",
     now - 3600000 * 6,
     now - 3600000 * 6
@@ -1341,7 +1341,7 @@ async function seedIfEmpty(db: DbClient) {
     "pst_amara_1",
     "usr_amara",
     "cir_tech",
-    "Just tested Kora on a 3G connection in Kano — the feed loaded in under a second with Data Saver on. Lightweight web apps + edge SQLite is the future for emerging markets! #NaijaTech #WebPerf #Kora",
+    "Just tested Elsku on a 3G connection in Kano — the feed loaded in under a second with Data Saver on. Lightweight web apps + edge SQLite is the future for emerging markets! #NaijaTech #WebPerf #Elsku",
     "text",
     now - 3600000 * 4,
     now - 3600000 * 4
@@ -1378,7 +1378,7 @@ async function seedIfEmpty(db: DbClient) {
   await db.run("INSERT OR IGNORE INTO poll_options (id, poll_id, label, position) VALUES (?, ?, ?, ?)", "opt_4", "pol_1", "Short videos & Stories", 3);
   await db.run("INSERT OR IGNORE INTO poll_votes (poll_id, option_id, user_id, created_at) VALUES (?, ?, ?, ?)", "pol_1", "opt_1", "usr_amara", now - 1800000);
 
-  const tags = ["kora", "welcome", "buildinpublic", "naijatech", "webperf", "ux", "productdesign", "creators", "filmmaking"];
+  const tags = ["elsku", "welcome", "buildinpublic", "naijatech", "webperf", "ux", "productdesign", "creators", "filmmaking"];
   for (let i = 0; i < tags.length; i++) {
     const hid = `tag_${i + 1}`;
     await db.run("INSERT OR IGNORE INTO hashtags (id, tag, post_count) VALUES (?, ?, 1)", hid, tags[i]);
@@ -1403,7 +1403,7 @@ async function seedIfEmpty(db: DbClient) {
     "INSERT OR IGNORE INTO stories (id, author_id, content, bg_color, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     "sty_1",
     "usr_admin",
-    "Welcome to Kora Stories! Tap to view, post yours, and they auto-expire in 24 hours.",
+    "Welcome to Elsku Stories! Tap to view, post yours, and they auto-expire in 24 hours.",
     "#4f46e5",
     now + 86400000,
     now - 1800000

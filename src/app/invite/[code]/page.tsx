@@ -70,7 +70,7 @@ export default function GroupInvitePage() {
     <div className="min-h-screen bg-[#0b141a] text-zinc-100 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-3xl bg-[#111b21] border border-[#222e35] p-6 text-center shadow-2xl space-y-5">
         <div className="flex items-center justify-center gap-2 text-xs font-bold tracking-wide text-[#00a884] uppercase">
-          <span>Kora Group Invite</span>
+          <span>Elsku Group Invite</span>
         </div>
 
         {loading ? (
@@ -92,7 +92,7 @@ export default function GroupInvitePage() {
               onClick={() => router.push("/")}
               className="w-full py-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold transition"
             >
-              Go to Kora
+              Go to Elsku
             </button>
           </div>
         ) : info ? (

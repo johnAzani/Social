@@ -13,15 +13,15 @@ import com.google.firebase.messaging.RemoteMessage;
 /**
  * Receives FCM messages (app in foreground) and handles token refresh.
  * Notification messages sent while the app is closed are displayed automatically
- * by the system on the "kora_alerts" channel.
+ * by the system on the "elsku_alerts" channel.
  */
-public class KoraMessagingService extends FirebaseMessagingService {
-    public static final String CHANNEL_ID = "kora_alerts";
-    public static final String CHANNEL_NAME = "Kora Alerts";
+public class ElskuMessagingService extends FirebaseMessagingService {
+    public static final String CHANNEL_ID = "elsku_alerts";
+    public static final String CHANNEL_NAME = "Elsku Alerts";
 
     @Override
     public void onNewToken(String token) {
-        getSharedPreferences("kora_push", MODE_PRIVATE)
+        getSharedPreferences("elsku_push", MODE_PRIVATE)
                 .edit()
                 .putString("fcm_token", token)
                 .apply();
@@ -29,8 +29,8 @@ public class KoraMessagingService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(RemoteMessage message) {
-        String title = "Kora";
-        String body = "You have a new update on Kora";
+        String title = "Elsku";
+        String body = "You have a new update on Elsku";
         if (message.getNotification() != null) {
             if (message.getNotification().getTitle() != null) title = message.getNotification().getTitle();
             if (message.getNotification().getBody() != null) body = message.getNotification().getBody();
@@ -55,7 +55,7 @@ public class KoraMessagingService extends FirebaseMessagingService {
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Chat messages, likes, comments and other Kora alerts");
+            channel.setDescription("Chat messages, likes, comments and other Elsku alerts");
             channel.enableVibration(true);
             channel.setLightColor(Color.parseColor("#00a884"));
             nm.createNotificationChannel(channel);

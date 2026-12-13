@@ -354,7 +354,7 @@ const { readFileSync: readRoute } = await import("node:fs");
 const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.meta.url), "utf8");
 const MSGS_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/messages/route.ts", import.meta.url), "utf8");
 const WHATSAPP = readRoute(new URL("../src/components/WhatsAppChat.tsx", import.meta.url), "utf8");
-const KORA = readRoute(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
+const ELSKU = readRoute(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const PRESENCE = readRoute(new URL("../src/lib/presence.ts", import.meta.url), "utf8");
 const TYPING_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/typing/route.ts", import.meta.url), "utf8");
 
@@ -395,19 +395,19 @@ check("the typing heartbeat is throttled, sent, and retired by ttl", () => {
   assert.match(TYPING_ROUTE, /Date\.now\(\) \+ TYPING_TTL_MS/, "the row must expire on its own");
   assert.match(MSGS_ROUTE, /ts\.expires_at > \?/, "expired heartbeats must not reach the header");
   assert.match(MSGS_ROUTE, /m\.created_at >= ts\.expires_at - \?/, "a sent message must retire the heartbeat beside it");
-  assert.match(KORA, /setPeerTyping\(\[\]\);/, "a failed or dead poll must drop the indicator");
+  assert.match(ELSKU, /setPeerTyping\(\[\]\);/, "a failed or dead poll must drop the indicator");
 });
 
 check("the poll carries the headcount and the switch clears it", () => {
-  assert.match(KORA, /if \(typeof data\.members_online === "number"\) setMembersOnline\(data\.members_online\)/);
-  assert.match(KORA, /if \(switching\) setMembersOnline\(null\)/, "a stale count could label the next group");
-  assert.match(KORA, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
+  assert.match(ELSKU, /if \(typeof data\.members_online === "number"\) setMembersOnline\(data\.members_online\)/);
+  assert.match(ELSKU, /if \(switching\) setMembersOnline\(null\)/, "a stale count could label the next group");
+  assert.match(ELSKU, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
 });
 
 check("typing arrives on the poll and leaves on the switch", () => {
-  assert.match(KORA, /if \(Array\.isArray\(data\.typing\)\) setPeerTyping\(data\.typing\)/);
-  assert.match(KORA, /if \(switching\) setPeerTyping\(\[\]\)/, "the next chat would inherit this chat's typist");
-  assert.match(KORA, /api\/conversations\/\$\{activeConvId\}\/typing/, "the heartbeat has nowhere to go");
+  assert.match(ELSKU, /if \(Array\.isArray\(data\.typing\)\) setPeerTyping\(data\.typing\)/);
+  assert.match(ELSKU, /if \(switching\) setPeerTyping\(\[\]\)/, "the next chat would inherit this chat's typist");
+  assert.match(ELSKU, /api\/conversations\/\$\{activeConvId\}\/typing/, "the heartbeat has nowhere to go");
 });
 
 check("the ring is an unviewed live status, asked per peer", () => {

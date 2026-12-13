@@ -266,7 +266,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       actorId: user.id,
       type: "store_sale",
       entityId: orderId,
-      message: `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Kora Wallet.`,
+      message: `@${user.username} bought “${product.title}” for $${(amountCents / 100).toFixed(2)}! $${(sellerEarning / 100).toFixed(2)} added to your Elsku Wallet.`,
     });
     await createNotification({
       userId: user.id,

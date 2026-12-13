@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getDb, newId } from "./db";
 import { notifyPrefsFromRow, pushAllowedFor } from "./notify-prefs";
+import { BRAND_NAME, BRAND_SLUG } from "./brand";
 
+/**
+ * Frozen on purpose — see `FROZEN_IDENTIFIERS.sessionCookie` in `./brand`. This
+ * cookie is already sitting in every signed-in user's browser; renaming it
+ * would sign the entire user base out in one deploy.
+ */
 export const SESSION_COOKIE = "kora_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 
@@ -157,11 +163,11 @@ export async function createNotification(params: {
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
-    await sendFcmPush([params.userId], "Kora", params.message, { type: params.type, url: "/" });
+    await sendFcmPush([params.userId], BRAND_NAME, params.message, { type: params.type, url: "/" });
   } catch {}
   try {
     const { sendWebPush } = await import("./webpush");
-    await sendWebPush([params.userId], "Kora", params.message, { tag: `kora-act-${params.type}`, url: "/" });
+    await sendWebPush([params.userId], BRAND_NAME, params.message, { tag: `${BRAND_SLUG}-act-${params.type}`, url: "/" });
   } catch {}
 }
 

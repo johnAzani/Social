@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
     // Could not find out. The row is still pending, and the sweep will keep asking.
     return NextResponse.redirect(`${origin}/?payment=processing&type=${tx.type}`);
   } catch (err) {
-    console.error("[kora] flutterwave callback: settle threw, row left pending for the sweep", err);
+    console.error("[elsku] flutterwave callback: settle threw, row left pending for the sweep", err);
     return NextResponse.redirect(`${origin}/?payment=processing&type=${tx.type}`);
   }
 }

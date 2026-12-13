@@ -240,7 +240,7 @@ async function advertiserWithCampaign({ admin, walletCents, budgetCents, cpvCent
       method: "POST",
       body: {
         format: "sponsored_poll",
-        advertiser_name: "Kora Test Co",
+        advertiser_name: "Elsku Test Co",
         headline: "Which do you prefer?",
         question: "Which do you prefer?",
         options: ["This one", "That one"],
@@ -753,7 +753,7 @@ try {
   await check("the creator was paid their share of a delivered view", () => assert.equal(balanceOf(adCreator.id), 50));
 
   // Now the *funding charge* is refunded in full by the bank. Returning the cash is
-  // only half the job: the $9.90 of escrow sitting at Kora was funded by money that no
+  // only half the job: the $9.90 of escrow sitting at Elsku was funded by money that no
   // longer exists, and would otherwise be spent on views nobody paid for.
   {
     const d = db();
@@ -771,7 +771,7 @@ try {
     // Full budget, not "unspent budget": the wallet was debited the whole $10 at
     // creation and then debited $20 more by the reversal, so returning only the $8.90
     // left would leave the advertiser $1.10 short against a ledger that says they were
-    // refunded in full. Kora absorbs the delivered views (below).
+    // refunded in full. Elsku absorbs the delivered views (below).
     assert.equal(Number(camp.refunded_cents), 1000, JSON.stringify(camp));
     assert.equal(Number(camp.spent_cents), 110, "spent stays as the campaign's real cost");
     assert.equal(balanceOf(adFund.advertiser.id), 0);
@@ -916,10 +916,10 @@ try {
     assert.equal(dispute.data.refunded_to_buyer_cents, 2000);
     assert.equal(balanceOf(buyer.id), 10_000);
   });
-  await check("the seller's share is clawed back, and Kora absorbs the fee", () => {
+  await check("the seller's share is clawed back, and Elsku absorbs the fee", () => {
     // seller had 3600 (two sales); this one's earning is 1800 → 1800 left.
     assert.equal(dispute.data.from_seller, 1800);
-    assert.equal(dispute.data.from_kora, 200);
+    assert.equal(dispute.data.from_elsku, 200);
     assert.equal(balanceOf(seller.id), 1800);
   });
   await check("the product is paused so it cannot keep selling", () => {

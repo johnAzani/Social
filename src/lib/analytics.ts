@@ -1,7 +1,7 @@
 import { getDb, newId } from "./db";
 
 /**
- * The complete set of product events Kora records.
+ * The complete set of product events Elsku records.
  *
  * One list, imported by both the server helpers and `POST /api/analytics`, so the
  * whitelist and the emitters can never drift apart. Anything not named here is

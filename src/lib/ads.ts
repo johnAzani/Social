@@ -164,7 +164,7 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 /**
  * Pick one eligible active campaign for a format, record a monetized impression
  * (deduplicated per viewer+post per 30 min), charge its budget, and pay the creator
- * the configured share of the view cost straight into their Kora wallet.
+ * the configured share of the view cost straight into their Elsku wallet.
  * Returns the creative to render, or null when nothing is eligible / viewer is the creator.
  */
 /** Exact age in whole years from a full ISO birth date, or null when unknown/implausible. */
@@ -310,7 +310,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
     if (audience === "verified" && !Number((me as { is_verified?: number } | null)?.is_verified || 0)) continue;
     if (audience === "pro" && Number((me as { pro_until?: number } | null)?.pro_until || 0) <= now) continue;
     if (audience === "verified") reasons.push("The advertiser chose to reach verified accounts");
-    if (audience === "pro") reasons.push("The advertiser chose to reach Kora Pro subscribers");
+    if (audience === "pro") reasons.push("The advertiser chose to reach Elsku Pro subscribers");
     const locs = String(c.target_locations || "")
       .split(",")
       .map((s) => s.trim().toLowerCase())
@@ -339,7 +339,7 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
     if (im.via) reasons.push(`Matches your interest category: ${im.via}`);
     const seg = String(c.target_segment || "");
     if (seg && !(await segmentMatches(seg, c.created_by_user_id || "", me, viewerTags))) continue;
-    if (seg === "followers") reasons.push("You follow this advertiser on Kora");
+    if (seg === "followers") reasons.push("You follow this advertiser on Elsku");
     if (seg === "clickers") reasons.push("You interacted with this advertiser's ads before");
     if (seg === "converters") reasons.push("You took an action on this advertiser's site before");
     if (seg === "lookalike") reasons.push("You're similar to this advertiser's best customers");
@@ -983,7 +983,7 @@ async function refundCampaign(campaignId: string): Promise<number> {
  * Un-fund the ad campaigns paid for by money that has since been refunded.
  *
  * A refunded top-up returns cash to the advertiser's card, but the part of it already
- * committed to a campaign lives in **campaign escrow at Kora**, not in their wallet —
+ * committed to a campaign lives in **campaign escrow at Elsku**, not in their wallet —
  * so the reversal sweep only claws back what was still in the wallet and the escrow
  * stays behind, ready to buy views with money that no longer exists. Nothing else in
  * the system would ever notice: `escrow_cents` is not a column, it is
@@ -993,7 +993,7 @@ async function refundCampaign(campaignId: string): Promise<number> {
  * its remaining budget goes back to their wallet. Delivered views are honoured: the
  * creator keeps the share they were paid and the campaign keeps `spent_cents` as its
  * cost. That is a deliberate asymmetry — we do not claw money back from a creator who
- * earned it in good faith, and it costs Kora the difference.
+ * earned it in good faith, and it costs Elsku the difference.
  *
  * Returns what was closed, for the sweep's own report and for the admin panel.
  */
@@ -1027,7 +1027,7 @@ export async function unfundReversedCampaigns(
         userId,
         camp.id,
         refunded > 0
-          ? `Your payment was refunded, so your ad campaign “${camp.advertiser_name}” was ended. $${(refunded / 100).toFixed(2)} of budget still unspent has been returned to your Kora Wallet.`
+          ? `Your payment was refunded, so your ad campaign “${camp.advertiser_name}” was ended. $${(refunded / 100).toFixed(2)} of budget still unspent has been returned to your Elsku Wallet.`
           : `Your payment was refunded, so your ad campaign “${camp.advertiser_name}” was ended.`,
         Date.now()
       );

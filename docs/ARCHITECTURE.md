@@ -1,6 +1,6 @@
-# Kora — Architecture Decision Document & System Design
+# Elsku — Architecture Decision Document & System Design
 
-> **Platform Name:** Kora  
+> **Platform Name:** Elsku  
 > **Tagline:** *Your voice, your circle, zero noise.*  
 > **Mission:** A fast, mobile-first, data-efficient, zero-cost-to-launch global social media platform engineered for low-end Android devices and inconsistent networks while delivering a world-class modern experience.
 
@@ -99,7 +99,7 @@ All tables use `TEXT` UUIDs/nanoids, `INTEGER` Unix timestamps (ms) for fast ind
 ## 6. Competitive Advantage & Growth Strategy
 
 1. **Data-Saver Mode First**: Explicit toggle in Settings & Header that disables video autoplay, loads compressed thumbnails, and shows estimated data saved — a killer feature for Nigerian & emerging-market Android users.
-2. **Voice + Text + Shorts + Circles in One Lightweight PWA**: No need to install 4 heavy apps (200MB+ each); Kora is an installable <2MB PWA.
+2. **Voice + Text + Shorts + Circles in One Lightweight PWA**: No need to install 4 heavy apps (200MB+ each); Elsku is an installable <2MB PWA.
 3. **Transparent Feed Controls**: Users choose *For You*, *Following*, *Trending*, or *Shorts* without dark patterns.
 4. **First 100 → 1,000 Users**:
    - Seed campus/tech/creator Circles (e.g., *Lagos Tech*, *Naija Creators*, *Campus Life*, *Global Builders*).

@@ -12,7 +12,7 @@ const CONVERSION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Conversion postback pixel for advertisers:
  *   <img src="https://<host>/api/ads/convert?click=__KORA_CLICK_ID__&event=purchase">
- * The click id arrives on the landing page as ?koracid= (see /api/ads/go).
+ * The click id arrives on the landing page as ?elskucid= (see /api/ads/go).
  * Deduped per click+event, attributed only within 7 days of the click.
  */
 export async function GET(req: Request) {

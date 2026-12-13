@@ -7,7 +7,7 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 
 /**
  * Final leg of the Android APK Google sign-in: the app opens
- * kora://auth/complete?code=... which lands here inside the WebView.
+ * elsku://auth/complete?code=... which lands here inside the WebView.
  * The single-use code is exchanged for a real session cookie on THIS response,
  * so the WebView becomes signed in without Google ever seeing the WebView UA.
  */

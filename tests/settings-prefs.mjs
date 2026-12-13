@@ -63,7 +63,7 @@ console.log("Appearance — storage contract");
 
 // 2. The bug itself: a saved choice must come back.
 {
-  installStorage({ kora_theme: "light", kora_text_size: "lg", kora_date_style: "dmy", kora_currency_style: "local" });
+  installStorage({ elsku_theme: "light", elsku_text_size: "lg", elsku_date_style: "dmy", elsku_currency_style: "local" });
   expect("a saved theme is read back", readAppearance().theme, "light");
   expect("a saved text size is read back", readAppearance().textSize, "lg");
   expect("a saved date style is read back", readAppearance().dateStyle, "dmy");
@@ -73,18 +73,18 @@ console.log("Appearance — storage contract");
 // 3. Garbage in storage (a renamed value, a hand-edited key, an older build) must not
 //    produce an undefined theme — that renders with no colours at all.
 {
-  installStorage({ kora_theme: "midnight", kora_text_size: "huge" });
+  installStorage({ elsku_theme: "midnight", elsku_text_size: "huge" });
   expect("an unknown theme falls back to the default", readAppearance().theme, DEFAULT_APPEARANCE.theme);
   expect("an unknown text size falls back to the default", readAppearance().textSize, DEFAULT_APPEARANCE.textSize);
 }
 
 // 4. Saving a patch keeps the other keys and writes all four.
 {
-  const map = installStorage({ kora_theme: "dark" });
+  const map = installStorage({ elsku_theme: "dark" });
   const next = saveAppearance({ textSize: "sm" });
   expect("saveAppearance returns the merged result", next, { ...DEFAULT_APPEARANCE, theme: "dark", textSize: "sm" });
-  expect("the patched key is persisted", map.get("kora_text_size"), "sm");
-  expect("the untouched key is preserved", map.get("kora_theme"), "dark");
+  expect("the patched key is persisted", map.get("elsku_text_size"), "sm");
+  expect("the untouched key is preserved", map.get("elsku_theme"), "dark");
 }
 
 // 5. `resolveDark` is the whole theme decision, so the three modes are the three cases.
@@ -193,7 +193,7 @@ function runBootScript({ stored, systemDark }) {
     setTimeoutStub,
     clearTimeoutStub
   );
-  return { attrs, style, timers, cleared, reveal: win.__koraReveal };
+  return { attrs, style, timers, cleared, reveal: win.__elskuReveal };
 }
 
 console.log("Appearance — the pre-paint script agrees with the runtime");
@@ -205,7 +205,7 @@ for (const stored of ["light", "dark", "system", null, "midnight"]) {
     const expected = resolveDark(expectedTheme, systemDark) ? "dark" : "light";
     expect(
       `first paint is ${expected} for stored=${String(stored)} os=${systemDark ? "dark" : "light"}`,
-      attrs.get("data-kora-theme"),
+      attrs.get("data-elsku-theme"),
       expected
     );
     expect(
@@ -233,7 +233,7 @@ for (const stored of ["light", "dark", "system", null, "midnight"]) {
     threw = err;
   }
   expect("a throwing localStorage does not break the first paint", threw, null);
-  expect("…and the page still gets a theme attribute", attrs.get("data-kora-theme"), "light");
+  expect("…and the page still gets a theme attribute", attrs.get("data-elsku-theme"), "light");
 }
 
 {
@@ -244,18 +244,18 @@ for (const stored of ["light", "dark", "system", null, "midnight"]) {
   const boot = runBootScript({ stored: "dark", systemDark: true });
   expect("the script exposes a reveal the app can call", typeof boot.reveal, "function");
   expect("…and arms exactly one last-resort timer", boot.timers.length, 1);
-  expect("…which does not reveal anything on its own", boot.attrs.get("data-kora-ready"), undefined);
+  expect("…which does not reveal anything on its own", boot.attrs.get("data-elsku-ready"), undefined);
   expect("…and is long enough that reaching it means hydration never happened", boot.timers[0].delay >= 3000, true);
 
   boot.reveal();
-  expect("calling the reveal marks the document hydrated", boot.attrs.get("data-kora-ready"), "");
+  expect("calling the reveal marks the document hydrated", boot.attrs.get("data-elsku-ready"), "");
   expect("…and cancels the timer, so the two can never both act", boot.cleared.length, 1);
   expect("…clearing the timer it actually set", boot.cleared[0], 1);
 
   // And the fallback still works if the app never runs at all.
   const orphan = runBootScript({ stored: "dark", systemDark: true });
   orphan.timers[0].fn();
-  expect("if the app never runs, the timer still reveals the shell", orphan.attrs.get("data-kora-ready"), "");
+  expect("if the app never runs, the timer still reveals the shell", orphan.attrs.get("data-elsku-ready"), "");
 }
 
 

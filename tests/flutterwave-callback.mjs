@@ -1,6 +1,6 @@
 // Money in: the Flutterwave callback must apply a payment exactly once, atomically.
 //
-// This handler is where money paid outside Kora becomes money in a wallet, and it
+// This handler is where money paid outside Elsku becomes money in a wallet, and it
 // used to do it in the wrong order: mark the transaction 'completed', then credit.
 // Two failures followed from that, and the second one is permanent:
 //
@@ -87,7 +87,7 @@ function makeUser(prefix, balanceCents = 0) {
 function makePendingFund(userId, { usdCents = 5_000, localAmount = 7_500, currency = "NGN" } = {}) {
   const d = db();
   const id = `tx_${crypto.randomBytes(9).toString("hex")}`;
-  const txRef = `kora_wallet_fund_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const txRef = `elsku_wallet_fund_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
   d.prepare(
     `INSERT INTO transactions (id, tx_ref, user_id, type, amount_cents, platform_fee_cents,
        creator_earning_cents, currency, status, metadata_json, created_at)
@@ -277,7 +277,7 @@ try {
   check("the recovered payment credits exactly once", () => assert.equal(balanceOf(funder.id) - before5, 5_000));
 
   console.log("\nMissing configuration and unknown refs");
-  const unknown = await callback({ txRef: "kora_wallet_fund_nonexistent" });
+  const unknown = await callback({ txRef: "elsku_wallet_fund_nonexistent" });
   check("an unknown tx_ref is not found", () => assert.equal(unknown.outcome, "not_found"));
   const cancelled = await callback({ txRef: fund1.txRef, status: "cancelled" });
   check("a non-success status on an already-settled payment still reports success", () =>

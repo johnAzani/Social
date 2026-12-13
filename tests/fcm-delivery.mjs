@@ -237,7 +237,7 @@ try {
   });
   check("android block uses the high-importance channel", () => {
     assert.equal(payload.android.priority, "high");
-    assert.equal(payload.android.notification.channel_id, "kora_alerts");
+    assert.equal(payload.android.notification.channel_id, "elsku_alerts");
   });
   check("data payload routes the tap into the app", () => assert.equal(payload.data.url, "/"));
 

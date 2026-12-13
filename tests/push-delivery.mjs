@@ -264,7 +264,7 @@ try {
   });
   check("payload routes the tap back into the app", () => {
     assert.equal(payload.url, "/");
-    assert.equal(payload.tag, `kora-chat-${convId}`);
+    assert.equal(payload.tag, `elsku-chat-${convId}`);
   });
 
   // 5. The server-side diagnostics must agree that an attempt happened.

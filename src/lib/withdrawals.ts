@@ -339,7 +339,7 @@ async function refundAndClose(w: PendingWithdrawal, reason: string, now: number)
     // Someone else already closed this row; their refund stands, ours must not.
     return;
   }
-  console.warn(`[kora] withdrawal ${w.id} refunded: ${reason}`);
+  console.warn(`[elsku] withdrawal ${w.id} refunded: ${reason}`);
 }
 
 /**
@@ -356,7 +356,7 @@ async function notify(userId: string, message: string, key: string): Promise<voi
     await createNotification({ userId, type: "system", entityId: key, message });
   } catch (err) {
     // A missing notification never justifies failing a settlement.
-    console.error("[kora] withdrawal notification failed (non-fatal)", err);
+    console.error("[elsku] withdrawal notification failed (non-fatal)", err);
   }
 }
 
@@ -377,7 +377,7 @@ export function kickWithdrawalSettlement(): void {
   if (inFlight || now - lastKick < KICK_INTERVAL_MS) return;
   lastKick = now;
   inFlight = settleWithdrawals()
-    .catch((err) => console.error("[kora] withdrawal settlement sweep failed", err))
+    .catch((err) => console.error("[elsku] withdrawal settlement sweep failed", err))
     .finally(() => {
       inFlight = null;
     });

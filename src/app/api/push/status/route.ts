@@ -28,10 +28,10 @@ export async function GET() {
     vapid !== "configured"
       ? "Server-side VAPID keys are not valid — no browser notification can ever be delivered. Check VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY on the Worker (VAPID_PRIVATE_KEY must be the full JSON JWK)."
       : diag.webSubs.length === 0
-        ? "Server keys are fine but this browser never subscribed — grant notification permission and reload Kora, then check this endpoint again."
+        ? "Server keys are fine but this browser never subscribed — grant notification permission and reload Elsku, then check this endpoint again."
         : diag.attempts.length === 0
           ? "Subscribed, but no push has been attempted for this account yet. Send yourself a chat message from a second account."
-          : "Check lastAttempts: status 201 = accepted by the push service; 404/410 = stale subscription (auto-deleted, re-subscribe by reloading Kora); 0 = server-side failure (see detail).";
+          : "Check lastAttempts: status 201 = accepted by the push service; 404/410 = stale subscription (auto-deleted, re-subscribe by reloading Elsku); 0 = server-side failure (see detail).";
 
   return NextResponse.json({
     ok: vapid === "configured",

@@ -10,7 +10,7 @@
 // The fix is a decision the browser makes, because only the browser knows both the
 // stored choice and the OS preference:
 //
-//  - an inline script in the first bytes of the response resolves `kora_theme`
+//  - an inline script in the first bytes of the response resolves `elsku_theme`
 //    (light / dark / system), and writes the answer onto <html>;
 //  - the app frame is streamed with no colour class and takes its colours from that
 //    attribute in the shipped stylesheet;
@@ -114,7 +114,7 @@ async function readSource(rel) {
 function themeScript(html) {
   const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
   for (const m of html.matchAll(re)) {
-    if (m[1].includes("kora_theme")) return m[0];
+    if (m[1].includes("elsku_theme")) return m[0];
   }
   return null;
 }
@@ -122,8 +122,8 @@ function themeScript(html) {
 /**
  * The declarations of one rule, matched tolerantly.
  *
- * The minifier drops the quotes from attribute selectors (`[data-kora-theme="dark"]`
- * ships as `[data-kora-theme=dark]`), so both sides are normalised to the unquoted form
+ * The minifier drops the quotes from attribute selectors (`[data-elsku-theme="dark"]`
+ * ships as `[data-elsku-theme=dark]`), so both sides are normalised to the unquoted form
  * before matching — otherwise this compares two different strings and always misses.
  */
 const cssBlock = (css, selector) => {
@@ -158,16 +158,16 @@ try {
   });
 
   check("the frame paints dark from the shipped CSS when the theme is dark", () => {
-    const light = cssBlock(css, ".kora-app-frame");
-    assert.ok(light, "no `.kora-app-frame` rule in the shipped CSS");
-    const dark = cssBlock(css, ':root[data-kora-theme="dark"] .kora-app-frame');
-    assert.ok(dark, "no dark `.kora-app-frame` rule — a dark device would get the light frame");
+    const light = cssBlock(css, ".elsku-app-frame");
+    assert.ok(light, "no `.elsku-app-frame` rule in the shipped CSS");
+    const dark = cssBlock(css, ':root[data-elsku-theme="dark"] .elsku-app-frame');
+    assert.ok(dark, "no dark `.elsku-app-frame` rule — a dark device would get the light frame");
     assert.match(dark, /background-color:\s*#0b141a/i, `dark frame rule is ${dark}`);
   });
 
   check("…and light by default, so a light device is not forced dark", () => {
-    const light = cssBlock(css, ".kora-app-frame");
-    assert.ok(light, "no `.kora-app-frame` rule in the shipped CSS");
+    const light = cssBlock(css, ".elsku-app-frame");
+    assert.ok(light, "no `.elsku-app-frame` rule in the shipped CSS");
     assert.match(light, /background-color:\s*#fafafa/i, `light frame rule is ${light}`);
     assert.match(light, /color:\s*#18181b/i, "the light frame sets no text colour");
   });
@@ -192,7 +192,7 @@ try {
 
   check("`:root` paints no background at all, so body's dark canvas survives", () => {
     const lightRoot = cssBlock(css, ":root") || "";
-    const darkRoot = cssBlock(css, ':root[data-kora-theme="dark"]') || "";
+    const darkRoot = cssBlock(css, ':root[data-elsku-theme="dark"]') || "";
     // Any opaque background here — light *or* dark — takes the canvas away from `body`
     // (CSS 2.1 §14.2) and repaints every unpainted pixel from these two rules, which are
     // exactly the rules that flip when the attribute is re-created during hydration.
@@ -203,7 +203,7 @@ try {
       /background(-color)?\s*:/i,
       "`:root` sets a background; `html`'s background stops body's dark surface reaching the canvas"
     );
-    assert.doesNotMatch(darkRoot, /background(-color)?\s*:/i, "`:root[data-kora-theme=dark]` sets a background");
+    assert.doesNotMatch(darkRoot, /background(-color)?\s*:/i, "`:root[data-elsku-theme=dark]` sets a background");
     // What it *may* set is the palette, which is not a paint.
     assert.match(darkRoot, /color-scheme:\s*dark/i, `dark :root rule is ${JSON.stringify(darkRoot)}`);
   });
@@ -222,7 +222,7 @@ try {
   // ── 2. no stored choice means "ask the OS" ─────────────────────────────────
   const script = themeScript(doc.html);
   check("the document ships a pre-paint theme script", () => {
-    assert.ok(script, "no inline script containing kora_theme in the response body");
+    assert.ok(script, "no inline script containing elsku_theme in the response body");
   });
 
   check("with no stored choice the theme follows the OS, not a hard-coded light", () => {
@@ -267,7 +267,7 @@ try {
   // ── 6. the light-styled shell is never shown to a dark device ──────────────
   check("the pre-paint shell is hidden while the theme is dark and unhydrated", () => {
     assert.ok(
-      cssBlock(css, ':root[data-kora-theme="dark"]:not([data-kora-ready]) .kora-app-frame'),
+      cssBlock(css, ':root[data-elsku-theme="dark"]:not([data-elsku-ready]) .elsku-app-frame'),
       "no rule hides the light-styled shell from a dark device before hydration"
     );
   });
@@ -279,16 +279,16 @@ try {
     // `.invisible` utility, and that is not this change's business.
     const hidden = [...css.matchAll(/([^{}]+)\{[^}]*visibility:\s*hidden[^}]*\}/g)]
       .map((m) => m[1].trim())
-      .filter((sel) => sel.includes("kora-app-frame"));
+      .filter((sel) => sel.includes("elsku-app-frame"));
     assert.ok(hidden.length > 0, "nothing hides the frame, so the light shell is shown to a dark device");
     for (const selector of hidden) {
-      assert.match(selector, /data-kora-theme=\\?"?dark/, `\`${selector}\` hides content regardless of theme`);
-      assert.match(selector, /:not\(\[data-kora-ready\]\)/, `\`${selector}\` hides content even after hydration`);
+      assert.match(selector, /data-elsku-theme=\\?"?dark/, `\`${selector}\` hides content regardless of theme`);
+      assert.match(selector, /:not\(\[data-elsku-ready\]\)/, `\`${selector}\` hides content even after hydration`);
     }
   });
 
   check("the hide has an exit that does not depend on React", () => {
-    assert.match(script || "", /data-kora-ready/, "the inline script arms no reveal");
+    assert.match(script || "", /data-elsku-ready/, "the inline script arms no reveal");
     assert.match(script || "", /setTimeout/, "the reveal is not on a timer, so a JS failure leaves the app blank");
   });
 
@@ -309,7 +309,7 @@ try {
   // happens in a browser. If the toggle moved the attribute but not `color-scheme`,
   // or revealed the shell before adopting the stored theme, the first paint would be
   // correct and the second one wrong — the same flash, moved a few milliseconds later.
-  const appSource = await readSource("src/components/KoraApp.tsx");
+  const appSource = await readSource("src/components/ElskuApp.tsx");
 
   // Locate the reveal's effect by its first statement and read its dependency list
   // from the source, instead of hard-coding `}, [appearance.textSize, dark])`. That
@@ -330,12 +330,12 @@ try {
 
   check("the app clears the pre-paint hide only when it writes the theme", () => {
     assert.ok(effectCode.length > 80, "the appearance effect body could not be isolated");
-    assert.match(effectCode, /setAttribute\("data-kora-theme"/, "the app never moves the theme attribute");
+    assert.match(effectCode, /setAttribute\("data-elsku-theme"/, "the app never moves the theme attribute");
     assert.match(effectCode, /colorScheme/, "the app never moves color-scheme, so browser chrome would go stale");
-    assert.match(effectCode, /data-kora-ready|__koraReveal/, "the app never ends the pre-hydration hide");
+    assert.match(effectCode, /data-elsku-ready|__elskuReveal/, "the app never ends the pre-hydration hide");
     // Order matters: reveal last, after the theme is on the document.
     assert.ok(
-      effectCode.indexOf("data-kora-theme") < effectCode.indexOf("data-kora-ready"),
+      effectCode.indexOf("data-elsku-theme") < effectCode.indexOf("data-elsku-ready"),
       "the shell is revealed before the theme is applied"
     );
   });

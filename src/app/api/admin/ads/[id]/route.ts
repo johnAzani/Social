@@ -80,7 +80,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (camp.created_by_user_id && (status === "active" || status === "rejected" || status === "ended")) {
     const message =
       status === "active"
-        ? `Your ad “${camp.advertiser_name}” was approved and is now live on Kora`
+        ? `Your ad “${camp.advertiser_name}” was approved and is now live on Elsku`
         : status === "rejected"
         ? `Your ad “${camp.advertiser_name}” was rejected${reason ? `: ${reason}` : ""}${refunded > 0 ? `. $${(refunded / 100).toFixed(2)} unspent was refunded to your wallet` : ""}`
         : `Your ad “${camp.advertiser_name}” was ended${refunded > 0 ? ` — $${(refunded / 100).toFixed(2)} unspent was refunded to your wallet` : ""}`;

@@ -130,7 +130,7 @@ export async function POST(req: Request) {
   // exemption from platform policy.
   const creativeRef = parseCreativeRef(body.creative_url);
   if (!creativeRef) {
-    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
+    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Elsku" }, { status: 400 });
   }
   const verdict = await validateCreative(db, creativeRef, creativeType);
   if (!verdict.ok) {
@@ -141,7 +141,7 @@ export async function POST(req: Request) {
   if ((verdict.scan?.warnings || []).some((w) => w.includes("could not be verified"))) {
     return NextResponse.json(
       {
-        error: `Could not verify how long that ${creativeType} creative is, and campaigns created here go live without review. Upload the file to Kora instead of linking it.`,
+        error: `Could not verify how long that ${creativeType} creative is, and campaigns created here go live without review. Upload the file to Elsku instead of linking it.`,
         creative_scan: verdict.scan,
       },
       { status: 400 }

@@ -94,8 +94,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: Kora Android APK
-          body: Official Kora Android APK (auto-built from main).
+          name: Elsku Android APK
+          body: Official Elsku Android APK (auto-built from main).
           files: Kora-Android.apk
 
       # Versioned release — the web app checks THIS asset is downloadable before it ever
@@ -104,6 +104,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v${{ env.APK_VERSION }}
-          name: Kora Android APK ${{ env.APK_VERSION }}
-          body: Official Kora Android APK ${{ env.APK_VERSION }} (auto-built from main).
+          name: Elsku Android APK ${{ env.APK_VERSION }}
+          body: Official Elsku Android APK ${{ env.APK_VERSION }} (auto-built from main).
           files: Kora-Android.apk

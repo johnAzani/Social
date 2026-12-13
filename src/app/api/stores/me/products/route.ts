@@ -10,10 +10,10 @@ import { logEvent } from "@/lib/analytics";
  * Once sold, delivery is final — so an obviously broken link must not reach the
  * store. But a link check can only ever be a *warning* system, never a gate:
  * serverless egress is restricted, hosts block bots, and slow sites time out.
- * A fail-closed check would block every legitimate listing whenever Kora's own
+ * A fail-closed check would block every legitimate listing whenever Elsku's own
  * egress hiccups. So we only reject links we can positively prove are unusable:
  *
- *   reject  non-http(s) schemes, links pointing back at Kora itself
+ *   reject  non-http(s) schemes, links pointing back at Elsku itself
  *   accept  well-formed http(s) links (including plain "access key" strings,
  *           which have nothing to fetch)
  *
@@ -45,7 +45,7 @@ function checkDeliveryLink(raw: string): { ok: true } | { ok: false; error: stri
   const host = url.hostname.toLowerCase();
   const selfHost = (process.env.KORA_PUBLIC_HOST || "").toLowerCase();
   if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".workers.dev") || (selfHost && host === selfHost)) {
-    return { ok: false, error: "That link points back at Kora — buyers need a link to your actual product." };
+    return { ok: false, error: "That link points back at Elsku — buyers need a link to your actual product." };
   }
   return { ok: true };
 }

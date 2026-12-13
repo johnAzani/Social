@@ -3,7 +3,7 @@
 // The bug this exists for, in one line: React on the server cannot know the device's
 // theme, so every `dark ? "bg-white" : "bg-[#111b21]"` in the components always emitted
 // the **light** arm. The markup that went out on the wire was a white header, a white
-// bottom bar, white `h-36` skeletons — a dark frame (`.kora-app-frame`) with a light app
+// bottom bar, white `h-36` skeletons — a dark frame (`.elsku-app-frame`) with a light app
 // drawn on top of it. #169 hid that markup, #170 repainted the canvas under it, #172
 // revealed it sooner. All three were workarounds: hiding light markup cannot make it not
 // light.
@@ -15,12 +15,12 @@
 //   1. `@media (prefers-color-scheme: dark)` while the document has no explicit light
 //      choice. This is the one that matters for the reported bug: the browser resolves
 //      it before the first paint, with no script, no boot script, no hydration.
-//   2. `[data-kora-theme="dark"]` — the device's own choice in Settings, written by the
+//   2. `[data-elsku-theme="dark"]` — the device's own choice in Settings, written by the
 //      pre-paint script, for the case where that choice differs from the OS.
 //
 // What this suite asserts, and where:
 //
-//   1. **Markup** (rendered through `react-dom/server` from the real KoraApp): every
+//   1. **Markup** (rendered through `react-dom/server` from the real ElskuApp): every
 //      colour utility that has a light value in the streamed HTML carries its dark
 //      counterpart *in the same class list*. A `bg-white` without a `dark:bg-*` is the
 //      original bug.
@@ -29,7 +29,7 @@
 //   3. **The built stylesheet** (`next build` output, flashed from disk — not the TS
 //      source): the dark header/nav values are present, the `@media` arm exists without
 //      requiring an attribute, the attribute arm exists, and a light device resolves to
-//      the light value because the media arm is gated on `:not([data-kora-theme="light"])`.
+//      the light value because the media arm is gated on `:not([data-elsku-theme="light"])`.
 //
 // If the built CSS is missing, the suite fails rather than skipping: a check that cannot
 // see the artefact it is about is not a check.
@@ -58,7 +58,7 @@ globalThis.fetch = async () => ({
   text: async () => "{}",
 });
 
-const KoraApp = (await import("../src/components/KoraApp.tsx")).default;
+const ElskuApp = (await import("../src/components/ElskuApp.tsx")).default;
 
 let checks = 0;
 let failures = 0;
@@ -76,7 +76,7 @@ const check = async (label, fn) => {
   }
 };
 
-const html = renderToStaticMarkup(React.createElement(KoraApp));
+const html = renderToStaticMarkup(React.createElement(ElskuApp));
 
 /** Every class token in the rendered markup. */
 const classTokens = () => {
@@ -186,7 +186,7 @@ try {
     // markup. It exists because the failure is made in the source, and a component that
     // is not on the home screen is still shipped markup.
     const components = [
-      "KoraApp",
+      "ElskuApp",
       "CommentsSheet",
       "GroupInfoSheet",
       "GroupQuizManager",
@@ -213,7 +213,7 @@ try {
   // ── 3. the dark values exist in the CSS the browser downloads ───────────────
   await check("the dark variant is defined for the media query (pre-hydration, no script)", () => {
     assert.ok(css, "no built stylesheet");
-    const arm = /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-kora-theme=light\]\) \.dark\\:/;
+    const arm = /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-elsku-theme=light\]\) \.dark\\:/;
     assert.match(css, arm, "no `@media (prefers-color-scheme: dark)` arm — a dark phone would get the light class");
   });
 
@@ -221,8 +221,8 @@ try {
     assert.ok(css, "no built stylesheet");
     assert.match(
       css,
-      /\[data-kora-theme=dark\] \.dark\\:/,
-      "no `[data-kora-theme=dark]` arm — a device whose choice differs from its OS would not switch"
+      /\[data-elsku-theme=dark\] \.dark\\:/,
+      "no `[data-elsku-theme=dark]` arm — a device whose choice differs from its OS would not switch"
     );
   });
 
@@ -230,7 +230,7 @@ try {
     assert.ok(css, "no built stylesheet");
     assert.match(
       css,
-      /\.dark\\:bg-zinc-950\\\/85\[data-kora-theme=dark\],\[data-kora-theme=dark\] \.dark\\:bg-zinc-950\\\/85\{/,
+      /\.dark\\:bg-zinc-950\\\/85\[data-elsku-theme=dark\],\[data-elsku-theme=dark\] \.dark\\:bg-zinc-950\\\/85\{/,
       "the header's dark background is in the markup but has no CSS rule — the class does nothing"
     );
   });
@@ -238,7 +238,7 @@ try {
   await check("a light device is not forced dark: the media arm excludes an explicit light choice", () => {
     // The bug this prevents is the mirror image of the reported one: honouring the OS
     // even after the user picked Light. Both arms are gated — the media one on
-    // `:not([data-kora-theme=light])`, the attribute one on `=dark` — so a light device
+    // `:not([data-elsku-theme=light])`, the attribute one on `=dark` — so a light device
     // keeps the plain class and nothing else can match.
     assert.ok(css, "no built stylesheet");
     const mediaArms = [...css.matchAll(/@media \(prefers-color-scheme:dark\)\{([^@]{0,200})/g)];
@@ -247,7 +247,7 @@ try {
     for (const [, body] of darks) {
       assert.match(
         body,
-        /:root:not\(\[data-kora-theme=light\]\)/,
+        /:root:not\(\[data-elsku-theme=light\]\)/,
         `a dark rule can match a light device: ${body.slice(0, 120)}`
       );
     }
@@ -255,15 +255,15 @@ try {
 
   await check("the app frame still paints dark on a dark device", () => {
     assert.ok(css, "no built stylesheet");
-    assert.match(css, /\.kora-app-frame\{[^}]*background-color:#fafafa/, "no light frame rule");
+    assert.match(css, /\.elsku-app-frame\{[^}]*background-color:#fafafa/, "no light frame rule");
     assert.match(
       css,
-      /:root\[data-kora-theme=dark\] \.kora-app-frame\{[^}]*background-color:#0b141a/,
+      /:root\[data-elsku-theme=dark\] \.elsku-app-frame\{[^}]*background-color:#0b141a/,
       "the frame has no dark rule for a manual choice"
     );
     assert.match(
       css,
-      /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-kora-theme=light\]\) \.kora-app-frame\{[^}]*background-color:#0b141a/,
+      /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-elsku-theme=light\]\) \.elsku-app-frame\{[^}]*background-color:#0b141a/,
       "the frame has no dark rule for the OS — the canvas would stay light under a dark app"
     );
   });

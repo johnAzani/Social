@@ -166,10 +166,10 @@ export async function sendFcmPush(
             message: {
               token: row.token,
               notification: { title, body },
-              data: { url: "/", tag: "kora-push", ...data },
+              data: { url: "/", tag: "elsku-push", ...data },
               android: {
                 priority: "high",
-                notification: { channel_id: "kora_alerts", sound: "default" },
+                notification: { channel_id: "elsku_alerts", sound: "default" },
               },
             },
           }),

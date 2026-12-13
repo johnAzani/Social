@@ -9,7 +9,7 @@ import { rateLimit } from "@/lib/rate-limit";
 const SWIFT_RE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
 
 /**
- * Wallet withdrawals — two rails, both through Flutterwave (the ONLY payout PSP on Kora):
+ * Wallet withdrawals — two rails, both through Flutterwave (the ONLY payout PSP on Elsku):
  *  - ng_bank:   Nigerian 10-digit account, paid in NGN at the live USD→NGN rate.
  *  - intl_bank: International bank via SWIFT, paid in USD (wallet's native unit).
  *  - ng_dom_usd: Nigerian domiciliary (USD) account, no conversion.
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
     return executePayout(user, {
       amount,
       method,
-      narration: `Kora Creator Withdrawal - @${user.username}`,
+      narration: `Elsku Creator Withdrawal - @${user.username}`,
       payload: {
         account_bank: swift,
         account_number: accountNumber,
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
   // ---- Nigeria: USD to a 10-digit domiciliary (USD) account ----
   // Settles USD→USD at the Flutterwave level; no FX step. Note: Flutterwave docs
   // state IMTO domiciliary transfers can auto-fail unless enabled on the account,
-  // and some banks demand sender KYC meta — Kora doesn't collect sender IDs, so
+  // and some banks demand sender KYC meta — Elsku doesn't collect sender IDs, so
   // if the account rejects these, the wallet is auto-refunded and we revisit KYC.
   if (isDomUSD) {
     const domAccount = String(body.account_number || "").replace(/\D/g, "");
@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
     return executePayout(user, {
       amount,
       method,
-      narration: `Kora Creator Withdrawal - @${user.username}`,
+      narration: `Elsku Creator Withdrawal - @${user.username}`,
       payload: {
         account_bank: domBank,
         account_number: domAccount,
@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
   // ---- Nigeria: NGN to a 10-digit local account ----
   // FX: debit the USD wallet via debit_currency=USD and let Flutterwave convert at
   // ITS live rate — we quote the creator with the same transfers/rates endpoint.
-  // No hidden Kora spread either way.
+  // No hidden Elsku spread either way.
   const usdMajor = amount / 100;
   // FX is LIVE or the withdrawal does not happen — refuse before any deduction.
   const live = await getFlutterwaveTransferRate({ sourceCurrency: "NGN", destinationCurrency: "USD", destinationAmount: usdMajor });
@@ -169,7 +169,7 @@ export async function POST(req: NextRequest) {
   return executePayout(user, {
     amount,
     method,
-    narration: `Kora Creator Withdrawal - @${user.username}`,
+    narration: `Elsku Creator Withdrawal - @${user.username}`,
     payload: {
       account_bank: bankCode,
       account_number: accountNumber,
@@ -239,7 +239,7 @@ async function executePayout(
   // was tried and removed: it cannot tell a retry from a creator who simply wants
   // to send $20 to their GTB account again, and quietly refusing the second of
   // those is its own kind of broken. The client mints one key per withdrawal the
-  // user actually starts (see KoraApp), so an unknown outcome retries under the
+  // user actually starts (see ElskuApp), so an unknown outcome retries under the
   // same key while a new withdrawal gets a new one.
   const explicit = suppliedKey.trim().slice(0, 100);
 
@@ -340,7 +340,7 @@ async function executePayout(
         new_balance_cents: Number(row?.wallet_balance_cents ?? 0),
       });
     }
-    console.error("[kora] withdraw: could not record the payout, nothing was deducted", err);
+    console.error("[elsku] withdraw: could not record the payout, nothing was deducted", err);
     return NextResponse.json(
       { error: "Could not start the withdrawal — your wallet was not charged. Please try again." },
       { status: 500 }
@@ -383,7 +383,7 @@ async function executePayout(
     } catch (err) {
       // Settlement is best-effort at request time; the sweep will retry. Saying so
       // is better than pretending the payout failed when it may well have gone.
-      console.error("[kora] withdraw: immediate settlement failed, left pending for the sweep", err);
+      console.error("[elsku] withdraw: immediate settlement failed, left pending for the sweep", err);
     }
   } else {
     // No provider credentials: the payout is queued and visibly pending, which is

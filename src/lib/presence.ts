@@ -2,7 +2,7 @@
  * Presence, in one place: how fresh a `last_seen_at` has to be before somebody
  * counts as online.
  *
- * Kora has no socket, so "online" is "their app talked to us recently" — the
+ * Elsku has no socket, so "online" is "their app talked to us recently" — the
  * conversations list bumps `last_seen_at` on every poll. Two minutes is the
  * window the chat header has always used for a direct chat's "online"; the
  * group header's online count and any future presence feature read the same
@@ -12,7 +12,7 @@
 export const ONLINE_WINDOW_MS = 2 * 60 * 1000;
 
 /**
- * How long a typing heartbeat keeps the indicator alive. Kora has no socket: the
+ * How long a typing heartbeat keeps the indicator alive. Elsku has no socket: the
  * reader's open chat polls every 3.5s, so the ttl has to outlive one poll plus
  * jitter — and it is also the most the indicator can overstay after the last
  * keystroke. Six seconds clears both bars; the sender re-heartbeats every 2s

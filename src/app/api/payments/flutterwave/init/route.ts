@@ -5,7 +5,7 @@ import { FUND_CURRENCIES, isSupportedFundCurrency } from "@/lib/fx";
 import { getFlutterwaveTransferRate } from "@/lib/fx-live";
 import { flutterwaveApiBase } from "@/lib/flutterwave";
 
-// Flutterwave ONLY funds the Kora Wallet. Every other transaction
+// Flutterwave ONLY funds the Elsku Wallet. Every other transaction
 // (tips, boosts, verified badge, ads, …) is settled in-app from the wallet.
 // Users pay in their LOCAL currency; the wallet credit is computed from Flutterwave's
 // live transfers/rates quote at payment-start (see src/lib/fx-live.ts) — never from a static table.
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const type = String(body.type || "");
   if (type !== "wallet_fund") {
     return NextResponse.json(
-      { error: "Flutterwave is only used to fund your Kora Wallet. For other purchases, pay from your wallet." },
+      { error: "Flutterwave is only used to fund your Elsku Wallet. For other purchases, pay from your wallet." },
       { status: 400 }
     );
   }
@@ -71,11 +71,11 @@ export async function POST(req: NextRequest) {
 
   const recipientId: string | null = null;
   const postId: string | null = null;
-  const description = `Fund Kora Wallet ($${(usdCents / 100).toFixed(2)} ≈ ${localAmount.toLocaleString()} ${currency})`;
+  const description = `Fund Elsku Wallet ($${(usdCents / 100).toFixed(2)} ≈ ${localAmount.toLocaleString()} ${currency})`;
 
   const db = await getDb();
   const id = newId("tx");
-  const txRef = `kora_${type}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const txRef = `elsku_${type}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   await db.run(
     `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents, platform_fee_cents, creator_earning_cents, currency, status, metadata_json, created_at)
@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
         name: user.display_name || user.username,
       },
       customizations: {
-        title: "Kora Social",
+        title: "Elsku Social",
         description,
       },
       meta: {

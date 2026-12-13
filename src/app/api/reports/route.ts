@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   );
 
   await logAudit(user.id, "report.create", targetType, targetId, reason);
-  void sendTelegramArchive("alert", `[Kora Report] ${targetType}:${targetId} reported by @${user.username}: ${reason}`);
+  void sendTelegramArchive("alert", `[Elsku Report] ${targetType}:${targetId} reported by @${user.username}: ${reason}`);
 
   void logEvent(user.id, "report_created");
 

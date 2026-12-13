@@ -155,7 +155,7 @@ export function kickPaymentSweep(): void {
   if (inFlight || now - lastKick < KICK_INTERVAL_MS) return;
   lastKick = now;
   inFlight = sweepPendingPayments()
-    .catch((err) => console.error("[kora] payment sweep failed", err))
+    .catch((err) => console.error("[elsku] payment sweep failed", err))
     .finally(() => {
       inFlight = null;
     });

@@ -5,8 +5,8 @@
  *
  * Tailwind's stock `dark` variant follows the OS only. This app has two theme sources:
  * the OS (which is all a device has before any script runs) and the device's own choice
- * in Settings (`data-kora-theme`, written by the pre-paint script and kept current by
- * `KoraApp`). The *markup* must not choose between them, because it cannot: React on the
+ * in Settings (`data-elsku-theme`, written by the pre-paint script and kept current by
+ * `ElskuApp`). The *markup* must not choose between them, because it cannot: React on the
  * server always took the light arm of `dark ? "bg-white" : "bg-zinc-900"`, and that is
  * exactly the white header, white bottom bar and white skeletons in the dark-mode
  * screenshot. So a component now writes both literals, `bg-white dark:bg-zinc-900`, and
@@ -18,14 +18,14 @@
  */
 @custom-variant dark {
   /* An explicit choice from Settings, on the document or on any ancestor. */
-  &[data-kora-theme="dark"],
-  [data-kora-theme="dark"] & {
+  &[data-elsku-theme="dark"],
+  [data-elsku-theme="dark"] & {
     @slot;
   }
   /* The OS — honoured only while the document has no explicit light choice. This branch
      is what covers the window before the boot script has run. */
   @media (prefers-color-scheme: dark) {
-    :root:not([data-kora-theme="light"]) & {
+    :root:not([data-elsku-theme="light"]) & {
       @slot;
     }
   }
@@ -63,7 +63,7 @@
  * Two things are needed, and doing only the first is worse than doing neither:
  *
  *  1. **A themed surface from the first byte.** The inline script writes
- *     `data-kora-theme` on <html> before anything paints, and the frame's colours below
+ *     `data-elsku-theme` on <html> before anything paints, and the frame's colours below
  *     are keyed off it. The *canvas* behind the app is not touched here: `<body>` keeps
  *     its dark surface and, because `:root` sets no background, the browser propagates
  *     it to the whole viewport — see the note on `:root` below for why that matters.
@@ -72,7 +72,7 @@
  *     is what the flash was. Painting a dark background under light-styled markup
  *     would be worse than the flash (dark text on a dark canvas), so while the theme is
  *     dark and React has not yet taken over, the shell is hidden and only the canvas
- *     shows. The reveal is a named function (`window.__koraReveal`) that `KoraApp`
+ *     shows. The reveal is a named function (`window.__elskuReveal`) that `ElskuApp`
  *     calls the instant it has adopted the saved theme, plus a last-resort timer at 6s
  *     for the case where hydration never happens at all. The timer used to fire at
  *     1.5s and could beat the app, which put the light shell back on a dark screen —
@@ -101,7 +101,7 @@
 :root {
   color-scheme: light;
 }
-:root[data-kora-theme="dark"] {
+:root[data-elsku-theme="dark"] {
   color-scheme: dark;
 }
 
@@ -115,7 +115,7 @@
  * device starts dark **without JavaScript running at all**, and light devices are
  * unaffected because the query only matches a dark one.
  *
- * It is scoped to the media query on purpose, not driven by `data-kora-theme`: the
+ * It is scoped to the media query on purpose, not driven by `data-elsku-theme`: the
  * attribute is written by a script, and this rule exists for the moment before any
  * script has run. The attribute-based rules below then handle a device whose *choice*
  * differs from its OS setting.
@@ -128,33 +128,33 @@
 
 /*
  * The app frame. Its colours live here rather than in a Tailwind class because the
- * server must not have to guess the theme; see KoraApp's `bgMain`.
+ * server must not have to guess the theme; see ElskuApp's `bgMain`.
  */
-.kora-app-frame {
+.elsku-app-frame {
   background-color: #fafafa;
   color: #18181b;
 }
-:root[data-kora-theme="dark"] .kora-app-frame {
+:root[data-elsku-theme="dark"] .elsku-app-frame {
   background-color: #0b141a;
   color: #e9edef;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-kora-theme="light"]) .kora-app-frame {
+  :root:not([data-elsku-theme="light"]) .elsku-app-frame {
     background-color: #0b141a;
     color: #e9edef;
   }
 }
 
 /*
- * Pre-hydration only. `data-kora-ready` is set on the first React commit, after which
+ * Pre-hydration only. `data-elsku-ready` is set on the first React commit, after which
  * these rules can never match again — the hydrated app owns its own light/dark
  * classes and this file stays out of its way.
  */
-:root[data-kora-theme="dark"]:not([data-kora-ready]) .kora-app-frame {
+:root[data-elsku-theme="dark"]:not([data-elsku-ready]) .elsku-app-frame {
   visibility: hidden;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-kora-theme="light"]):not([data-kora-ready]) .kora-app-frame {
+  :root:not([data-elsku-theme="light"]):not([data-elsku-ready]) .elsku-app-frame {
     visibility: hidden;
   }
 }

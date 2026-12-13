@@ -1,8 +1,8 @@
 import { LEGAL_UPDATED_LABEL } from "@/lib/legal";
 
 export const metadata = {
-  title: "Privacy Policy — Kora",
-  description: "What Kora collects, why, and how to get it removed.",
+  title: "Privacy Policy — Elsku",
+  description: "What Elsku collects, why, and how to get it removed.",
 };
 
 const UPDATED = LEGAL_UPDATED_LABEL;
@@ -14,7 +14,7 @@ export default function PrivacyPage() {
       <p className="text-xs text-zinc-500 mb-8">Last updated: {UPDATED}</p>
 
       <p className="mb-6">
-        Kora is a social platform for posts, private chats, communities and a digital store. This
+        Elsku is a social platform for posts, private chats, communities and a digital store. This
         page explains exactly what we store, why we store it, and how you get it back or deleted.
         It is written to be read, not to be survived.
       </p>
@@ -23,7 +23,7 @@ export default function PrivacyPage() {
       <ul className="list-disc pl-5 space-y-1.5">
         <li>
           <strong>Account details from Google</strong> — your name, email address and profile photo,
-          received only when you sign in with Google. Kora never sees or stores your Google password.
+          received only when you sign in with Google. Elsku never sees or stores your Google password.
         </li>
         <li>
           <strong>Content you create</strong> — posts, comments, stories, messages, group and
@@ -35,7 +35,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Payment records</strong> — amounts, references and status for wallet funding,
-          purchases, tips and withdrawals. Card numbers never reach Kora: payments are processed by
+          purchases, tips and withdrawals. Card numbers never reach Elsku: payments are processed by
           Flutterwave, our payment provider.
         </li>
         <li>
@@ -60,7 +60,7 @@ export default function PrivacyPage() {
 
       <h2 className="text-base font-bold mt-8 mb-2">Who can see what</h2>
       <ul className="list-disc pl-5 space-y-1.5">
-        <li>Public posts, stories and profiles are visible to anyone using Kora.</li>
+        <li>Public posts, stories and profiles are visible to anyone using Elsku.</li>
         <li>Private messages are visible only to members of that conversation.</li>
         <li>
           Files you buy from a store are readable only by you (and the seller) — not by anyone who
@@ -92,7 +92,7 @@ export default function PrivacyPage() {
       </ul>
 
       <h2 className="text-base font-bold mt-8 mb-2">Children</h2>
-      <p>Kora is not intended for anyone under 13, or under the minimum age in their country.</p>
+      <p>Elsku is not intended for anyone under 13, or under the minimum age in their country.</p>
 
       <h2 className="text-base font-bold mt-8 mb-2">Changes and contact</h2>
       <p>

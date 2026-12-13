@@ -270,7 +270,7 @@ async function run() {
   const junk = await createCampaign(advertiser, { creativeUrl: "javascript:alert(1)" });
   check("a non-URL, non-asset creative is refused", () => assert.equal(junk.status, 400, JSON.stringify(junk.data)));
   check("with a message that says what is allowed", () =>
-    assert.match(String(junk.data.error), /https link or a file uploaded to Kora/));
+    assert.match(String(junk.data.error), /https link or a file uploaded to Elsku/));
 
   /* ── A/B variants ─────────────────────────────────────────────────────── */
   say("A variant is a creative in its own right");

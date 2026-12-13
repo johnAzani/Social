@@ -194,7 +194,7 @@ export default function QrScannerModal({
       </div>
 
       <p className="px-6 py-4 text-center text-[11px] text-zinc-400">
-        Point the camera at a Kora QR code — profiles, polls, quizzes, events and group invites open automatically.
+        Point the camera at a Elsku QR code — profiles, polls, quizzes, events and group invites open automatically.
       </p>
     </div>
   );

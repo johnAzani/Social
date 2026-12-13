@@ -274,7 +274,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
   );
 }
 
-export default function KoraApp() {
+export default function ElskuApp() {
   // Appearance is a *device* preference, so it is read from storage rather than the
   // database (see lib/settings-prefs.ts). It starts at the documented default and
   // adopts what this device saved in the effect below — reading localStorage during
@@ -358,7 +358,7 @@ export default function KoraApp() {
   // Root font size, plus the two things the app frame is styled from.
   //
   // The *first* frame is decided before React exists: `src/lib/theme-boot.ts` runs an
-  // inline script that writes `data-kora-theme` on <html> from the OS preference and the
+  // inline script that writes `data-elsku-theme` on <html> from the OS preference and the
   // stored choice, and `globals.css` keys the frame's colours off it. From here on the
   // document keeps carrying exactly that pair — the attribute the frame is styled from
   // and `color-scheme` for the browser's own chrome (scrollbars, form widgets, the
@@ -374,7 +374,7 @@ export default function KoraApp() {
     const root = document.documentElement;
     root.style.fontSize = TEXT_SIZE_ROOT[appearance.textSize] || "100%";
     root.style.colorScheme = dark ? "dark" : "light";
-    root.setAttribute("data-kora-theme", dark ? "dark" : "light");
+    root.setAttribute("data-elsku-theme", dark ? "dark" : "light");
     // End the pre-hydration hide (see globals.css) — now, and through the boot script's
     // named reveal so its last-resort timer is cancelled: the two must never both act.
     // Since #174 the hide is a *belt* rather than the fix: the streamed markup is already
@@ -383,9 +383,9 @@ export default function KoraApp() {
     // This is the earliest moment the shell can be shown with the right theme, and it
     // deliberately does not wait for `/api/auth/me`; a hang there would otherwise leave
     // a dark device with an invisible app for as long as the request takes.
-    const reveal = (window as unknown as { __koraReveal?: () => void }).__koraReveal;
+    const reveal = (window as unknown as { __elskuReveal?: () => void }).__elskuReveal;
     if (typeof reveal === "function") reveal();
-    else root.setAttribute("data-kora-ready", "");
+    else root.setAttribute("data-elsku-ready", "");
   }, [appearance.textSize, dark, appearanceLoaded]);
 
   const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
@@ -398,7 +398,7 @@ export default function KoraApp() {
   const [trendCountry, setTrendCountryRaw] = useState<string>(() => {
     if (typeof window !== "undefined") {
       try {
-        const stored = window.localStorage.getItem("kora_trend_ccy");
+        const stored = window.localStorage.getItem("elsku_trend_ccy");
         if (stored) return stored;
       } catch {
         // ignore storage issues
@@ -411,7 +411,7 @@ export default function KoraApp() {
   const setTrendCountry = useCallback((c: string) => {
     setTrendCountryRaw(c);
     try {
-      if (typeof window !== "undefined") window.localStorage.setItem("kora_trend_ccy", c);
+      if (typeof window !== "undefined") window.localStorage.setItem("elsku_trend_ccy", c);
     } catch {
       // ignore storage issues
     }
@@ -500,7 +500,7 @@ export default function KoraApp() {
   const [fundAmount, setFundAmount] = useState<number>(5); // in local currency units
   const [fundCustom, setFundCustom] = useState<string>("");
   const [fundCurrency, setFundCurrency] = useState<string>(() => {
-    if (typeof window !== "undefined") return window.localStorage.getItem("kora_fund_ccy") || "USD";
+    if (typeof window !== "undefined") return window.localStorage.getItem("elsku_fund_ccy") || "USD";
     return "USD";
   });
   const [showWithdraw, setShowWithdraw] = useState(false);
@@ -655,7 +655,7 @@ export default function KoraApp() {
   const goBackRef = useRef(goBack);
   goBackRef.current = goBack;
 
-  // Android hardware Back while signed in: it walks back through Kora and stops at Home,
+  // Android hardware Back while signed in: it walks back through Elsku and stops at Home,
   // and it must never reveal Google's account chooser.
   //
   // The implementation lives in `lib/backGuard.ts` because the old inline version had
@@ -1038,7 +1038,7 @@ export default function KoraApp() {
       return { label: "Post boost · 72h", icon: <Zap className="w-4 h-4 text-violet-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-violet-300" };
     }
     if (tx.type === "ad_revenue") {
-      return { label: "Ad revenue (Kora Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
+      return { label: "Ad revenue (Elsku Ads)", icon: <TrendingUp className="w-4 h-4 text-amber-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "ad_reward") {
       return { label: "Rewarded ad · earned", icon: <Gift className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.creator_earning_cents ?? tx.amount_cents)}`, amountClass: "text-emerald-400" };
@@ -1050,7 +1050,7 @@ export default function KoraApp() {
       return { label: "Ad budget refund", icon: <ArrowDownLeft className="w-4 h-4 text-emerald-400" />, amount: `+${fmtUsd(tx.amount_cents)}`, amountClass: "text-emerald-400" };
     }
     if (tx.type === "pro_subscription") {
-      return { label: "Kora Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-sky-300" };
+      return { label: "Elsku Pro badge", icon: <BadgeCheck className="w-4 h-4 text-sky-400" />, amount: `-${fmtUsd(tx.amount_cents)}`, amountClass: "text-sky-300" };
     }
     if (refunded) {
       return {
@@ -1512,7 +1512,7 @@ export default function KoraApp() {
   }, [view, activeConvId]);
 
   const sendPhoneNotification = useCallback(
-    (title: string, body: string, tag = "kora-notif", opts: { image?: string; url?: string; senderAvatar?: string } = {}) => {
+    (title: string, body: string, tag = "elsku-notif", opts: { image?: string; url?: string; senderAvatar?: string } = {}) => {
       try {
         if (typeof window === "undefined" || !("Notification" in window)) return;
         if (Notification.permission !== "granted") return;
@@ -1592,7 +1592,7 @@ export default function KoraApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me]);
 
-  // QR scanner results: route Kora links into the app, copy plain text,
+  // QR scanner results: route Elsku links into the app, copy plain text,
   // open anything else in a new tab.
   const [qrScanOpen, setQrScanOpen] = useState(false);
   const handleScannedValue = async (value: string) => {
@@ -1665,14 +1665,14 @@ export default function KoraApp() {
     const params = new URLSearchParams(window.location.search);
     const urlInvite = params.get("invite")?.trim() || "";
     if (urlInvite) {
-      sessionStorage.setItem("kora_pending_invite", urlInvite);
+      sessionStorage.setItem("elsku_pending_invite", urlInvite);
       params.delete("invite");
       const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
       window.history.replaceState(window.history.state, "", nextUrl);
     }
-    const pending = sessionStorage.getItem("kora_pending_invite");
+    const pending = sessionStorage.getItem("elsku_pending_invite");
     if (!pending || !me) return;
-    sessionStorage.removeItem("kora_pending_invite");
+    sessionStorage.removeItem("elsku_pending_invite");
     fetch("/api/conversations/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1701,7 +1701,7 @@ export default function KoraApp() {
     notifPromptedRef.current = false;
   }, [me?.id]);
 
-  // Subscribe the browser to Web Push (VAPID) so Chrome can notify even when Kora is closed
+  // Subscribe the browser to Web Push (VAPID) so Chrome can notify even when Elsku is closed
   useEffect(() => {
     if (!me || typeof window === "undefined") return;
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
@@ -1751,7 +1751,7 @@ export default function KoraApp() {
     // Re-run when permission flips to 'granted' so the very first Allow subscribes this browser immediately (previously required a full reload, silently missing first-time subscribers)
   }, [me?.id, notifPerm]);
 
-  // Register the native Android FCM token (when running inside the Kora APK) with the server
+  // Register the native Android FCM token (when running inside the Elsku APK) with the server
   useEffect(() => {
     if (!me || typeof window === "undefined") return;
     let lastToken = "";
@@ -1815,9 +1815,9 @@ export default function KoraApp() {
           if (perm === "granted") {
             notifPromptedRef.current = true;
             sendPhoneNotification(
-              "Welcome to Kora 🔔",
-              "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-              "kora-welcome",
+              "Welcome to Elsku 🔔",
+              "Elsku is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+              "elsku-welcome",
               { image: "/icons/notif-hero.jpg", url: "/" }
             );
           }
@@ -1833,9 +1833,9 @@ export default function KoraApp() {
             setNotifPerm(perm);
             if (perm === "granted") {
               sendPhoneNotification(
-                "Welcome to Kora 🔔",
-                "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-                "kora-welcome",
+                "Welcome to Elsku 🔔",
+                "Elsku is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+                "elsku-welcome",
                 { image: "/icons/notif-hero.jpg", url: "/" }
               );
             }
@@ -1920,7 +1920,7 @@ export default function KoraApp() {
         if (freshUnread.length > 0) {
           const newest = freshUnread[0];
           const actor = newest.actor_name || newest.actor_username || "";
-          sendPhoneNotification(actor ? `Kora · ${actor}` : "Kora Activity", newest.message, `kora-act-${newest.id}`, {
+          sendPhoneNotification(actor ? `Elsku · ${actor}` : "Elsku Activity", newest.message, `elsku-act-${newest.id}`, {
             senderAvatar: newest.actor_avatar || undefined,
             url: "/",
           });
@@ -1961,7 +1961,7 @@ export default function KoraApp() {
               sendPhoneNotification(
                 c.peer_name || "New Message",
                 c.last_message || "Sent you a message",
-                `kora-chat-${c.id}`,
+                `elsku-chat-${c.id}`,
                 { senderAvatar: c.peer_avatar || undefined, url: "/" }
               );
             }
@@ -2146,7 +2146,7 @@ export default function KoraApp() {
 
   const [userCategoryOpen, setUserCategoryOpen] = useState<string | null>(null);
 
-  // Kora Ads admin state
+  // Elsku Ads admin state
   interface AdminAdCampaign {
     id: string;
     advertiser_name: string;
@@ -2986,7 +2986,7 @@ export default function KoraApp() {
       // unhandled here is a customer left staring at a URL with no explanation —
       // which is what happened to `processing`, `failed` and `review` before.
       const paymentMessages: Record<string, string> = {
-        success: "Payment successful! Thank you for supporting Kora.",
+        success: "Payment successful! Thank you for supporting Elsku.",
         cancelled: "Payment cancelled — nothing was charged.",
         processing:
           "Your payment is still being confirmed. Nothing else to do — we'll credit your wallet and tell you as soon as it clears.",
@@ -3014,7 +3014,7 @@ export default function KoraApp() {
       window.addEventListener("online", onOnline);
       window.addEventListener("offline", onOffline);
       if ("serviceWorker" in navigator) {
-        // Always pick up new deployments: check for an updated SW on load and whenever Kora is
+        // Always pick up new deployments: check for an updated SW on load and whenever Elsku is
         // brought back to the foreground, then swap to the new bundle once it activates.
         navigator.serviceWorker
           .register("/sw.js", { updateViaCache: "none" })
@@ -3032,11 +3032,11 @@ export default function KoraApp() {
           const el = document.activeElement;
           const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
           if (typing) return; // never yank the page out from under the keyboard
-          if (sessionStorage.getItem("kora_sw_reloaded") === "1") return;
-          sessionStorage.setItem("kora_sw_reloaded", "1");
+          if (sessionStorage.getItem("elsku_sw_reloaded") === "1") return;
+          sessionStorage.setItem("elsku_sw_reloaded", "1");
           window.location.reload();
         });
-        sessionStorage.removeItem("kora_sw_reloaded");
+        sessionStorage.removeItem("elsku_sw_reloaded");
       }
       return () => {
         window.removeEventListener("online", onOnline);
@@ -3187,9 +3187,9 @@ export default function KoraApp() {
       setNotifPerm(perm);
       if (perm === "granted") {
         sendPhoneNotification(
-          "Welcome to Kora 🔔",
-          "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-          "kora-welcome",
+          "Welcome to Elsku 🔔",
+          "Elsku is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+          "elsku-welcome",
           { image: "/icons/notif-hero.jpg", url: "/" }
         );
       }
@@ -3206,9 +3206,9 @@ export default function KoraApp() {
     setNotifPerm(perm);
     if (perm === "granted") {
       sendPhoneNotification(
-        "Welcome to Kora 🔔",
-        "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-        "kora-welcome",
+        "Welcome to Elsku 🔔",
+        "Elsku is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+        "elsku-welcome",
         { image: "/icons/notif-hero.jpg", url: "/" }
       );
     }
@@ -3232,8 +3232,8 @@ export default function KoraApp() {
   useEffect(() => {
     if (!me?.id || typeof window === "undefined") return;
     try {
-      if (window.sessionStorage.getItem("kora_app_open_sent") === "1") return;
-      window.sessionStorage.setItem("kora_app_open_sent", "1");
+      if (window.sessionStorage.getItem("elsku_app_open_sent") === "1") return;
+      window.sessionStorage.setItem("elsku_app_open_sent", "1");
     } catch {
       return; // storage blocked: don't send a duplicate every render
     }
@@ -3284,7 +3284,7 @@ export default function KoraApp() {
         // so they are not double-counted from the client.
         showToast(
           payload.type === "pro_subscription"
-            ? "Kora Pro active for 30 days!"
+            ? "Elsku Pro active for 30 days!"
             : payload.type === "boost"
             ? "Post boosted for 72h from Wallet!"
             : "Tip sent instantly from Wallet!"
@@ -3296,7 +3296,7 @@ export default function KoraApp() {
   };
 
   // Flutterwave is ONLY for wallet funding & (via /api/wallet/withdraw) wallet withdrawals.
-  // Every other transaction is settled in-app from the Kora Wallet.
+  // Every other transaction is settled in-app from the Elsku Wallet.
   const startFlutterwaveCheckout = async (payload: {
     type: "wallet_fund";
     amount?: number;
@@ -3341,7 +3341,7 @@ export default function KoraApp() {
    */
   const confirmDeleteAccount = useCallback(async () => {
     const ok = window.confirm(
-      "Permanently delete your Kora account? Your posts, messages and wallet history are removed and any remaining balance is forfeited. This cannot be undone."
+      "Permanently delete your Elsku account? Your posts, messages and wallet history are removed and any remaining balance is forfeited. This cannot be undone."
     );
     if (!ok) return;
     try {
@@ -3494,14 +3494,14 @@ export default function KoraApp() {
       if (me?.id) cacheSet(`notif_prompt_dismissed_${me.id}`, false);
       if (perm === "granted") {
         sendPhoneNotification(
-          "Welcome to Kora 🔔",
-          "Kora is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
-          "kora-welcome",
+          "Welcome to Elsku 🔔",
+          "Elsku is ready. You'll now get beautiful instant alerts for likes, comments and messages.",
+          "elsku-welcome",
           { image: "/icons/notif-hero.jpg", url: "/" }
         );
         showToast("Notifications enabled");
       } else if (perm === "denied") {
-        showToast("Blocked — allow Kora in your browser's Site settings, then tap again");
+        showToast("Blocked — allow Elsku in your browser's Site settings, then tap again");
       } else {
         showToast("Permission not granted — try again and choose Allow");
       }
@@ -3815,12 +3815,12 @@ export default function KoraApp() {
   };
 
   // No colour class here on purpose: the frame's colours come from
-  // `.kora-app-frame` in globals.css, which keys off the `data-kora-theme` attribute
+  // `.elsku-app-frame` in globals.css, which keys off the `data-elsku-theme` attribute
   // the pre-paint script already set. Painting the colour from a class would mean the
   // server had to guess the theme, and it painted light — the refresh flash this
   // replaced. `transition-colors` smooths the *live* toggle (light→dark in Settings),
   // where a transition is a deliberate animation rather than a correction.
-  const bgMain = "kora-app-frame";
+  const bgMain = "elsku-app-frame";
   // Blocking consent gate: a signed-in account that has not accepted the current
   // terms+privacy pair sees this instead of the app.
   const needsPolicyAcceptance = Boolean(
@@ -4136,7 +4136,7 @@ export default function KoraApp() {
             }}
             disabled={paying}
             className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 transition disabled:opacity-60"
-            title="Boost for 72h from your Kora Wallet"
+            title="Boost for 72h from your Elsku Wallet"
           >
             Boost $1
           </button>
@@ -4219,7 +4219,7 @@ export default function KoraApp() {
             <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-sm">
               K
             </span>
-            <span>Kora</span>
+            <span>Elsku</span>
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -4356,11 +4356,11 @@ export default function KoraApp() {
             <button
               onClick={() => spendFromWallet({ type: "pro_subscription" })}
               disabled={paying}
-              title="30 days of the Kora Pro badge, paid from your Kora Wallet"
+              title="30 days of the Elsku Pro badge, paid from your Elsku Wallet"
               className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 transition disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              Kora Pro — $2 / 30 days
+              Elsku Pro — $2 / 30 days
             </button>
           )}
 
@@ -4368,7 +4368,7 @@ export default function KoraApp() {
             <button
               onClick={() => spendFromWallet({ type: "pro_subscription" })}
               disabled={paying}
-              title="Extend Kora Pro by another 30 days"
+              title="Extend Elsku Pro by another 30 days"
               className="mt-2 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold border border-amber-500/40 text-amber-400 transition disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
@@ -4410,12 +4410,12 @@ export default function KoraApp() {
             <div className={`rounded-2xl border p-6 space-y-4 ${cardBg} max-w-xl`}>
               <h1 className="text-lg font-black">Before you carry on</h1>
               <p className={`text-sm ${subtleText}`}>
-                Kora&apos;s Terms of Service and Privacy Policy have changed. Please read and accept
-                them to keep using Kora — this takes one tap.
+                Elsku&apos;s Terms of Service and Privacy Policy have changed. Please read and accept
+                them to keep using Elsku — this takes one tap.
               </p>
               <ul className={`text-xs space-y-1.5 list-disc pl-5 ${subtleText}`}>
                 <li>Digital products are delivered instantly and sales are final after delivery.</li>
-                <li>Kora Pro is a paid badge, not an identity verification.</li>
+                <li>Elsku Pro is a paid badge, not an identity verification.</li>
                 <li>Your messages are private to the conversation but not end-to-end encrypted.</li>
                 <li>You can export or delete your account from Settings at any time.</li>
               </ul>
@@ -4767,7 +4767,7 @@ export default function KoraApp() {
                       void loadSearch(val);
                     }, 250);
                   }}
-                  placeholder="Search Kora: posts, people, @usernames, #hashtags..."
+                  placeholder="Search Elsku: posts, people, @usernames, #hashtags..."
                   className={`w-full rounded-2xl border pl-10 pr-10 py-3 text-sm outline-none focus:border-emerald-500 ${inputBg}`}
                 />
                 {searchQuery && (
@@ -4815,7 +4815,7 @@ export default function KoraApp() {
               {(searchTab === "all" || searchTab === "people") && searchRes.users.length > 0 && (
                 <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    {searchQuery ? "Matching People" : "People on Kora"}
+                    {searchQuery ? "Matching People" : "People on Elsku"}
                   </h3>
                   {searchRes.users.map((u) => (
                     <div key={u.id} className="flex items-center justify-between gap-2">
@@ -5123,9 +5123,9 @@ export default function KoraApp() {
                           <img
                             src={
                               n.actor_avatar ||
-                              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(n.actor_username || "kora")}`
+                              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(n.actor_username || "elsku")}`
                             }
-                            alt={actorName || "Kora"}
+                            alt={actorName || "Elsku"}
                             className="w-11 h-11 rounded-full object-cover bg-zinc-800"
                           />
                           <span
@@ -5383,7 +5383,7 @@ export default function KoraApp() {
                 </button>
                 <div className="min-w-0">
                   <h1 className="text-lg font-bold flex items-center gap-1.5">
-                    <Wallet className="w-5 h-5 text-emerald-400" /> Kora Wallet
+                    <Wallet className="w-5 h-5 text-emerald-400" /> Elsku Wallet
                   </h1>
                   <p className={`text-[11px] ${subtleText}`}>Balance, funding, payouts and activity</p>
                 </div>
@@ -5409,7 +5409,7 @@ export default function KoraApp() {
                   <button
                     onClick={() => spendFromWallet({ type: "pro_subscription" })}
                     disabled={paying}
-                    title="30 days of the Kora Pro badge, paid from your Kora Wallet"
+                    title="30 days of the Elsku Pro badge, paid from your Elsku Wallet"
                     className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold whitespace-nowrap disabled:opacity-60"
                   >
                     Go Pro · $2
@@ -5467,7 +5467,7 @@ export default function KoraApp() {
                         <div className="relative">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.24em] text-emerald-300">
-                              <Wallet className="w-3.5 h-3.5" /> Kora Wallet
+                              <Wallet className="w-3.5 h-3.5" /> Elsku Wallet
                             </div>
                             <button
                               type="button"
@@ -5483,7 +5483,7 @@ export default function KoraApp() {
                             {hideBalance ? "$ • • • • •" : fmtUsd(walletBalance)}
                           </div>
                           <div className="mt-1.5 text-[10px] text-emerald-200/60">
-                            Available · spend on tips, boosts &amp; Kora Pro
+                            Available · spend on tips, boosts &amp; Elsku Pro
                           </div>
 
                           {/* Earnings at a glance */}
@@ -5550,7 +5550,7 @@ export default function KoraApp() {
                             onChange={(e) => {
                               const c = e.target.value;
                               setFundCurrency(c);
-                              if (typeof window !== "undefined") window.localStorage.setItem("kora_fund_ccy", c);
+                              if (typeof window !== "undefined") window.localStorage.setItem("elsku_fund_ccy", c);
                               setFundCustom("");
                               setFundAmount(liveRates[c] ? Math.max(1, Math.round(5 * liveRates[c])) : c === "USD" ? 5 : fundAmount);
                             }}
@@ -5593,7 +5593,7 @@ export default function KoraApp() {
                           </div>
                         </div>
                         <p className="mt-2 text-[9px] text-zinc-500">
-                          Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD at the rate shown above (updates daily; Kora takes no spread) · your bank or Flutterwave may deduct a small checkout fee from the local charge · no card details touch Kora
+                          Minimum $2 · charged in {fundCurrency} and credited to your wallet as USD at the rate shown above (updates daily; Elsku takes no spread) · your bank or Flutterwave may deduct a small checkout fee from the local charge · no card details touch Elsku
                         </p>
                       </div>
 
@@ -5604,7 +5604,7 @@ export default function KoraApp() {
                             <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-500">
                               <Landmark className="w-3.5 h-3.5" /> Withdraw to bank
                             </div>
-                            <span className="text-[9px] font-bold text-emerald-600/80">Free · Kora takes no cut</span>
+                            <span className="text-[9px] font-bold text-emerald-600/80">Free · Elsku takes no cut</span>
                           </div>
                           <div className="flex gap-1 rounded-xl bg-black/20 p-1" role="tablist" aria-label="Payout destination">
                             {([
@@ -5757,7 +5757,7 @@ export default function KoraApp() {
                                 inputMode="numeric"
                                 className={`w-full rounded-xl px-3 py-2.5 text-xs border outline-none tabular-nums ${"bg-white border-zinc-300 focus:border-emerald-500 dark:bg-[#0b141a] dark:border-[#222e35] dark:focus:border-emerald-600"}`}
                               />
-                              <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Kora's cut — Kora takes none). Your account must be able to receive USD wires.</p>
+                              <p className="text-[9px] text-amber-200/80">Paid in USD via SWIFT. 2–5 business days; correspondent banks deduct their own fees (not Elsku's cut — Elsku takes none). Your account must be able to receive USD wires.</p>
                             </div>
                           ) : (
                           <>
@@ -5843,8 +5843,8 @@ export default function KoraApp() {
                           {payoutMethod === "ng_bank" && Number(withdrawAmount) > 0 && (
                             <p className="text-[10px] text-zinc-400 tabular-nums">
                               {ngnRate
-                                ? `≈ ₦${Math.floor(Number(withdrawAmount) * ngnRate).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes; Kora takes no spread`
-                                : "Naira amount set by Flutterwave's live rate when your withdrawal executes — Kora takes no spread"}
+                                ? `≈ ₦${Math.floor(Number(withdrawAmount) * ngnRate).toLocaleString()} — Flutterwave pays naira at its live rate when your withdrawal executes; Elsku takes no spread`
+                                : "Naira amount set by Flutterwave's live rate when your withdrawal executes — Elsku takes no spread"}
                             </p>
                           )}
                           {payoutMethod === "intl_bank" && Number(withdrawAmount) > 0 && (
@@ -5965,7 +5965,7 @@ export default function KoraApp() {
                               ? `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to domiciliary account`
                               : `Withdraw $${(Number(withdrawAmount) || 0).toFixed(2)} to bank`}
                           </button>
-                          <p className="text-[9px] text-zinc-500">Kora takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution; instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
+                          <p className="text-[9px] text-zinc-500">Elsku takes no cut — fees shown are the banks’ / Flutterwave’s, not ours. Nigerian payouts: naira at Flutterwave's live rate at execution; instant to T+1. Nigerian domiciliary payouts: plain USD, no conversion (Flutterwave may need the domiciliary account enabled). International payouts: USD via SWIFT to your foreign bank, 2–5 business days, correspondent banks deduct their own fees. If any transfer fails, your wallet is refunded automatically.</p>
                         </div>
                       )}
 
@@ -6690,10 +6690,10 @@ export default function KoraApp() {
               {/* ---- ads section ---- */}
               {adminSection === "ads" && sectionAllowed("ads") && (
                 <>
-              {/* ---- Kora Ads (house ads) — admin only ---- */}
+              {/* ---- Elsku Ads (house ads) — admin only ---- */}
               <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
                 <div>
-                  <h3 className="text-xs font-bold uppercase text-amber-400">Kora Ads — House Ads</h3>
+                  <h3 className="text-xs font-bold uppercase text-amber-400">Elsku Ads — House Ads</h3>
                   <p className={`text-[10px] mt-0.5 ${subtleText}`}>
                     Advertisers are charged per monetized view ($ below); the creator earns their share straight
                     wallet. No external ad network attached — this page is the whole system. Set $/view = 0 for
@@ -6756,7 +6756,7 @@ export default function KoraApp() {
                           {adForm.creative_type === "video" ? "Video" : "Audio"} creatives run{" "}
                           {maxAdSecondsFor(adForm.creative_type)}s at most. A campaign created here goes live
                           immediately, so a link whose length cannot be read is refused rather than waved through —
-                          upload the file to Kora if its host will not say how long it is.
+                          upload the file to Elsku if its host will not say how long it is.
                         </p>
                       )}
                     </>
@@ -7269,7 +7269,7 @@ export default function KoraApp() {
                             </div>
                             <div className={`text-[10px] ${subtleText}`}>
                               Their payment was refunded, so {fmtUsd(c.refunded_cents)} of budget was returned and the
-                              campaign ended. {fmtUsd(c.spent_cents)} had already been spent on delivered views — Kora
+                              campaign ended. {fmtUsd(c.spent_cents)} had already been spent on delivered views — Elsku
                               absorbed that rather than clawing it back from creators.
                             </div>
                           </div>
@@ -7781,7 +7781,7 @@ export default function KoraApp() {
                 new Set([
                   ...trendingTopics.filter((t) => t.kind !== "keyword" && /^[a-z0-9_]+$/.test(t.tag)).map((t) => t.tag),
                   ...searchRes.hashtags.map((h) => h.tag),
-                  "kora",
+                  "elsku",
                   "nigeria",
                   "trending",
                   "news",
@@ -8426,7 +8426,7 @@ export default function KoraApp() {
       {/* Cross-Platform Share Sheet */}
       {sharePost && (() => {
         const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://kora-social.tagme-int.workers.dev"}/post/${sharePost.id}`;
-        const snippet = (sharePost.content || `Check out @${sharePost.author_username}'s post on Kora`).slice(0, 140);
+        const snippet = (sharePost.content || `Check out @${sharePost.author_username}'s post on Elsku`).slice(0, 140);
         const shareText = `${snippet}\n\n${shareUrl}`;
         const encUrl = encodeURIComponent(shareUrl);
         const encSnippet = encodeURIComponent(snippet);
@@ -8508,7 +8508,7 @@ export default function KoraApp() {
                     onClick={async () => {
                       try {
                         await navigator.share({
-                          title: `${sharePost.author_name} on Kora`,
+                          title: `${sharePost.author_name} on Elsku`,
                           text: snippet,
                           url: shareUrl,
                         });
@@ -8585,7 +8585,7 @@ export default function KoraApp() {
                 <LogOut className="w-5 h-5 text-rose-400" />
               </div>
               <div>
-                <h3 className="text-base font-bold">Log out of Kora?</h3>
+                <h3 className="text-base font-bold">Log out of Elsku?</h3>
                 <p className={`text-xs mt-1 ${subtleText}`}>
                   You can tap Cancel to stay signed in. You&apos;ll need to sign in with Google again next time.
                 </p>
@@ -8682,7 +8682,7 @@ export default function KoraApp() {
                 <button
                   onClick={() => {
                     const shortUsd = Math.max(2, (myAdInsufficient.needed - myAdInsufficient.balance) / 100);
-                    const ccy = window.localStorage.getItem("kora_fund_ccy") || "USD";
+                    const ccy = window.localStorage.getItem("elsku_fund_ccy") || "USD";
                     void (async () => {
                       let rate: number | null = ccy === "USD" ? 1 : null;
                       try {
@@ -8965,7 +8965,7 @@ export default function KoraApp() {
                     const blob = new Blob([`${head}\n${rows.join("\n")}\n`], { type: "text/csv" });
                     const a = document.createElement("a");
                     a.href = URL.createObjectURL(blob);
-                    a.download = `kora-ads-${new Date().toISOString().slice(0, 10)}.csv`;
+                    a.download = `elsku-ads-${new Date().toISOString().slice(0, 10)}.csv`;
                     a.click();
                     URL.revokeObjectURL(a.href);
                   }}
@@ -9202,7 +9202,7 @@ export default function KoraApp() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold">Tip @{tipModal.username}</h3>
-                <p className={`text-[11px] ${subtleText}`}>90% goes to the creator · Paid from your Kora Wallet</p>
+                <p className={`text-[11px] ${subtleText}`}>90% goes to the creator · Paid from your Elsku Wallet</p>
               </div>
               <button onClick={() => setTipModal(null)} className="p-1.5 rounded-lg hover:bg-zinc-800/50">
                 <X className="w-4 h-4" />
@@ -9284,7 +9284,7 @@ export default function KoraApp() {
             setAuthModal(null);
             await loadMe();
             await loadFeed();
-            showToast("Welcome to Kora!");
+            showToast("Welcome to Elsku!");
           }}
         />
       )}
@@ -9454,14 +9454,14 @@ function AuthModal({
             <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
               K
             </span>
-            <span>Kora</span>
+            <span>Elsku</span>
           </div>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
         </div>
 
         <div className="space-y-1">
           <h2 className="text-xl font-bold">
-            {mode === "login" ? "Welcome back" : "Join Kora Free"}
+            {mode === "login" ? "Welcome back" : "Join Elsku Free"}
           </h2>
           <p className="text-xs text-zinc-400">
             Your voice, your circle, zero noise. Sign in in one tap.
@@ -9920,7 +9920,7 @@ function EditProfileModal({
           </div>
           <div className="flex items-center gap-3">
             <img
-              src={avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(username || "kora")}`}
+              src={avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(username || "elsku")}`}
               alt="Avatar preview"
               className="w-12 h-12 rounded-full object-cover bg-zinc-800 border border-emerald-500/40"
             />
@@ -10033,7 +10033,7 @@ function EditProfileModal({
               className="mt-0.5 accent-emerald-500"
             />
             <span>
-              I consent to Kora using these preferences to choose ads I see
+              I consent to Elsku using these preferences to choose ads I see
               {adConsent && user.ad_consent_version ? ` (consent ${user.ad_consent_version})` : ""}.
             </span>
           </label>
@@ -10104,7 +10104,7 @@ function EditProfileModal({
         <div className="pt-3 border-t border-zinc-800 space-y-2">
           <div className="text-xs font-bold text-emerald-400">Security & Data</div>
           <p className="text-[11px] text-zinc-500 leading-relaxed">
-            You sign in with Google, so Kora never stores a password for your account.
+            You sign in with Google, so Elsku never stores a password for your account.
             Password and security settings live in your Google Account.
           </p>
 

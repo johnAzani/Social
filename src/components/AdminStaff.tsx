@@ -520,7 +520,7 @@ export default function AdminStaff({ me, onChanged }: { me: StaffAccess | null; 
             </div>
           )}
           <p className={`text-[10px] ${SUBTLE}`}>
-            Employees need a Kora account first — sign them up, then grant access here. Revoking deletes the grant outright.
+            Employees need a Elsku account first — sign them up, then grant access here. Revoking deletes the grant outright.
           </p>
         </div>
       )}

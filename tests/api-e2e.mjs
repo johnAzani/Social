@@ -100,11 +100,11 @@ async function run() {
   // 3. Edit Profile
   const edit = await api(
     "/api/users/me",
-    { method: "PATCH", body: JSON.stringify({ bio: "Testing Kora E2E", location: "Kano", data_saver: true }) },
+    { method: "PATCH", body: JSON.stringify({ bio: "Testing Elsku E2E", location: "Kano", data_saver: true }) },
     cookie
   );
   assert.equal(edit.status, 200);
-  assert.equal(edit.data.user.bio, "Testing Kora E2E");
+  assert.equal(edit.data.user.bio, "Testing Elsku E2E");
 
   // 4. Follow another user
   const flw = await api("/api/users/amara_dev/follow", { method: "POST" }, cookie);
@@ -126,7 +126,7 @@ async function run() {
     {
       method: "POST",
       body: JSON.stringify({
-        content: "Hello Kora from automated E2E! #KoraTest",
+        content: "Hello Elsku from automated E2E! #ElskuTest",
         poll_options: ["Fast", "Super Fast"],
       }),
     },
@@ -292,7 +292,7 @@ async function run() {
   assert.equal(denied.status, 403, "a non-member must not claim a seat at the keyboard");
 
   // 10. Search
-  const srch = await api(`/api/search?q=${encodeURIComponent("KoraTest")}`);
+  const srch = await api(`/api/search?q=${encodeURIComponent("ElskuTest")}`);
   assert.ok(srch.data.posts.length >= 1, "Search should find new post");
 
   // 11. Report & Delete Post

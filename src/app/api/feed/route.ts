@@ -150,7 +150,7 @@ export async function GET(req: Request) {
     : "";
   const fallbackCountry = meCountry || detectedCountry;
 
-  // Dynamically discover countries that have real posts on Kora — always union in the
+  // Dynamically discover countries that have real posts on Elsku — always union in the
   // viewer's own/detected country so the dropdown and the default are always valid.
   let availableCountries: string[] = [];
   let activeCountry = countryParam === "AUTO" ? fallbackCountry || "GLOBAL" : countryParam;
@@ -375,7 +375,7 @@ export async function GET(req: Request) {
     // Compute trending topics from the exact filtered trending posts:
     //   - hashtags as written (#afrobeats)
     //   - recurring keywords & 2-word phrases (minus stopwords), requiring cross-post recurrence
-    // (Heuristic on Kora's own data — no external X/Google Trends feed is available from here.)
+    // (Heuristic on Elsku's own data — no external X/Google Trends feed is available from here.)
     const STOPWORDS = new Set([
       "the","and","for","that","this","with","you","your","are","was","were","been","have","has","had",
       "not","but","they","them","their","there","here","what","when","where","which","who","whom","how",

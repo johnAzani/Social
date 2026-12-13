@@ -89,7 +89,7 @@ export async function POST(req: Request) {
     creativeUrl = creativeRef?.url || "";
     ctaUrl = cleanUrl(body.cta_url);
     if (!creativeRef) {
-      return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
+      return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Elsku" }, { status: 400 });
     }
     if (!ctaUrl) return NextResponse.json({ error: "cta_url must be a valid https URL" }, { status: 400 });
   }
@@ -136,7 +136,7 @@ export async function POST(req: Request) {
   const policyHits = screenAdText(headline, advertiser, ctaText, question, content, options.join(" "));
   if (policyHits.length) {
     return NextResponse.json(
-      { error: `Ad policy: ${policyHits.map((h) => h.label).join("; ")} — not allowed on Kora`, policy: policyHits },
+      { error: `Ad policy: ${policyHits.map((h) => h.label).join("; ")} — not allowed on Elsku`, policy: policyHits },
       { status: 400 }
     );
   }

@@ -116,7 +116,7 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     ...payload,
-    group_title: conv?.title || "a Kora group",
+    group_title: conv?.title || "a Elsku group",
     join_code: conv?.invite_code || "",
     conversation_id: conversationId,
     signed_in: Boolean(user),
