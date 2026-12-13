@@ -144,6 +144,16 @@ export async function createNotification(params: {
   message: string;
   /** Only set for notifications that ask a question (a follow or group request). */
   requestStatus?: string;
+  /**
+   * Push presentation overrides. The defaults are the brand name as title and
+   * a generic `${BRAND_SLUG}-act-<type>` tag, which is right for social events
+   * but wrong for chat: a message push must carry the sender in the title,
+   * the preview as the body, and the `elsku-chat-<conversation>` tag the
+   * client's tap handler routes on (see ElskuApp's chat-notification branch).
+   */
+  pushTitle?: string;
+  pushBody?: string;
+  pushTag?: string;
 }) {
   if (params.actorId && params.userId === params.actorId) return;
   const db = await getDb();
@@ -160,14 +170,17 @@ export async function createNotification(params: {
     params.requestStatus || ""
   );
   if (!(await shouldPush(params.userId, params.type))) return;
+  const pushTitle = params.pushTitle || BRAND_NAME;
+  const pushBody = params.pushBody || params.message;
+  const pushTag = params.pushTag || `${BRAND_SLUG}-act-${params.type}`;
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
-    await sendFcmPush([params.userId], BRAND_NAME, params.message, { type: params.type, url: "/" });
+    await sendFcmPush([params.userId], pushTitle, pushBody, { type: params.type, url: "/", tag: pushTag });
   } catch {}
   try {
     const { sendWebPush } = await import("./webpush");
-    await sendWebPush([params.userId], BRAND_NAME, params.message, { tag: `${BRAND_SLUG}-act-${params.type}`, url: "/" });
+    await sendWebPush([params.userId], pushTitle, pushBody, { tag: pushTag, url: "/" });
   } catch {}
 }
 

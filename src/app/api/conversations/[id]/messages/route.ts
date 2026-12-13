@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 import { logEvent } from "@/lib/analytics";
+import { BRAND_SLUG } from "@/lib/brand";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -255,6 +256,12 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
           type: "message",
           entityId: id,
           message: notifText,
+          // Push presentation differs from the Bell row: the sender is the
+          // title, the preview is the body, and the tag is the one the
+          // client's chat tap-handler routes on — not the generic action tag.
+          pushTitle: isGroup && convInfo?.title ? `${senderName} in ${convInfo.title}` : senderName,
+          pushBody: preview,
+          pushTag: `${BRAND_SLUG}-chat-${id}`,
         });
       }
     }
