@@ -129,9 +129,9 @@ export function fmtListStamp(ts: number, nowMs: number = Date.now()): string {
   return new Date(ts).toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
-function fmtDateLabel(ts: number): string {
+function fmtDateLabel(ts: number, nowMs: number = Date.now()): string {
   const d = new Date(ts);
-  const now = new Date();
+  const now = new Date(nowMs);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   if (target === today) return "Today";
@@ -148,6 +148,7 @@ export default function WhatsAppChat({
   me,
   dark,
   dataSaver,
+  nowMs = Date.now(),
   conversations,
   conversationsLoading,
   conversationsFailure,
@@ -172,6 +173,13 @@ export default function WhatsAppChat({
   me: User | null;
   dark: boolean;
   dataSaver: boolean;
+  /**
+   * "Now" for the list-row stamps and the in-chat date dividers. Defaults to
+   * the real clock; tests pin it so day boundaries are statements, not
+   * weather — without it a rendered row stamps against whatever today is,
+   * which is exactly why the row checks could never see the fixture's day.
+   */
+  nowMs?: number;
   conversations: Conversation[];
   /** True while the list is loading, cached or not — owned by ElskuApp's loader. */
   conversationsLoading: boolean;
@@ -1448,7 +1456,7 @@ export default function WhatsAppChat({
                              "how old is this?" and "do I owe this a reply?" are one
                              glance, not two. Read rows stay in the muted colour. */
                           <span className={`text-[10px] shrink-0 ${unread > 0 ? "text-emerald-500 font-bold" : subtle}`}>
-                            {fmtListStamp(c.last_message_at)}
+                            {fmtListStamp(c.last_message_at, nowMs)}
                           </span>
                         )}
                       </div>
@@ -1802,7 +1810,7 @@ export default function WhatsAppChat({
                               "bg-white text-zinc-800 border border-zinc-200 dark:bg-[#182229] dark:text-zinc-100 dark:border dark:border-white/5"
                             }`}
                           >
-                            {fmtDateLabel(m.created_at)}
+                            {fmtDateLabel(m.created_at, nowMs)}
                           </span>
                         </div>
                       )}

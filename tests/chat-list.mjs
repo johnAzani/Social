@@ -130,6 +130,7 @@ const BASE = {
   me: ME,
   dark: true,
   dataSaver: false,
+  nowMs: NOW,
   activeConvId: "c1",
   setActiveConvId: () => {},
   messages: [MSG],
