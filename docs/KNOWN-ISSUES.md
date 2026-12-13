@@ -21,10 +21,19 @@ remains for LOCAL runs only: `test:push` and `test:fcm` refuse with
 "status: missing" unless the server was started with `VAPID_PUBLIC_KEY` and
 `VAPID_PRIVATE_KEY` (see `scripts/gen-vapid.mjs`).
 
-## Wallet suite: seeded user has tips disabled — OPEN (seed state)
+## Wallet suite: seeded user has tips disabled — FIXED (test fixture)
 
-`test:wallet` fails on `tip failed: {"error":"This user has tips disabled."}`.
-Seed-data expectation drift in `src/lib/db.ts`, not a product regression.
+Was: `test:wallet` failed on `tip failed: {"error":"This user has tips disabled."}`.
+Cause was **not** seed state: the tips opt-in policy (`users.tips_enabled`
+`DEFAULT 0` + the 403 guard in `/api/wallet/spend`) landed in the #228 squash,
+while `tests/wallet-idempotency.mjs` still created its tip recipient with a raw
+INSERT that omitted the column — so the fixture creator defaulted to
+tips-disabled and every tip 403'd. Because CI stops at the first red step, this
+one line also masked the Flutterwave callback, withdrawals, payment settlement,
+money visibility and Android FCM suites. Fix: the fixture opts the creator in
+(`makeUser(prefix, balance, tipsEnabled)`), plus three new checks that pin the
+opt-in policy itself (tip to a non-opted-in creator ⇒ 403, named reason, no
+charge). All six suites verified green locally afterwards.
 
 ## back-navigation legacy guard: 22/26 by design — NOT A BUG
 
