@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { BRAND_NAME } from "@/lib/brand";
 import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw, Store } from "lucide-react";
 import type { User } from "./types";
 import GroupQuizManager, { type QuizPlayInfo } from "./GroupQuizManager";
@@ -31,7 +32,7 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
     <div
       className={`${sz} rounded-full bg-gradient-to-br from-[#00a884] via-emerald-500 to-teal-600 text-white font-bold flex items-center justify-center shrink-0`}
     >
-      {(name || "K").slice(0, 2).toUpperCase()}
+      {(name || BRAND_NAME).slice(0, 2).toUpperCase()}
     </div>
   );
 }

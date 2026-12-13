@@ -29,6 +29,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { BRAND_NAME } from "@/lib/brand";
 import {
   ArrowLeft,
   Bell,
@@ -254,7 +255,7 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
               // eslint-disable-next-line @next/next/no-img-element
               <img src={me.avatar_url} alt="" className="w-full h-full object-cover" />
             ) : (
-              (me.display_name || me.username || "K").slice(0, 2).toUpperCase()
+              (me.display_name || me.username || BRAND_NAME).slice(0, 2).toUpperCase()
             )}
           </div>
           <div className="min-w-0 flex-1">

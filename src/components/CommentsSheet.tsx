@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BRAND_NAME } from "@/lib/brand";
 import SeeMoreText from "./SeeMoreText";
 import { X, Heart, Reply, Trash2, Pencil, Send, Loader2 } from "lucide-react";
 import type { Comment, Post, User } from "./types";
@@ -18,7 +19,7 @@ function Avatar({ name, url }: { name: string; url?: string }) {
   if (url) {
     return <img src={url} alt={name} className={`${sz} rounded-full object-cover shrink-0 bg-zinc-800`} />;
   }
-  const initials = (name || "K").slice(0, 2).toUpperCase();
+  const initials = (name || BRAND_NAME).slice(0, 2).toUpperCase();
   return (
     <div
       className={`${sz} rounded-full bg-gradient-to-br from-[#00a884] via-emerald-500 to-teal-600 text-white font-bold flex items-center justify-center shrink-0`}
