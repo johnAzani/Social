@@ -60,7 +60,7 @@ async function api(path, opts = {}, cookie = "") {
   return { status: res.status, data, cookie: setCookie ? setCookie.split(";")[0] : "" };
 }
 
-function makeUser(prefix, balanceCents) {
+function makeUser(prefix, balanceCents, tipsEnabled = 0) {
   const d = db();
   const now = Date.now();
   const id = `usr_${crypto.randomBytes(9).toString("hex")}`;
@@ -68,9 +68,9 @@ function makeUser(prefix, balanceCents) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = `${salt}:${crypto.scryptSync(crypto.randomBytes(24).toString("hex"), salt, 64).toString("hex")}`;
   d.prepare(
-    `INSERT INTO users (id, username, email, password_hash, display_name, wallet_balance_cents, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, username, `${username}@example.test`, hash, username, balanceCents, now, now);
+    `INSERT INTO users (id, username, email, password_hash, display_name, wallet_balance_cents, tips_enabled, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, username, `${username}@example.test`, hash, username, balanceCents, tipsEnabled, now, now);
   const rawToken = crypto.randomBytes(32).toString("hex");
   d.prepare(
     `INSERT INTO sessions (id, user_id, token_hash, user_agent, expires_at, created_at)
@@ -123,7 +123,9 @@ const check = (label, fn) => {
 };
 
 const sender = makeUser("pay", 10_000); // $100.00
-const creator = makeUser("crt", 0);
+// Tips are opt-in (users.tips_enabled defaults to 0): a tip recipient must have
+// switched tips on, exactly as a real creator does via PATCH /api/users/me.
+const creator = makeUser("crt", 0, 1);
 
 try {
   const key = crypto.randomUUID();
@@ -201,6 +203,22 @@ try {
     sender.cookie
   );
   check("a request without a key still works", () => assert.equal(noKey.status, 200));
+
+  console.log("\nTips are opt-in: the recipient's switch gates the charge");
+
+  // The column default is 0, so a fixture (or a future migration) that forgets
+  // the opt-in must fail loudly here instead of silently charging a creator who
+  // never asked to be tipped.
+  const lurker = makeUser("lurk", 0);
+  const lurkBefore = balanceOf(sender.id);
+  const declined = await api(
+    "/api/wallet/spend",
+    { method: "POST", body: { type: "tip", amount: 400, recipientId: lurker.id, idempotency_key: crypto.randomUUID() } },
+    sender.cookie
+  );
+  check("a tip to a creator who never opted in is declined", () => assert.equal(declined.status, 403));
+  check("the decline names the reason", () => assert.equal(declined.data.error, "This user has tips disabled."));
+  check("the sender is not charged by a declined tip", () => assert.equal(balanceOf(sender.id), lurkBefore));
 
   console.log("\nKeys are scoped per account");
 
