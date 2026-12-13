@@ -173,7 +173,7 @@ export default function WhatsAppChat({
   dark: boolean;
   dataSaver: boolean;
   conversations: Conversation[];
-  /** True while the list is loading, cached or not — owned by KoraApp's loader. */
+  /** True while the list is loading, cached or not — owned by ElskuApp's loader. */
   conversationsLoading: boolean;
   /** Why the last load produced nothing, or null when it didn't fail. */
   conversationsFailure: NetFailure | null;
@@ -706,7 +706,7 @@ export default function WhatsAppChat({
     return (
       <div className={`rounded-2xl border p-8 text-center space-y-3 ${"bg-white border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800"}`}>
         <Lock className="w-8 h-8 mx-auto text-emerald-400" />
-        <h3 className="font-bold text-base">Kora Chat</h3>
+        <h3 className="font-bold text-base">Elsku Chat</h3>
         <p className="text-xs text-zinc-400">Sign in with Google to message friends, share photos &amp; voice notes, and create group chats.</p>
         <button onClick={onRequireLogin} className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
           Sign in to Chat
@@ -1237,8 +1237,8 @@ export default function WhatsAppChat({
                 {onOpenStore && (
                   <button
                     onClick={() => onOpenStore?.()}
-                    title="Kora Store — sell digital products"
-                    aria-label="Open Kora Store"
+                    title="Elsku Store — sell digital products"
+                    aria-label="Open Elsku Store"
                     className="p-2 rounded-xl bg-amber-600/15 text-amber-400 hover:bg-amber-600/25"
                   >
                     <Store className="w-4 h-4" />
@@ -2508,7 +2508,7 @@ export default function WhatsAppChat({
 
             <p className={`text-[11px] leading-relaxed ${subtle}`}>
               {activeConv.is_group
-                ? "Report this group if it's being used for spam, scams or harassment. Reports go to Kora's moderators — not to the group."
+                ? "Report this group if it's being used for spam, scams or harassment. Reports go to Elsku's moderators — not to the group."
                 : `Report a message, or block @${activeConv.peer_username}. Blocking stops new messages in both directions.`}
             </p>
 

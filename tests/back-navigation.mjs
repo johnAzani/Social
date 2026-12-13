@@ -264,7 +264,7 @@ console.log("Back guard — the back/forward-cache restore");
   });
 
   win._pressBack();
-  check("…so Back after a restore stays in Kora instead of showing Google", () => {
+  check("…so Back after a restore stays in Elsku instead of showing Google", () => {
     assert.equal(win._entries.length, 3);
     assert.ok(isGuardEntry(win.history.state));
   });
@@ -356,13 +356,13 @@ console.log("Back guard — a hostile history");
 console.log("The app wires both halves");
 
 {
-  // These two helpers are useless if KoraApp does not call them. The shell is a 7,000-line
+  // These two helpers are useless if ElskuApp does not call them. The shell is a 7,000-line
   // client component that cannot be mounted here, so the wiring is asserted against the
   // source: the guard is installed with an idempotent claim, and a bfcache restore
   // re-validates the session. Both are one grep away from silently disappearing in a
   // refactor, which is exactly how the first version of this bug survived.
   const { readFileSync } = await import("node:fs");
-  const app = readFileSync(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 
   check("the shell installs the back guard", () => assert.ok(app.includes("installBackGuard(")));
   check("…claiming its entry idempotently rather than pushing on every run", () => {
@@ -389,7 +389,7 @@ console.log("The reported sequence, end to end");
   const entriesBefore = win._entries.length;
   win._pressBack();
 
-  check("sign in, Home, Back: still on Kora, one entry, no new push", () => {
+  check("sign in, Home, Back: still on Elsku, one entry, no new push", () => {
     assert.equal(win._entries.length, entriesBefore);
     assert.equal(win._pushes.length, pushesBefore);
     assert.ok(isGuardEntry(win.history.state));

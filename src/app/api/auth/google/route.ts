@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   });
 
   const res = NextResponse.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
-  res.cookies.set("kora_oauth_state", state, {
+  res.cookies.set("elsku_oauth_state", state, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",

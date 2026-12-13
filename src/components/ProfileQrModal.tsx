@@ -67,8 +67,8 @@ export default function ProfileQrModal({
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         await navigator.share({
-          title: `${displayName} (@${username}) on Kora`,
-          text: `Follow @${username} on Kora`,
+          title: `${displayName} (@${username}) on Elsku`,
+          text: `Follow @${username} on Elsku`,
           url: shareUrl,
         });
         return;
@@ -99,10 +99,10 @@ export default function ProfileQrModal({
       ctx.fillText(`@${username}`, W / 2, 830);
       ctx.fillStyle = "#64748b";
       ctx.font = "30px system-ui, sans-serif";
-      ctx.fillText("Scan to view profile on Kora", W / 2, 905);
+      ctx.fillText("Scan to view profile on Elsku", W / 2, 905);
       const a = document.createElement("a");
       a.href = canvas.toDataURL("image/png");
-      a.download = `kora-${username}-qr.png`;
+      a.download = `elsku-${username}-qr.png`;
       a.click();
       showToast("QR card saved to downloads 📥");
     };
@@ -153,7 +153,7 @@ export default function ProfileQrModal({
         <div className="w-full max-w-xs rounded-3xl bg-slate-50 p-6 shadow-2xl flex flex-col items-center gap-4">
           {qrUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={qrUrl} alt={`QR code linking to @${username}'s Kora profile`} className="w-56 h-56" />
+            <img src={qrUrl} alt={`QR code linking to @${username}'s Elsku profile`} className="w-56 h-56" />
           ) : (
             <div className="w-56 h-56 rounded-xl bg-zinc-200 animate-pulse" />
           )}
@@ -169,7 +169,7 @@ export default function ProfileQrModal({
         </div>
 
         <p className="text-[11px] text-white/80 text-center">
-          Scanning or opening the link shows {displayName}’s public Kora profile.
+          Scanning or opening the link shows {displayName}’s public Elsku profile.
         </p>
       </div>
     </div>

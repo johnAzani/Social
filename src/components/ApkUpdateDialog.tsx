@@ -7,7 +7,7 @@ import { Download, X, Smartphone, ShieldCheck, Loader2 } from "lucide-react";
  * "Update available" dialog — shown ONLY to the Android APK (WebView wrapper).
  *
  * Rules (all must hold):
- *   1. window.AndroidPush bridge exists (we're inside the Kora APK, not a browser)
+ *   1. window.AndroidPush bridge exists (we're inside the Elsku APK, not a browser)
  *   2. /api/app/config says the latest APK asset is actually downloadable (apk ready)
  *   3. the running APK's versionCode is lower than the published one
  *   4. the user hasn't tapped "Later" this session
@@ -29,7 +29,7 @@ export default function ApkUpdateDialog() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      if (sessionStorage.getItem("kora.apkUpdate.later") === "1") return;
+      if (sessionStorage.getItem("elsku.apkUpdate.later") === "1") return;
     } catch {
       // storage unavailable — proceed
     }
@@ -84,7 +84,7 @@ export default function ApkUpdateDialog() {
 
   const dismiss = () => {
     try {
-      sessionStorage.setItem("kora.apkUpdate.later", "1");
+      sessionStorage.setItem("elsku.apkUpdate.later", "1");
     } catch {
       // ignore
     }
@@ -122,7 +122,7 @@ export default function ApkUpdateDialog() {
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-500/30">
             <Smartphone className="w-6 h-6 text-emerald-950" />
           </div>
-          <h2 className="mt-3 text-lg font-black tracking-tight">Update Kora</h2>
+          <h2 className="mt-3 text-lg font-black tracking-tight">Update Elsku</h2>
           <p className="mt-0.5 text-xs text-emerald-100/70">
             {runningName ? `You're on v${runningName}. ` : "You're on an older version. "}
             <span className="text-emerald-300 font-semibold">v{update.versionName}</span> is ready to install.

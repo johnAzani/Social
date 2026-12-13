@@ -795,7 +795,7 @@ check("a signed-out visitor is invited in, not shown a spinner that never ends",
 say("Stories rail: the reader's own circle is a fixed landmark");
 
 /**
- * The rail is signed-in-only and `me` arrives from an effect, so KoraApp's server
+ * The rail is signed-in-only and `me` arrives from an effect, so ElskuApp's server
  * render never contains it — rendering StoriesRail is the only way to see the load
  * frame. And the order IS the assertion: a cold load and a settled rail are each
  * individually correct, so the reported bug ("the upload status was at the wrong
@@ -910,7 +910,7 @@ check("a settled rail with nobody's statuses is just the one circle", () => {
   assert.ok(!empty.retry);
 });
 
-say("KoraApp first paint: loading is visible, empty is not claimed");
+say("ElskuApp first paint: loading is visible, empty is not claimed");
 
 const ME = {
   id: "usr_loadstates",
@@ -927,7 +927,7 @@ globalThis.window = globalThis.window || {
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 };
 
-const KoraApp = (await import("../src/components/KoraApp.tsx")).default;
+const ElskuApp = (await import("../src/components/ElskuApp.tsx")).default;
 
 function paintShell({ signedIn }) {
   stubFetch(async (url) => {
@@ -947,7 +947,7 @@ function paintShell({ signedIn }) {
     return { ok: true, status: 200, json: async () => body };
   });
   try {
-    return render(h(KoraApp));
+    return render(h(ElskuApp));
   } finally {
     restoreFetch();
   }
@@ -1023,7 +1023,7 @@ check("the feed column carries both themes", () => {
 /* ── the wiring, read from source ─────────────────────────────────────────── */
 
 // There is no DOM in this environment, so effects cannot be run and a mounted
-// KoraApp cannot be driven through a failing fetch. What is asserted instead is the
+// ElskuApp cannot be driven through a failing fetch. What is asserted instead is the
 // wiring itself, from source — the same approach tests/first-paint.mjs takes for the
 // reveal effect. It is a weaker proof than behaviour, and it is stated as such: what
 // it catches is somebody reverting a loader to a bare `fetch`, re-adding a `catch {}`
@@ -1033,7 +1033,7 @@ check("the feed column carries both themes", () => {
 say("Wiring: every load path times out, classifies, and gates its empty state");
 
 const { readFileSync } = await import("node:fs");
-const APP = readFileSync(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
+const APP = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const CHAT = readFileSync(new URL("../src/components/WhatsAppChat.tsx", import.meta.url), "utf8");
 
 /** One useCallback body, bounded by the next one. */
@@ -1185,17 +1185,17 @@ function assertGated(src, file, marker, emptyCopy, guards) {
 }
 
 const GATED = [
-  [APP, "KoraApp.tsx", "{/* Feed List.", "No posts here yet", ["loadingPosts", "feedFailure", "Skeleton", "LoadFailed"]],
-  [APP, "KoraApp.tsx", "{/* SHORTS VIEW */}", "No videos uploaded yet", ["loadingPosts", "feedFailure"]],
+  [APP, "ElskuApp.tsx", "{/* Feed List.", "No posts here yet", ["loadingPosts", "feedFailure", "Skeleton", "LoadFailed"]],
+  [APP, "ElskuApp.tsx", "{/* SHORTS VIEW */}", "No videos uploaded yet", ["loadingPosts", "feedFailure"]],
   [
     APP,
-    "KoraApp.tsx",
+    "ElskuApp.tsx",
     "{notifLoading && notifications.length === 0 ? (",
     "You&apos;re all caught up",
     ["notifFailure", "Skeleton", "LoadFailed"],
   ],
-  [APP, "KoraApp.tsx", "{adminChatsLoading && adminChats.length === 0 ? (", "No conversations found.", ["adminChatsFailure"]],
-  [APP, "KoraApp.tsx", "{adminAdsLoading && adminAds.length === 0 ? (", "No campaigns yet. Create one above", ["adminAdsFailure"]],
+  [APP, "ElskuApp.tsx", "{adminChatsLoading && adminChats.length === 0 ? (", "No conversations found.", ["adminChatsFailure"]],
+  [APP, "ElskuApp.tsx", "{adminAdsLoading && adminAds.length === 0 ? (", "No campaigns yet. Create one above", ["adminAdsFailure"]],
   [CHAT, "WhatsAppChat.tsx", '{convsPhase === "loading" ? (', "No conversations yet.", ["convsPhase", "LoadFailed"]],
 ];
 for (const [src, file, marker, copy, guards] of GATED) {
@@ -1259,7 +1259,7 @@ check("a superseded load cannot paint over the current one", () => {
 check("its placeholders are legible on a card that is dark on every device", () => {
   // The shared primitives follow the document theme; this card does not. Without the
   // scoped attribute their light arms (white tiles, near-black text) land on #0b141a.
-  assert.match(pageCode, /data-kora-theme="dark"/);
+  assert.match(pageCode, /data-elsku-theme="dark"/);
   assert.match(pageCode, /<Skeleton/);
   assert.match(pageCode, /<LoadFailed/);
 });

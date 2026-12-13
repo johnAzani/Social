@@ -27,8 +27,8 @@ export default function DownloadPage() {
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onInstalled);
 
-    // Check if a signed /kora.apk binary has been uploaded to public/kora.apk
-    fetch("/kora.apk", { method: "HEAD" })
+    // Check if a signed /elsku.apk binary has been uploaded to public/elsku.apk
+    fetch("/elsku.apk", { method: "HEAD" })
       .then((res) => setApkStatus(res.ok ? "available" : "pwa_only"))
       .catch(() => setApkStatus("pwa_only"));
 
@@ -57,13 +57,13 @@ export default function DownloadPage() {
       <header className="sticky top-0 z-20 bg-[#111b21] border-b border-[#222e35]">
         <div className="max-w-2xl mx-auto px-4 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2 text-sm font-semibold text-emerald-400 hover:text-emerald-300">
-            <ArrowLeft className="w-4 h-4" /> Back to Kora
+            <ArrowLeft className="w-4 h-4" /> Back to Elsku
           </Link>
           <div className="flex items-center gap-2 font-black">
             <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
               K
             </span>
-            <span>Kora for Android</span>
+            <span>Elsku for Android</span>
           </div>
         </div>
       </header>
@@ -75,7 +75,7 @@ export default function DownloadPage() {
             <Smartphone className="w-9 h-9 text-white" />
           </div>
           <div className="space-y-1.5">
-            <h1 className="text-2xl font-black tracking-tight">Install Kora on Android</h1>
+            <h1 className="text-2xl font-black tracking-tight">Install Elsku on Android</h1>
             <p className="text-sm text-zinc-400 max-w-md mx-auto">
               Fast, lightweight, offline-first social app built for Android. Zero bloat, works on 3G, and stays signed in even with 0MB data.
             </p>
@@ -87,7 +87,7 @@ export default function DownloadPage() {
               download="Kora-Android.apk"
               className="flex-1 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg"
             >
-              <Download className="w-4 h-4" /> Download Kora APK (Android)
+              <Download className="w-4 h-4" /> Download Elsku APK (Android)
             </a>
             <button
               type="button"
@@ -96,7 +96,7 @@ export default function DownloadPage() {
             >
               {installed ? (
                 <>
-                  <CheckCircle2 className="w-4 h-4" /> Kora Installed!
+                  <CheckCircle2 className="w-4 h-4" /> Elsku Installed!
                 </>
               ) : (
                 <>
@@ -126,7 +126,7 @@ export default function DownloadPage() {
             <li>
               <strong className="text-white">Android (Chrome):</strong> Tap the green{" "}
               <strong className="text-emerald-400">Install Android App</strong> button above — or tap Chrome&apos;s{" "}
-              <strong>⋮ menu → Install app</strong>. Kora installs directly onto your home screen like a native app.
+              <strong>⋮ menu → Install app</strong>. Elsku installs directly onto your home screen like a native app.
             </li>
             <li>
               <strong className="text-white">Direct APK File:</strong> If you download the <code>.apk</code> file, tap it in your Downloads folder and allow{" "}

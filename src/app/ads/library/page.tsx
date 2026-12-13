@@ -2,7 +2,7 @@
 
 /**
  * Public ad transparency library (Meta Ad Library / EU DSA style): everyone can
- * see which ads are running on Kora, who paid for them, which targeting they
+ * see which ads are running on Elsku, who paid for them, which targeting they
  * use and roughly how many people they reached. No spend or viewer data.
  */
 import React, { useEffect, useState } from "react";
@@ -53,10 +53,10 @@ export default function AdLibraryPage() {
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
         <div className="flex items-center gap-2">
           <Megaphone className="w-5 h-5 text-amber-400" />
-          <h1 className="text-lg font-black">Kora Ad Library</h1>
+          <h1 className="text-lg font-black">Elsku Ad Library</h1>
         </div>
         <p className="text-xs text-zinc-400">
-          Transparency for every ad running on Kora: who paid, what it says, which audience targeting it uses and how
+          Transparency for every ad running on Elsku: who paid, what it says, which audience targeting it uses and how
           many people it roughly reached. Live campaigns plus those that ended in the last 30 days.
         </p>
         <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#111b21] px-3 py-2">
@@ -88,7 +88,7 @@ export default function AdLibraryPage() {
                   <div className="min-w-0">
                     <div className="text-xs font-bold truncate">{a.advertiser}</div>
                     <div className="text-[10px] text-zinc-500 truncate">
-                      Paid for by {a.sponsor || "a Kora advertiser"} · {a.format.replace(/_/g, " ")}
+                      Paid for by {a.sponsor || "a Elsku advertiser"} · {a.format.replace(/_/g, " ")}
                     </div>
                   </div>
                   <span

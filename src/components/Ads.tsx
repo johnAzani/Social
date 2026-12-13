@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * Kora Ads — native house-ad surfaces (no external ad network).
+ * Elsku Ads — native house-ad surfaces (no external ad network).
  * Every surface is labeled "Ad". Impressions are monetized server-side:
  * the advertiser budget is charged per view and the creator earns a share
- * into their Kora wallet (see src/lib/ads.ts).
+ * into their Elsku wallet (see src/lib/ads.ts).
  */
 import React, { useEffect, useRef, useState } from "react";
 import { ExternalLink, Gift, Megaphone, Mic, Triangle, X as XIcon } from "lucide-react";
@@ -147,7 +147,7 @@ function AdInfoMenu({ ad }: { ad: AdCreative }) {
               ))}
             </ul>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              Ads on Kora are always labelled. Your gender and date of birth are private settings used only for ad matching — never shown on your profile.
+              Ads on Elsku are always labelled. Your gender and date of birth are private settings used only for ad matching — never shown on your profile.
             </p>
             <a
               href="/ads/library"
@@ -187,7 +187,7 @@ function AdInfoMenu({ ad }: { ad: AdCreative }) {
 
 /**
  * Click-tracker URL: the server mints a click id linked to the served impression
- * and 302s to the campaign's own CTA with ?koracid=<clickId> appended, so the
+ * and 302s to the campaign's own CTA with ?elskucid=<clickId> appended, so the
  * advertiser's conversion pixel (/api/ads/convert) can attribute outcomes.
  */
 function clickTrackUrl(ad: AdCreative): string {
@@ -496,7 +496,7 @@ export function RewardedAdPlayer({ onClose, onReward }: { onClose: () => void; o
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           {ad ? <BrandMark ad={ad} /> : null}
-          <span className="text-[11px] font-semibold truncate max-w-[45vw]">{ad?.advertiser || "Kora Ads"}</span>
+          <span className="text-[11px] font-semibold truncate max-w-[45vw]">{ad?.advertiser || "Elsku Ads"}</span>
           <AdLabel />
           {ad ? <AdInfoMenu ad={ad} /> : null}
         </div>
@@ -526,7 +526,7 @@ export function RewardedAdPlayer({ onClose, onReward }: { onClose: () => void; o
           <div className="text-center space-y-2">
             <Gift className="w-10 h-10 text-emerald-400 mx-auto" />
             <p className="text-lg font-black text-emerald-400">+${(earned / 100).toFixed(2)}</p>
-            <p className="text-[11px] text-zinc-300">Added to your Kora Wallet. Thanks for watching!</p>
+            <p className="text-[11px] text-zinc-300">Added to your Elsku Wallet. Thanks for watching!</p>
           </div>
         ) : state === "denied" ? (
           <div className="text-center space-y-2">

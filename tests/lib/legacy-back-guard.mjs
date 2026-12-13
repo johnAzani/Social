@@ -8,11 +8,11 @@
 
 export function installBackGuard(win, opts) {
   // The single entry parked on top of the page. Nothing ever re-creates it.
-  win.history.pushState({ koraGuard: true }, "");
+  win.history.pushState({ elskuGuard: true }, "");
 
   const onPopState = () => {
     // "Re-arm instantly" — a push issued from inside a popstate.
-    win.history.pushState({ koraGuard: true }, "");
+    win.history.pushState({ elskuGuard: true }, "");
     opts.onBack();
   };
 
@@ -29,5 +29,5 @@ export function installBackGuard(win, opts) {
 }
 
 export function isGuardEntry(state) {
-  return Boolean(state && state.koraGuard);
+  return Boolean(state && state.elskuGuard);
 }

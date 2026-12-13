@@ -1,6 +1,6 @@
-# Deploying Kora to Cloudflare (₦0 / $0 Free Tier)
+# Deploying Elsku to Cloudflare (₦0 / $0 Free Tier)
 
-This guide deploys Kora to **Cloudflare Workers + D1 (SQLite) + R2 (Media Storage)** with a free HTTPS URL (`https://kora-social.<your-subdomain>.workers.dev`) — no paid domain or credit card required to start.
+This guide deploys Elsku to **Cloudflare Workers + D1 (SQLite) + R2 (Media Storage)** with a free HTTPS URL (`https://kora-social.<your-subdomain>.workers.dev`) — no paid domain or credit card required to start.
 
 ---
 
@@ -46,7 +46,7 @@ npx wrangler secret put TELEGRAM_LOG_CHANNEL_ID
 npx wrangler secret put TELEGRAM_BACKUP_CHANNEL_ID
 npx wrangler secret put TELEGRAM_ALERT_CHANNEL_ID
 ```
-*(Skip this step if you don't need Telegram — Kora runs 100% fine without it.)*
+*(Skip this step if you don't need Telegram — Elsku runs 100% fine without it.)*
 
 ---
 

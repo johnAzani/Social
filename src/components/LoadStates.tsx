@@ -32,7 +32,7 @@
  *     refresh failed is a worse outcome than showing last-known content and
  *     saying how old it is.
  *
- * Class strings carry both themes in one literal, the way the rest of KoraApp
+ * Class strings carry both themes in one literal, the way the rest of ElskuApp
  * does, so nothing here can render light-only or dark-only.
  */
 

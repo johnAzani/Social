@@ -21,12 +21,12 @@ export async function POST(req: NextRequest) {
   // spending again. Optional, so older clients keep working.
   const idempotencyKey = String(body.idempotency_key || "").trim().slice(0, 100) || null;
 
-  let amountCents = 200; // $2.00 — Kora Verified badge
+  let amountCents = 200; // $2.00 — Elsku Verified badge
   const recipientId: string | null = body.recipientId ? String(body.recipientId) : null;
   const postId: string | null = body.postId ? String(body.postId) : null;
 
   if (type === "pro_subscription") {
-    amountCents = 200; // $2.00 — 30 days of the Kora Pro badge
+    amountCents = 200; // $2.00 — 30 days of the Elsku Pro badge
   } else if (type === "boost") {
     const tier = String(body.boost_tier || "72h");
     if (tier === "24h") amountCents = 100;
@@ -173,7 +173,7 @@ export async function POST(req: NextRequest) {
   // Fulfill immediately
   if (type === "pro_subscription") {
     // Pro is a paid badge that EXPIRES — it must never be confused with real
-    // verification (is_verified), which only Kora staff can grant. Buying it
+    // verification (is_verified), which only Elsku staff can grant. Buying it
     // extends the current period rather than resetting it.
     const PRO_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
     const row = await db.get<{ pro_until: number }>("SELECT COALESCE(pro_until, 0) as pro_until FROM users WHERE id = ?", user.id);
@@ -228,7 +228,7 @@ export async function POST(req: NextRequest) {
         recipientId,
         user.id,
         postId || txId,
-        `@${user.username} tipped you $${(amountCents / 100).toFixed(2)}! $${(creatorEarning / 100).toFixed(2)} added to your Kora Wallet.`,
+        `@${user.username} tipped you $${(amountCents / 100).toFixed(2)}! $${(creatorEarning / 100).toFixed(2)} added to your Elsku Wallet.`,
         now
       );
     } catch (notifyErr) {

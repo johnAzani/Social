@@ -30,7 +30,7 @@ export async function GET() {
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="kora-export-${user.username}.json"`,
+        "Content-Disposition": `attachment; filename="elsku-export-${user.username}.json"`,
       },
     }
   );

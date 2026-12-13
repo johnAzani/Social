@@ -7,7 +7,7 @@ import { clientIp } from "@/lib/clientIp";
 /**
  * Click tracker (industry-standard redirect): the ad CTA points here, we mint a
  * click id linked to the served impression, then 302 to the campaign's own CTA
- * URL with ?koracid=<clickId> appended so the advertiser can fire conversion
+ * URL with ?elskucid=<clickId> appended so the advertiser can fire conversion
  * postbacks (/api/ads/convert). Open-redirect guard: we only ever redirect to
  * the exact cta_url stored on the campaign.
  */
@@ -48,6 +48,6 @@ export async function GET(req: Request) {
   );
 
   const dest = new URL(target);
-  dest.searchParams.set("koracid", clickId);
+  dest.searchParams.set("elskucid", clickId);
   return NextResponse.redirect(dest.toString(), 302);
 }

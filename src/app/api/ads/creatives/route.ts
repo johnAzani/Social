@@ -75,7 +75,7 @@ export async function POST(req: Request) {
   // too long is refused here even when the campaign's own creative was fine.
   const ref = parseCreativeRef(creativeUrl);
   if (!ref) {
-    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Kora" }, { status: 400 });
+    return NextResponse.json({ error: "creative_url must be an https link or a file uploaded to Elsku" }, { status: 400 });
   }
   const verdict = await validateCreative(db, ref, wantType);
   if (!verdict.ok) {

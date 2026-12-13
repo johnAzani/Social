@@ -1,5 +1,5 @@
 /**
- * The one place a Flutterwave charge becomes value inside Kora.
+ * The one place a Flutterwave charge becomes value inside Elsku.
  *
  * Three different events can tell us a payment happened, and on a normal day all
  * three do:
@@ -124,7 +124,7 @@ async function fulfilment(tx: TxRow, now: number): Promise<Array<{ sql: string; 
       tx.user_id,
       "system",
       tx.id,
-      `Your Kora Wallet was funded with $${(tx.amount_cents / 100).toFixed(2)}!`
+      `Your Elsku Wallet was funded with $${(tx.amount_cents / 100).toFixed(2)}!`
     );
   } else if (tx.type === "pro_subscription") {
     // Paid badge with an expiry — never is_verified (see /api/wallet/spend).
@@ -138,7 +138,7 @@ async function fulfilment(tx: TxRow, now: number): Promise<Array<{ sql: string; 
       sql: `UPDATE users SET pro_until = ?, updated_at = ? WHERE id = ? AND ${claimed}`,
       params: [base + PRO_PERIOD_MS, now, tx.user_id, tx.id],
     });
-    notify(tx.user_id, tx.user_id, "system", tx.id, "Welcome to Kora Pro! Your Pro badge is active for 30 days.");
+    notify(tx.user_id, tx.user_id, "system", tx.id, "Welcome to Elsku Pro! Your Pro badge is active for 30 days.");
   } else if (tx.type === "boost" && tx.post_id) {
     out.push({
       sql: `UPDATE posts SET boosted_until = ? WHERE id = ? AND ${claimed}`,
@@ -241,7 +241,7 @@ export async function settleCharge(
     // Paid, but not what we asked for. Crediting the quoted amount would let a
     // small payment buy a large one; crediting the paid amount would quietly
     // rewrite what we sold. Hold it for a human, and record enough to act on.
-    console.error("[kora] payment amount mismatch, held for review", {
+    console.error("[elsku] payment amount mismatch, held for review", {
       txRef,
       expectedCents: tx.amount_cents,
       currency: tx.currency,
@@ -298,7 +298,7 @@ export async function settleCharge(
   try {
     changes = await db.batch(statements);
   } catch (err) {
-    console.error("[kora] settle: applying payment failed, nothing credited", { txRef, err });
+    console.error("[elsku] settle: applying payment failed, nothing credited", { txRef, err });
     return { outcome: "unknown", txRef, reason: "apply failed" };
   }
   if (Number(changes[0]?.changes || 0) < 1) {

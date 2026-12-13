@@ -84,7 +84,7 @@ export async function rateLimit(key: string, maxRequests: number, windowMs: numb
     };
   } catch (err) {
     // FAIL OPEN — see the note above. A broken counter must not take the app down.
-    console.error(`[kora] rate limit unavailable for "${key}" — allowing request`, err);
+    console.error(`[elsku] rate limit unavailable for "${key}" — allowing request`, err);
     return { allowed: true, remaining: maxRequests, retryAfterSeconds };
   }
 }

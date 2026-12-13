@@ -39,13 +39,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
   if (!post) {
     return {
-      title: "Post on Kora",
-      description: "Join the conversation on Kora — your voice, your circle, zero noise.",
+      title: "Post on Elsku",
+      description: "Join the conversation on Elsku — your voice, your circle, zero noise.",
     };
   }
 
-  const title = `${post.author_name} (@${post.author_username}) on Kora`;
-  const description = (post.content || "View this post on Kora").replace(/\s+/g, " ").trim().slice(0, 160);
+  const title = `${post.author_name} (@${post.author_username}) on Elsku`;
+  const description = (post.content || "View this post on Elsku").replace(/\s+/g, " ").trim().slice(0, 160);
   const rawImg =
     post.media_url && post.media_type !== "video"
       ? post.media_url.startsWith("http")
@@ -60,7 +60,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       title,
       description,
       url: `${SITE_URL}/post/${post.id}`,
-      siteName: "Kora",
+      siteName: "Elsku",
       type: "article",
       images: [{ url: rawImg, alt: title }],
     },
@@ -85,13 +85,13 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
             <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
               K
             </span>
-            <span>Kora</span>
+            <span>Elsku</span>
           </Link>
           <Link
             href="/"
             className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
           >
-            Open Kora App
+            Open Elsku App
           </Link>
         </div>
       </header>
@@ -105,7 +105,7 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
               href="/"
               className="inline-block px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
             >
-              Go to Kora Feed
+              Go to Elsku Feed
             </Link>
           </div>
         ) : (
@@ -140,12 +140,12 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
             )}
 
             <div className="pt-3 border-t border-[#222e35] flex items-center justify-between gap-3">
-              <span className="text-xs text-zinc-400">Shared from Kora</span>
+              <span className="text-xs text-zinc-400">Shared from Elsku</span>
               <Link
                 href="/"
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
               >
-                Reply &amp; Like on Kora →
+                Reply &amp; Like on Elsku →
               </Link>
             </div>
           </article>

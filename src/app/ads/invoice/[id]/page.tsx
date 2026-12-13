@@ -40,7 +40,7 @@ export default function InvoicePage() {
       <div className="max-w-xl mx-auto px-6 py-8 space-y-6">
         <div className="flex items-start justify-between">
           <div>
-            <div className="text-xl font-black">Kora</div>
+            <div className="text-xl font-black">Elsku</div>
             <div className="text-[11px] text-zinc-500">Advertising invoice</div>
           </div>
           <button

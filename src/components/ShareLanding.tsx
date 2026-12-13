@@ -111,7 +111,7 @@ export default function ShareLanding({ kind, id }: { kind: ShareKind; id: string
       <div className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-zinc-900 p-5 space-y-4 shadow-2xl">
         <div className="flex items-center justify-between">
           <span className="text-sm font-black tracking-tight">
-            Kora<span className="text-emerald-400">.</span>
+            Elsku<span className="text-emerald-400">.</span>
           </span>
           <span className={`text-[10px] font-extrabold uppercase tracking-wider ${meta.accent} flex items-center gap-1.5`}>
             <meta.Icon className="w-3.5 h-3.5" /> {meta.label}
@@ -178,7 +178,7 @@ export default function ShareLanding({ kind, id }: { kind: ShareKind; id: string
                   onClick={openInApp}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold uppercase tracking-wide flex items-center justify-center gap-2"
                 >
-                  Open in Kora <ArrowRight className="w-4 h-4" />
+                  Open in Elsku <ArrowRight className="w-4 h-4" />
                 </button>
               ) : info.join_code ? (
                 <button
@@ -195,7 +195,7 @@ export default function ShareLanding({ kind, id }: { kind: ShareKind; id: string
                   onClick={openInApp}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold uppercase tracking-wide"
                 >
-                  {info.signed_in ? "Open in Kora" : "Sign in to Kora"}
+                  {info.signed_in ? "Open in Elsku" : "Sign in to Elsku"}
                 </button>
               )}
               {!info.is_member && !info.join_code && (
@@ -204,7 +204,7 @@ export default function ShareLanding({ kind, id }: { kind: ShareKind; id: string
                 </p>
               )}
               <p className="text-[10px] text-center text-zinc-500">
-                Shared from Kora — polls, quizzes and event tickets inside group chats.
+                Shared from Elsku — polls, quizzes and event tickets inside group chats.
               </p>
             </div>
           </>

@@ -21,7 +21,7 @@ export const UPLOAD_SURFACE_CATEGORIES = [
   { key: "upload_covers_enabled", purpose: "cover", label: "Covers", hint: "Profile cover images" },
   { key: "upload_chat_enabled", purpose: "chat", label: "Chat attachments", hint: "Photos/videos/files sent in chats" },
   { key: "upload_voice_enabled", purpose: "voice", label: "Voice notes", hint: "Recorded voice in posts & chats" },
-  { key: "upload_store_enabled", purpose: "store", label: "Digital products", hint: "Files sold through your Kora Store (PDF, ZIP, EPUB, media)" },
+  { key: "upload_store_enabled", purpose: "store", label: "Digital products", hint: "Files sold through your Elsku Store (PDF, ZIP, EPUB, media)" },
   { key: "upload_ads_enabled", purpose: "ad", label: "Ad creatives", hint: "Video, audio or image uploaded to run as an ad — capped at 30 seconds" },
 ] as const;
 

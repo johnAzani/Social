@@ -2,7 +2,7 @@
  * Whether the in-app "turn on notifications?" prompt should be visible.
  *
  * This is a pure function on purpose: the prompt used to be a mandatory
- * full-screen wall whose visibility was decided inline in KoraApp.tsx, and the
+ * full-screen wall whose visibility was decided inline in ElskuApp.tsx, and the
  * condition was subtly wrong — `permission` started as the string "default"
  * while the real browser permission was still unread. Every refresh then painted
  * the wall for a frame before an effect corrected it to "granted", which read to

@@ -82,13 +82,13 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Handles kora://auth/complete?code=... deep links bounced back from Google sign-in.
+     * Handles elsku://auth/complete?code=... deep links bounced back from Google sign-in.
      * Loads the code-exchange endpoint inside the WebView, which sets the session cookie.
      */
     private boolean handleAuthIntent(Intent intent) {
         Uri data = intent != null ? intent.getData() : null;
         if (data == null) return false;
-        if ("kora".equals(data.getScheme()) && "auth".equals(data.getHost()) && "/complete".equals(data.getPath())) {
+        if ("elsku".equals(data.getScheme()) && "auth".equals(data.getHost()) && "/complete".equals(data.getPath())) {
             String code = data.getQueryParameter("code");
             if (code != null && !code.isEmpty() && webView != null) {
                 webView.loadUrl(APP_URL + "/api/auth/google/complete?code=" + Uri.encode(code));
@@ -101,11 +101,11 @@ public class MainActivity extends Activity {
     private void ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             android.app.NotificationChannel channel = new android.app.NotificationChannel(
-                    KoraMessagingService.CHANNEL_ID,
-                    KoraMessagingService.CHANNEL_NAME,
+                    ElskuMessagingService.CHANNEL_ID,
+                    ElskuMessagingService.CHANNEL_NAME,
                     android.app.NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Chat messages, likes, comments and other Kora alerts");
+            channel.setDescription("Chat messages, likes, comments and other Elsku alerts");
             channel.enableVibration(true);
             channel.setLightColor(Color.parseColor("#00a884"));
             android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);

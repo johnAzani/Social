@@ -86,7 +86,7 @@ export async function GET() {
     settings[key] = flagMap.get(key) ?? true;
   }
 
-  // Storage monitor (media held by Kora; page views billed from the same R2 free tier)
+  // Storage monitor (media held by Elsku; page views billed from the same R2 free tier)
   const storage = allowed("media.manage")
     ? await db.get<{ assets: number; bytes: number }>(
         "SELECT COUNT(*) as assets, COALESCE(SUM(size_bytes), 0) as bytes FROM media_assets"
@@ -256,7 +256,7 @@ export async function POST(req: Request) {
   if (action === "trigger_backup") {
     const usersCount = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM users"))?.c || 0);
     const postsCount = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM posts"))?.c || 0);
-    const summary = `[Kora Backup Snapshot] ${new Date().toISOString()} | Users: ${usersCount} | Posts: ${postsCount}`;
+    const summary = `[Elsku Backup Snapshot] ${new Date().toISOString()} | Users: ${usersCount} | Posts: ${postsCount}`;
     const result = await sendTelegramArchive("backup", summary);
     await logAudit(user.id, "admin.trigger_backup", "system", "telegram", result.status);
     return NextResponse.json({ result });

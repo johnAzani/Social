@@ -2,7 +2,7 @@
  * The statuses rail at the top of the home feed: the reader's own circle, then one
  * circle per other author with a live status.
  *
- * Extracted from KoraApp so the one rule this rail has can be tested directly:
+ * Extracted from ElskuApp so the one rule this rail has can be tested directly:
  * **the reader's own circle is a fixed landmark, and the placeholders stand in the
  * slots the incoming rings will occupy — after it, never before it.** Rendered the
  * other way round, a cold load shows four placeholder rings and *then* the "Add
@@ -12,7 +12,7 @@
  * invisible to any test that only looks at the settled rail, because both states
  * are individually correct. Only the order during the load gives it away.
  *
- * The rail is signed-in-only and `me` arrives from an effect, so KoraApp's server
+ * The rail is signed-in-only and `me` arrives from an effect, so ElskuApp's server
  * render never contains it; rendering this component is the only way to see the
  * load frame at all.
  */

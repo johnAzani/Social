@@ -1,5 +1,5 @@
-// Kora Offline-First PWA Service Worker
-const CACHE_NAME = "kora-offline-v11";
+// Elsku Offline-First PWA Service Worker
+const CACHE_NAME = "elsku-offline-v11";
 const SHELL_URLS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -54,9 +54,9 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Background Web Push handler (delivers notifications to phone tray even when Kora is closed)
+// Background Web Push handler (delivers notifications to phone tray even when Elsku is closed)
 self.addEventListener("push", (event) => {
-  let payload = { title: "Kora", body: "You have a new update on Kora", url: "/" };
+  let payload = { title: "Elsku", body: "You have a new update on Elsku", url: "/" };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -66,11 +66,11 @@ self.addEventListener("push", (event) => {
     if (event.data) payload.body = event.data.text();
   }
   event.waitUntil(
-    self.registration.showNotification(payload.title || "Kora", {
-      body: payload.body || "New activity on Kora",
+    self.registration.showNotification(payload.title || "Elsku", {
+      body: payload.body || "New activity on Elsku",
       icon: payload.icon || "/icons/icon-192.png",
       badge: "/icons/badge-96.png",
-      tag: payload.tag || "kora-push",
+      tag: payload.tag || "elsku-push",
       vibrate: [120, 60, 120],
       timestamp: Date.now(),
       image: payload.image,
@@ -80,7 +80,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// Handle tapping a device notification — focus an open Kora window or open one at the target URL
+// Handle tapping a device notification — focus an open Elsku window or open one at the target URL
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";

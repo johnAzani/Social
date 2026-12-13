@@ -13,7 +13,7 @@
 //     avatar, Settings from Profile → Settings (and from the desktop sidebar). The
 //     removal must not strand them.
 //
-// Rendering is `react-dom/server` on the real `KoraApp` (see tests/lib/tsx-loader.mjs),
+// Rendering is `react-dom/server` on the real `ElskuApp` (see tests/lib/tsx-loader.mjs),
 // so this is the markup a phone receives, not the source. `fetch` is stubbed to answer
 // the one request the shell makes before its first paint, and nothing about the
 // component is mocked.
@@ -51,9 +51,9 @@ globalThis.fetch = async (url) => {
   return { ok: true, status: 200, headers: new Map(), json: async () => body, text: async () => JSON.stringify(body) };
 };
 
-const KoraApp = (await import("../src/components/KoraApp.tsx")).default;
+const ElskuApp = (await import("../src/components/ElskuApp.tsx")).default;
 const { readFile } = await import("node:fs/promises");
-const appSource = await readFile(new URL("../src/components/KoraApp.tsx", import.meta.url), "utf8");
+const appSource = await readFile(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 
 let checks = 0;
 let failures = 0;
@@ -73,7 +73,7 @@ const check = (label, fn) => {
 // it the few globals it touches so nothing throws for the wrong reason.
 globalThis.window = globalThis.window || { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
 
-const html = renderToStaticMarkup(React.createElement(KoraApp));
+const html = renderToStaticMarkup(React.createElement(ElskuApp));
 
 /** Everything inside the mobile bottom bar, and nothing else. */
 function bottomBar(markup) {

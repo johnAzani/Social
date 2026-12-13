@@ -232,7 +232,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         "SELECT COALESCE(title, '') as title, COALESCE(is_group, 0) as is_group FROM conversations WHERE id = ?",
         id
       );
-      const senderName = String((msg as { sender_name?: string })?.sender_name || user.username || "Kora");
+      const senderName = String((msg as { sender_name?: string })?.sender_name || user.username || "Elsku");
       const preview = content
         ? content.slice(0, 140)
         : mediaMime.startsWith("image/")

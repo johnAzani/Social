@@ -7,13 +7,13 @@ import { shouldShowNotificationPrompt } from "@/lib/notificationPrompt";
 /**
  * The dismissible "turn on notifications?" card.
  *
- * Extracted from KoraApp.tsx, whose inline version was a mandatory full-screen
+ * Extracted from ElskuApp.tsx, whose inline version was a mandatory full-screen
  * wall that flashed on every refresh: it rendered while the permission was still
  * unread, then unmounted a frame later once the real value arrived. The decision
  * now lives in `shouldShowNotificationPrompt()`, which treats an unread
  * permission as "say nothing" instead of "not granted".
  *
- * The card itself is a preference, not a gate — Kora works without notifications
+ * The card itself is a preference, not a gate — Elsku works without notifications
  * (in-app badges and 5s polling), so it floats above the tab bar and can always
  * be dismissed or deferred.
  */
@@ -62,14 +62,14 @@ export default function NotificationsPrompt({
         setHint("Permission not granted yet. Tap Enable to try again.");
       }
     } catch {
-      setHint("Couldn't open the prompt on this browser. Allow Kora in Site settings, then tap Check again.");
+      setHint("Couldn't open the prompt on this browser. Allow Elsku in Site settings, then tap Check again.");
     }
   };
 
   const handleRecheck = () => {
     const perm = onRecheck();
     setHint(
-      perm === "granted" ? "" : "Still blocked. Allow Kora in your browser's Site settings, then tap Check again."
+      perm === "granted" ? "" : "Still blocked. Allow Elsku in your browser's Site settings, then tap Check again."
     );
   };
 
@@ -90,7 +90,7 @@ export default function NotificationsPrompt({
             <div className="text-sm font-bold">Turn on notifications?</div>
             <p className={`mt-0.5 text-[11px] leading-relaxed ${"text-zinc-600 dark:text-zinc-400"}`}>
               {permission === "denied"
-                ? "They are blocked for Kora. Allow them in your browser or phone Site settings, then tap Check again."
+                ? "They are blocked for Elsku. Allow them in your browser or phone Site settings, then tap Check again."
                 : "Get an alert when someone likes, comments or messages you. Everything still works without them."}
             </p>
           </div>

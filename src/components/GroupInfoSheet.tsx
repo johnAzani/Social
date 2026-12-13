@@ -202,7 +202,7 @@ export default function GroupInfoSheet({
     const url = `${window.location.origin}/invite/${code}`;
     if (navigator.share) {
       try {
-        await navigator.share({ title: `Join ${title} on Kora`, text: `Join our group "${title}" on Kora:`, url });
+        await navigator.share({ title: `Join ${title} on Elsku`, text: `Join our group "${title}" on Elsku:`, url });
         return;
       } catch {}
     }
@@ -632,7 +632,7 @@ export default function GroupInfoSheet({
                         <p className="text-sm font-medium">Invite via link</p>
                         <p className={`text-[11px] ${subtle}`}>
                           {info.conversation.invite_code
-                            ? "Anyone on Kora can join with this link"
+                            ? "Anyone on Elsku can join with this link"
                             : "Create a link to share on any platform"}
                         </p>
                       </div>

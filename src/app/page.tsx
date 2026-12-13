@@ -1,5 +1,5 @@
-import KoraApp from "@/components/KoraApp";
+import ElskuApp from "@/components/ElskuApp";
 
 export default function HomePage() {
-  return <KoraApp />;
+  return <ElskuApp />;
 }

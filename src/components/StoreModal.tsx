@@ -327,7 +327,7 @@ export default function StoreModal({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Kora Store"
+      aria-label="Elsku Store"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -340,7 +340,7 @@ export default function StoreModal({
               <Store className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold leading-tight">Kora Store</h2>
+              <h2 className="text-base font-bold leading-tight">Elsku Store</h2>
               <p className={`text-[10px] ${subtleText}`}>
                 {scopedStore ? (
                   <>Storefront · <span className="text-amber-400">@{scopedStore}</span></>
@@ -501,7 +501,7 @@ export default function StoreModal({
                           {myStore.name}
                           <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                         </h3>
-                        <p className={`text-[10px] ${subtleText}`}>kora.store/{myStore.handle}</p>
+                        <p className={`text-[10px] ${subtleText}`}>elsku.store/{myStore.handle}</p>
                         {myStore.description && <p className="text-[11px] mt-1">{myStore.description}</p>}
                       </div>
                       <div className="shrink-0 text-right">

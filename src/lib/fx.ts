@@ -1,10 +1,10 @@
 /**
  * Fund-currency catalogue only. There is deliberately NO static FX rate table
- * here — Kora settles in USD, and every FX conversion in the app is priced by
+ * here — Elsku settles in USD, and every FX conversion in the app is priced by
  * Flutterwave's live transfers/rates endpoint (see src/lib/fx-live.ts, server
  * only) at the moment money moves. If that endpoint is unreachable, money
  * does not move. (Removed by product decision 2026-12: a stale static rate
- * could shortchange users or Kora in either direction.)
+ * could shortchange users or Elsku in either direction.)
  */
 
 export const FUND_CURRENCIES: { code: string; symbol: string; label: string; locale: string }[] = [

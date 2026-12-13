@@ -22,7 +22,7 @@ const BASE = process.env.KORA_BASE || "http://127.0.0.1:3000";
 
 const env = {
   ...process.env,
-  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-kora-suite",
+  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-elsku-suite",
   FLUTTERWAVE_API_BASE: `http://127.0.0.1:${STUB_PORT}`,
   FLW_STUB_PORT: String(STUB_PORT),
 };

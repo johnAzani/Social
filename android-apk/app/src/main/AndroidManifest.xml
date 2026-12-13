@@ -4,14 +4,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
-        android:label="Kora"
+        android:label="Elsku"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true">
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="kora_alerts" />
+            android:value="elsku_alerts" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -21,16 +21,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Deep link returned by Google sign-in (kora://auth/complete?code=...) -->
+            <!-- Deep link returned by Google sign-in (elsku://auth/complete?code=...) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="kora" android:host="auth" android:pathPrefix="/complete" />
+                <data android:scheme="elsku" android:host="auth" android:pathPrefix="/complete" />
             </intent-filter>
         </activity>
         <service
-            android:name=".KoraMessagingService"
+            android:name=".ElskuMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

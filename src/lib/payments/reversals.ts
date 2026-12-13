@@ -188,7 +188,7 @@ async function unfund(charge: ChargeRow, out: ReversalResult): Promise<void> {
     out.campaignsUnfunded += closed.length;
   } catch (err) {
     out.errors += 1;
-    console.error("[kora] un-funding reversed ad campaigns failed", { txRef: charge.tx_ref, err });
+    console.error("[elsku] un-funding reversed ad campaigns failed", { txRef: charge.tx_ref, err });
   }
 }
 
@@ -364,7 +364,7 @@ export async function sweepReversals(options: { force?: boolean; ids?: string[] 
       }
     } catch (err) {
       out.errors += 1;
-      console.error("[kora] reversal recovery pass failed", err);
+      console.error("[elsku] reversal recovery pass failed", err);
     }
   }
 
@@ -465,11 +465,11 @@ async function applyRefunds(
   const message =
     wallet.kind === "sender"
       ? state === "full"
-        ? `A payment of $${(charge.amount_cents / 100).toFixed(2)} was refunded by your bank or card issuer, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`
-        : `A partial refund of $${(walletCents / 100).toFixed(2)} was issued on a $${(charge.amount_cents / 100).toFixed(2)} payment, so it has been taken back from your Kora Wallet.`
+        ? `A payment of $${(charge.amount_cents / 100).toFixed(2)} was refunded by your bank or card issuer, so $${(walletCents / 100).toFixed(2)} has been taken back from your Elsku Wallet.`
+        : `A partial refund of $${(walletCents / 100).toFixed(2)} was issued on a $${(charge.amount_cents / 100).toFixed(2)} payment, so it has been taken back from your Elsku Wallet.`
       : state === "full"
-        ? `A $${(charge.amount_cents / 100).toFixed(2)} tip was refunded to the sender, so $${(walletCents / 100).toFixed(2)} of it has been taken back from your Kora Wallet.`
-        : `A tip you received was partly refunded to the sender, so $${(walletCents / 100).toFixed(2)} has been taken back from your Kora Wallet.`;
+        ? `A $${(charge.amount_cents / 100).toFixed(2)} tip was refunded to the sender, so $${(walletCents / 100).toFixed(2)} of it has been taken back from your Elsku Wallet.`
+        : `A tip you received was partly refunded to the sender, so $${(walletCents / 100).toFixed(2)} has been taken back from your Elsku Wallet.`;
 
   // The debit, guarded on the delta we computed from a row that has not moved.
   // One batch, so two sweeps racing cannot both apply it, and the notification is
@@ -530,7 +530,7 @@ export function kickReversalSweep(): void {
   if (inFlight || now - lastKick < KICK_INTERVAL_MS) return;
   lastKick = now;
   inFlight = sweepReversals()
-    .catch((err) => console.error("[kora] reversal sweep failed", err))
+    .catch((err) => console.error("[elsku] reversal sweep failed", err))
     .finally(() => {
       inFlight = null;
     });

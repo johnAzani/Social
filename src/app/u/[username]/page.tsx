@@ -88,13 +88,13 @@ export default function ProfileSharePage() {
     <main className="min-h-screen bg-[#0b141a] text-zinc-100 flex items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-zinc-900 p-5 space-y-4 shadow-2xl text-center">
         <span className="text-sm font-black tracking-tight block text-left">
-          Kora<span className="text-emerald-400">.</span>
+          Elsku<span className="text-emerald-400">.</span>
         </span>
 
         {/* This card is dark by design on every device, while the shared load-state
             primitives follow the document's theme. Scoping them to a dark subtree is
             what keeps their text and placeholders legible on it. */}
-        <div data-kora-theme="dark">
+        <div data-elsku-theme="dark">
           {loading && (
             <div className="py-6 space-y-3">
               {/* Centred by a wrapper: the skeleton's own row is a full-width flex
@@ -161,7 +161,7 @@ export default function ProfileSharePage() {
                 onClick={() => router.push(`/?u=${encodeURIComponent(profile.username)}`)}
                 className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold uppercase tracking-wide"
               >
-                Open in Kora
+                Open in Elsku
               </button>
               <button
                 type="button"
@@ -170,7 +170,7 @@ export default function ProfileSharePage() {
               >
                 <Link2 className="w-3.5 h-3.5" /> Copy profile link
               </button>
-              <p className="text-[10px] text-zinc-500">Shared from Kora — sign in to follow and chat.</p>
+              <p className="text-[10px] text-zinc-500">Shared from Elsku — sign in to follow and chat.</p>
             </div>
           </>
         )}

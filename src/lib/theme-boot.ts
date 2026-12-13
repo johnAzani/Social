@@ -3,9 +3,9 @@
  *
  * The bug this exists for: refresh a page on a phone whose OS is dark and the app
  * visibly started light and *then* turned dark. Nothing was broken in the runtime
- * theme logic — `settings-prefs.ts` reads the choice and `KoraApp` applies it in an
+ * theme logic — `settings-prefs.ts` reads the choice and `ElskuApp` applies it in an
  * effect — but an effect runs after React hydrates, and the server has to render
- * something before that. `layout.tsx` rendered `bg-[#0b141a]` on `<body>`, `KoraApp`
+ * something before that. `layout.tsx` rendered `bg-[#0b141a]` on `<body>`, `ElskuApp`
  * rendered a `bg-zinc-50` frame on top of it, and the first render's default is
  * `system → light`. So every load painted a light frame, then corrected it.
  *
@@ -13,10 +13,10 @@
  * both the stored choice and the OS preference. Hence one small inline script, placed
  * in `<head>` before anything paints, that:
  *
- *   1. reads `kora_theme` (the same key `settings-prefs.ts` writes — one key, one
+ *   1. reads `elsku_theme` (the same key `settings-prefs.ts` writes — one key, one
  *      meaning; this file does not invent a second one),
  *   2. resolves `light` / `dark` / `system` exactly as `resolveDark()` does, and
- *   3. records the answer on `<html>` as both `data-kora-theme` and an explicit
+ *   3. records the answer on `<html>` as both `data-elsku-theme` and an explicit
  *      `color-scheme`, so the browser paints its own chrome (scrollbars, overscroll
  *      area, form widgets) correctly too.
  *
@@ -64,11 +64,11 @@
  *
  *    The fix is ordering, not tuning: the reveal is now a **named function** the app
  *    calls the instant it is ready, and the timer is only a last resort at 6s — long
- *    enough that reaching it means hydration never happened at all. `KoraApp` also
+ *    enough that reaching it means hydration never happened at all. `ElskuApp` also
  *    clears the timer when it reveals, so the two cannot both act.
  */
 
-export const THEME_KEY = "kora_theme";
+export const THEME_KEY = "elsku_theme";
 
 /**
  * The pre-paint script, as source text.
@@ -84,10 +84,10 @@ var s=null;try{s=localStorage.getItem(${JSON.stringify(THEME_KEY)})}catch(e){}
 if(s!=="light"&&s!=="dark")s="system";
 var d=s==="dark"||(s==="system"&&!!(window.matchMedia&&window.matchMedia(m).matches));
 var r=document.documentElement;
-r.setAttribute("data-kora-theme",d?"dark":"light");
+r.setAttribute("data-elsku-theme",d?"dark":"light");
 r.style.colorScheme=d?"dark":"light";
-window.__koraReveal=function(){clearTimeout(window.__koraRevealT);r.setAttribute("data-kora-ready","")};
-window.__koraRevealT=setTimeout(window.__koraReveal,6000);
+window.__elskuReveal=function(){clearTimeout(window.__elskuRevealT);r.setAttribute("data-elsku-ready","")};
+window.__elskuRevealT=setTimeout(window.__elskuReveal,6000);
 }catch(e){}})()`;
 
 /**

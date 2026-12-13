@@ -1,4 +1,4 @@
-# Kora — Project Progress & TODO Tracker
+# Elsku — Project Progress & TODO Tracker
 
 ## Phase 1 & 2: Product Intelligence & Architecture
 - [x] Evaluate specification & identify architectural risks
@@ -41,8 +41,8 @@
 - [x] Live preview server running and verified
 
 ## Mobile UX Polish (July 2026)
-- [x] Android hardware **Back** button is deactivated at Home while signed in — a `koraGuard` history entry is parked above the login/redirect page and re-armed on every `popstate`, so the user can never be bounced back to the Google login screen (Back closes an open chat first, then walks back through in-app pages).
-- [x] **Log out** removed from the Profile page and moved to the **last item in Settings** (`Data & Account`), with a **"Log out of Kora?"** confirmation dialog (Cancel keeps the user signed in) so accidental taps can be cancelled.
+- [x] Android hardware **Back** button is deactivated at Home while signed in — a `elskuGuard` history entry is parked above the login/redirect page and re-armed on every `popstate`, so the user can never be bounced back to the Google login screen (Back closes an open chat first, then walks back through in-app pages).
+- [x] **Log out** removed from the Profile page and moved to the **last item in Settings** (`Data & Account`), with a **"Log out of Elsku?"** confirmation dialog (Cancel keeps the user signed in) so accidental taps can be cancelled.
 
 ## Stories / Status (December 2026)
 - [x] **My Status merged into the upload circle** — my own active 24h status no longer appears as a separate item in the status list. The first circle is now "My Status" (green gradient ring around my avatar + a small **+** badge to post another) and it opens my own status; with no status it stays the dashed "Add Story" button.
@@ -128,7 +128,7 @@
 
 ### Test database can be cleaned up
 - [x] `scripts/reset-test-data.mjs` removes suite fixtures from a dev database. Dry run by default; `--apply` deletes.
-- [x] Matching is deliberately narrow: known fixture prefixes **and** a trailing digit. The first version matched `pro_*`, which would have deleted a real account called `pro_max` — caught by planting lookalike accounts before running it. Demo seed accounts (`kora`, `amara_dev`, `tunde_creates`, `zara_ai`) are never touched.
+- [x] Matching is deliberately narrow: known fixture prefixes **and** a trailing digit. The first version matched `pro_*`, which would have deleted a real account called `pro_max` — caught by planting lookalike accounts before running it. Demo seed accounts (`elsku`, `amara_dev`, `tunde_creates`, `zara_ai`) are never touched.
 - [x] Replaces the 32-user / 10-fixture-post dev database with the four seed accounts, so the admin dashboard and the new-user funnel show real numbers locally.
 
 ## Notifications gate: the flashing dialog (December 2026)
@@ -204,7 +204,7 @@ stays — uploads and withdrawals still need it.
 
 ## Proving Web Push actually delivers (December 2026)
 
-Every push path in Kora was **best-effort and silent**: `sendWebPush` swallowed
+Every push path in Elsku was **best-effort and silent**: `sendWebPush` swallowed
 its own exceptions, `sendPhoneNotification` no-ops without permission, and an
 unset VAPID key turns the whole thing into a no-op that logs
 `vapid_not_configured` and returns. `/api/push/status` could say *configured*,
@@ -247,11 +247,11 @@ across `test:api` (14), `test:legal`, `test:feed`, `test:media`, `test:notif`
 (12) and `test:push` (18 checks). The no-VAPID case was exercised deliberately
 and fails with an explicit message naming the two secrets.
 
-## Removing the stray "Gather" mockup and starting the KoraApp split (December 2026)
+## Removing the stray "Gather" mockup and starting the ElskuApp split (December 2026)
 
 The repository root carried `index.html`, `app.js` and `styles.css` — a static
 landing-page mockup for **"Gather — Your people, your place"**, a different
-product, unrelated to Kora and referenced by nothing in `src/`. Dead files are
+product, unrelated to Elsku and referenced by nothing in `src/`. Dead files are
 usually harmless; these were not, because of what shipped next to them.
 
 `.github/workflows/pages.yml` deployed that mockup with `path: .` — the **whole
@@ -265,16 +265,16 @@ source tree is a live problem, not a tidiness one.
 Removed all four. The Cloudflare Workers deploy, `render.yaml` and
 `build-apk.yml` are untouched.
 
-**First slice of the `KoraApp.tsx` split.** The notifications prompt — the code
+**First slice of the `ElskuApp.tsx` split.** The notifications prompt — the code
 this thread started from — is now `src/components/NotificationsPrompt.tsx`
 (145 lines): a dumb view that owns only its own hint text and calls
-`shouldShowNotificationPrompt()` to decide whether it exists at all. `KoraApp`
+`shouldShowNotificationPrompt()` to decide whether it exists at all. `ElskuApp`
 keeps the state and passes two callbacks, `requestNotifPermission` and
 `recheckNotifPermission`, so permission handling and the welcome push stay in one
-place. Net effect: -70 lines in `KoraApp.tsx` (7,275 → 7,206) and one component
+place. Net effect: -70 lines in `ElskuApp.tsx` (7,275 → 7,206) and one component
 that can be reasoned about without scrolling through a 7,000-line file. The two
 duplicated inline permission handlers in the old card collapsed into shared
-callbacks. The now-unused `notifHint` state in `KoraApp` was deleted rather than
+callbacks. The now-unused `notifHint` state in `ElskuApp` was deleted rather than
 left behind.
 
 **Verified.** `tsc --noEmit` clean; `npm run build` 54/54 pages; `test:all`
@@ -314,7 +314,7 @@ What the suite asserts, driven by a real chat message:
 - the send hits `/v1/projects/<project_id>/messages:send` with
   `Authorization: Bearer <token>` from that exchange;
 - the message targets the registered device token, carries the sender and the
-  message text, uses the `kora_alerts` high-importance channel, and its `data`
+  message text, uses the `elsku_alerts` high-importance channel, and its `data`
   routes the tap to `/`;
 - `/api/push/status` records the attempt as 200;
 - a `404 NOT_FOUND` reply deletes **only** the dead token — the healthy device
@@ -422,7 +422,7 @@ What none of that covers is the double charge that isn't concurrent at all:
     app backgrounded, tab closed) → the user taps again → charged twice.
 
 `POST /api/wallet/spend` had no idempotency key, so every retry was a fresh
-charge. Every affected action — tips, Kora Pro, boosts — is reachable from a
+charge. Every affected action — tips, Elsku Pro, boosts — is reachable from a
 button a user can press twice.
 
 **Fix.** `transactions` gains `idempotency_key`, with a
@@ -622,7 +622,7 @@ payment and withdrawal harnesses on their own.
 ## Paid and gone: crediting a payment nobody told us about (December 2026)
 
 #159 spent, #160 funded, #161 withdrew. This is the hole underneath all three: a
-customer pays Flutterwave, and Kora never finds out.
+customer pays Flutterwave, and Elsku never finds out.
 
 **The hole.** The only thing that ever settled a funding payment was the customer's
 browser landing back on `/api/payments/flutterwave/callback`. That is one event, and
@@ -783,7 +783,7 @@ any money moves. So the pretence is gone:
   loser can never refund a purchase the winner completed. (Before this, the refund on
   the race path could credit a buyer whose purchase had in fact succeeded.)
 - the dispute route has **one** path: the buyer is refunded what they paid out of
-  live balances, the seller's share is clawed back (allowed to go negative), and Kora
+  live balances, the seller's share is clawed back (allowed to go negative), and Elsku
   absorbs the fee, so the buyer is never short-changed.
 - `escrow_cents`, `released_at` and `confirmed_at` stay in the additive migration list
   (dropping a column rebuilds the table) but nothing writes or reads them, and the
@@ -817,7 +817,7 @@ found two more instances of the same two bugs.
 An advertiser funds a $20 wallet, creates a $10 campaign (the full budget is debited
 into escrow at creation), and a view is delivered. If the funding charge is later
 refunded, the reversal sweep claws back what was in the **wallet** — but the money
-already committed to the campaign lives in **campaign escrow at Kora**, which is not a
+already committed to the campaign lives in **campaign escrow at Elsku**, which is not a
 column at all: it is `budget_cents − spent_cents`, and the ad server happily projects
 it as future spend. So a fully refunded advertiser could go on buying views with money
 that had been returned to their card, and nothing would ever have noticed: no balance
@@ -836,7 +836,7 @@ the advertiser's wallet was debited the **whole budget** at creation, so ending 
 campaign left them short by exactly what it had spent, while the ledger showed those
 views as paid for. Two wrong numbers that happened to agree. The rule is now the
 obvious one: **the budget was paid in full and comes back in full**, `spent_cents` stays
-on the campaign as its cost, and Kora absorbs it. That is a deliberate asymmetry with
+on the campaign as its cost, and Elsku absorbs it. That is a deliberate asymmetry with
 the un-fund path — we do not claw money back from a creator who earned it in good faith.
 
 Both callers (`/api/ads/:id`, `/api/admin/ads/:id`) get this through the same function,
@@ -1012,7 +1012,7 @@ in CI's order on a fresh `.wrangler`.
 **Reported:** "I signed in in Chrome, was on the home page, pressed Back on Android, and
 it took me back to select Google account."
 
-A guard for exactly this already existed, in `KoraApp.tsx`, with a comment explaining it
+A guard for exactly this already existed, in `ElskuApp.tsx`, with a comment explaining it
 was there to stop it. It could not work, for three reasons that each need reproducing to
 be believed:
 
@@ -1057,7 +1057,7 @@ re-registration, bfcache restore, disposal on sign-out, a history write that thr
 reported sequence end to end, and that the shell actually wires both halves). Against the
 pre-fix guard, kept as `tests/lib/legacy-back-guard.mjs` and run via
 `npm run test:backnav:legacy` — **4 of 26 fail**, including "sign in, Home, Back: still on
-Kora".
+Elsku".
 
 **Verified.** `tsc` clean; build 61/61; all seventeen suites green in CI's order on a
 fresh `.wrangler`; the guard confirmed present in the shipped client chunk for `/`.
@@ -1096,8 +1096,8 @@ default instead.
 ### What was chosen, and what was rejected
 
 **Chosen:** decide the theme in the browser, before the first paint. One small inline
-script (`src/lib/theme-boot.ts`) reads `kora_theme`, resolves `light`/`dark`/`system`
-exactly as `resolveDark()` does, and writes `data-kora-theme` plus `color-scheme` on
+script (`src/lib/theme-boot.ts`) reads `elsku_theme`, resolves `light`/`dark`/`system`
+exactly as `resolveDark()` does, and writes `data-elsku-theme` plus `color-scheme` on
 `<html>`. The app frame then streams with **no colour class** and takes its colours
 from that attribute in `globals.css` — so the server never has to guess, and the frame
 is never painted twice.
@@ -1115,8 +1115,8 @@ entire shell (nav, tab bar, cards — `text-zinc-700`, `bg-white`), so painting 
 canvas underneath gives dark text on dark. Which is why there is a third piece:
 
 **The streamed shell is hidden from a dark device until it can be replaced.**
-`globals.css` hides `.kora-app-frame` while `data-kora-theme="dark"` and
-`data-kora-ready` is absent; `KoraApp` sets `data-kora-ready` in the same effect that
+`globals.css` hides `.elsku-app-frame` while `data-elsku-theme="dark"` and
+`data-elsku-ready` is absent; `ElskuApp` sets `data-elsku-ready` in the same effect that
 adopts the stored theme, so the reveal happens on the commit that already has the right
 theme — not an earlier one still holding the default. The inline script also arms a
 1.5s fallback, because a hide whose only exit is React's JavaScript turns a theming bug
@@ -1143,8 +1143,8 @@ Two fixture bugs of my own were fixed before the counts above were real, both th
 mistake as the back-navigation round — *measuring the wrong string*:
 a `class="([^"]*)"` regex truncates on Tailwind's `bg-[#0b141a]` (the `]` ends the
 character class), so the first version compared the wrong element; and the CSS matcher
-did not strip quotes from `[data-kora-theme="dark"]`, which the minifier emits as
-`[data-kora-theme=dark]`, so it never matched anything.
+did not strip quotes from `[data-elsku-theme="dark"]`, which the minifier emits as
+`[data-elsku-theme=dark]`, so it never matched anything.
 
 Honest caveat: there is no browser in this environment, so "the flash is gone" is
 argued from the wire (correct first paint, before-parse script, scoped hide) rather
@@ -1183,7 +1183,7 @@ was wrong rather than the measurement.
    through overscroll. `@media (prefers-color-scheme: dark) { html { background-color:
    #0b141a } }` makes the browser's own base canvas dark on a dark device from the first
    byte, and cannot affect a light one. This is scoped to the *media query*, not to
-   `data-kora-theme`, because it has to hold in the moment before any script runs.
+   `data-elsku-theme`, because it has to hold in the moment before any script runs.
 
 `tests/first-paint.mjs` is now **19 checks** and includes the three that would have
 caught this: `:root` paints no background at all, the canvas has a
@@ -1241,10 +1241,10 @@ about the *document*; this window is after it.
 
 ### The mechanism
 
-`globals.css` hides the light-styled shell while `data-kora-theme="dark"` and
-`data-kora-ready` is absent. Two things could set that marker:
+`globals.css` hides the light-styled shell while `data-elsku-theme="dark"` and
+`data-elsku-ready` is absent. Two things could set that marker:
 
-1. `KoraApp`'s appearance effect — which runs only after the app has adopted the saved
+1. `ElskuApp`'s appearance effect — which runs only after the app has adopted the saved
    theme, and (with the mount effect's `setAppearance`) after the first render.
 2. a `setTimeout(…, 1500)` in the pre-paint script, as the "JavaScript failed" fallback.
 
@@ -1261,9 +1261,9 @@ a normal mobile round trip.
 
 ### The fix is ordering, not tuning
 
-- The reveal is a **named function**: `window.__koraReveal`, armed by the pre-paint
+- The reveal is a **named function**: `window.__elskuReveal`, armed by the pre-paint
   script.
-- `KoraApp` calls it from the effect that has just written `data-kora-theme` — the
+- `ElskuApp` calls it from the effect that has just written `data-elsku-theme` — the
   earliest moment the shell can be shown with the right theme. It still does **not** wait
   for `/api/auth/me`, because a hung request would otherwise leave a dark device with an
   invisible app.
@@ -1383,7 +1383,7 @@ group's member list.
 ## The shell was light all along (December 2026)
 
 Reported with a screenshot from a dark-mode phone: the frame is dark (`#0b141a`), and
-inside it the header is white with an invisible white `Kora` wordmark, the bottom bar is
+inside it the header is white with an invisible white `Elsku` wordmark, the bottom bar is
 white, and three `h-36` skeletons are white.
 
 ### What the three earlier attempts were looking at
@@ -1399,14 +1399,14 @@ mechanism is one line:
 React on the server has `dark === false` — always. So every themed colour was decided at
 render time, and the server always picked the light arm: `bg-white/85` for the header,
 `bg-white/95` for the bottom bar, `bg-white` for the skeletons. The dark frame around it
-came from `.kora-app-frame`, which is why the wordmark — inheriting the frame's
+came from `.elsku-app-frame`, which is why the wordmark — inheriting the frame's
 `color: #e9edef` — was white on white. Hiding that markup or revealing it sooner cannot
 make it not-white, which is why the screenshot survived three PRs.
 
 ### The fix is not a palette, it is a variant
 
-The first version of this change replaced all 132 pairs with eleven `--kora-*` custom
-properties and role classes (`.kora-surface`, `.kora-ink-muted`, …). It compiled and it
+The first version of this change replaced all 132 pairs with eleven `--elsku-*` custom
+properties and role classes (`.elsku-surface`, `.elsku-ink-muted`, …). It compiled and it
 would have worked for the shell, but it was the wrong instrument: the pairs are not
 eleven colours, they are ~90 distinct ones — `bg-zinc-900/90`, `bg-[#182229]`,
 `bg-[#008069]`, `bg-[#efeae2]`, `url('/chat-bg-dark.jpg')`, `focus:border-emerald-600`
@@ -1420,10 +1420,10 @@ becomes `bg-white dark:bg-zinc-950/85` — both arms, always, light first.
 
 ```css
 @custom-variant dark {
-  &[data-kora-theme="dark"],
-  [data-kora-theme="dark"] & { @slot; }
+  &[data-elsku-theme="dark"],
+  [data-elsku-theme="dark"] & { @slot; }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-kora-theme="light"]) & { @slot; }
+    :root:not([data-elsku-theme="light"]) & { @slot; }
   }
 }
 ```
@@ -1432,13 +1432,13 @@ becomes `bg-white dark:bg-zinc-950/85` — both arms, always, light first.
   paint, with no script, no boot script, no hydration.
 - The **attribute** arm is the device's own choice from Settings, for the case where it
   differs from the OS.
-- Both are gated (`:root:not([data-kora-theme="light"])`, `[data-kora-theme="dark"]`), so
+- Both are gated (`:root:not([data-elsku-theme="light"])`, `[data-elsku-theme="dark"]`), so
   a device that picked Light keeps the plain class. Neither can match the other's device.
 - Deliberately **not** wrapped in `:where()`: that adds zero specificity, which would
   leave `dark:bg-x` tied with `bg-white` at (0,1,0) and settled by stylesheet order.
   These selectors are (0,2,0), so the dark value wins wherever it applies.
 
-132 pairs were converted across nine components (`KoraApp` 64, `WhatsAppChat` 30,
+132 pairs were converted across nine components (`ElskuApp` 64, `WhatsAppChat` 30,
 `GroupInfoSheet` 13, `StoreModal` 9, `CommentsSheet` 7, `NotificationsPrompt` 5,
 `QuizGameModal` 2, `GroupQuizManager` 1, `VoiceNotePlayer` 1). No colour value was
 rewritten, only wrapped: `git diff -w` on a converted line shows the same literals in the
@@ -1459,14 +1459,14 @@ hidden for an OS-dark device even before the boot script has written the attribu
 `tests/first-paint.mjs` (21) and `tests/settings-prefs.mjs` (74) are **unchanged** — the
 contrary is the point of keeping the reveal: their contract is still true, and they still
 pass. What is new is `tests/streamed-shell.mjs` (10 checks), which renders the real
-`KoraApp` through `react-dom/server` and reads the stylesheet `next build` emitted:
+`ElskuApp` through `react-dom/server` and reads the stylesheet `next build` emitted:
 
 1. no light-only colour utility in the streamed HTML without a `dark:` counterpart;
 2. the header and bottom bar carry both arms explicitly (`bg-white/85 dark:bg-zinc-950/85`);
 3. `[source]` no `dark ? "a" : "b"` colour pair survives anywhere in the nine components
    (labelled as a source check — the render is what proves the markup);
 4. the built CSS has the media arm, the attribute arm, the header's emitted rule, and the
-   `:not([data-kora-theme=light])` gate;
+   `:not([data-elsku-theme=light])` gate;
 5. the frame is dark for both triggers.
 
 It refuses to run without `.next/static/css` rather than passing vacuously.

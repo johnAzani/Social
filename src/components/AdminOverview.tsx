@@ -135,7 +135,7 @@ export default function AdminOverview({
     const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `kora-admin-overview-${data.range_days}d-${new Date(data.generated_at).toISOString().slice(0, 10)}.csv`;
+    a.download = `elsku-admin-overview-${data.range_days}d-${new Date(data.generated_at).toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -328,7 +328,7 @@ export default function AdminOverview({
           </Section>
 
           {/* Ads operations */}
-          <Section title="Kora Ads operations">
+          <Section title="Elsku Ads operations">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               <Kpi label="Ad revenue" value={usd(num("ad_revenue_cents"))} hint={`${compact(num("ads_live"))} live · ${compact(num("ads_pending_review"))} in review`} delta={num("ad_revenue_delta_pct")} tone="good" />
               <Kpi label="Viewability" value={pct1(num("ad_viewability_pct"))} hint={`${compact(num("ad_views"))} views / ${compact(num("ad_serves"))} serves`} tone={num("ad_viewability_pct") >= 50 ? "good" : "warn"} />

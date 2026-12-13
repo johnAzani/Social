@@ -22,6 +22,8 @@
  * wait is not silent — and when it does end, it ends as a state with a retry
  * button rather than a blank screen that never resolves.
  */
+import { BRAND_NAME } from "./brand";
+
 export const NET_TIMEOUT_MS = 25_000;
 
 /** How long a load may run before the reader is told it is still working. */
@@ -186,9 +188,9 @@ export function failureMessage(failure: NetFailure | null): string {
     case "timeout":
       return "This is taking longer than usual — your connection looks slow.";
     case "network":
-      return "Couldn't reach Kora. Your connection dropped before this loaded.";
+      return `Couldn't reach ${BRAND_NAME}. Your connection dropped before this loaded.`;
     case "server":
-      return "Kora didn't send this back. Your connection is fine — try again in a moment.";
+      return `${BRAND_NAME} didn't send this back. Your connection is fine — try again in a moment.`;
     default:
       return "Couldn't load this.";
   }

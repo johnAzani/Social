@@ -1,4 +1,4 @@
--- Kora Social Platform — Cloudflare D1 Initial Schema Migration
+-- Elsku Social Platform — Cloudflare D1 Initial Schema Migration
 -- Run locally:  npx wrangler d1 migrations apply kora-db --local
 -- Run remote:   npx wrangler d1 migrations apply kora-db --remote
 

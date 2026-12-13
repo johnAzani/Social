@@ -8,7 +8,7 @@ import android.net.Uri;
 import android.webkit.JavascriptInterface;
 
 /**
- * Exposes the FCM token and app version to the Kora web app (running in the WebView)
+ * Exposes the FCM token and app version to the Elsku web app (running in the WebView)
  * so it can register this device with the server for push notifications and know
  * when a newer APK is available.
  */
@@ -17,7 +17,7 @@ public class AndroidPushBridge {
     private final Context context;
 
     public AndroidPushBridge(Context context) {
-        this.prefs = context.getSharedPreferences("kora_push", Context.MODE_PRIVATE);
+        this.prefs = context.getSharedPreferences("elsku_push", Context.MODE_PRIVATE);
         this.context = context;
     }
 
@@ -25,7 +25,7 @@ public class AndroidPushBridge {
      * Opens the Google sign-in page in a Chrome Custom Tab. Custom Tabs share the
      * browser's cookie jar, so Google shows the account chooser with the Gmail
      * accounts already connected on this phone — same as signing in on the web.
-     * The OAuth callback bounces to kora://auth/complete, which the app handles natively.
+     * The OAuth callback bounces to elsku://auth/complete, which the app handles natively.
      */
     @JavascriptInterface
     public void openGoogleSignIn() {

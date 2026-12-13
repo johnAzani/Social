@@ -25,7 +25,7 @@ const { server: stubServer } = await startStub(STUB_PORT);
 
 const env = {
   ...process.env,
-  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-kora-withdrawals",
+  FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-elsku-withdrawals",
   FLUTTERWAVE_API_BASE: `http://127.0.0.1:${STUB_PORT}`,
 };
 

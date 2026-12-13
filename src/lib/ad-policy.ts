@@ -81,7 +81,7 @@ export function durationUnreadableMessage(creativeType: string): string {
 }
 
 /**
- * A creative is either an https URL or an asset uploaded to Kora. The upload
+ * A creative is either an https URL or an asset uploaded to Elsku. The upload
  * picker in the ad form produces the second form (/api/media/<id>), which the
  * scanner cannot fetch — it is read from storage instead.
  */
@@ -106,7 +106,7 @@ export interface AssetCreative {
 }
 
 /**
- * Check a creative that was uploaded to Kora rather than linked: the media kind
+ * Check a creative that was uploaded to Elsku rather than linked: the media kind
  * has to match the creative type, the asset has to be publicly servable (chat
  * and store files are gated, so viewers could not load them), and its measured
  * duration has to fit the cap. Fails closed when the duration is unknown — an
@@ -173,14 +173,14 @@ export interface CreativeScan {
    */
   warnings: string[];
   scannedAt: number;
-  /** Where the creative came from: a fetched link or an uploaded Kora asset. */
+  /** Where the creative came from: a fetched link or an uploaded Elsku asset. */
   source?: "url" | "upload";
 }
 
 /** Enough bytes to hold any container header this knows how to read. */
 const PROBE_BYTES = 262_144;
 
-const SCANNER_UA = "KoraAdScanner/1.0 (creative-check)";
+const SCANNER_UA = "ElskuAdScanner/1.0 (creative-check)";
 
 /**
  * Read at most maxBytes of a response body and stop. A creative link can point
@@ -357,7 +357,7 @@ export async function scanLanding(rawUrl: string, ...extraText: string[]): Promi
     const res = await fetch(url.href, {
       redirect: "follow",
       signal: AbortSignal.timeout(8000),
-      headers: { "user-agent": "KoraAdScanner/1.0 (ad-policy)" },
+      headers: { "user-agent": "ElskuAdScanner/1.0 (ad-policy)" },
     });
     const finalUrl = res.url || url.href;
     let finalHost = url.hostname;

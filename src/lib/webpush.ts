@@ -70,7 +70,7 @@ async function buildVapidJwt(endpoint: string, vapid: { publicKey: string; priva
     const audience = new URL(endpoint).origin;
     const now = Math.floor(Date.now() / 1000);
     const header = { alg: "ES256", typ: "JWT" };
-    const claims = { aud: audience, exp: now + 12 * 3600, sub: "mailto:kora@tagme-int.workers.dev" };
+    const claims = { aud: audience, exp: now + 12 * 3600, sub: "mailto:elsku@tagme-int.workers.dev" };
     const enc = new TextEncoder();
     const unsigned = `${bytesToBase64Url(enc.encode(JSON.stringify(header)))}.${bytesToBase64Url(enc.encode(JSON.stringify(claims)))}`;
     const key = await subtle.importKey(
@@ -183,7 +183,7 @@ export async function sendWebPushToSubscription(
     const notification = JSON.stringify({
       title: payload.title,
       body: payload.body,
-      tag: payload.tag || "kora-push",
+      tag: payload.tag || "elsku-push",
       url: payload.url || "/",
       icon: "/icons/icon-192.png",
       badge: "/icons/badge-96.png",
@@ -242,7 +242,7 @@ export async function sendWebPush(
       const status = await sendWebPushToSubscription(row, {
         title,
         body,
-        tag: data.tag || "kora-push",
+        tag: data.tag || "elsku-push",
         url: data.url || "/",
         image: data.image,
       });

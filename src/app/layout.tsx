@@ -4,13 +4,25 @@ import ClientErrorReporter from "@/components/ClientErrorReporter";
 import { themeBootScript } from "@/lib/theme-boot";
 
 export const metadata: Metadata = {
-  title: "Kora — Your voice, your circle, zero noise",
+  // Registered 2026-12-13 (Verisign handle 3181149972_DOMAIN_COM-VRSN). Crawlers
+  // and share-card scrapers do not send a Host header we can trust, so Open
+  // Graph URLs need an absolute base; this is it. The deployed host still wins
+  // at runtime for everything else via KORA_PUBLIC_HOST until cutover.
+  metadataBase: new URL("https://elsku.com"),
+  title: "Elsku — Your voice, your circle, zero noise",
   description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
+  openGraph: {
+    type: "website",
+    siteName: "Elsku",
+    title: "Elsku — Your voice, your circle, zero noise",
+    description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
+    url: "/",
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Kora",
+    title: "Elsku",
   },
 };
 
@@ -26,7 +38,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     // `suppressHydrationWarning` is required, not cosmetic: the inline script below
-    // writes `data-kora-theme` and `color-scheme` onto <html> before React hydrates,
+    // writes `data-elsku-theme` and `color-scheme` onto <html> before React hydrates,
     // so the server's markup and the live DOM differ by design on this one element.
     <html lang="en" suppressHydrationWarning>
       {/* The theme is resolved before the first paint — see src/lib/theme-boot.ts for

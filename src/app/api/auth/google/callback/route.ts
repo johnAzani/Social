@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   }
 
   const cookieStore = await cookies();
-  const expectedState = cookieStore.get("kora_oauth_state")?.value;
+  const expectedState = cookieStore.get("elsku_oauth_state")?.value;
 
   if (!expectedState || expectedState !== state) {
     return NextResponse.redirect(`${origin}/?auth_error=invalid_state`);
@@ -135,7 +135,7 @@ export async function GET(req: Request) {
     );
 
     const res = NextResponse.redirect(`${origin}/`);
-    res.cookies.delete("kora_oauth_state");
+    res.cookies.delete("elsku_oauth_state");
     res.cookies.set(SESSION_COOKIE, rawToken, {
       httpOnly: true,
       sameSite: "lax",
@@ -157,8 +157,8 @@ export async function GET(req: Request) {
           now + 10 * 60 * 1000,
           now
         );
-        const apkRes = NextResponse.redirect(`kora://auth/complete?code=${code}`);
-        apkRes.cookies.delete("kora_oauth_state");
+        const apkRes = NextResponse.redirect(`elsku://auth/complete?code=${code}`);
+        apkRes.cookies.delete("elsku_oauth_state");
         // Chrome's jar gets a session too (useful when the phone browser is used later)
         apkRes.cookies.set(SESSION_COOKIE, rawToken, {
           httpOnly: true,

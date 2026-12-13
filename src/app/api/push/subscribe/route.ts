@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const db = await getDb();
 
-  // Native Android FCM registration token (from the Kora Android APK)
+  // Native Android FCM registration token (from the Elsku Android APK)
   const fcmToken = String(body.fcmToken || "").trim();
   if (fcmToken) {
     if (fcmToken.length > 4096) {

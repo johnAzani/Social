@@ -1,4 +1,4 @@
-# Working on Kora
+# Working on Elsku
 
 The rules for changing this repository are in **[`docs/ENGINEERING.md`](docs/ENGINEERING.md)**.
 Read it before touching anything. The short version:

@@ -1,8 +1,8 @@
 import { LEGAL_UPDATED_LABEL } from "@/lib/legal";
 
 export const metadata = {
-  title: "Terms of Service — Kora",
-  description: "The rules for using Kora, and what happens to money in the store.",
+  title: "Terms of Service — Elsku",
+  description: "The rules for using Elsku, and what happens to money in the store.",
 };
 
 const UPDATED = LEGAL_UPDATED_LABEL;
@@ -14,7 +14,7 @@ export default function TermsPage() {
       <p className="text-xs text-zinc-500 mb-8">Last updated: {UPDATED}</p>
 
       <p className="mb-6">
-        By using Kora you agree to these terms. They are short because the important parts are about
+        By using Elsku you agree to these terms. They are short because the important parts are about
         money and behaviour, and both are worth reading carefully.
       </p>
 
@@ -27,7 +27,7 @@ export default function TermsPage() {
 
       <h2 className="text-base font-bold mt-8 mb-2">Content</h2>
       <ul className="list-disc pl-5 space-y-1.5">
-        <li>You own what you post. You give Kora permission to store and display it to the audience you chose.</li>
+        <li>You own what you post. You give Elsku permission to store and display it to the audience you chose.</li>
         <li>
           You must not post content that is illegal, sexually exploitative of minors, threatening,
           hateful, or that infringes someone else&apos;s rights.
@@ -38,7 +38,7 @@ export default function TermsPage() {
         </li>
       </ul>
 
-      <h2 className="text-base font-bold mt-8 mb-2">The Kora Store — please read</h2>
+      <h2 className="text-base font-bold mt-8 mb-2">The Elsku Store — please read</h2>
       <ul className="list-disc pl-5 space-y-1.5">
         <li>
           <strong>Digital products are delivered instantly and are final.</strong> When you buy, the
@@ -49,14 +49,14 @@ export default function TermsPage() {
           received.
         </li>
         <li>
-          <strong>We guarantee delivery before charging you.</strong> Kora verifies that a product
+          <strong>We guarantee delivery before charging you.</strong> Elsku verifies that a product
           actually exists and can be handed over before any money leaves your wallet. If a product
           cannot be delivered, you are not charged.
         </li>
         <li>
           <strong>If what was delivered is genuinely broken</strong> — a corrupt file, a dead link —
           report it. Staff can reverse the sale: the money comes back to you, and it comes out of the
-          seller&apos;s earnings, not out of Kora&apos;s pocket.
+          seller&apos;s earnings, not out of Elsku&apos;s pocket.
         </li>
         <li>You may not list a product you do not have the right to sell, or one that does not work.</li>
       </ul>
@@ -64,14 +64,14 @@ export default function TermsPage() {
       <h2 className="text-base font-bold mt-8 mb-2">Wallet and payouts</h2>
       <ul className="list-disc pl-5 space-y-1.5">
         <li>Wallet funding and withdrawals are handled by Flutterwave.</li>
-        <li>Kora keeps a commission on store sales, shown before you list a product.</li>
+        <li>Elsku keeps a commission on store sales, shown before you list a product.</li>
         <li>Withdrawals may take time to settle with your bank and are subject to Flutterwave&apos;s checks.</li>
         <li>Do not use the wallet to launder money or move funds for someone else.</li>
       </ul>
 
-      <h2 className="text-base font-bold mt-8 mb-2">Kora Pro</h2>
+      <h2 className="text-base font-bold mt-8 mb-2">Elsku Pro</h2>
       <p>
-        Kora Pro is a paid badge that lasts 30 days from purchase and can be extended. It is a
+        Elsku Pro is a paid badge that lasts 30 days from purchase and can be extended. It is a
         cosmetic subscription. It is <strong>not</strong> a verification or identity check, and it
         does not imply that we have confirmed who you are.
       </p>
@@ -85,7 +85,7 @@ export default function TermsPage() {
 
       <h2 className="text-base font-bold mt-8 mb-2">Liability</h2>
       <p>
-        Kora is provided &quot;as is&quot;. We work hard to keep it available and safe, but we cannot
+        Elsku is provided &quot;as is&quot;. We work hard to keep it available and safe, but we cannot
         promise uninterrupted service, and we are not responsible for content posted by other users.
         Nothing here limits rights you have under the law where you live.
       </p>

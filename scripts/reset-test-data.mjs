@@ -13,7 +13,7 @@
  *     analytics events and error events — all by id, so real users are untouched
  *
  * What it never touches: any account whose username does not match, demo/seed
- * accounts (kora, amara_dev, tunde_creates), and money rows — those are
+ * accounts (elsku, amara_dev, tunde_creates), and money rows — those are
  * anonymised rather than deleted, same as account deletion does.
  *
  * Usage:

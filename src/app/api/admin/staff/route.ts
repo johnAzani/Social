@@ -218,7 +218,7 @@ export async function POST(req: Request) {
       userId: target.id,
       actorId: user.id,
       type: "staff_access",
-      message: `Your Kora staff access (${presetById(existing.preset)?.label || existing.preset}) was revoked by ${user.username}`,
+      message: `Your Elsku staff access (${presetById(existing.preset)?.label || existing.preset}) was revoked by ${user.username}`,
     });
     return NextResponse.json({ ok: true, revoked: target.id });
   }
@@ -308,8 +308,8 @@ export async function POST(req: Request) {
     actorId: user.id,
     type: "staff_access",
     message: existing
-      ? `Your Kora staff access was updated to ${presetLabel} by ${user.username}`
-      : `${user.username} granted you ${presetLabel} access to the Kora admin console`,
+      ? `Your Elsku staff access was updated to ${presetLabel} by ${user.username}`
+      : `${user.username} granted you ${presetLabel} access to the Elsku admin console`,
   });
 
   const row = await db.get<StaffJoin>(STAFF_SELECT_ONE, target.id);

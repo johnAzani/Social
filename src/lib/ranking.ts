@@ -1,5 +1,5 @@
 /**
- * Kora Transparent Feed Ranking Algorithm (Zero AI API Cost)
+ * Elsku Transparent Feed Ranking Algorithm (Zero AI API Cost)
  * Combines freshness decay, engagement diversity (comments & reposts > likes),
  * and follow affinity without pay-to-win or opaque black-box scoring.
  */

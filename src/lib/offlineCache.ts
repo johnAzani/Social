@@ -1,13 +1,13 @@
 /**
- * Kora Offline-First Local Cache & Message Outbox
- * Stores feed, stories, conversations, and messages locally so Kora opens
+ * Elsku Offline-First Local Cache & Message Outbox
+ * Stores feed, stories, conversations, and messages locally so Elsku opens
  * instantly even with zero internet connection (just like WhatsApp).
  */
 
 export function cacheSet<T>(key: string, value: T): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(`kora_cache_${key}`, JSON.stringify(value));
+    localStorage.setItem(`elsku_cache_${key}`, JSON.stringify(value));
   } catch {
     // Ignore storage quota errors
   }
@@ -16,7 +16,7 @@ export function cacheSet<T>(key: string, value: T): void {
 export function cacheGet<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = localStorage.getItem(`kora_cache_${key}`);
+    const raw = localStorage.getItem(`elsku_cache_${key}`);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -32,7 +32,7 @@ export interface QueuedMessage {
   createdAt: number;
 }
 
-const OUTBOX_KEY = "kora_offline_outbox";
+const OUTBOX_KEY = "elsku_offline_outbox";
 
 export function queueOfflineMessage(msg: QueuedMessage): void {
   if (typeof window === "undefined") return;

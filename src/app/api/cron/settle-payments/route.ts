@@ -7,7 +7,7 @@ import { sweepReversals } from "@/lib/payments/reversals";
  * Unattended settlement, for when nobody opens the app.
  *
  * The sweeps also run on ordinary requests, which covers the common case without
- * any infrastructure: someone is always using Kora. But "always" is not a
+ * any infrastructure: someone is always using Elsku. But "always" is not a
  * guarantee — a quiet night with a stuck payment would wait for the first visitor.
  * This endpoint closes that gap, and is deliberately the *same* code the request
  * path calls, so there is no second implementation to drift.

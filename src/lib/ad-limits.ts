@@ -1,7 +1,7 @@
 /**
  * Ad creative limits that the server and the ad form both need to agree on.
  *
- * Deliberately tiny and dependency-free. KoraApp imports it to tell an
+ * Deliberately tiny and dependency-free. ElskuApp imports it to tell an
  * advertiser the cap *before* they upload, and a client component must not drag
  * the policy engine — or the container parsers behind it — into the browser
  * bundle just to read a number.
