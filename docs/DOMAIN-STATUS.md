@@ -66,3 +66,18 @@ spent: run TMview fuzzy over territories EU/IS/UK/US, Nice 9/38/42, plus
 manual phonetic passes on ELSKA / ELSKE / ELSKUR. Known live neighbours:
 ELSKE USPTO Reg. 5177229 (Cl. 43, incontestable), Elska Magazine (publishing,
 Nice 16/41), ELSK clothing (elsk.com). None in messaging/social classes.
+
+Neighbours added 2026-12-13 from a Google SERP audit of the string "elsku":
+
+- **"Elska" on Google Play (listed 23 Nov 2026): an AI companion app for
+  personalized conversations, custom characters, chat and image generation.**
+  One letter from ELSKU and conversational in posture — the highest-priority
+  addition to the fuzzy pass; check its developer's mark filings and classes.
+- **"ELSKU VINUR (feat. KUSK)"** — a song title meaning exactly "dear friend"
+  in Icelandic. A work title, not a class-9/38/42 mark; cultural evidence that
+  the word reads affectionate, not romantic-only.
+- **"Elsku stelpur"** — Icelandic poem/short film ("dear girls"). Same status:
+  title use, harmless, corroborates the register of the word.
+- **Elsku Rut Productions** (Reykjavík film company, Facebook @elskurut) —
+  corporate prefix use of `elsku-` in an unrelated industry; note for
+  completeness, low risk.
