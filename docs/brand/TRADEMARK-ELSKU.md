@@ -87,17 +87,56 @@ Journal → **2-month opposition window** → certificate. Total runway
 12–18 months; non-use vulnerability after 5 years (keep launch evidence:
 this repo, elsku.com, the APK release, screenshots).
 
-## 5. Owner action queue
+## 5. Budget tiers (restructured 2026-12-14 — owner has no filing funds yet)
 
-1. [ ] Create account on iponigeria.fmiti.gov.ng; run the **₦2,500
-       availability search** for "ELSKU" in classes 9, 38, 45 → screenshot
-       the result to me.
-2. [ ] If clear: file the word mark ELSKU in those classes with the §3
-       specification (I'll format it to the portal's fields).
-3. [ ] Diary: opposition window after journal publication; certificate fee
-       when due; 6-month Paris priority deadline for US/EU/UK decisions.
-4. [ ] Phase 2 (budget-dependent): classes 42+35; US/EU/UK nationals with
-       local counsel quoting Paris priority from the NG date.
+Money buys speed and breadth, not the foundation. Tiers unlock in order;
+nothing in a later tier is lost by doing an earlier one well.
+
+### Tier 0 — ₦0, done/doing now
+- [x] **™ notice live** in /legal/terms ("Intellectual property" section):
+      public claim of rights, named owner, "registration proceedings in
+      progress". Free, dated, on a crawled page.
+- [x] **Dated, third-party-verifiable use evidence** already exists: domain
+      registration 2026-12-13 (Verisign record), public repo commit history,
+      GitHub Release android-v1.4.0 (2026-12-14), GSC verification + sitemap
+      submission, Bing Webmaster import, IndexNow submission logs, owner
+      phone screenshots. Keep adding: every release, every press/social
+      post. This is the ammunition against squatters and in any opposition.
+- [ ] Wayback snapshot: owner taps "Save Page Now" at web.archive.org for
+      https://elsku.com/ (10 seconds, free, independent timestamp). Note:
+      the domain's only pre-2026 capture is a 2021 parking page — our
+      evidence chain starts clean with the 2026-12-13 registration.
+- [ ] **Grab the handles** — free squat-prevention on socials: @elskuapp
+      (or @elsku where free) on X, Instagram, TikTok, Facebook, YouTube,
+      LinkedIn, Telegram, WhatsApp Business. Do this week.
+- [ ] **Free monitoring**: Google Alert for "Elsku" and "Elska app"; check
+      app stores quarterly for copycats. Skip the ₦2,500 NIPO search for
+      now — the §1 scan plus these alerts cover the realistic risk.
+- ™ (not ®) everywhere the mark appears in marketing until registered.
+
+### Tier 1 — when ₦16,750 is spare (single class, word mark)
+- File **class 45 first** (online social networking services = the service
+  identity; the class a squatter would weaponise against the platform
+  itself). Class 9 is the close second (the APK; needed for store listings
+  later), then 38.
+- Note the cash profile: ₦16,750 at filing; the ₦11,750 certificate fee
+  only falls due ~12–18 months later, after journal publication + the
+  2-month opposition window. Filing is the only near-term outlay.
+- The **6-month Paris priority window starts at this first filing**, not
+  today — delaying the filing delays the window, it does not burn it.
+- Use the §3 specification verbatim.
+
+### Tier 2 — revenue-funded
+- Classes 9 + 38 (then 42 + 35 if the ads business grows).
+- US/EU/UK nationals with local counsel, each claiming Paris priority from
+  the Tier-1 NG filing date (USPTO requires a US-licensed attorney for
+  foreign-domiciled applicants).
+
+### Diary (any tier)
+- [ ] Opposition window after journal publication.
+- [ ] Certificate fee when due.
+- [ ] Paris priority deadline = Tier-1 filing date + 6 months.
+- [ ] Use-evidence: never stop collecting (non-use vulnerability at 5 yrs).
 
 ## 6. Landmines
 

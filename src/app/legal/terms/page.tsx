@@ -83,6 +83,15 @@ export default function TermsPage() {
         terms, and we will tell you why.
       </p>
 
+      <h2 className="text-base font-bold mt-8 mb-2">Intellectual property</h2>
+      <p>
+        Elsku™, the Elsku name and the Elsku mark are trademarks of Azani John Egbune (trading as
+        Elsku), Abuja, Nigeria. The software, the mark and the content we create are protected by
+        law. You may use the app and share your own content as these terms allow; nothing here
+        gives anyone else the right to use the Elsku name or mark for their own product, service
+        or promotion. Registration proceedings are in progress; this notice states the claim.
+      </p>
+
       <h2 className="text-base font-bold mt-8 mb-2">Liability</h2>
       <p>
         Elsku is provided &quot;as is&quot;. We work hard to keep it available and safe, but we cannot
