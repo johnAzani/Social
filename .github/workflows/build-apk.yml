@@ -56,13 +56,15 @@ jobs:
             echo "Signing secrets found — building a release-signed APK (stable signature across builds)"
             echo "$KORA_KEYSTORE_BASE64" | base64 -d > app/release.p12
             openssl pkcs12 -in app/release.p12 -passin pass:"$KORA_KEYSTORE_PASSWORD" -nokeys -info >/dev/null
+            echo "### Signing cert SHA-256 (for .well-known/assetlinks.json)" >> "$GITHUB_STEP_SUMMARY"
+            keytool -list -keystore app/release.p12 -storetype PKCS12 -storepass "$KORA_KEYSTORE_PASSWORD" -v | grep -i "SHA256:" >> "$GITHUB_STEP_SUMMARY" || true
             KORA_KEYSTORE_B64=1 gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
-            cp app/build/outputs/apk/release/app-release.apk ../Kora-Android.apk
+            cp app/build/outputs/apk/release/app-release.apk ../Elsku-Android.apk
             rm -f app/release.p12
           else
             echo "::warning::ANDROID_KEYSTORE_* secrets not set — building a DEBUG-signed APK. Existing installs will NOT be able to update in place (package conflict)."
             gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
-            cp app/build/outputs/apk/debug/app-debug.apk ../Kora-Android.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../Elsku-Android.apk
           fi
 
       - name: Upload Gradle build log
@@ -90,13 +92,13 @@ jobs:
           echo "APK_VERSION=$(grep -oP 'versionName "\K[^"]+' android-apk/app/build.gradle)" >> "$GITHUB_ENV"
           grep -n 'versionCode\|versionName' android-apk/app/build.gradle
 
-      - name: Publish Kora-Android.apk to GitHub Release
+      - name: Publish Elsku-Android.apk to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: Elsku Android APK
           body: Official Elsku Android APK (auto-built from main).
-          files: Kora-Android.apk
+          files: Elsku-Android.apk
 
       # Versioned release — the web app checks THIS asset is downloadable before it ever
       # shows the "update available" dialog, so users never download a stale APK.
@@ -106,4 +108,4 @@ jobs:
           tag_name: android-v${{ env.APK_VERSION }}
           name: Elsku Android APK ${{ env.APK_VERSION }}
           body: Official Elsku Android APK ${{ env.APK_VERSION }} (auto-built from main).
-          files: Kora-Android.apk
+          files: Elsku-Android.apk

@@ -55,3 +55,13 @@ threaded into `fmtListStamp` and `fmtDateLabel`, with the suite passing its
 pinned `NOW`. Not timezone-dependent, and reproduced identically in a clean
 worktree at base — it predated the Elsku rebrand and was deliberately split
 out of PR #225.
+
+## App Links: assetlinks.json pending the signing fingerprint — OPEN
+
+`AndroidManifest.xml` now carries an `autoVerify` https filter for
+`elsku.com` / `www.elsku.com`, and `build-apk.yml` prints the signing
+certificate's SHA-256 to the run's step summary on every signed build.
+Until that fingerprint is pasted into `public/.well-known/assetlinks.json`
+(package `social.kora.app`), domain verification fails and https links keep
+opening in the browser — the intent filter still routes them correctly when
+the user picks the app. One CI run summary + one small commit closes this.
