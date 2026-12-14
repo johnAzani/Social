@@ -1,18 +1,66 @@
 import type { MetadataRoute } from "next";
 
 import { BRAND_DOMAIN } from "@/lib/brand";
+import { getDb } from "@/lib/db";
 
 /**
- * The sitemap mirrors the robots.txt contract: only the pages a stranger
- * may see are listed. User content stays out of search entirely — see
- * src/app/robots.ts for why share-link surfaces are disallowed instead.
+ * The sitemap mirrors the robots.txt contract, with one deliberate expansion:
+ * genuinely public posts are listed so search engines can discover them
+ * without following share links. "Public" means the same thing everywhere:
+ * not deleted, not attached to a community, author not private and not
+ * suspended. Community-scoped posts and private-account posts are excluded
+ * here AND noindex'd at render time in src/app/post/[id]/page.tsx — the
+ * sitemap gate is for discovery, the noindex gate is for anything that
+ * reaches the page by URL anyway.
  *
- * Keep this list in step with the public routes in src/app/. Anything
- * login-gated or link-secret does not belong here.
+ * Cap: newest 5,000 posts. A single sitemap file may hold 50k URLs; when the
+ * catalogue outgrows 5k this should graduate to a sitemap index (Next supports
+ * returning multiple sitemaps from generateSitemaps) rather than growing one
+ * file indefinitely — crawlers re-fetch big files less eagerly.
+ *
+ * Force-dynamic: the sitemap must reflect the production database at request
+ * time. A build-time snapshot would freeze the post list (and could even bake
+ * in whatever the local build database happened to contain), so this route
+ * renders per request against D1 — cheap, and crawlers fetch sitemaps rarely.
  */
-export default function sitemap(): MetadataRoute.Sitemap {
+export const dynamic = "force-dynamic";
+
+interface PostRow {
+  id: string;
+  created_at: number;
+}
+
+async function publicPostEntries(): Promise<MetadataRoute.Sitemap> {
+  try {
+    const db = await getDb();
+    const rows = await db.all<PostRow>(
+      `SELECT p.id, p.created_at
+       FROM posts p
+       JOIN users u ON u.id = p.author_id
+       WHERE p.is_deleted = 0
+         AND p.community_id IS NULL
+         AND u.is_private = 0
+         AND u.is_suspended = 0
+       ORDER BY p.created_at DESC
+       LIMIT 5000`
+    );
+    return rows.map((row) => ({
+      url: `https://${BRAND_DOMAIN}/post/${row.id}`,
+      // created_at is epoch milliseconds.
+      lastModified: new Date(row.created_at),
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }));
+  } catch {
+    // A sitemap that omits posts still serves the core pages; a sitemap that
+    // 500s serves nobody. Degrade, do not fail.
+    return [];
+  }
+}
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
-  return [
+  const staticEntries: MetadataRoute.Sitemap = [
     {
       url: `https://${BRAND_DOMAIN}/`,
       lastModified: now,
@@ -44,4 +92,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.3,
     },
   ];
+  return [...staticEntries, ...(await publicPostEntries())];
 }
