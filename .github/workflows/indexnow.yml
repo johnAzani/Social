@@ -1,0 +1,25 @@
+name: IndexNow submit
+
+# Pushes the site's URLs to IndexNow (Bing, Yandex, Naver, Seznam) so new
+# content gets crawled in hours instead of weeks. No credentials needed —
+# ownership is proven by the key file hosted at elsku.com/<key>.txt
+# (public/<key>.txt in this repo).
+#
+# Run it after deploying anything newsworthy:
+#   gh workflow run indexnow.yml
+# or from the Actions tab → "IndexNow submit" → Run workflow.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  submit:
+    name: Submit URLs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+      - name: Submit to IndexNow
+        run: node scripts/indexnow.mjs
