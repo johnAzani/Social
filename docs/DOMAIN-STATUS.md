@@ -26,22 +26,36 @@ being true; delete nothing until the item is verifiably closed.
 - `kora-social.tagme-int.workers.dev` remains live as the fallback hostname.
 - `kora.social` still serves the same Worker until the env flip below lands.
 
-## Open dashboard actions (owner-only)
+## Dashboard actions (owner-only) — status 2026-12-14
 
-1. Cloudflare → elsku.com zone → Caching → **Purge Everything** (edge cache
-   still holds the pre-deploy Kora shell; first crawls would snapshot it).
-2. Worker `kora-social` → Settings → Variables → `KORA_PUBLIC_HOST` =
-   `https://elsku.com` (flips generated links + Flutterwave redirect/webhook
-   construction; do it after the purge).
-3. Zone → Rules → Redirect Rules: `www.elsku.com` → `https://elsku.com`
-   preserving path+query, 301 (one canonical host for crawlers).
-4. Google Search Console: Domain property `elsku.com`, verify via TXT record
-   in the Cloudflare zone, Request Indexing on `/`, submit
-   `https://elsku.com/sitemap.xml`. Bing Webmaster Tools optional.
-5. Handles: `@elsku` on X, LinkedIn company page, TikTok (in-app);
+1. **DONE (targeted).** Edge freshness confirmed by live probes after the
+   2026-12-14 deploys; a custom purge of
+   `/.well-known/assetlinks.json` cleared the one poisoned 404 entry.
+   A blanket Purge Everything is no longer required.
+2. **DONE.** Worker `kora-social` → Variables → `KORA_PUBLIC_HOST` =
+   `elsku.com` (bare host, as `PUBLIC_ORIGIN` and the store self-link guard
+   compare hostnames). Screenshot-verified 2026-12-14.
+3. **DONE.** Zone → Rules → Redirect Rules: "www to apex", wildcard
+   `https://www.elsku.com/*` → `https://elsku.com/${1}`, query preserved,
+   301. Verified live: a www navigation settles on the apex.
+4. **DONE (except optional extras).** Search Console Domain property
+   `elsku.com` verified 2026-12-14 via `google-site-verification` TXT record
+   in the zone (keep that record forever); `https://elsku.com/sitemap.xml`
+   submitted, status Success. Optional, not done: Request Indexing on `/`,
+   Bing Webmaster Tools.
+5. **OPEN.** Handles: `@elsku` on X, LinkedIn company page, TikTok (in-app);
    `@elskuapp` on Telegram, Instagram, YouTube (exact `@elsku` squatted on
    those three: a personal Telegram account, an empty YouTube channel, a
    private 0/0 Instagram).
+
+## App Links — VERIFIED LIVE 2026-12-14
+
+`https://elsku.com/.well-known/assetlinks.json` serves the statement for
+package `social.kora.app` with the release signing SHA-256 (sourced from the
+step summary of Build Android APK #13). Served via a next.config rewrite to
+`/api/assetlinks` because OpenNext's asset layer skips dot-directories.
+APK 1.4.0 (`Elsku-Android.apk`, release android-v1.4.0) carries the
+autoVerify filter, the elsku.com origin and the new mark as launcher icon.
 
 ## Search-index posture (repo-side, shipped)
 
