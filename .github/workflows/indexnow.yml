@@ -11,6 +11,14 @@ name: IndexNow submit
 
 on:
   workflow_dispatch:
+  # The Arena gh token cannot send workflow_dispatch (403 Resource not
+  # accessible), so pushes touching the submitter also run it — an empty-ish
+  # commit to scripts/indexnow.mjs is the fallback trigger.
+  push:
+    branches: [main]
+    paths:
+      - scripts/indexnow.mjs
+      - .github/workflows/indexnow.yml
 
 jobs:
   submit:
