@@ -71,7 +71,21 @@ jobs:
             fs.writeFileSync("src/generated/app-update.json", JSON.stringify({ available: ok }) + "\n");
             console.log(`canary available: ${ok} — release assets: [${assets}]`);
             if (!ok) console.log("::warning::release exists but artifact not uploaded yet; canary baked false");
+            // Job summaries ARE readable via the API (runner log blobs are not
+            // from every environment) — leave a forensic trail of exactly what
+            // the Releases API returned and what got baked.
+            const summary = process.env.GITHUB_STEP_SUMMARY;
+            if (summary) {
+              fs.appendFileSync(summary,
+                `## APK canary bake\n` +
+                `- tag: \`${rel.tag_name}\` (wanted \`${want}\`)\n` +
+                `- release id: ${rel.id}, published: ${rel.published_at}\n` +
+                `- assets: ${assets || "(none)"}\n` +
+                `- **baked available: ${ok}**\n`);
+            }
           ' "$WANT"
+          echo "--- src/generated/app-update.json after bake:"
+          cat src/generated/app-update.json
 
       - name: Set up Node
         uses: actions/setup-node@v7.2.0
