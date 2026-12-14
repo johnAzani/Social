@@ -93,9 +93,11 @@ export default function ApkUpdateDialog() {
 
   const startUpdate = () => {
     setLoading(true);
-    // WebView opens this in the system browser (GitHub isn't an in-app host),
-    // which downloads the APK and then offers the install prompt.
-    window.location.href = update.downloadUrl;
+    // Navigate in-app to the designed update page (elsku.com/update): the
+    // WebView keeps elsku.com hosts in-app, so the user stays inside Elsku,
+    // sees what's new and the install steps, and downloads the signed APK
+    // from there — never a raw GitHub release page.
+    window.location.href = "/update";
   };
 
   return (
