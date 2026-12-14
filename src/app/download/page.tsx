@@ -60,9 +60,7 @@ export default function DownloadPage() {
             <ArrowLeft className="w-4 h-4" /> Back to Elsku
           </Link>
           <div className="flex items-center gap-2 font-black">
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
-              K
-            </span>
+            <img src="/icons/icon-192.png" alt="" aria-hidden="true" className="w-7 h-7 rounded-lg" />
             <span>Elsku for Android</span>
           </div>
         </div>
