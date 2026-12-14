@@ -10,6 +10,7 @@ interface PostRow {
   id: string;
   content: string;
   media_url: string | null;
+  media_mime: string | null;
   media_type: string | null;
   created_at: number;
   community_id: string | null;
@@ -37,7 +38,7 @@ async function getPostById(id: string): Promise<PostRow | null> {
   try {
     const db = await getDb();
     const row = await db.get<PostRow>(
-      `SELECT p.id, p.content, p.media_url, p.media_type, p.created_at, p.community_id,
+      `SELECT p.id, p.content, p.media_url, p.media_mime, p.created_at, p.community_id,
               u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar,
               u.is_private as author_is_private, u.is_suspended as author_is_suspended
        FROM posts p
@@ -45,7 +46,12 @@ async function getPostById(id: string): Promise<PostRow | null> {
        WHERE p.id = ?`,
       id
     );
-    return row || null;
+    if (!row) return null;
+    // The schema stores media_mime (e.g. "video/mp4"); the render layer below
+    // speaks media_type ("video" | anything else). Translate at the boundary —
+    // the old query selected a phantom p.media_type column and threw on every
+    // request, which the catch below silently turned into "Post not found".
+    return { ...row, media_type: row.media_mime?.startsWith("video/") ? "video" : row.media_mime ? "image" : null };
   } catch {
     return null;
   }
