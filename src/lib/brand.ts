@@ -23,6 +23,16 @@ export const BRAND_DOMAIN = "elsku.com";
 export const BRAND_SLUG = BRAND_NAME.toLowerCase();
 
 /**
+ * The canonical public origin every crawler-facing URL is built from
+ * (share cards, og:url, og:image, absolute links).
+ *
+ * Production sets `KORA_PUBLIC_HOST` (bare host, no scheme) on the Worker;
+ * the brand domain is the default everywhere else, so a missing env var can
+ * never silently resurrect a legacy origin in scraped metadata again.
+ */
+export const PUBLIC_ORIGIN = `https://${(process.env.KORA_PUBLIC_HOST || BRAND_DOMAIN).replace(/\/+$/, "")}`;
+
+/**
  * Identifiers that intentionally keep the pre-rebrand "kora" spelling.
  *
  * Each entry is a contract with something outside this repository — a store

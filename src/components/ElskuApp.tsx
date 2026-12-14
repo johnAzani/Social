@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
-import { BRAND_NAME } from "@/lib/brand";
+import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 import { MAX_AD_AUDIO_SECONDS, MAX_AD_VIDEO_SECONDS, maxAdSecondsFor } from "@/lib/ad-limits";
 import {
   Gift,
@@ -8426,7 +8426,7 @@ export default function ElskuApp() {
 
       {/* Cross-Platform Share Sheet */}
       {sharePost && (() => {
-        const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://kora-social.tagme-int.workers.dev"}/post/${sharePost.id}`;
+        const shareUrl = `${typeof window !== "undefined" ? window.location.origin : PUBLIC_ORIGIN}/post/${sharePost.id}`;
         const snippet = (sharePost.content || `Check out @${sharePost.author_username}'s post on Elsku`).slice(0, 140);
         const shareText = `${snippet}\n\n${shareUrl}`;
         const encUrl = encodeURIComponent(shareUrl);
