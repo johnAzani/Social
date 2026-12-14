@@ -31,6 +31,8 @@ function isIndexable(post: PostRow): boolean {
   return !post.community_id && !post.author_is_private && !post.author_is_suspended;
 }
 
+// Posts are hard-deleted in this schema (DELETE FROM posts), so there is no
+// is_deleted flag to filter on — a row that exists is a live post.
 async function getPostById(id: string): Promise<PostRow | null> {
   try {
     const db = await getDb();
@@ -40,7 +42,7 @@ async function getPostById(id: string): Promise<PostRow | null> {
               u.is_private as author_is_private, u.is_suspended as author_is_suspended
        FROM posts p
        JOIN users u ON u.id = p.author_id
-       WHERE p.id = ? AND p.is_deleted = 0`,
+       WHERE p.id = ?`,
       id
     );
     return row || null;
