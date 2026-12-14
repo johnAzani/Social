@@ -9,6 +9,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Re-deploy after every APK build so the availability canary (below) flips
+  # to true only once the release asset actually exists — closing the race
+  # where the web deploy lands minutes before the APK publish.
+  workflow_run:
+    workflows: ["Build Android APK"]
+    types: [completed]
 
 concurrency:
   group: cloudflare-production
@@ -17,10 +23,40 @@ concurrency:
 jobs:
   deploy:
     name: Build & deploy
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      # The Worker must never probe GitHub at request time (shared Cloudflare
+      # egress IPs get rate-limited / blocked, which silently hid the APK
+      # update dialog). Instead, bake the answer in at deploy-build time from
+      # the runner, where the Actions token gives a healthy API budget.
+      - name: Bake APK availability canary
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p src/generated
+          TAG=$(grep -oP 'tag: "\K[^"]+' src/lib/appConfig.ts)
+          WANT=$(grep -oP 'downloadUrl: "[^"]*/\K[^"]+' src/lib/appConfig.ts)
+          echo "canary: tag=$TAG want=$WANT"
+          if curl -sf -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" -o /tmp/rel.json; then
+            node -e '
+              const fs = require("fs");
+              const rel = JSON.parse(fs.readFileSync("/tmp/rel.json", "utf8"));
+              const want = process.argv[1];
+              const ok = (rel.assets || []).some(a => a.name === want && a.state === "uploaded");
+              fs.writeFileSync("src/generated/app-update.json", JSON.stringify({ available: ok }) + "\n");
+              console.log("canary available:", ok);
+            ' "$WANT"
+          else
+            echo "::warning::GitHub release lookup failed; canary stays unavailable"
+            echo '{ "available": false }' > src/generated/app-update.json
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v7.2.0
