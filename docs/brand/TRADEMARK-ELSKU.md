@@ -20,6 +20,7 @@ search (₦2,500) — aggregator silence is not registry silence.
 | **ELSKA** (word) | India, app. 4918026, registered, valid to 2031 | 3 — non-medicated cream | LOW: unrelated goods. |
 | **"Elska"** (game) | VPlay browser games (common-law use) | 9/41-adjacent — survival action game | LOW: different goods, no registration found. |
 | **Elska Play** (AI companion) | prior analysis (Arena doc 770ad59) | 9/42-adjacent — AI companion app | MEDIUM: closest conceptual neighbour (app, companionship/social framing). No registration surfaced in this scan; re-check USPTO/EUIPO before foreign filings. |
+| **Elska Magazine** | elskamagazine.com (UK, print + digital, established) | 16/41-adjacent — publishing | LOW: different goods/services, but the most established public "ELSKA" brand; surfaced by Google's AI Overview 2026-12-14. Watch-list. |
 | ELEKSIL, ELSKA cosmetics etc. | US/elsewhere | metals, cosmetics | NONE: dissimilar mark or goods. |
 
 **Assessment:** ELSKU is distinctive (invented word, no dictionary meaning),
