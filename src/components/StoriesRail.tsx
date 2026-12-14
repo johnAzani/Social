@@ -136,7 +136,11 @@ export default function StoriesRail({
         {storiesLoading && !hasStories ? (
           <>
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className={`${TILE} animate-pulse bg-zinc-200 dark:bg-zinc-800/80`} aria-hidden="true" />
+              <div
+                key={i}
+                className={`${TILE} animate-pulse bg-zinc-200 dark:bg-zinc-800/80`}
+                {...(i === 0 ? { "aria-label": "Loading statuses" } : { "aria-hidden": true })}
+              />
             ))}
           </>
         ) : null}

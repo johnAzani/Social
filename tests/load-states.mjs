@@ -830,6 +830,7 @@ const RAIL_BASE = {
   storiesFailure: null,
   myStories: [],
   storyGroups: [],
+  seenMap: {},
   onRetry: () => {},
   onMyStatusClick: () => {},
   onOpenCreate: () => {},
@@ -838,7 +839,7 @@ const RAIL_BASE = {
 
 function paintRail(overrides) {
   const html = render(h(StoriesRail, { ...RAIL_BASE, ...overrides }));
-  const ownLabel = html.includes("Add Story") ? "Add Story" : "My Status";
+  const ownLabel = html.includes("Add status") ? "Add status" : "My Status";
   return {
     html,
     own: html.indexOf(ownLabel),
@@ -861,10 +862,13 @@ check("on a cold load the placeholders stand BEHIND the reader's own circle", ()
   assert.equal(cold.rings, 4, "the placeholders are the shape of the rings that are coming");
 });
 
-check("a cold load still offers the upload circle, dashed and first", () => {
+check("a cold load still offers the upload tile, plus-badged and first", () => {
   const cold = paintRail({ storiesLoading: true });
-  assert.ok(cold.html.includes("Add Story"), "no own status yet, so the circle is the upload affordance");
-  assert.ok(cold.html.includes("border-dashed"), "the dashed ring is what marks it as the upload circle");
+  assert.ok(cold.html.includes("Add status"), "no own status yet, so the tile is the upload affordance");
+  assert.ok(
+    cold.html.includes('aria-label="Add to my status"'),
+    "the green plus badge is the upload affordance on the own tile"
+  );
   assert.ok(!cold.retry, "nothing has failed yet");
 });
 
@@ -877,8 +881,9 @@ check("a settled rail is own circle, then other people, in order", () => {
       [railStory("s2", "u3", "chidi_writes", "Chidi")],
     ],
   });
-  const tunde = loaded.html.indexOf("tunde_creates");
-  const chidi = loaded.html.indexOf("chidi_writes");
+  // The tray cards show display names over the preview, not usernames.
+  const tunde = loaded.html.indexOf(">Tunde<");
+  const chidi = loaded.html.indexOf(">Chidi<");
   assert.ok(loaded.own > -1 && loaded.own < tunde && tunde < chidi, "rail order is own circle, then authors in order");
   assert.equal(loaded.placeholders, -1, "nothing is in flight: no placeholders");
   assert.ok(loaded.html.includes("My Status"), "own live statuses turn the circle into My Status");
@@ -892,7 +897,7 @@ check("a refresh over loaded statuses moves nothing and adds nothing", () => {
     storyGroups: [[railStory("s1", "u2", "tunde_creates", "Tunde")]],
   });
   assert.equal(refreshing.placeholders, -1, "a refresh must not stand placeholder rings beside live rings");
-  assert.ok(refreshing.own > -1 && refreshing.own < refreshing.html.indexOf("tunde_creates"));
+  assert.ok(refreshing.own > -1 && refreshing.own < refreshing.html.indexOf(">Tunde<"));
 });
 
 check("a failed cold load says so in the rail instead of pretending", () => {
@@ -900,6 +905,14 @@ check("a failed cold load says so in the rail instead of pretending", () => {
   assert.ok(failed.retry, "a failed load needs a reachable retry");
   assert.equal(failed.placeholders, -1, "a failure is not a load in flight: no placeholders");
   assert.ok(failed.own > -1, "the upload circle survives a failure");
+});
+
+check("watched statuses grey their ring, unseen stays emerald", () => {
+  const groups = [[railStory("s1", "u2", "tunde_creates", "Tunde")]];
+  const seen = paintRail({ hasStories: true, storyGroups: groups, seenMap: { s1: 1 } });
+  assert.ok(seen.html.includes("bg-zinc-500/70"), "a fully watched group's ring is grey");
+  const unseen = paintRail({ hasStories: true, storyGroups: groups, seenMap: {} });
+  assert.ok(unseen.html.includes("bg-emerald-400"), "a group with anything unseen keeps the emerald ring");
 });
 
 check("a settled rail with nobody's statuses is just the one circle", () => {
@@ -968,7 +981,7 @@ check("the status rail is not painted before the viewer is known", () => {
   // pins down: an unknown viewer is never shown a rail that looks empty. If the
   // rail is ever moved outside that guard, its skeleton has to move with it —
   // this check will say so.
-  assert.doesNotMatch(signedInPaint, /Add Story/);
+  assert.doesNotMatch(signedInPaint, /Add status|Add Story/);
   assert.doesNotMatch(signedInPaint, /My Status/);
 });
 
