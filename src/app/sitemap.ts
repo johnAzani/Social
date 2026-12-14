@@ -7,8 +7,9 @@ import { getDb } from "@/lib/db";
  * The sitemap mirrors the robots.txt contract, with one deliberate expansion:
  * genuinely public posts are listed so search engines can discover them
  * without following share links. "Public" means the same thing everywhere:
- * not deleted, not attached to a community, author not private and not
- * suspended. Community-scoped posts and private-account posts are excluded
+ * not attached to a community, author not private and not suspended.
+ * (Posts are hard-deleted in this schema — DELETE FROM posts — so there is
+ * no is_deleted flag to filter on.) Community-scoped posts and private-account posts are excluded
  * here AND noindex'd at render time in src/app/post/[id]/page.tsx — the
  * sitemap gate is for discovery, the noindex gate is for anything that
  * reaches the page by URL anyway.
@@ -37,8 +38,7 @@ async function publicPostEntries(): Promise<MetadataRoute.Sitemap> {
       `SELECT p.id, p.created_at
        FROM posts p
        JOIN users u ON u.id = p.author_id
-       WHERE p.is_deleted = 0
-         AND p.community_id IS NULL
+       WHERE p.community_id IS NULL
          AND u.is_private = 0
          AND u.is_suspended = 0
        ORDER BY p.created_at DESC
