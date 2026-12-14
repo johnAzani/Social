@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "social.kora.app",
+      "sha256_cert_fingerprints": [
+        "9C:89:3E:B5:1A:B6:B1:12:5F:C0:3C:A3:22:AD:9E:E9:E4:3B:2D:DF:40:23:A9:10:3F:49:EA:FB:46:07:49:0F"
+      ]
+    }
+  }
+]
