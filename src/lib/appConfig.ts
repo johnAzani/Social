@@ -8,8 +8,8 @@
 export const APK_UPDATE = {
   versionCode: 5,
   versionName: "1.3.1",
-  tag: "android-v1.3.1",
-  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.3.1/Kora-Android.apk",
+  tag: "android-v1.4.0",
+  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.4.0/Elsku-Android.apk",
   /** Below this versionCode the app must update; between this and latest, update is offered. */
   minSupportedVersionCode: 1,
   /** Shown inside the update dialog as "What's new". Keep honest and short. */

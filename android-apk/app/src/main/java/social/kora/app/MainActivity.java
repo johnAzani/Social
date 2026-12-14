@@ -15,7 +15,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://kora-social.tagme-int.workers.dev";
+    private static final String APP_URL = "https://elsku.com";
     private static final int FILE_CHOOSER_REQ = 1001;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -37,14 +37,14 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", "") + " ElskuApp/" + BuildConfig.VERSION_NAME);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String host = uri.getHost() != null ? uri.getHost() : "";
-                if (host.endsWith("workers.dev") || host.endsWith("google.com") || host.endsWith("googleapis.com") || host.endsWith("flutterwave.com")) {
+                if (host.endsWith("elsku.com") || host.endsWith("workers.dev") || host.endsWith("google.com") || host.endsWith("googleapis.com") || host.endsWith("flutterwave.com")) {
                     return false;
                 }
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
         webView.addJavascriptInterface(new AndroidPushBridge(this), "AndroidPush");
-        if (!handleAuthIntent(getIntent())) {
+        if (!handleAuthIntent(getIntent()) && !handleWebLinkIntent(getIntent())) {
             webView.loadUrl(APP_URL);
         }
     }
@@ -78,7 +78,24 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleAuthIntent(intent);
+        if (!handleAuthIntent(intent)) {
+            handleWebLinkIntent(intent);
+        }
+    }
+
+    /**
+     * App Links: https://elsku.com/... opened from another app, a QR code or a
+     * notification lands here once domain verification (assetlinks.json) succeeds.
+     * Until then the filter still matches, so route the URL either way.
+     */
+    private boolean handleWebLinkIntent(Intent intent) {
+        Uri data = intent != null ? intent.getData() : null;
+        if (data == null || webView == null) return false;
+        if (!"https".equals(data.getScheme())) return false;
+        String host = data.getHost() != null ? data.getHost() : "";
+        if (!host.equals("elsku.com") && !host.equals("www.elsku.com")) return false;
+        webView.loadUrl(data.toString());
+        return true;
     }
 
     /**

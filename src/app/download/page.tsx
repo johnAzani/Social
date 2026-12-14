@@ -10,7 +10,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const APK_DOWNLOAD_URL =
-  "https://github.com/johnAzani/Social/releases/download/android-latest/Kora-Android.apk";
+  "https://github.com/johnAzani/Social/releases/download/android-latest/Elsku-Android.apk";
 
 export default function DownloadPage() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -84,7 +84,7 @@ export default function DownloadPage() {
           <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
             <a
               href={APK_DOWNLOAD_URL}
-              download="Kora-Android.apk"
+              download="Elsku-Android.apk"
               className="flex-1 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg"
             >
               <Download className="w-4 h-4" /> Download Elsku APK (Android)

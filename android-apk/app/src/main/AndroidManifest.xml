@@ -28,6 +28,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="elsku" android:host="auth" android:pathPrefix="/complete" />
             </intent-filter>
+            <!-- App Links: web URLs open in the app once the device verifies
+                 .well-known/assetlinks.json against the signing certificate. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="elsku.com" />
+                <data android:scheme="https" android:host="www.elsku.com" />
+            </intent-filter>
         </activity>
         <service
             android:name=".ElskuMessagingService"

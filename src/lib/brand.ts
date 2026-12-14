@@ -39,8 +39,8 @@ export const FROZEN_IDENTIFIERS = {
   firebaseProject: "kora-69440",
   /** APK signing-key alias (`KORA_KEY_ALIAS`, default `kora`). A different alias means a different signing key, and Android refuses to update across keys. */
   signingKeyAlias: "kora",
-  /** Published release artifact behind the in-app download button. The file at that URL is named `Kora-Android.apk`; renaming the string 404s the button. */
-  apkArtifact: "Kora-Android.apk",
+  /** Published release artifact behind the in-app download button. Renamed to the Elsku name alongside the App Links release (1.4.0); the release assets were renamed in place so the button never 404s. */
+  apkArtifact: "Elsku-Android.apk",
   /** Cloudflare Worker name (`wrangler.jsonc`), Render service name (`render.yaml`) and the live `*.workers.dev` hostname. Renaming creates a second Worker and orphans the deployed one. */
   workerName: "kora-social",
   /** Cloudflare D1 database name. This is the production database. */
