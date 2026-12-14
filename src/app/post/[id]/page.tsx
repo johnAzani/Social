@@ -12,17 +12,32 @@ interface PostRow {
   media_url: string | null;
   media_type: string | null;
   created_at: number;
+  community_id: string | null;
   author_username: string;
   author_name: string;
   author_avatar: string | null;
+  author_is_private: number;
+  author_is_suspended: number;
+}
+
+/**
+ * Search engines may index a post only when it is genuinely public: no
+ * community, author not private, author not suspended. The sitemap lists the
+ * same set; this gate catches URLs crawlers reach by link anyway. Everyone
+ * else gets a meta robots noindex — still shareable, still renderable, just
+ * never served to strangers by Google.
+ */
+function isIndexable(post: PostRow): boolean {
+  return !post.community_id && !post.author_is_private && !post.author_is_suspended;
 }
 
 async function getPostById(id: string): Promise<PostRow | null> {
   try {
     const db = await getDb();
     const row = await db.get<PostRow>(
-      `SELECT p.id, p.content, p.media_url, p.media_type, p.created_at,
-              u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar
+      `SELECT p.id, p.content, p.media_url, p.media_type, p.created_at, p.community_id,
+              u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar,
+              u.is_private as author_is_private, u.is_suspended as author_is_suspended
        FROM posts p
        JOIN users u ON u.id = p.author_id
        WHERE p.id = ? AND p.is_deleted = 0`,
@@ -42,8 +57,11 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     return {
       title: "Post on Elsku",
       description: "Join the conversation on Elsku — your voice, your circle, zero noise.",
+      robots: { index: false, follow: false },
     };
   }
+
+  const indexable = isIndexable(post);
 
   const title = `${post.author_name} (@${post.author_username}) on Elsku`;
   const description = (post.content || "View this post on Elsku").replace(/\s+/g, " ").trim().slice(0, 160);
@@ -57,6 +75,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return {
     title,
     description,
+    alternates: { canonical: `${SITE_URL}/post/${post.id}` },
+    robots: indexable ? { index: true, follow: true } : { index: false, follow: false },
     openGraph: {
       title,
       description,
@@ -148,6 +168,43 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
               </Link>
             </div>
           </article>
+        )}
+        {post && isIndexable(post) && (
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: JSON.stringify({
+                "@context": "https://schema.org",
+                "@type": "SocialMediaPosting",
+                headline: (post.content || "Post on Elsku").replace(/\s+/g, " ").trim().slice(0, 110),
+                text: post.content || undefined,
+                url: `${SITE_URL}/post/${post.id}`,
+                datePublished: new Date(post.created_at).toISOString(),
+                dateCreated: new Date(post.created_at).toISOString(),
+                author: {
+                  "@type": "Person",
+                  name: post.author_name,
+                  alternateName: `@${post.author_username}`,
+                },
+                publisher: {
+                  "@type": "Organization",
+                  name: "Elsku",
+                  url: SITE_URL,
+                  logo: {
+                    "@type": "ImageObject",
+                    url: `${SITE_URL}/icons/icon-512.png`,
+                  },
+                },
+                ...(post.media_url && post.media_type !== "video"
+                  ? {
+                      image: post.media_url.startsWith("http")
+                        ? post.media_url
+                        : `${SITE_URL}${post.media_url}`,
+                    }
+                  : {}),
+              }),
+            }}
+          />
         )}
       </main>
     </div>

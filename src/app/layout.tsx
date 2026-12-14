@@ -17,6 +17,13 @@ export const metadata: Metadata = {
     title: "Elsku — Your voice, your circle, zero noise",
     description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
     url: "/",
+    images: [{ url: "/icons/icon-512.png", width: 512, height: 512, alt: "Elsku app icon" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "Elsku — Your voice, your circle, zero noise",
+    description: "A fast, mobile-first, data-efficient social media platform built for real communities.",
+    images: ["/icons/icon-512.png"],
   },
   manifest: "/manifest.json",
   appleWebApp: {
