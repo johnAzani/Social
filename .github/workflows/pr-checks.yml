@@ -57,6 +57,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Fails fast if the APK version triple (build.gradle / APK_UPDATE /
+      # release tag+artifact) ever drifts again — the 2026-12-14 missing
+      # update-dialog incident was exactly this drift, silent. See
+      # docs/APK-RELEASE-CONTRACT.md.
+      - name: APK release contract
+        run: npm run test:apk-contract
+
       # The server has to be running for the suites to talk to it. `next start`
       # serves the build from the step above; the schema and demo users are
       # created on the first request into an empty KORA_DB_PATH.
