@@ -56,12 +56,13 @@ pinned `NOW`. Not timezone-dependent, and reproduced identically in a clean
 worktree at base — it predated the Elsku rebrand and was deliberately split
 out of PR #225.
 
-## App Links: assetlinks.json pending the signing fingerprint — OPEN
+## App Links: assetlinks.json pending the signing fingerprint — FIXED
 
-`AndroidManifest.xml` now carries an `autoVerify` https filter for
-`elsku.com` / `www.elsku.com`, and `build-apk.yml` prints the signing
-certificate's SHA-256 to the run's step summary on every signed build.
-Until that fingerprint is pasted into `public/.well-known/assetlinks.json`
-(package `social.kora.app`), domain verification fails and https links keep
-opening in the browser — the intent filter still routes them correctly when
-the user picks the app. One CI run summary + one small commit closes this.
+`public/.well-known/assetlinks.json` now carries package `social.kora.app`
+with the release signing certificate SHA-256, taken from the step summary of
+Build Android APK #13 (run 49206073015) — the workflow prints it on every
+signed build via `keytool -list` against the CI-decoded keystore. Devices
+verify the file at install time: installs of 1.4.0+ made after this deploys
+get verified App Links (https://elsku.com/... opens in-app with no chooser);
+already-installed builds re-verify on update or via
+`adb shell pm verify-app-links --re-verify social.kora.app`.
