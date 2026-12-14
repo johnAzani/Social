@@ -114,16 +114,23 @@ nothing in a later tier is lost by doing an earlier one well.
       when wanted); inbound is all handle-signups and partners need.
       Consequence: that personal Gmail is now crown-jewel — 2-step
       verification on it is mandatory, not optional.
-- [ ] **Grab the handles** — free squat-prevention on socials, signup email
-      = hello@elsku.com, profile pic = the mark (icons/icon-512.png), bio:
-      "Elsku — your voice, your circle, zero noise. Fast, light social for
-      real communities. App: elsku.com". Prefer @elsku, fallback @elskuapp
-      (Facebook/YouTube/LinkedIn: "Elsku" / "ElskuApp"). Order: X,
-      Instagram, TikTok, Facebook, YouTube, LinkedIn, Telegram, Threads.
-      Record what was claimed (and which variant) here when done:
-      - [ ] X: ____  - [ ] Instagram: ____  - [ ] TikTok: ____
-      - [ ] Facebook: ____  - [ ] YouTube: ____  - [ ] LinkedIn: ____
-      - [ ] Telegram: ____  - [ ] Threads: ____
+- [x] **Handles claimed (sweep of 2026-12-14)** — signup email
+      hello@elsku.com, avatar = the mark, bio + elsku.com link on each:
+      - [x] X: **@elskuapp** (@elsku is parked by a suspended account —
+            permanently reserved by X; do not chase it)
+      - [x] Instagram: **@elskuapp** (@elsku held by a private 0-post
+            account — watch-list; if it lapses or impersonates, reclaim
+            with the TM paperwork)
+      - [x] Threads: **@elskuapp** (inherited from the IG account)
+      - [x] Telegram: **@elskuapp** (@elsku is a personal account)
+      - [x] LinkedIn: **Elsku** company page (linkedin.com/company/elsku)
+      - [x] TikTok: claimed — exact variant (elsku vs elskuapp) to confirm
+      - [x] YouTube: claimed — exact variant (elsku vs elskuapp) to confirm
+      - [x] Facebook: **Elsku** Page (clean vanity /elsku claimable later
+            once the page ages)
+      Consistency rule now in force: **@elskuapp everywhere a handle is
+      needed**; "Elsku" as display/company name everywhere. Update the two
+      "to confirm" lines when the owner pastes the exact handles.
 - [ ] **Free monitoring**: Google Alert for "Elsku" and "Elska app"; check
       app stores quarterly for copycats. Skip the ₦2,500 NIPO search for
       now — the §1 scan plus these alerts cover the realistic risk.
