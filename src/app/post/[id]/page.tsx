@@ -83,9 +83,7 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
       <header className="sticky top-0 z-20 bg-[#111b21] border-b border-[#222e35]">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2 font-black text-base">
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
-              K
-            </span>
+            <img src="/icons/icon-192.png" alt="" aria-hidden="true" className="w-7 h-7 rounded-lg" />
             <span>Elsku</span>
           </Link>
           <Link

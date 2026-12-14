@@ -4217,9 +4217,7 @@ export default function ElskuApp() {
             }}
             className="flex items-center gap-2 font-black text-lg tracking-tight"
           >
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-sm">
-              K
-            </span>
+            <img src="/icons/icon-192.png" alt="" aria-hidden="true" className="w-8 h-8 rounded-xl" />
             <span>Elsku</span>
           </button>
 
@@ -9452,9 +9450,7 @@ function AuthModal({
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-black text-lg">
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#00a884] to-[#25d366] flex items-center justify-center text-white text-xs">
-              K
-            </span>
+            <img src="/icons/icon-192.png" alt="" aria-hidden="true" className="w-7 h-7 rounded-lg" />
             <span>Elsku</span>
           </div>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
