@@ -43,20 +43,35 @@ jobs:
           TAG=$(grep -oP 'tag: "\K[^"]+' src/lib/appConfig.ts)
           WANT=$(grep -oP 'downloadUrl: "[^"]*/\K[^"]+' src/lib/appConfig.ts)
           echo "canary: tag=$TAG want=$WANT"
-          if curl -sf -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" -o /tmp/rel.json; then
-            node -e '
-              const fs = require("fs");
-              const rel = JSON.parse(fs.readFileSync("/tmp/rel.json", "utf8"));
-              const want = process.argv[1];
-              const ok = (rel.assets || []).some(a => a.name === want && a.state === "uploaded");
-              fs.writeFileSync("src/generated/app-update.json", JSON.stringify({ available: ok }) + "\n");
-              console.log("canary available:", ok);
-            ' "$WANT"
-          else
-            echo "::warning::GitHub release lookup failed; canary stays unavailable"
-            echo '{ "available": false }' > src/generated/app-update.json
+          if [ -z "$TAG" ] || [ -z "$WANT" ]; then
+            echo "::error::canary extraction failed (tag='$TAG' want='$WANT') — appConfig.ts format changed?"
+            exit 1
           fi
+          # Retry the Releases lookup — a single transient failure previously
+          # baked `false` silently and hid the update dialog until the next
+          # deploy. HTTP status is captured so failures are diagnosable.
+          STATUS=0
+          curl -sS --retry 4 --retry-delay 5 --retry-all-errors -w '%{http_code}' \
+              -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+              -o /tmp/rel.json > /tmp/rel.status || STATUS=$?
+          HTTP=$(cat /tmp/rel.status 2>/dev/null || echo 000)
+          echo "canary: curl exit=$STATUS http=$HTTP"
+          if [ "$STATUS" -ne 0 ] || [ "$HTTP" != "200" ]; then
+            echo "::error::GitHub release lookup failed (curl exit=$STATUS http=$HTTP); refusing to bake a stale canary"
+            head -c 400 /tmp/rel.json 2>/dev/null || true
+            exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const rel = JSON.parse(fs.readFileSync("/tmp/rel.json", "utf8"));
+            const want = process.argv[1];
+            const assets = (rel.assets || []).map(a => `${a.name} (${a.state})`).join(", ");
+            const ok = (rel.assets || []).some(a => a.name === want && a.state === "uploaded");
+            fs.writeFileSync("src/generated/app-update.json", JSON.stringify({ available: ok }) + "\n");
+            console.log(`canary available: ${ok} — release assets: [${assets}]`);
+            if (!ok) console.log("::warning::release exists but artifact not uploaded yet; canary baked false");
+          ' "$WANT"
 
       - name: Set up Node
         uses: actions/setup-node@v7.2.0
