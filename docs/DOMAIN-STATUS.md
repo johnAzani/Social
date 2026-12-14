@@ -26,6 +26,12 @@ being true; delete nothing until the item is verifiably closed.
 - `kora-social.tagme-int.workers.dev` remains live as the fallback hostname.
 - `kora.social` still serves the same Worker until the env flip below lands.
 
+## Search & discovery
+
+- See `SEO-STATUS.md` for the full search-engine board (GSC verified +
+  sitemap + priority crawl queue; Bing verified via GSC import + sitemap;
+  IndexNow key + first submission). Update that doc, not this line.
+
 ## Dashboard actions (owner-only) — status 2026-12-14
 
 1. **DONE (targeted).** Edge freshness confirmed by live probes after the
