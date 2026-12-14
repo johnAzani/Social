@@ -467,6 +467,29 @@ export default function ElskuApp() {
   const [storyViewersOpen, setStoryViewersOpen] = useState(false);
   const [storyViewersLoading, setStoryViewersLoading] = useState(false);
   const activeStory = storyFeed[storyIndex] || null;
+  /** Statuses this device has already watched — turns tray rings grey,
+   * WhatsApp-style. Per-device by design (localStorage); the server only
+   * counts views, it does not track who watched what for the ring UI. */
+  const [storySeen, setStorySeen] = useState<Record<string, number>>({});
+  useEffect(() => {
+    try {
+      setStorySeen(JSON.parse(localStorage.getItem("elsku.stories.seen.v1") || "{}"));
+    } catch {
+      // corrupt or blocked storage: rings simply stay emerald
+    }
+  }, []);
+  const markStorySeen = useCallback((id: string) => {
+    setStorySeen((prev) => {
+      if (prev[id]) return prev;
+      const next = { ...prev, [id]: 1 };
+      try {
+        localStorage.setItem("elsku.stories.seen.v1", JSON.stringify(next));
+      } catch {
+        // private mode: in-memory-only seen state is fine
+      }
+      return next;
+    });
+  }, []);
   const [storyModalOpen, setStoryModalOpen] = useState(false);
   const [storeOpen, setStoreOpen] = useState(false);
   const [storeHandle, setStoreHandle] = useState<string | null>(null);
@@ -1424,6 +1447,12 @@ export default function ElskuApp() {
     setStoryIndex(0);
     setShowStoryAd(false);
   }, []);
+
+  // The viewer flipping to a status marks it seen on this device (ring grey).
+  useEffect(() => {
+    if (activeStory) markStorySeen(activeStory.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStory?.id, markStorySeen]);
 
   // Record a view for someone else's status (never count my own view)
   useEffect(() => {
@@ -4548,6 +4577,7 @@ export default function ElskuApp() {
                   storiesFailure={storiesFailure}
                   myStories={myStories}
                   storyGroups={storyGroups}
+                  seenMap={storySeen}
                   onRetry={loadStories}
                   onMyStatusClick={() => {
                     if (myStories.length > 0) openStoryFeed(myStories, myStories.length - 1);

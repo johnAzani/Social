@@ -1,30 +1,35 @@
 /**
- * The statuses rail at the top of the home feed: the reader's own circle, then one
- * circle per other author with a live status.
+ * The statuses tray at the top of the home feed — WhatsApp-style preview
+ * cards (2026-12-14 redesign, owner reference screenshot):
  *
- * Extracted from ElskuApp so the one rule this rail has can be tested directly:
- * **the reader's own circle is a fixed landmark, and the placeholders stand in the
- * slots the incoming rings will occupy — after it, never before it.** Rendered the
- * other way round, a cold load shows four placeholder rings and *then* the "Add
- * Story" circle at position five; when the load resolves the circle jumps back to
- * the front. That jump is the whole reported bug — "the upload status was at the
- * wrong place but went back to the correct place after refreshing" — and it is
- * invisible to any test that only looks at the settled rail, because both states
- * are individually correct. Only the order during the load gives it away.
+ *   [ Add status ]  [ card ] [ card ] [ card ] …
  *
- * The rail is signed-in-only and `me` arrives from an effect, so ElskuApp's server
- * render never contains it; rendering this component is the only way to see the
- * load frame at all.
+ * - The reader's own tile is a fixed landmark, first in every state: plain
+ *   surface, avatar with a green "+" badge, "Add status" / "My Status" label.
+ *   Its position never depends on a network round-trip (the old jump bug).
+ * - Everyone else gets a vertical preview card: the latest status' photo as
+ *   the card background (bg_color surface for text/video statuses), the
+ *   author's avatar top-centre inside a ring — emerald while any status in
+ *   the group is unseen, grey once the reader has watched them all — and the
+ *   author's display name over a bottom scrim.
+ * - Seen/unseen is per-device (localStorage), matching how WhatsApp rings
+ *   behave; the server only counts views.
+ *
+ * Placeholders during load are card-shaped and stand AFTER the reader's tile
+ * for the same reason the old rail's did: a placeholder in front of the one
+ * ring the reader reaches for on every visit makes it jump on resolve.
  */
 import React from "react";
 import { BRAND_NAME } from "@/lib/brand";
-import { Plus } from "lucide-react";
-import { LoadFailed, Skeleton } from "./LoadStates";
+import { Play, Plus } from "lucide-react";
+import { LoadFailed } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
 import type { Story, User } from "./types";
 
+const TILE = "w-[104px] h-[168px] shrink-0 rounded-2xl";
+
 function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" | "lg" }) {
-  const sz = size === "sm" ? "w-8 h-8 text-xs" : size === "lg" ? "w-16 h-16 text-xl" : "w-10 h-10 text-sm";
+  const sz = size === "sm" ? "w-8 h-8 text-xs" : size === "lg" ? "w-14 h-14 text-lg" : "w-10 h-10 text-sm";
   if (url) {
     return <img src={url} alt={name} loading="lazy" decoding="async" className={`${sz} rounded-full object-cover shrink-0 border border-white/10`} />;
   }
@@ -46,6 +51,7 @@ export default function StoriesRail({
   storiesFailure,
   myStories,
   storyGroups,
+  seenMap,
   onRetry,
   onMyStatusClick,
   onOpenCreate,
@@ -54,91 +60,131 @@ export default function StoriesRail({
   me: User;
   cardBg: string;
   storiesLoading: boolean;
-  /** Whether any status has loaded. Gates the placeholders — see below. */
+  /** Whether any status has loaded. Gates the placeholders — see header. */
   hasStories: boolean;
   storiesFailure: NetFailure | null;
-  /** The reader's own live statuses; they live inside their circle, never beside it. */
+  /** The reader's own live statuses; they live inside their tile, never beside it. */
   myStories: Story[];
-  /** Everyone else's statuses, grouped by author, in rail order. */
+  /** Everyone else's statuses, grouped by author, in tray order. */
   storyGroups: Story[][];
+  /** storyId → truthy for statuses this device has already watched (ring goes grey). */
+  seenMap: Record<string, number>;
   onRetry: () => void;
   onMyStatusClick: () => void;
   onOpenCreate: () => void;
   onOpenGroup: (groupIdx: number) => void;
 }) {
   return (
-    <div className={`rounded-2xl border p-3 ${cardBg} space-y-2`}>
+    <div className="space-y-2">
       {storiesFailure && !hasStories ? (
         <LoadFailed variant="inline" reason={storiesFailure} onRetry={onRetry} retrying={storiesLoading} />
       ) : null}
-      <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
-        {/* My Status: my own 24h status lives inside this circle (never as a separate
-            item). First in the rail and first in the markup, in every state: it is
-            the one ring whose position never depends on a network round-trip, and
-            it is the reader's way in to uploading. */}
-        <div className="relative shrink-0">
-          <button onClick={onMyStatusClick} className="flex flex-col items-center gap-1">
-            <div
-              className={
-                myStories.length > 0
-                  ? "p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400"
-                  : "p-0.5 rounded-full border-2 border-dashed border-emerald-500"
-              }
-            >
-              <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
-                {myStories.length > 0 && me ? (
-                  <Avatar name={me.display_name} url={me.avatar_url} size="md" />
-                ) : (
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center bg-emerald-500/10 text-emerald-400">
-                    <Plus className="w-5 h-5" />
-                  </div>
-                )}
+      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1 pt-0.5 px-0.5">
+        {/* My Status tile: first in the tray and first in the markup, in every
+            state — the one tile whose position never depends on the network. */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onMyStatusClick}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onMyStatusClick();
+            }
+          }}
+          className={`${TILE} relative border ${cardBg} flex flex-col items-center cursor-pointer active:scale-[0.98] transition overflow-hidden`}
+        >
+          <div className={`mt-7 ${myStories.length > 0 ? "p-[2.5px] rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400" : ""}`}>
+            {myStories.length > 0 ? (
+              <div className="p-[2px] rounded-full bg-white dark:bg-zinc-950">
+                <Avatar name={me.display_name} url={me.avatar_url} size="lg" />
               </div>
-            </div>
-            <span className="text-[11px] font-medium">
-              {myStories.length > 0 ? "My Status" : "Add Story"}
-            </span>
-          </button>
-          {myStories.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenCreate}
-              aria-label="Add to my status"
-              title="Add to my status"
-              className="absolute bottom-4 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-white ring-2 ring-[#111b21] flex items-center justify-center active:scale-95 transition"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-          )}
+            ) : (
+              <Avatar name={me.display_name} url={me.avatar_url} size="lg" />
+            )}
+          </div>
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label="Add to my status"
+            title="Add to my status"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCreate();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.stopPropagation();
+                e.preventDefault();
+                onOpenCreate();
+              }
+            }}
+            className="absolute top-[86px] left-[70px] w-6 h-6 rounded-full bg-emerald-500 text-white ring-[3px] ring-white dark:ring-zinc-900 flex items-center justify-center cursor-pointer active:scale-95 transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </span>
+          <span className="mt-auto mb-4 px-2 text-center text-[13px] font-semibold leading-tight">
+            {myStories.length > 0 ? "My Status" : "Add status"}
+          </span>
         </div>
 
-        {/* Statuses still arriving: rings the shape of the ones that are coming, so
-            the rail keeps its height instead of collapsing. They stand where the
-            real rings will land — after the reader's own circle — because a
-            placeholder in front of it moves the one thing the reader reaches for
-            on every visit, and puts it back with a jump when the load resolves.
-            Gated on `hasStories`, not on the groups: the groups exclude the
-            reader's own statuses, so somebody whose only status is their own would
-            watch placeholder rings appear on every load and resolve into nothing. */}
+        {/* Statuses still arriving: card-shaped placeholders that keep the
+            tray's height, standing where the real cards will land — after
+            the reader's own tile. Gated on hasStories, not on the groups:
+            somebody whose only status is their own would otherwise watch
+            placeholders appear on every load and resolve into nothing. */}
         {storiesLoading && !hasStories ? (
-          <Skeleton rows={4} shape="avatar" label="Loading statuses" />
+          <>
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className={`${TILE} animate-pulse bg-zinc-200 dark:bg-zinc-800/80`} aria-hidden="true" />
+            ))}
+          </>
         ) : null}
 
-        {/* Everyone else: one circle per author, tap opens that author's statuses in order */}
+        {/* Everyone else: one preview card per author; tap plays that author's
+            statuses in order, then carries on into the next author's. */}
         {storyGroups.map((group, groupIdx) => {
           const st = group[group.length - 1];
+          const unseen = group.some((g) => !seenMap[g.id]);
+          const isImage = Boolean(st.media_url) && st.media_mime?.startsWith("image/");
+          const isVideo = Boolean(st.media_url) && st.media_mime?.startsWith("video/");
           return (
             <button
               key={st.author_id}
               onClick={() => onOpenGroup(groupIdx)}
-              className="flex flex-col items-center gap-1 shrink-0"
+              className={`${TILE} relative overflow-hidden border border-black/5 dark:border-white/5 active:scale-[0.98] transition`}
             >
-              <div className="p-0.5 rounded-full bg-gradient-to-tr from-emerald-500 via-teal-500 to-amber-400">
-                <div className={`p-0.5 rounded-full ${"bg-white dark:bg-zinc-950"}`}>
-                  <Avatar name={st.author_name} url={st.author_avatar} size="md" />
+              {isImage ? (
+                <img
+                  src={st.media_url}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              ) : (
+                <div
+                  className="absolute inset-0"
+                  style={{ backgroundColor: st.bg_color || "#00a884" }}
+                />
+              )}
+              {isVideo ? (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <Play className="w-8 h-8 text-white/80 fill-white/30" />
+                </div>
+              ) : null}
+              {/* scrim: darkens the photo so the ring and name stay legible */}
+              <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/10 to-black/80" />
+              <div className="absolute top-3 inset-x-0 flex justify-center">
+                <div className={`p-[2.5px] rounded-full ${unseen ? "bg-emerald-400" : "bg-zinc-500/70"}`}>
+                  <div className="p-[2px] rounded-full bg-[#0b141a]">
+                    <Avatar name={st.author_name} url={st.author_avatar} size="lg" />
+                  </div>
                 </div>
               </div>
-              <span className="text-[11px] max-w-[60px] truncate">{st.author_username}</span>
+              <div className="absolute bottom-2 inset-x-1.5 text-center text-white text-[13px] font-bold leading-tight line-clamp-2 drop-shadow-md">
+                {st.author_name}
+              </div>
             </button>
           );
         })}
