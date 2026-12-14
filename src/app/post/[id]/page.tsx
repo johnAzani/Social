@@ -2,8 +2,9 @@ import React from "react";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { getDb } from "@/lib/db";
+import { PUBLIC_ORIGIN } from "@/lib/brand";
 
-const SITE_URL = "https://kora-social.tagme-int.workers.dev";
+const SITE_URL = PUBLIC_ORIGIN;
 
 interface PostRow {
   id: string;

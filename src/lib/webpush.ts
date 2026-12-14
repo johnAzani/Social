@@ -1,4 +1,5 @@
 import { getCloudflareBindings, getDb } from "./db";
+import { BRAND_DOMAIN } from "./brand";
 import { parseSecretJson } from "./secret";
 import { logPushEvent, type PushConfigStatus } from "./pushLog";
 
@@ -70,7 +71,7 @@ async function buildVapidJwt(endpoint: string, vapid: { publicKey: string; priva
     const audience = new URL(endpoint).origin;
     const now = Math.floor(Date.now() / 1000);
     const header = { alg: "ES256", typ: "JWT" };
-    const claims = { aud: audience, exp: now + 12 * 3600, sub: "mailto:elsku@tagme-int.workers.dev" };
+    const claims = { aud: audience, exp: now + 12 * 3600, sub: `mailto:elsku@${BRAND_DOMAIN}` };
     const enc = new TextEncoder();
     const unsigned = `${bytesToBase64Url(enc.encode(JSON.stringify(header)))}.${bytesToBase64Url(enc.encode(JSON.stringify(claims)))}`;
     const key = await subtle.importKey(
