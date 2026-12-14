@@ -7,6 +7,12 @@ android {
     namespace 'social.kora.app'
     compileSdk 34
 
+    // AGP 8 stopped generating BuildConfig by default; MainActivity reads
+    // BuildConfig.VERSION_NAME for the ElskuApp/<version> user-agent token.
+    buildFeatures {
+        buildConfig true
+    }
+
     // Release signing is active only when the CI decodes a keystore from GitHub
     // Actions secrets (KORA_KEYSTORE_B64). Otherwise the workflow builds a debug APK
     // exactly as before. Never commit the keystore itself — see .gitignore.
