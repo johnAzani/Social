@@ -748,6 +748,8 @@ export default function ElskuApp() {
   const [profileFailure, setProfileFailure] = useState<NetFailure | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [profilePostsFailure, setProfilePostsFailure] = useState<NetFailure | null>(null);
+  /** Which profile list is on screen: their posts, or what they reposted. */
+  const [profileTab, setProfileTab] = useState<"posts" | "reposts">("posts");
   /**
    * Which username the profile knowledge on screen actually belongs to.
    *
@@ -2110,7 +2112,7 @@ export default function ElskuApp() {
     }
   }, []);
 
-  const loadProfile = useCallback(async (username: string) => {
+  const loadProfile = useCallback(async (username: string, postsTab: "posts" | "reposts" = "posts") => {
     const reqId = ++profileReqIdRef.current;
     setProfileLoading(true);
     setProfileFailure(null);
@@ -2131,7 +2133,9 @@ export default function ElskuApp() {
       // timing out should not take the other's content down with it.
       const [profile, posts] = await Promise.allSettled([
         fetchWithTimeout(`/api/users/${encodeURIComponent(username)}`),
-        fetchWithTimeout(`/api/feed?username=${encodeURIComponent(username)}`),
+        fetchWithTimeout(
+          `/api/feed?username=${encodeURIComponent(username)}${postsTab === "reposts" ? "&tab=reposts" : ""}`
+        ),
       ]);
 
       if (reqId !== profileReqIdRef.current) return;
@@ -2167,7 +2171,10 @@ export default function ElskuApp() {
       if (reqId === profileReqIdRef.current) {
         setProfileLoading(false);
         // The load for this username has finished, whatever it found. Only now may
-        // the view say "ready" or "missing" about it.
+        // the view say "ready" or "missing" about it. Deliberately username-only
+        // (no tab suffix): `targetPhase` compares this against `profileUsername`,
+        // and a composite would leave every profile stuck in its loading phase.
+        // A Posts↔Reposts switch clears `profilePosts` in the tab handler itself.
         profileLoadedForRef.current = username;
         setProfileLoadedFor(username);
       }
@@ -3103,11 +3110,17 @@ export default function ElskuApp() {
     } else if (view === "messages") {
       void loadConversations();
     } else if (view === "profile" && profileUsername) {
-      void loadProfile(profileUsername);
+      void loadProfile(profileUsername, profileTab);
     } else if (view === "admin") {
       void loadAdmin();
     }
-  }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, profileUsername, loadAdmin]);
+  }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, profileUsername, profileTab, loadAdmin]);
+
+  // A different person always starts on their Posts tab — walking into a
+  // stranger's profile mid-Reposts would show the wrong list under their name.
+  useEffect(() => {
+    setProfileTab("posts");
+  }, [profileUsername]);
 
   useEffect(() => {
     if (me?.id) {
@@ -3754,11 +3767,38 @@ export default function ElskuApp() {
       setProfilePosts(patchList);
     }
 
-    const res = await fetch(`/api/posts/${postId}/interact`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, optionId }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`/api/posts/${postId}/interact`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, optionId }),
+      });
+    } catch {
+      // The optimistic patch above already moved the UI; without a rollback a
+      // dropped request would leave the button claiming a state the server
+      // never recorded — the tap looks like it worked, then silently unworks
+      // on the next reload.
+      setPosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+      setProfilePosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+      if (action === "repost") showToast("Repost failed — check your connection");
+      return;
+    }
+    if (!res.ok && action !== "vote") {
+      setPosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+      setProfilePosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+      if (action === "repost") {
+        const msg = await res.json().catch(() => null);
+        showToast(typeof msg?.error === "string" ? msg.error : "Repost failed — try again");
+      }
+      return;
+    }
+    if (res.ok && action === "repost") {
+      // Say what the tap actually did: the post now travels to followers, and
+      // it is listed on the reposter's profile Reposts tab.
+      const nowReposted = await res.json().then((d) => Boolean(d?.active)).catch(() => true);
+      showToast(nowReposted ? "Reposted to your followers" : "Repost removed");
+    }
     if (res.ok && action === "vote") {
       void loadFeed();
       if (view === "profile" && profileUsername) void loadProfile(profileUsername);
@@ -3862,6 +3902,17 @@ export default function ElskuApp() {
 
   const renderPostCard = (post: Post) => (
     <article key={post.id} className={`post-card-opt rounded-2xl border p-4 transition ${cardBg}`}>
+      {post.repost_by_name ? (
+        <button
+          onClick={() => post.repost_by_username && openProfile(post.repost_by_username)}
+          className={`flex items-center gap-1.5 text-xs ${subtleText} hover:text-emerald-400 transition mb-1.5`}
+        >
+          <Repeat2 className="w-3.5 h-3.5" />
+          <span className="font-medium truncate">
+            {me && post.repost_by_username === me.username ? "You" : post.repost_by_name} reposted
+          </span>
+        </button>
+      ) : null}
       <div className="flex items-start justify-between gap-3">
         <button
           onClick={() => openProfile(post.author_username)}
@@ -5383,15 +5434,48 @@ export default function ElskuApp() {
                 </div>
               </div>
 
+              {/* Posts ↔ Reposts: a repost has to be findable on the reposter's
+                  profile, or the tap that made it looks like it did nothing. */}
+              <div className="flex items-center gap-1" role="tablist" aria-label="Profile posts">
+                {(["posts", "reposts"] as const).map((t) => (
+                  <button
+                    key={t}
+                    role="tab"
+                    aria-selected={profileTab === t}
+                    onClick={() => {
+                      if (profileTab === t) return;
+                      // Clear first: the other tab's rows must not linger under
+                      // the new heading while the fetch is in flight.
+                      setProfilePosts([]);
+                      setProfileTab(t);
+                    }}
+                    className={`px-4 py-1.5 rounded-xl text-xs font-semibold transition ${
+                      profileTab === t
+                        ? "bg-emerald-600 text-white"
+                        : `border border-zinc-700 ${subtleText} hover:text-white`
+                    }`}
+                  >
+                    {t === "posts" ? "Posts" : "Reposts"}
+                  </button>
+                ))}
+              </div>
+
               <div className="space-y-3">
                 {profilePostsFailure && profilePosts.length === 0 ? (
                   <LoadFailed
                     variant="inline"
                     reason={profilePostsFailure}
-                    onRetry={profileUsername ? () => void loadProfile(profileUsername) : null}
+                    onRetry={profileUsername ? () => void loadProfile(profileUsername, profileTab) : null}
                   />
                 ) : null}
                 {profilePosts.map(renderPostCard)}
+                {profileTab === "reposts" && !profileLoading && !profilePostsFailure && profilePosts.length === 0 ? (
+                  <div className={`rounded-2xl border border-dashed border-zinc-700 p-6 text-center text-sm ${subtleText}`}>
+                    {profileData && me && profileData.username === me.username
+                      ? "You haven't reposted anything yet. Tap the repost icon on a post to share it with your followers."
+                      : "No reposts yet."}
+                  </div>
+                ) : null}
               </div>
             </div>
           )}

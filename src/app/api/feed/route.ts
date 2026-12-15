@@ -71,7 +71,11 @@ export async function GET(req: Request) {
   )`;
   params.push(me?.id || "", me?.id || "");
 
-  if (authorUsername) {
+  // Not applied on the "reposts" tab: there the username selects WHOSE reposts
+  // to list (resolved to `repostTabOwnerId` below), not who wrote the posts —
+  // a reposted post is by definition somebody else's, so an author filter here
+  // would exclude every row the tab is supposed to show.
+  if (authorUsername && tab !== "reposts") {
     where += " AND u.username = ?";
     params.push(authorUsername.toLowerCase());
   }
@@ -96,14 +100,85 @@ export async function GET(req: Request) {
   }
   if (tab === "following") {
     if (!me) return NextResponse.json({ posts: [] });
-    where += " AND (p.author_id = ? OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?))";
-    params.push(me.id, me.id);
+    // A repost is a promise: "show this to the people who follow me". Until now
+    // the toggle only bumped a counter — the post never left the author's own
+    // audience, so reposting visibly did nothing. This widens the following
+    // clause: a post also qualifies when somebody the viewer follows reposted
+    // it. Every other guard still applies to the ORIGINAL post and its author
+    // (suspension, blocks, mutes, and the privacy clause above), so a repost
+    // can never smuggle a blocked, suspended, or private account's post into a
+    // feed — if the viewer may not see the post itself, widening *how* it
+    // qualified changes nothing.
+    where += ` AND (
+      p.author_id = ?
+      OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+      OR p.id IN (
+        SELECT r.post_id FROM reposts r
+        JOIN follows f2 ON f2.follower_id = ? AND f2.following_id = r.user_id
+        WHERE r.user_id != ?
+      )
+    )`;
+    params.push(me.id, me.id, me.id, me.id);
   }
   if (tab === "bookmarks") {
     if (!me) return NextResponse.json({ posts: [] });
     where += " AND p.id IN (SELECT post_id FROM bookmarks WHERE user_id = ?)";
     params.push(me.id);
   }
+  // Profile "Reposts" tab: everything the profile owner has reposted, newest
+  // repost first. Reposts are public amplifications (like the counter under
+  // every post), so the tab is readable by any visitor — but it is always the
+  // OWNER's list, resolved from `username`, never the viewer's own history
+  // shown under somebody else's name. Every row still passes the privacy,
+  // block, and suspension guards below, so a repost of a private account's
+  // post stays invisible to viewers who may not see that account.
+  let repostTabOwnerId = "";
+  if (tab === "reposts") {
+    if (authorUsername && me && authorUsername.toLowerCase() === me.username.toLowerCase()) {
+      repostTabOwnerId = me.id;
+    } else if (authorUsername) {
+      const owner = await db.get<{ id: string }>(
+        "SELECT id FROM users WHERE lower(username) = ?",
+        authorUsername.toLowerCase()
+      );
+      repostTabOwnerId = owner?.id || "";
+    }
+    if (!repostTabOwnerId) return NextResponse.json({ posts: [] });
+    where += " AND p.id IN (SELECT post_id FROM reposts WHERE user_id = ?)";
+    params.push(repostTabOwnerId);
+  }
+
+  // Whose repost surfaced this row (if any): on the profile "reposts" tab that
+  // is the profile owner's repost; everywhere else it is the most recent repost
+  // by somebody the viewer follows. Attribution never includes the viewer's own
+  // repost on discovery tabs — "You reposted" on your own action adds nothing.
+  //
+  // Resolved in ONE derived table joined in the FROM, not in per-column
+  // correlated subqueries. That is not just cheaper: it keeps the sort key
+  // `COALESCE(ra.repost_at, p.created_at)` free of placeholders, so the keyset
+  // cursor can reuse it in the WHERE without the binding list depending on how
+  // many times the expression happens to appear in the SQL. (An earlier shape
+  // inlined the filter into the key and silently bound two values too many —
+  // D1 rejects that with "Wrong number of parameter bindings", which surfaces
+  // as a 500 on every paginated request.)
+  const repostFilter =
+    tab === "reposts"
+      ? "r.user_id = ?"
+      : me
+        ? `r.user_id != ? AND r.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)`
+        : "0=1";
+  const repostParams: SqlParam[] =
+    tab === "reposts" ? [repostTabOwnerId] : me ? [me.id, me.id] : [];
+  const repostJoin = `LEFT JOIN (
+       SELECT post_id, repost_by_name, repost_by_username, repost_at FROM (
+         SELECT r.post_id, u3.display_name AS repost_by_name, u3.username AS repost_by_username,
+                r.created_at AS repost_at,
+                ROW_NUMBER() OVER (PARTITION BY r.post_id ORDER BY r.created_at DESC) AS rn
+         FROM reposts r JOIN users u3 ON u3.id = r.user_id
+         WHERE ${repostFilter}
+       ) WHERE rn = 1
+     ) ra ON ra.post_id = p.id`;
+
   if (tab === "trending" && range !== "all") {
     const now = Date.now();
     const cutoff =
@@ -116,10 +191,20 @@ export async function GET(req: Request) {
     params.push(cutoff);
   }
 
+  // One sort key for pagination: a reposted post travels at the time it was
+  // reposted (that is when it entered this viewer's world), an original at its
+  // creation time. The keyset cursor below, the SELECT's ORDER BY, and
+  // `cursorFor` all use it, so the (key, id) walk stays strictly monotonic even
+  // when a repost lifts an old post back into the feed. It reads the joined
+  // `ra` table, so it contains no placeholders of its own.
+  const sortKey = "COALESCE(ra.repost_at, p.created_at)";
+
   // Older than the last row the client has: strictly older timestamp, or the same
   // timestamp with a smaller id (ties are broken by id so no row is skipped).
+  // The timestamp is the row's sort key (repost time when a followee's repost
+  // surfaced it, else its creation time) so the walk stays monotonic.
   if (cursor) {
-    where += " AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))";
+    where += ` AND (${sortKey} < ? OR (${sortKey} = ? AND p.id < ?))`;
     params.push(cursor.createdAt, cursor.createdAt, cursor.id);
   }
 
@@ -182,19 +267,20 @@ export async function GET(req: Request) {
               WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment_username,
             (SELECT u2.display_name FROM comments cm JOIN users u2 ON u2.id = cm.author_id
               WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment_name,
-            (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
+            (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count,
+            ra.repost_by_name, ra.repost_by_username, ra.repost_at
      FROM posts p
      JOIN users u ON u.id = p.author_id
      LEFT JOIN communities c ON c.id = p.community_id
+     ${repostJoin}
      WHERE ${where}
-     ORDER BY p.created_at DESC, p.id DESC
+     ORDER BY ${sortKey} DESC, p.id DESC
      LIMIT ?`,
+    // Positional order matters: the attribution join sits in the FROM, so its
+    // parameters come first, then every WHERE clause parameter in the order
+    // the clauses were appended, then the limit.
+    ...repostParams,
     ...params,
-    // Exactly one page. This used to over-fetch `limit * 2` and then throw half
-    // away after ranking, which made those posts unreachable forever once the
-    // feed became paginated: they were newer than the cursor, so the next page
-    // started below them. Ranking now happens inside the page, and the cursor is
-    // the oldest row actually returned.
     limit
   );
 
@@ -475,7 +561,10 @@ export async function GET(req: Request) {
 function cursorFor(posts: Array<Record<string, unknown>>): string | null {
   let oldest: { createdAt: number; id: string } | null = null;
   for (const p of posts) {
-    const createdAt = Number(p.created_at || 0);
+    // The row's sort key, not its raw creation time: a post surfaced by a
+    // followee's repost travels at the repost time (see `sortKey` in GET), and
+    // the next page must start strictly below the key this page ended on.
+    const createdAt = Number(p.repost_at || p.created_at || 0);
     const id = String(p.id || "");
     if (!id || !createdAt) continue;
     if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && id < oldest.id)) {

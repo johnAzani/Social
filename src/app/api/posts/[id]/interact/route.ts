@@ -45,6 +45,25 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       await db.run("DELETE FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
+    // Reposting a private account's post would dangle it in front of followers
+    // who never asked to see that account — and while the feed's privacy clause
+    // would still hide the post itself, the counter and the notification would
+    // leak that it exists. So: a private post can only be reposted by its
+    // author or an accepted follower.
+    const author = await db.get<{ is_private: number | null }>(
+      "SELECT COALESCE(is_private, 0) as is_private FROM users WHERE id = ?",
+      post.author_id
+    );
+    if (Number(author?.is_private || 0) === 1 && post.author_id !== user.id) {
+      const following = await db.get(
+        "SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?",
+        user.id,
+        post.author_id
+      );
+      if (!following) {
+        return NextResponse.json({ error: "This post is from a private account" }, { status: 403 });
+      }
+    }
     await db.run("INSERT OR IGNORE INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)", user.id, id, Date.now());
     const existingNotif = await db.get(
       "SELECT id FROM notifications WHERE user_id = ? AND actor_id = ? AND type = 'repost' AND entity_id = ?",
