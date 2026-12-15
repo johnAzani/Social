@@ -373,6 +373,18 @@ async function run() {
   // 10. Search
   const srch = await api(`/api/search?q=${encodeURIComponent("ElskuTest")}`);
   assert.ok(srch.data.posts.length >= 1, "Search should find new post");
+  // With nothing typed the route must answer with the TRENDING tags: the
+  // Search screen's Topics pane renders exactly those chips, so an empty
+  // search may never come back topic-less.
+  const noQ = await api("/api/search?q=");
+  assert.ok(
+    Array.isArray(noQ.data.hashtags) && noQ.data.hashtags.length > 0,
+    "an empty search must still offer trending topics"
+  );
+  assert.ok(
+    noQ.data.hashtags.every((h) => typeof h.tag === "string" && h.tag && Number(h.post_count) >= 1),
+    "every trending topic carries a tag and a post count"
+  );
 
   // 11. Report & Delete Post
   assert.equal(
