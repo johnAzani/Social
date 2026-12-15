@@ -263,11 +263,33 @@ try {
     assert.match(payload.body, /Push suite says hello/, `body was ${JSON.stringify(payload.body)}`);
   });
   check("payload routes the tap back into the app", () => {
-    assert.equal(payload.url, "/");
     // Per-MESSAGE tag: the tray replaces notifications sharing a tag, so a
     // per-conversation tag collapsed a burst of messages into one alert.
     assert.equal(payload.tag, `elsku-chat-${convId}-${msg.data.message.id}`);
   });
+  check("payload deep-links the tap into the conversation", () => {
+    assert.equal(payload.url, `/?chat=${convId}`, `url was ${JSON.stringify(payload.url)}`);
+  });
+
+  // 6½. Social pushes: deep link to the post, and a per-EVENT tag. A per-type
+  //     tag (`elsku-act-like`) used to make consecutive likes replace each
+  //     other in the tray, and never matched the per-id tag the client's
+  //     activity poll alerts with — so one like rang twice.
+  const post = await api("/api/posts", { method: "POST", body: { content: "Push suite post" } }, recipient.cookie);
+  assert.equal(post.status, 201, `post create failed: ${JSON.stringify(post.data)}`);
+  const beforeLike = deliveries.length;
+  const like = await api(
+    `/api/posts/${post.data.id}/interact`,
+    { method: "POST", body: { action: "like" } },
+    sender.cookie
+  );
+  assert.equal(like.status, 200, `like failed: ${JSON.stringify(like.data)}`);
+  assert.equal(deliveries.length, beforeLike + 1, "a like must push the post's author");
+  const likePayload = JSON.parse(await decryptAes128gcm(deliveries[deliveries.length - 1].body, subscriber));
+  check("like push deep-links to the post", () =>
+    assert.equal(likePayload.url, `/?post=${post.data.id}`, `url was ${JSON.stringify(likePayload.url)}`));
+  check("like push tag is per event, not per type", () =>
+    assert.match(likePayload.tag, /^elsku-act-ntf_/));
 
   // 5. The server-side diagnostics must agree that an attempt happened.
   const status1 = await api("/api/push/status", {}, recipient.cookie);
@@ -288,15 +310,21 @@ try {
   );
   check("second subscription stored", () => assert.equal(countSubscriptions(recipient.id), 2));
 
+  // Relative, not absolute: earlier sections (chat + like pushes) already
+  // delivered to the healthy subscription, and this check is about the dead
+  // endpoint's 410 not taking the healthy one down with it.
+  const healthy201Before = readDeliveryLog(recipient.id).filter((r) => r.status === 201).length;
+  const goneBefore = deliveries.filter((r) => r.path.includes("/push/gone/")).length;
   await api(
     `/api/conversations/${convId}/messages`,
     { method: "POST", body: { content: "Second message, one endpoint is dead" } },
     sender.cookie
   );
   const goneDelivered = deliveries.filter((r) => r.path.includes("/push/gone/"));
-  check("the dead endpoint was attempted", () => assert.equal(goneDelivered.length, 1));
+  check("the dead endpoint was attempted", () => assert.equal(goneDelivered.length, goneBefore + 1));
   check("410 removed the subscription", () => assert.equal(countSubscriptions(recipient.id), 1));
-  check("the healthy subscription survived", () => assert.equal(readDeliveryLog(recipient.id).filter((r) => r.status === 201).length, 2));
+  check("the healthy subscription survived", () =>
+    assert.equal(readDeliveryLog(recipient.id).filter((r) => r.status === 201).length, healthy201Before + 1));
 
   // 7. Conversations/messages are cleaned here; the users themselves go in the
   //    finally block below, so an earlier failure still tidies up.

@@ -72,7 +72,8 @@ export async function POST(req: NextRequest) {
   await db.run(
     `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at)
      VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`,
+     ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh,
+       auth = excluded.auth, created_at = excluded.created_at`,
     newId("psub"),
     user.id,
     endpoint,

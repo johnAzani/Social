@@ -3,6 +3,63 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
 
+/**
+ * One post, in the same shape the feed returns, for deep links: a push or a
+ * copied `/?post=<id>` link must be able to open the thread for a post the
+ * client has never loaded. Privacy mirrors the feed exactly — a private
+ * author's post 404s for viewers who may not see it, rather than leaking.
+ */
+export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await context.params;
+  const db = await getDb();
+  const row = await db.get<Record<string, unknown>>(
+    `SELECT p.*, u.username as author_username, u.display_name as author_name,
+            u.avatar_url as author_avatar, COALESCE(u.is_verified, 0) as author_verified,
+            c.name as community_name, c.slug as community_slug,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
+            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
+            (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
+     FROM posts p
+     JOIN users u ON u.id = p.author_id
+     LEFT JOIN communities c ON c.id = p.community_id
+     WHERE p.id = ? AND u.is_suspended = 0
+       AND (
+         COALESCE(u.is_private, 0) = 0
+         OR p.author_id = ?
+         OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+       )`,
+    id,
+    user.id,
+    user.id
+  );
+  if (!row) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+
+  const [liked, reposted, bookmarked] = await Promise.all([
+    db.get("SELECT 1 as x FROM likes WHERE user_id = ? AND post_id = ?", user.id, id),
+    db.get("SELECT 1 as x FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id),
+    db.get("SELECT 1 as x FROM bookmarks WHERE user_id = ? AND post_id = ?", user.id, id),
+  ]);
+  return NextResponse.json({
+    post: {
+      ...row,
+      liked: Boolean(liked),
+      reposted: Boolean(reposted),
+      bookmarked: Boolean(bookmarked),
+      poll: null,
+      is_following_author: Boolean(
+        await db.get(
+          "SELECT 1 as x FROM follows WHERE follower_id = ? AND following_id = ?",
+          user.id,
+          String(row.author_id || "")
+        )
+      ),
+    },
+  });
+}
+
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

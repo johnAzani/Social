@@ -239,7 +239,12 @@ try {
     assert.equal(payload.android.priority, "high");
     assert.equal(payload.android.notification.channel_id, "elsku_alerts");
   });
-  check("data payload routes the tap into the app", () => assert.equal(payload.data.url, "/"));
+  // A message push deep-links into its conversation; "/" would drop the tap on
+  // the home feed and make the reader hunt for the chat they were told about.
+  check("data payload routes the tap into the conversation", () =>
+    assert.equal(payload.data.url, `/?chat=${convId}`));
+  check("android tray tag is the per-message tag", () =>
+    assert.match(String(payload.android.notification.tag || ""), new RegExp(`^elsku-chat-${convId}-`)));
 
   // 5. Server-side diagnostics must record a successful attempt.
   const status1 = await api("/api/push/status", {}, recipient.cookie);
