@@ -1127,6 +1127,20 @@ check("a chat's failure does not follow the reader into the next chat", () => {
   );
 });
 
+check("a background poll never repaints an empty surface into placeholders", () => {
+  // An empty conversation polled every 3.5s used to flip msgsLoading each
+  // tick, and loadPhase turns (loading, count 0) into a skeleton — so the pane
+  // alternated skeleton / "No messages yet" on a timer: the page looking like
+  // it reloads by itself. Loading now belongs to the FIRST load and to
+  // explicit reloads; the same rule covers the list and the inbox.
+  const msgs = loaderBody(APP, "loadMessages");
+  assert.match(msgs, /if \(switching \|\| opts\?\.force\) setMsgsLoading\(true\)/, "every poll flips the empty pane into a skeleton");
+  const convs = loaderBody(APP, "loadConversations");
+  assert.match(convs, /if \(!convsDidLoadRef\.current \|\| opts\?\.force\) setConvsLoading\(true\)/, "the list poll repaints an empty list");
+  const notifs = loaderBody(APP, "loadNotifications");
+  assert.match(notifs, /if \(!notifInitializedRef\.current\) setNotifLoading\(true\)/, "the inbox poll repaints an empty inbox");
+});
+
 check("the status rail's placeholders are gated on stories, not on other people's", () => {
   // `storyGroups` excludes the reader's own statuses, so somebody whose only status
   // is their own would watch rings appear on every load and resolve into nothing.
