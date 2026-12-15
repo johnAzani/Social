@@ -165,11 +165,19 @@ export async function sendFcmPush(
           body: JSON.stringify({
             message: {
               token: row.token,
-              notification: { title, body },
+              notification: { title, body: body || title },
               data: { url: "/", tag: "elsku-push", ...data },
               android: {
                 priority: "high",
-                notification: { channel_id: "elsku_alerts", sound: "default" },
+                notification: {
+                  channel_id: "elsku_alerts",
+                  sound: "default",
+                  // Same replacement rule as web push and the client's local
+                  // alerts: the tray replaces notifications sharing a tag, so
+                  // the tag must identify the EVENT (per message / per bell
+                  // row), never the conversation or the event type.
+                  tag: String(data.tag || "elsku-push"),
+                },
               },
             },
           }),

@@ -158,13 +158,22 @@ export async function createNotification(params: {
   pushTitle?: string;
   pushBody?: string;
   pushTag?: string;
+  /** Tap destination. Defaults to a per-type deep link (see deepLinkFor). */
+  pushUrl?: string;
 }) {
   if (params.actorId && params.userId === params.actorId) return;
   const db = await getDb();
+  // Minted once, used twice: the bell row and the push tag. The tag used to be
+  // per TYPE (`elsku-act-like`), which meant (a) the tray replaced each like
+  // with the next one — three likes, one alert — and (b) it never matched the
+  // per-notification tag the client's activity poll alerts with, so the same
+  // event raised two alerts when push and the poll both fired. Per-id tags fix
+  // both: every event keeps its tray entry, and push + poll dedupe into one.
+  const ntfId = newId("ntf");
   await db.run(
     `INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, created_at, request_status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    newId("ntf"),
+    ntfId,
     params.userId,
     params.actorId || null,
     params.type,
@@ -175,17 +184,60 @@ export async function createNotification(params: {
   );
   if (!(await shouldPush(params.userId, params.type))) return;
   const pushTitle = params.pushTitle || BRAND_NAME;
-  const pushBody = params.pushBody || params.message;
-  const pushTag = params.pushTag || `${BRAND_SLUG}-act-${params.type}`;
+  const pushBody = params.pushBody || params.message || "New activity on Elsku";
+  const pushTag = params.pushTag || `${BRAND_SLUG}-act-${ntfId}`;
+  // Tapping a notification should land ON the thing, not on the home feed.
+  // Derived per type so every caller gets it for free; a caller that knows
+  // better can pass pushUrl (none needs to today).
+  const pushUrl = params.pushUrl || (await deepLinkFor(params.type, params.entityId || "", params.actorId));
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
-    await sendFcmPush([params.userId], pushTitle, pushBody, { type: params.type, url: "/", tag: pushTag });
+    await sendFcmPush([params.userId], pushTitle, pushBody, { type: params.type, url: pushUrl, tag: pushTag });
   } catch {}
   try {
     const { sendWebPush } = await import("./webpush");
-    await sendWebPush([params.userId], pushTitle, pushBody, { tag: pushTag, url: "/" });
+    await sendWebPush([params.userId], pushTitle, pushBody, { tag: pushTag, url: pushUrl });
   } catch {}
+}
+
+/**
+ * Where a tap on a push should land, derived from the event itself.
+ *
+ * A notification that opens the home feed makes the reader hunt for the thing
+ * they were just told about; the deep link is the difference between "the app
+ * told me" and "the app took me there". The client understands each of these
+ * params on load and over the service-worker click channel (see ElskuApp's
+ * deep-link routing), and every one of them degrades to the home feed if the
+ * target is gone (deleted post, left conversation).
+ */
+async function deepLinkFor(type: string, entityId: string, actorId?: string): Promise<string> {
+  if (!entityId && !(type === "follow" || type === "follow_request")) return "/";
+  if (
+    type === "message" ||
+    type === "group_invite" ||
+    type.startsWith("group_game") ||
+    type.startsWith("group_poll")
+  ) {
+    return entityId ? `/?chat=${entityId}` : "/";
+  }
+  if (type === "like" || type === "repost" || type === "comment") {
+    return entityId ? `/?post=${entityId}` : "/";
+  }
+  if (type.startsWith("event_")) {
+    return entityId ? `/?event=${entityId}` : "/";
+  }
+  if (type === "follow" || type === "follow_request") {
+    if (!actorId) return "/";
+    try {
+      const db = await getDb();
+      const row = await db.get<{ username: string }>("SELECT username FROM users WHERE id = ?", actorId);
+      return row?.username ? `/?u=${row.username}` : "/";
+    } catch {
+      return "/";
+    }
+  }
+  return "/";
 }
 
 /**

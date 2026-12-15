@@ -248,7 +248,13 @@ export async function sendWebPush(
         image: data.image,
       });
       await logPushEvent("web", row.user_id, status, `endpoint=${row.endpoint.split("/")[2] || "unknown"}`);
-      if (status === 404 || status === 410) {
+      // 404/410: the subscription is gone or expired — the spec's own signals.
+      // 401/403: the push service rejects our VAPID auth for this subscription,
+      // which happens after a key rotation or a corrupted auth secret; such a
+      // row can never deliver again, so keeping it only buys a failing request
+      // on every future send. (400 is left alone: that is a malformed request,
+      // i.e. our bug, and deleting good subscriptions would hide it.)
+      if (status === 404 || status === 410 || status === 401 || status === 403) {
         await db.run("DELETE FROM push_subscriptions WHERE id = ?", row.id);
       }
     }

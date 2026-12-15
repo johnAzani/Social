@@ -80,16 +80,76 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// Handle tapping a device notification — focus an open Elsku window or open one at the target URL
+// Handle tapping a device notification — focus an open Elsku window and tell it
+// where the tap meant to go, or open one at the target URL.
+//
+// Two edges this closes: focusing a client without saying anything left the
+// reader on whatever view happened to be open (a chat notification "opening"
+// onto the home feed), and a frozen client made focus() reject, which used to
+// end the handler with no window opened at all.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    (async () => {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        if (!("focus" in client)) continue;
+        try {
+          const focused = await client.focus();
+          try {
+            focused.postMessage({ type: "elsku-notification-click", url: targetUrl });
+          } catch {
+            // Client too old to understand the message: the URL param on the
+            // next load still routes it.
+          }
+          return;
+        } catch {
+          // Frozen or closing client — try the next one instead of giving up.
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
-    })
+      if (self.clients.openWindow) {
+        try {
+          await self.clients.openWindow(targetUrl);
+        } catch {
+          // Nothing left to try; the notification is already dismissed.
+        }
+      }
+    })()
+  );
+});
+
+// The push service may rotate or expire a subscription on its own schedule; the
+// old one then fails silently and push stays dead until the next visit happens
+// to re-subscribe. Re-subscribe immediately so a rotation never costs a missed
+// message.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const cfgRes = await fetch("/api/push/subscribe");
+        if (!cfgRes.ok) return;
+        const cfg = await cfgRes.json();
+        if (!cfg || !cfg.vapidPublicKey) return;
+        const pad = (s) => s.replace(/-/g, "+").replace(/_/g, "/");
+        const raw = atob(pad(cfg.vapidPublicKey));
+        const key = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) key[i] = raw.charCodeAt(i);
+        const subscription = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: key,
+        });
+        const json = subscription.toJSON();
+        if (!json.endpoint || !json.keys) return;
+        await fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+        });
+      } catch {
+        // Best effort: a failed re-subscribe just waits for the next visit.
+      }
+    })()
   );
 });

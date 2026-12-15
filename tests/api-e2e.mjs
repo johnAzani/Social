@@ -135,6 +135,36 @@ async function run() {
   assert.equal(post.status, 201);
   const postId = post.data.id;
 
+  // 5a½. Post deep link: a push or copied /?post=<id> link opens the thread for
+  // a post the client never loaded, and a private author's post 404s for
+  // viewers who may not see it (same rule as the feed).
+  {
+    const one = await api(`/api/posts/${postId}`, {}, cookie);
+    assert.equal(one.status, 200, `post deep link failed: ${JSON.stringify(one.data)}`);
+    assert.equal(one.data.post.id, postId);
+    assert.equal(typeof one.data.post.like_count, "number");
+    const stranger = await googleUser({ username: `stray_${suffix}`, email: `stray_${suffix}@kora.social` });
+    const openPost = await api(`/api/posts/${postId}`, {}, stranger);
+    assert.equal(openPost.status, 200, "a public post is deep-linkable by anyone signed in");
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    db.prepare("UPDATE users SET is_private = 1 WHERE id = ?").run(
+      (await api("/api/auth/me", {}, cookie)).data.user.id
+    );
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    const hidden = await api(`/api/posts/${postId}`, {}, stranger);
+    assert.equal(hidden.status, 404, "a private author's post must not deep-link to a non-follower");
+    const owner = await api(`/api/posts/${postId}`, {}, cookie);
+    assert.equal(owner.status, 200, "the author always deep-links their own post");
+    const db2 = openTestDb();
+    db2.prepare("UPDATE users SET is_private = 0 WHERE id = ?").run(
+      (await api("/api/auth/me", {}, cookie)).data.user.id
+    );
+    db2.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db2.close();
+  }
+
   // 5b. Comments: create, reply, like toggle, edit, delete (owner-only)
   const cRes = await api(`/api/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ content: "E2E comment" }) }, cookie);
   assert.equal(cRes.status, 201, `comment create failed: ${JSON.stringify(cRes.data)}`);

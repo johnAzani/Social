@@ -1586,6 +1586,26 @@ export default function ElskuApp() {
     []
   );
 
+  /**
+   * Client mirror of the server's push deep-link mapping (see deepLinkFor in
+   * lib/auth): a local alert must land where the push for the same event
+   * lands, or the two paths train different expectations of the same tap.
+   */
+  const deepLinkForNotify = (n: NotificationItem): string => {
+    const ent = n.entity_id || "";
+    const t = n.type || "";
+    if (t === "message" || t === "group_invite" || t.startsWith("group_game") || t.startsWith("group_poll")) {
+      return ent ? `/?chat=${ent}` : "/";
+    }
+    if (t === "like" || t === "repost" || t === "comment") return ent ? `/?post=${ent}` : "/";
+    if (t.startsWith("event_")) return ent ? `/?event=${ent}` : "/";
+    if (t === "follow" || t === "follow_request") {
+      const uname = n.actor_username || "";
+      return uname ? `/?u=${uname}` : "/";
+    }
+    return "/";
+  };
+
   // Shared links ( /?poll=<id> | /?quiz=<id> | /?event=<id> ) open the group
   // chat and the right modal once the person is signed in and a member.
   const [chatDeepLink, setChatDeepLink] = useState<{ kind: "poll" | "quiz" | "event"; id: string } | null>(null);
@@ -1950,13 +1970,31 @@ export default function ElskuApp() {
       const list: NotificationItem[] = data.notifications || [];
       if (notifInitializedRef.current) {
         const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
-        if (freshUnread.length > 0) {
-          const newest = freshUnread[0];
+        // Messages are excluded: the chat poll below raises per-message alerts
+        // with the same tags the server push uses, and alerting here as well
+        // would ring twice for one message.
+        const social = freshUnread.filter((n) => n.type !== "message");
+        if (social.length > 8) {
+          // A day away from a busy post: one counted summary, not a wall.
+          const newest = social[0];
           const actor = newest.actor_name || newest.actor_username || "";
-          sendPhoneNotification(actor ? `Elsku · ${actor}` : "Elsku Activity", newest.message, `elsku-act-${newest.id}`, {
-            senderAvatar: newest.actor_avatar || undefined,
-            url: "/",
-          });
+          sendPhoneNotification(
+            actor ? `Elsku · ${actor}` : "Elsku Activity",
+            `${social.length} new notifications · ${newest.message}`,
+            `elsku-act-${newest.id}`,
+            { senderAvatar: newest.actor_avatar || undefined, url: deepLinkForNotify(newest) }
+          );
+        } else {
+          // Oldest first so the tray reads in the order things happened, and
+          // one alert per event — the old code alerted only for the newest of
+          // the batch, so three likes between polls became a single buzz.
+          for (const n of [...social].reverse()) {
+            const actor = n.actor_name || n.actor_username || "";
+            sendPhoneNotification(actor ? `Elsku · ${actor}` : "Elsku Activity", n.message, `elsku-act-${n.id}`, {
+              senderAvatar: n.actor_avatar || undefined,
+              url: deepLinkForNotify(n),
+            });
+          }
         }
       }
       list.forEach((n) => seenNotifIdsRef.current.add(n.id));
@@ -2007,15 +2045,21 @@ export default function ElskuApp() {
                 );
                 if (peekRes.ok) {
                   const peekData = await peekRes.json();
-                  const pending = (peekData.messages || []) as Array<{
+                  const pending = ((peekData.messages || []) as Array<{
                     id: string;
                     content?: string;
                     media_mime?: string;
-                  }>;
+                    sender_name?: string;
+                    created_at?: number;
+                  }>)
+                    // Only what arrived SINCE the previous poll. Without this,
+                    // a still-unread message from an earlier burst would be
+                    // alerted again by every later burst.
+                    .filter((m) => Number(m.created_at || 0) > prevTime);
                   if (pending.length > 0 && pending.length <= 8) {
                     for (const m of pending) {
                       const mime = String(m.media_mime || "");
-                      const preview = m.content
+                      const body = m.content
                         ? String(m.content).slice(0, 140)
                         : mime.startsWith("image/")
                           ? "📷 Photo"
@@ -2024,6 +2068,11 @@ export default function ElskuApp() {
                             : mime.startsWith("audio/")
                               ? "🎤 Voice note"
                               : "Sent you a message";
+                      // In a group the conversation title is the alert title,
+                      // so without the sender's name three members' messages
+                      // are indistinguishable until you open the chat.
+                      const preview =
+                        Number(c.is_group || 0) === 1 && m.sender_name ? `${m.sender_name}: ${body}` : body;
                       sendPhoneNotification(c.peer_name || "New Message", preview, `elsku-chat-${c.id}-${m.id}`, {
                         senderAvatar: c.peer_avatar || undefined,
                         url: "/",
@@ -3906,6 +3955,77 @@ export default function ElskuApp() {
     setView("profile");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me]);
+
+  /**
+   * Where a notification tap lands. Pushes and local alerts carry deep links
+   * (/?chat=<id>, /?post=<id>); this routes them both on a cold load and over
+   * the service worker's click channel when the app is already open — without
+   * the channel, tapping a chat notification on a focused app just sat on
+   * whatever view happened to be open.
+   */
+  const routeNotificationLink = useCallback(
+    async (search: string) => {
+      if (!me) return;
+      const params = new URLSearchParams(search);
+      const chatId = (params.get("chat") || "").trim();
+      if (chatId) {
+        setActiveConvId(chatId);
+        setView("messages");
+        return;
+      }
+      const postId = (params.get("post") || "").trim();
+      if (postId) {
+        try {
+          const res = await fetchWithTimeout(`/api/posts/${encodeURIComponent(postId)}`);
+          if (!res.ok) {
+            showToast("That post is no longer available");
+            return;
+          }
+          const d = await res.json();
+          if (d.post) openComments(d.post);
+        } catch {
+          showToast("Could not open that post");
+        }
+        return;
+      }
+      const uParam = (params.get("u") || "").trim().replace(/^@/, "");
+      if (uParam) {
+        setProfileUsername(uParam);
+        setView("profile");
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [me?.id]
+  );
+
+  // Cold load: one-shot routing of a notification deep link in the address bar.
+  const notifLinkHandledRef = useRef(false);
+  useEffect(() => {
+    if (!me || typeof window === "undefined" || notifLinkHandledRef.current) return;
+    const search = window.location.search;
+    if (!/[?&](chat|post)=/.test(search)) return;
+    notifLinkHandledRef.current = true;
+    void routeNotificationLink(search);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id]);
+
+  // Warm app: the service worker posts the tap target after focusing us.
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    const onMsg = (event: MessageEvent) => {
+      const d = event.data as { type?: string; url?: string } | null;
+      if (!d || d.type !== "elsku-notification-click" || !d.url) return;
+      try {
+        const u = new URL(d.url, window.location.origin);
+        if (u.origin !== window.location.origin) return;
+        void routeNotificationLink(u.search);
+      } catch {
+        // A malformed URL is not worth crashing a click handler over.
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMsg);
+    return () => navigator.serviceWorker.removeEventListener("message", onMsg);
+  }, [routeNotificationLink]);
 
   const startChat = async (username: string) => {
     if (!me) {
