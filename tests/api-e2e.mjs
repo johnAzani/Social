@@ -250,9 +250,11 @@ async function run() {
   const after = rowOf(await api("/api/conversations", {}, cookie));
   assert.equal(after.last_message_read, 1, "the recipient's read cursor must turn my tick blue");
   assert.equal(after.last_message_delivered, 0, "read outranks delivered: one message, one state");
-  // The open chat's poll carries the live headcount, reader included.
+  // The open chat's poll carries the live headcount of the OTHER side. Amara
+  // just opened the chat, so her heartbeat is fresh and she counts — while the
+  // reader never counts themselves, in the pane or in the list.
   const open = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
-  assert.ok(Number(open.data.members_online) >= 1, "the reader's own heartbeat counts them online");
+  assert.ok(Number(open.data.others_online) >= 1, "a peer who just opened the chat must count as online");
 
   // 9b½. Peek: a burst of messages must be enumerable WITHOUT reading them —
   // the chat poll turns each peeked message into its own phone notification,

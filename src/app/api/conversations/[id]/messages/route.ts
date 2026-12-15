@@ -70,14 +70,15 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   const maxReadAt = Number(peerState?.others_read_at || 0);
   const maxSeenAt = Number(peerState?.max_seen_at || 0);
 
-  // How many members are online right now, for the group header's subtitle.
-  // Counting the reader too: the question is "how many of us are here", and the
-  // reader's own heartbeat is what makes the number move when others arrive.
+  // How many OTHER members are online right now, for the group header's
+  // subtitle. The reader is not counted — the list and the header agree on
+  // this, and a lone reader reads "only you online", never a phantom "1".
   const onlineRow = await db.get<{ n: number }>(
     `SELECT COUNT(*) as n FROM conversation_members cm
        JOIN users u ON u.id = cm.user_id
-      WHERE cm.conversation_id = ? AND u.last_seen_at > ?`,
+      WHERE cm.conversation_id = ? AND cm.user_id != ? AND u.last_seen_at > ?`,
     id,
+    user.id,
     Date.now() - ONLINE_WINDOW_MS
   );
 
@@ -133,7 +134,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   return NextResponse.json({
     messages: enriched,
     prev_last_read_at: prevLastReadAt,
-    members_online: Number(onlineRow?.n || 0),
+    others_online: Number(onlineRow?.n || 0),
     typing: typers || [],
   });
 }

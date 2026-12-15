@@ -1411,13 +1411,25 @@ export default function WhatsAppChat({
                   </span>
                 );
                 const statusRing = Number(c.peer_status_unviewed || 0) > 0;
-                // Presence, server-decided: a direct row is online when the peer's
-                // heartbeat is fresh; a group row when at least one member's is.
-                // The count includes the reader, exactly like the open chat's
-                // header, so the list never tells a different story than the pane.
-                const onlineCount = Number(c.members_online || 0);
+                // Presence, server-decided. The dot is a DIRECT-chat affordance:
+                // on a group row it read as "somebody is waiting in there" even
+                // when the only person in there was the reader themselves.
+                const othersOnline = Number(c.others_online || 0);
                 const isGroup = Number(c.is_group || 0) === 1;
-                const online = isGroup ? onlineCount > 0 : Number(c.peer_online || 0) === 1;
+                const online = !isGroup && Number(c.peer_online || 0) === 1;
+                // Live typing in the list: the server sends "Name:mode" pairs for
+                // unexpired heartbeats (a sent message retires them at once); the
+                // row leads with the first typer, like the open chat's header.
+                const firstTyper = (c.typing_names || "").split(",").filter(Boolean)[0] || "";
+                const typerName = firstTyper.split(":")[0] || "";
+                const typerMode = firstTyper.split(":")[1] || "";
+                const listTyping = firstTyper
+                  ? isGroup && typerName
+                    ? `${typerName} is ${typerMode === "recording" ? "recording audio…" : "typing…"}`
+                    : typerMode === "recording"
+                    ? "recording audio…"
+                    : "typing…"
+                  : "";
                 return (
                   <button
                     key={c.id}
@@ -1468,11 +1480,12 @@ export default function WhatsAppChat({
                       )}
                       {/* The green dot sits on the avatar's edge in every variant
                           (photo, initials, status ring) — presence is about the
-                          person, not about which fallback drew their face. */}
+                          person, not about which fallback drew their face.
+                          Direct chats only: groups speak through the count. */}
                       {online && (
                         <span
-                          data-presence={isGroup ? "group-online" : "online"}
-                          title={isGroup ? `${onlineCount} online` : "Online"}
+                          data-presence="online"
+                          title="Online"
                           className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-500 border-2 border-white dark:border-[#0b141a]"
                         />
                       )}
@@ -1481,12 +1494,12 @@ export default function WhatsAppChat({
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 min-w-0">
                           <span className="text-sm font-semibold truncate">{c.peer_name}</span>
-                          {isGroup && onlineCount > 0 && (
-                            /* How many of the group are here right now — the number
-                               the reader asked the list for, in the same green as
-                               the dot on the group's face. */
+                          {isGroup && (
+                            /* How many OTHER members are here right now. Zero of
+                               them means the reader is the only one in the room —
+                               say exactly that, never a phantom "1 online". */
                             <span data-presence="group-count" className="text-[10px] font-bold text-green-500 shrink-0">
-                              {onlineCount} online
+                              {othersOnline > 0 ? `${othersOnline} online` : "Only you online"}
                             </span>
                           )}
                         </span>
@@ -1500,10 +1513,16 @@ export default function WhatsAppChat({
                         )}
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <span className={`text-xs truncate flex items-center gap-1 min-w-0 ${subtle}`}>
+                        <span
+                          className={`text-xs truncate flex items-center gap-1 min-w-0 ${
+                            listTyping ? "text-emerald-400 font-semibold" : subtle
+                          }`}
+                        >
                           {receipt}
-                          {mediaIcon}
-                          <span className="truncate">{preview}</span>
+                          {!listTyping && mediaIcon}
+                          <span className="truncate" data-typing-row={listTyping ? "1" : undefined}>
+                            {listTyping || preview}
+                          </span>
                         </span>
                         {unread > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">
@@ -1577,7 +1596,7 @@ export default function WhatsAppChat({
                       className={`text-[11px] leading-tight truncate ${
                         typingLabel !== "" ||
                         (!activeConv.is_group && Number(activeConv.peer_online || 0) === 1) ||
-                        (activeConv.is_group && Number(membersOnline || 0) > 0)
+                        (activeConv.is_group && membersOnline != null)
                           ? "text-emerald-400 font-semibold"
                           : "text-emerald-100 dark:text-[#8696a0]"
                       }`}
@@ -1588,7 +1607,11 @@ export default function WhatsAppChat({
                         ? typingLabel
                         : activeConv.is_group
                         ? `${activeConv.member_count || 2} members${
-                            membersOnline != null ? ` · ${membersOnline} online` : ""
+                            membersOnline != null
+                              ? membersOnline > 0
+                                ? ` · ${membersOnline} online`
+                                : " · only you online"
+                              : ""
                           }`
                         : Number(activeConv.peer_online || 0) === 1
                         ? "online"
