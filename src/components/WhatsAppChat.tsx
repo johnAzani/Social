@@ -1132,15 +1132,21 @@ export default function WhatsAppChat({
 
   const reactOrDelete = async (messageId: string, action: "react" | "delete", emoji?: string) => {
     if (!activeConvId) return;
-    const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message_id: messageId, action, emoji }),
-    });
-    if (res.ok) {
-      setSelectedMsgId(null);
-      onReloadMessages(activeConvId);
-      onReloadConversations();
+    try {
+      const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId, action, emoji }),
+      });
+      if (res.ok) {
+        setSelectedMsgId(null);
+        onReloadMessages(activeConvId);
+        onReloadConversations();
+      } else {
+        showToast(action === "delete" ? "Could not delete the message" : "Could not update the reaction");
+      }
+    } catch {
+      showToast("Check your connection and try again");
     }
   };
 
@@ -1155,22 +1161,26 @@ export default function WhatsAppChat({
           }
         : { username: targetUsername };
 
-    const res = await fetch("/api/conversations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || "Could not create chat");
-      return;
+    try {
+      const res = await fetch("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok) {
+        showToast(data.error || "Could not create chat");
+        return;
+      }
+      setNewChatModal(null);
+      setTargetUsername("");
+      setGroupTitle("");
+      setGroupMembers("");
+      onReloadConversations();
+      setActiveConvId(data.id || "");
+    } catch {
+      showToast("Check your connection and try again");
     }
-    setNewChatModal(null);
-    setTargetUsername("");
-    setGroupTitle("");
-    setGroupMembers("");
-    onReloadConversations();
-    setActiveConvId(data.id);
   };
 
   const unreadChatsCount = conversations.filter((c) => Number(c.unread_count || 0) > 0).length;
