@@ -203,6 +203,26 @@ async function run() {
   const msg = await api(`/api/conversations/${cnv.data.id}/messages`, { method: "POST", body: JSON.stringify({ content: "Hey Amara!" }) }, cookie);
   assert.equal(msg.status, 201);
 
+  // 9a. Long messages: the ceiling is explicit, never a silent slice. The route
+  // used to cut bodies at 2,000 characters without a word — the tail of a long
+  // message simply vanished mid-sentence.
+  {
+    const whole = await api(
+      `/api/conversations/${cnv.data.id}/messages`,
+      { method: "POST", body: JSON.stringify({ content: "x".repeat(3000) }) },
+      cookie
+    );
+    assert.equal(whole.status, 201, `a 3,000-character message must send: ${JSON.stringify(whole.data)}`);
+    assert.equal(String(whole.data.message?.content || "").length, 3000, "the tail of a long message was eaten");
+    const over = await api(
+      `/api/conversations/${cnv.data.id}/messages`,
+      { method: "POST", body: JSON.stringify({ content: "y".repeat(4001) }) },
+      cookie
+    );
+    assert.equal(over.status, 400, "an over-long message must be refused, not truncated");
+    assert.match(String(over.data.error || ""), /limit is 4,000/, "the refusal must state the ceiling");
+  }
+
   // 9b. Chat-list receipts: my row heads with my message, sent-but-unread until the
   // recipient's read cursor passes it (GET on the messages advances it), then read.
   const rowOf = (list) => list.data.conversations.find((x) => x.id === cnv.data.id);

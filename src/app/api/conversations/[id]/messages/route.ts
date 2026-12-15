@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
+import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 import { logEvent } from "@/lib/analytics";
 import { BRAND_SLUG } from "@/lib/brand";
 
@@ -161,7 +162,15 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   }
 
   const body = await req.json();
-  const content = String(body.content || "").trim().slice(0, 2000);
+  const content = String(body.content || "").trim();
+  if (content.length > MAX_CONTENT_CHARS) {
+    // This route used to cut bodies at two thousand characters in silence: a
+    // three-thousand-character message lost its last third mid-sentence with no
+    // warning anywhere. A limit
+    // is fine — bubbles clamp at six lines behind "See more" — but it must refuse
+    // loudly, and the composer keeps the draft for trimming or splitting.
+    return NextResponse.json({ error: tooLongError(content.length) }, { status: 400 });
+  }
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const replyToId = body.reply_to_id ? String(body.reply_to_id) : null;
