@@ -128,4 +128,130 @@ const bIds = new Set((p2b.data.posts || []).map((p) => p.id));
 assert.equal(bIds.size, (p2.data.posts || []).length, "no duplicate rows within one page");
 console.log(`repeat of page 2 → ${bIds.size} unique ids (expected ${(p2.data.posts || []).length})`);
 
+// ── Repost distribution ─────────────────────────────────────────────────────
+// A repost used to bump a counter and nothing else: the post never left the
+// author's own audience, so tapping repost visibly did nothing. These checks
+// pin the contract: a repost puts the post into the reposter's followers'
+// Following feed with attribution, an undo takes it back out, the profile
+// Reposts tab lists it, and privacy/block/suspension guards still win.
+console.log("\n== repost distribution ==");
+{
+  const mkPost = (authorId, text) => {
+    const db = open();
+    const now = Date.now();
+    const id = `pst_${crypto.randomBytes(6).toString("hex")}`;
+    db.prepare(
+      "INSERT INTO posts (id, author_id, content, post_type, created_at, updated_at) VALUES (?, ?, ?, 'text', ?, ?)"
+    ).run(id, authorId, text, now, now);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    return id;
+  };
+  const follow = (followerId, followingId) => {
+    const db = open();
+    db.prepare(
+      "INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)"
+    ).run(followerId, followingId, Date.now());
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  };
+  const findPost = (posts, id) => (posts || []).find((p) => p.id === id);
+
+  const alice = await mkUser(`rp_a_${sfx}`); // original author (nobody follows her)
+  const bob = await mkUser(`rp_b_${sfx}`); // reposter
+  const cara = await mkUser(`rp_c_${sfx}`); // follows bob only
+  follow(cara.id, bob.id);
+
+  // 1. Before any repost: cara's Following feed does not contain alice's post.
+  const pre = await api("/api/feed?tab=following&limit=50", {}, cara.cookie);
+  assert.equal(pre.status, 200);
+  const postId = mkPost(alice.id, `repost me ${sfx}`);
+  assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
+    "an unfollowed author's post must not be in the Following feed before a repost");
+
+  // 2. Bob reposts it → it appears in cara's Following feed, attributed to bob.
+  const rp = await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, bob.cookie);
+  assert.equal(rp.status, 200);
+  assert.equal(rp.data.active, true, "repost toggle must activate");
+  const after = await api("/api/feed?tab=following&limit=50", {}, cara.cookie);
+  const surfaced = findPost(after.data.posts, postId);
+  assert.ok(surfaced, "a followee's repost must put the post in the Following feed");
+  assert.equal(surfaced.repost_by_username, bob.name, "the card must say who reposted it");
+  assert.ok(surfaced.repost_by_name, "attribution needs a display name");
+  assert.ok(Number(surfaced.repost_at) > 0, "attribution needs the repost time");
+  assert.equal(surfaced.author_username, alice.name, "the post itself still belongs to its author");
+  assert.ok(Number(surfaced.repost_count) >= 1, "repost_count must reflect the repost");
+
+  // 3. The author gets a notification about the repost.
+  const notif = await api("/api/notifications", {}, alice.cookie);
+  assert.ok(
+    (notif.data.notifications || []).some((n) => n.type === "repost" && n.entity_id === postId),
+    "the author must be notified about the repost"
+  );
+
+  // 4. Bob's profile Reposts tab lists it — asked by bob himself and by cara
+  //    (reposts are public, but the tab is always the OWNER's list); his Posts
+  //    tab does not contain it, since a repost is not an original.
+  const bobReposts = await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`, {}, bob.cookie);
+  assert.ok(findPost(bobReposts.data.posts, postId), "the Reposts tab must list what the account reposted");
+  const crossView = await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`, {}, cara.cookie);
+  const xrow = findPost(crossView.data.posts, postId);
+  assert.ok(xrow, "another visitor sees the profile owner's reposts too");
+  assert.equal(xrow.repost_by_username, bob.name, "attribution on the tab is the owner's repost, never the viewer's");
+  const bobPosts = await api(`/api/feed?username=${bob.name}&limit=50`, {}, cara.cookie);
+  assert.ok(!findPost(bobPosts.data.posts, postId), "a repost is not an original post on the profile");
+  const anon = await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`);
+  assert.ok(findPost(anon.data.posts, postId), "signed out, the public Reposts tab still lists the owner's reposts");
+
+  // 5. Undo → the post leaves cara's Following feed and bob's Reposts tab.
+  const un = await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, bob.cookie);
+  assert.equal(un.data.active, false, "second tap must undo the repost");
+  assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
+    "an undone repost must stop distributing");
+  assert.ok(!findPost((await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`, {}, cara.cookie)).data.posts, postId),
+    "an undone repost must leave the Reposts tab");
+
+  // 6. Blocked author: bob reposts again, cara blocks alice → post hidden even
+  //    though a followee reposted it.
+  await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, bob.cookie);
+  const block = await api(`/api/users/${alice.name}/block`, { method: "POST" }, cara.cookie);
+  assert.equal(block.status, 200, `block failed: ${JSON.stringify(block.data)}`);
+  assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
+    "a repost must never surface a blocked account's post");
+  await api(`/api/users/${alice.name}/block`, { method: "POST" }, cara.cookie); // unblock
+
+  // 7. Private author: dave (private, cara does not follow him) posts; bob
+  //    reposting it must be refused, and even a forced row must not surface.
+  const dave = await mkUser(`rp_d_${sfx}`);
+  {
+    const db = open();
+    db.prepare("UPDATE users SET is_private = 1 WHERE id = ?").run(dave.id);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  const privPost = mkPost(dave.id, `private ${sfx}`);
+  const refused = await api(`/api/posts/${privPost}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, bob.cookie);
+  assert.equal(refused.status, 403, "reposting a private account's post (not a follower) must be refused");
+  // A follower of dave MAY repost it, but it still only reaches viewers allowed
+  // to see dave's posts — cara follows bob, not dave, so she sees nothing.
+  const erin = await mkUser(`rp_e_${sfx}`);
+  follow(erin.id, dave.id);
+  const allowed = await api(`/api/posts/${privPost}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, erin.cookie);
+  assert.equal(allowed.status, 200, "an accepted follower may repost a private post");
+  assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, privPost),
+    "a repost must never leak a private account's post to a viewer who may not see it");
+
+  // 8. Suspended author: a followee's repost must not resurrect a suspended
+  //    account's post.
+  {
+    const db = open();
+    db.prepare("UPDATE users SET is_suspended = 1 WHERE id = ?").run(alice.id);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
+    "a repost must never surface a suspended account's post");
+  console.log("distribution, attribution, undo, profile tab, block/private/suspension guards → ok");
+}
+
 console.log("\nFEED PAGINATION VERIFIED");

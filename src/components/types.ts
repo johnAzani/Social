@@ -107,6 +107,10 @@ export interface Post {
   liked: boolean;
   reposted: boolean;
   bookmarked: boolean;
+  /** Whose repost surfaced this card in the viewer's feed (null for originals). */
+  repost_by_name?: string | null;
+  repost_by_username?: string | null;
+  repost_at?: number | null;
   recent_likers?: string[];
   is_following_author: boolean;
   poll: Poll | null;
