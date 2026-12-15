@@ -2228,7 +2228,7 @@ export default function ElskuApp() {
         // The poll carries the group's live headcount; between polls the header
         // keeps the last number it was told, and a conversation switch clears it
         // so a stale count can never label the next group.
-        if (typeof data.members_online === "number") setMembersOnline(data.members_online);
+        if (typeof data.others_online === "number") setMembersOnline(data.others_online);
         if (Array.isArray(data.typing)) setPeerTyping(data.typing);
       } else {
         const failure = httpFailure(res.status);
@@ -3290,6 +3290,20 @@ export default function ElskuApp() {
       void loadNotifications();
     }
   }, [me?.id, loadNotifications]);
+
+  // The list's own live beat. Typing heartbeats age out in six seconds and
+  // presence in two minutes, so while the reader is actually looking at Chats
+  // the list refreshes every 4s — the 30s background poll is far too slow to
+  // ever show somebody typing. Other views keep the slow, cheap cadence.
+  useEffect(() => {
+    if (!me || view !== "messages") return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadConversations();
+    }, 4000);
+    return () => {
+      window.clearInterval(t);
+    };
+  }, [me?.id, view, loadConversations]);
 
   // Smart polling for active chat (every 3.5s when tab visible)
   useEffect(() => {

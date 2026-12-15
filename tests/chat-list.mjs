@@ -302,11 +302,11 @@ check("the header counts members and online in one breath", () => {
   );
 });
 
-check("nobody online is an answer too, and it stays muted", () => {
+check("nobody else online says exactly that — 'only you online', in green", () => {
   const html = paintGroup({ membersOnline: 0 });
   assert.ok(
-    html.includes("text-emerald-100 dark:text-[#8696a0]\">2 members · 0 online<"),
-    "zero online must be said, in the muted colour"
+    html.includes("text-emerald-400 font-semibold\">2 members · only you online<"),
+    "zero OTHERS online must read as 'only you online', never a phantom count"
   );
 });
 
@@ -386,7 +386,7 @@ check("presence has one window and one decider: the server", () => {
   // drifting phone could disagree with the list's dot. Now the list route
   // stamps peer_online with the server clock — the same clock that ages the
   // heartbeat — and the client only renders what it was told.
-  assert.match(ROUTE, /import \{ isOnlineAt, ONLINE_WINDOW_MS \} from "@\/lib\/presence"/, "the list route does not ask the shared presence module");
+  assert.match(ROUTE, /import \{ isOnlineAt, ONLINE_WINDOW_MS[^}]*\} from "@\/lib\/presence"/, "the list route does not ask the shared presence module");
   assert.match(ROUTE, /peer_online: isOnlineAt\(/, "peer presence is not server-decided");
   assert.doesNotMatch(WHATSAPP, /diffMs < 2 \* 60 \* 1000/, "a second, private definition of online");
   assert.doesNotMatch(WHATSAPP, /isOnlineAt\(/, "the client still decides 'online' from its own clock");
@@ -406,7 +406,7 @@ check("the typing heartbeat is throttled, sent, and retired by ttl", () => {
 });
 
 check("the poll carries the headcount and the switch clears it", () => {
-  assert.match(ELSKU, /if \(typeof data\.members_online === "number"\) setMembersOnline\(data\.members_online\)/);
+  assert.match(ELSKU, /if \(typeof data\.others_online === "number"\) setMembersOnline\(data\.others_online\)/);
   assert.match(ELSKU, /if \(switching\) setMembersOnline\(null\)/, "a stale count could label the next group");
   assert.match(ELSKU, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
 });
@@ -433,7 +433,8 @@ check("today's row stamps a clock time, older rows a date — on the row itself"
 say("presence: the list shows who is here right now");
 
 check("the list asks the server, not the phone's clock, who is online", () => {
-  assert.match(ROUTE, /as members_online/, "the group headcount never reaches the list");
+  assert.match(ROUTE, /as others_online/, "the group headcount never reaches the list");
+  assert.match(ROUTE, /cm4\.user_id != \?/, "the headcount must not count the reader");
   assert.match(ROUTE, /peer_online: isOnlineAt\(/, "the peer's presence is not server-decided");
   assert.match(ROUTE, /now - ONLINE_WINDOW_MS/, "the headcount must age on the same window as the header");
 });
@@ -454,15 +455,32 @@ check("the dot sits on the photo as well as the initials disc", () => {
   assert.ok(html.includes("/api/media/av1"), "the photo row lost its photo");
 });
 
-check("a group row counts its online members beside the name", () => {
-  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, members_online: 3 }] }));
-  assert.ok(html.includes('data-presence="group-online"'), "no dot on a group with people in it");
+check("a group row counts the OTHER members beside the name — and wears no dot", () => {
+  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, others_online: 3 }] }));
+  assert.ok(!html.includes('data-presence="online"'), "a group row must not wear the direct-chat dot");
   assert.ok(html.includes(">3 online<"), `the count is missing: ${html.slice(0, 200)}`);
 });
 
-check("a group nobody is inside shows neither dot nor count", () => {
-  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, members_online: 0 }] }));
-  assert.ok(!html.includes("data-presence="), "an empty-hall group claims presence");
+check("a group with nobody else in it says who IS in it: you", () => {
+  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, others_online: 0 }] }));
+  assert.ok(html.includes(">Only you online<"), "a lone reader is told '1 online' — a phantom companion");
+  assert.ok(!html.includes('data-presence="online"'), "no dot on a group row");
+});
+
+check("the list shows a typing peer live, in the preview line", () => {
+  const html = rowSlice(paintRow({ typing_names: "Tunde:text" }));
+  assert.ok(html.includes("typing…"), "a typing peer's row says nothing");
+  assert.ok(html.includes('data-typing-row="1"'), "the typing preview is not marked for tests");
+});
+
+check("a group row names its typist, and a mic says recording", () => {
+  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, typing_names: "Bose:recording" }] }));
+  assert.ok(html.includes("Bose is recording audio…"), `the group typing label is wrong: ${html.slice(0, 240)}`);
+});
+
+check("a sent message retires the list indicator at the source", () => {
+  assert.match(ROUTE, /m\.created_at >= ts5\.expires_at - \?/, "the list would keep claiming typing after the message landed");
+  assert.match(ROUTE, /as typing_names/, "the list has no typing feed at all");
 });
 
 console.log(`\n${passed}/${passed + failed} chat-list checks passed`);

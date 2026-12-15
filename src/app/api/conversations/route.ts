@@ -3,7 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { requestGroupAdd } from "@/lib/requests";
 import { insertSystemMessage, actorName } from "@/lib/system-messages";
-import { isOnlineAt, ONLINE_WINDOW_MS } from "@/lib/presence";
+import { isOnlineAt, ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -33,7 +33,8 @@ export async function GET() {
     last_message_sender: string | null;
     others_read_at: number | null;
     others_seen_at: number | null;
-    members_online: number;
+    others_online: number;
+    typing_names: string | null;
     last_message_duration_ms: number | null;
     unread_count: number;
     store_id?: string;
@@ -66,13 +67,28 @@ export async function GET() {
             (SELECT MAX(u2.last_seen_at) FROM conversation_members cm3
               JOIN users u2 ON u2.id = cm3.user_id
               WHERE cm3.conversation_id = c.id AND cm3.user_id != ?) as others_seen_at,
-            -- Live headcount for the list row's presence dot and "N online".
-            -- Same window and same counting rule as the open chat's header —
-            -- the reader counts too ("how many of us are here"), so the list
-            -- and the header can never disagree about the same group.
+            -- Live headcount of the OTHER members for the group row's "N online".
+            -- The reader is deliberately NOT counted: a lone reader kept seeing
+            -- "1 online" and reading it as somebody else waiting in the group.
+            -- When the count is zero the row says "Only you online" instead —
+            -- the reader's own heartbeat makes that true at every fetch.
             (SELECT COUNT(*) FROM conversation_members cm4
               JOIN users u4 ON u4.id = cm4.user_id
-              WHERE cm4.conversation_id = c.id AND COALESCE(u4.last_seen_at, 0) > ?) as members_online,
+              WHERE cm4.conversation_id = c.id AND cm4.user_id != ?
+                AND COALESCE(u4.last_seen_at, 0) > ?) as others_online,
+            -- Who is typing right now, for the list row's live "typing…".
+            -- Same rule as the open chat's indicator: an unexpired heartbeat
+            -- from someone who has not already sent the message they were
+            -- composing (a sent message retires the indicator immediately).
+            (SELECT GROUP_CONCAT(COALESCE(NULLIF(u5.display_name, ''), u5.username) || ':' || COALESCE(ts5.mode, 'text'), ',')
+               FROM typing_state ts5
+               JOIN users u5 ON u5.id = ts5.user_id
+              WHERE ts5.conversation_id = c.id AND ts5.user_id != ? AND ts5.expires_at > ?
+                AND NOT EXISTS (
+                  SELECT 1 FROM messages m
+                   WHERE m.conversation_id = ts5.conversation_id
+                     AND m.sender_id = ts5.user_id
+                     AND m.created_at >= ts5.expires_at - ?)) as typing_names,
             -- Duration of the media the row previews, so a voice note can say
             -- (0:01) in the list instead of making the reader open the chat.
             (SELECT ma.duration_ms FROM messages m
@@ -85,7 +101,11 @@ export async function GET() {
     user.id,
     user.id,
     user.id,
+    user.id,
     now - ONLINE_WINDOW_MS,
+    user.id,
+    now,
+    TYPING_TTL_MS,
     user.id
   );
 

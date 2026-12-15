@@ -179,8 +179,10 @@ export interface Conversation {
   peer_last_seen?: number;
   /** Server-computed presence: 1 when the direct peer's heartbeat is fresh. */
   peer_online?: number;
-  /** Online member count (reader included, same rule as the open-chat header). */
-  members_online?: number;
+  /** Online OTHER members in a group (the reader is never counted). */
+  others_online?: number;
+  /** Live typers, as "Name:mode,Name:mode" — the list row's typing indicator. */
+  typing_names?: string | null;
   store_id?: string;
   store_handle?: string | null;
   store_name?: string | null;
