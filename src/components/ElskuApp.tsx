@@ -394,7 +394,7 @@ export default function ElskuApp() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "bookmarks">("foryou");
+  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountryRaw] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -748,8 +748,9 @@ export default function ElskuApp() {
   const [profileFailure, setProfileFailure] = useState<NetFailure | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [profilePostsFailure, setProfilePostsFailure] = useState<NetFailure | null>(null);
-  /** Which profile list is on screen: their posts, or what they reposted. */
-  const [profileTab, setProfileTab] = useState<"posts" | "reposts">("posts");
+  /** Which profile list is on screen: their posts, what they reposted, or — on
+   *  your own profile only — the posts you saved. */
+  const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "bookmarks">("posts");
   /**
    * Which username the profile knowledge on screen actually belongs to.
    *
@@ -1353,7 +1354,7 @@ export default function ElskuApp() {
   // same cache keys loadFeed reads; never touches UI state directly.
   const prefetchFeeds = useCallback(async () => {
     if (typeof window === "undefined" || document.visibilityState !== "visible") return;
-    const tabs: Array<"foryou" | "trending" | "bookmarks"> = ["foryou", "trending", "bookmarks"];
+    const tabs: Array<"foryou" | "trending"> = ["foryou", "trending"];
     await Promise.allSettled(
       tabs
         .filter((t) => t !== feedTab || view !== "home")
@@ -2112,7 +2113,8 @@ export default function ElskuApp() {
     }
   }, []);
 
-  const loadProfile = useCallback(async (username: string, postsTab: "posts" | "reposts" = "posts") => {
+  const loadProfile = useCallback(
+    async (username: string, postsTab: "posts" | "reposts" | "bookmarks" = "posts") => {
     const reqId = ++profileReqIdRef.current;
     setProfileLoading(true);
     setProfileFailure(null);
@@ -2134,7 +2136,7 @@ export default function ElskuApp() {
       const [profile, posts] = await Promise.allSettled([
         fetchWithTimeout(`/api/users/${encodeURIComponent(username)}`),
         fetchWithTimeout(
-          `/api/feed?username=${encodeURIComponent(username)}${postsTab === "reposts" ? "&tab=reposts" : ""}`
+          `/api/feed?username=${encodeURIComponent(username)}${postsTab !== "posts" ? `&tab=${postsTab}` : ""}`
         ),
       ]);
 
@@ -4657,10 +4659,13 @@ export default function ElskuApp() {
                 </div>
               )}
 
-              {/* Feed Tabs (signed-in users only) */}
+              {/* Feed Tabs (signed-in users only). Bookmarks deliberately live
+                  on your own profile now, not here: the home row is for
+                  discovering posts, and a saved-items shelf mixed into it
+                  buried the one place your own saves lived. */}
               {me && (
                 <div className={`flex rounded-xl border p-1 ${cardBg}`}>
-                  {(["foryou", "trending", "bookmarks"] as const).map((t) => (
+                  {(["foryou", "trending"] as const).map((t) => (
                     <button
                       key={t}
                       onClick={() => setFeedTab(t)}
@@ -5434,10 +5439,14 @@ export default function ElskuApp() {
                 </div>
               </div>
 
-              {/* Posts ↔ Reposts: a repost has to be findable on the reposter's
-                  profile, or the tap that made it looks like it did nothing. */}
+              {/* Posts ↔ Reposts ↔ Bookmarks: a repost has to be findable on
+                  the reposter's profile, or the tap that made it looks like it
+                  did nothing. Bookmarks are private, so that tab exists only
+                  on your own profile — it replaced the old home-feed tab. */}
               <div className="flex items-center gap-1" role="tablist" aria-label="Profile posts">
-                {(["posts", "reposts"] as const).map((t) => (
+                {((me && profileData.username === me.username
+                  ? ["posts", "reposts", "bookmarks"]
+                  : ["posts", "reposts"]) as Array<"posts" | "reposts" | "bookmarks">).map((t) => (
                   <button
                     key={t}
                     role="tab"
@@ -5455,7 +5464,7 @@ export default function ElskuApp() {
                         : `border border-zinc-700 ${subtleText} hover:text-white`
                     }`}
                   >
-                    {t === "posts" ? "Posts" : "Reposts"}
+                    {t === "posts" ? "Posts" : t === "reposts" ? "Reposts" : "Bookmarks"}
                   </button>
                 ))}
               </div>
@@ -5469,11 +5478,13 @@ export default function ElskuApp() {
                   />
                 ) : null}
                 {profilePosts.map(renderPostCard)}
-                {profileTab === "reposts" && !profileLoading && !profilePostsFailure && profilePosts.length === 0 ? (
+                {profileTab !== "posts" && !profileLoading && !profilePostsFailure && profilePosts.length === 0 ? (
                   <div className={`rounded-2xl border border-dashed border-zinc-700 p-6 text-center text-sm ${subtleText}`}>
-                    {profileData && me && profileData.username === me.username
-                      ? "You haven't reposted anything yet. Tap the repost icon on a post to share it with your followers."
-                      : "No reposts yet."}
+                    {profileTab === "reposts"
+                      ? profileData && me && profileData.username === me.username
+                        ? "You haven't reposted anything yet. Tap the repost icon on a post to share it with your followers."
+                        : "No reposts yet."
+                      : "Nothing saved yet. Tap the bookmark icon on any post and it will wait for you here — only you can see this list."}
                   </div>
                 ) : null}
               </div>

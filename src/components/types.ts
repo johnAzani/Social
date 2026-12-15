@@ -111,6 +111,8 @@ export interface Post {
   repost_by_name?: string | null;
   repost_by_username?: string | null;
   repost_at?: number | null;
+  /** When the viewer saved this post (bookmarks tab only). */
+  bookmarked_at?: number | null;
   recent_likers?: string[];
   is_following_author: boolean;
   poll: Poll | null;

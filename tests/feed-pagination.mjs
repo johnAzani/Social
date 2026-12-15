@@ -254,4 +254,83 @@ console.log("\n== repost distribution ==");
   console.log("distribution, attribution, undo, profile tab, block/private/suspension guards → ok");
 }
 
+// ── Bookmarks tab ───────────────────────────────────────────────────────────
+// Bookmarks moved off the home feed onto the owner's own profile. The contract
+// here: the list is the signed-in viewer's own saves in SAVE order (newest
+// bookmark first), it is private (nobody else — signed out or signed in — can
+// read it), and the usual privacy guards still apply to the saved post itself.
+console.log("\n== bookmarks tab ==");
+{
+  const mkPost = (authorId, text, ts) => {
+    const db = open();
+    const id = `pst_${crypto.randomBytes(6).toString("hex")}`;
+    db.prepare(
+      "INSERT INTO posts (id, author_id, content, post_type, created_at, updated_at) VALUES (?, ?, ?, 'text', ?, ?)"
+    ).run(id, authorId, text, ts, ts);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+    return id;
+  };
+  const bookmark = (userId, postId, ts) => {
+    const db = open();
+    db.prepare("INSERT OR IGNORE INTO bookmarks (user_id, post_id, created_at) VALUES (?, ?, ?)").run(userId, postId, ts);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  };
+  const ids = (posts) => (posts || []).map((p) => p.id);
+
+  const writer = await mkUser(`bm_w_${sfx}`);
+  const saver = await mkUser(`bm_s_${sfx}`);
+  const nosy = await mkUser(`bm_n_${sfx}`);
+  const now = Date.now();
+  const older = mkPost(writer.id, `saved older ${sfx}`, now - 90_000);
+  const newer = mkPost(writer.id, `saved newer ${sfx}`, now - 1_000);
+  // Save the OLDER post LAST: the shelf must read in save order, not post order.
+  bookmark(saver.id, newer, now + 1_000);
+  bookmark(saver.id, older, now + 5_000);
+
+  const mine = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`, {}, saver.cookie);
+  assert.equal(mine.status, 200);
+  assert.deepEqual(ids(mine.data.posts).slice(0, 2), [older, newer], "bookmarks must list in save order, newest save first");
+  assert.ok(Number(mine.data.posts[0].bookmarked_at) > 0, "rows carry the save time");
+
+  // Legacy caller (older app builds) without a username gets the same list.
+  const legacy = await api("/api/feed?tab=bookmarks&limit=50", {}, saver.cookie);
+  assert.deepEqual(ids(legacy.data.posts).slice(0, 2), [older, newer], "tab=bookmarks without username still serves the viewer's own shelf");
+
+  // Private: nobody else reads your saves — not signed in, not signed in as somebody else.
+  const anon = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`);
+  assert.equal((anon.data.posts || []).length, 0, "signed out, the bookmarks tab is empty");
+  const nosyView = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`, {}, nosy.cookie);
+  assert.equal((nosyView.data.posts || []).length, 0, "another account must never read your bookmarks");
+  const nosyOwn = await api(`/api/feed?username=${nosy.name}&tab=bookmarks&limit=50`, {}, nosy.cookie);
+  assert.equal((nosyOwn.data.posts || []).length, 0, "a saver with no saves has an empty shelf");
+
+  // The saved post's own visibility still governs: a private author's post
+  // leaves the shelf for viewers who may not see it, and returns when allowed.
+  {
+    const db = open();
+    db.prepare("UPDATE users SET is_private = 1 WHERE id = ?").run(writer.id);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  const hidden = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`, {}, saver.cookie);
+  assert.equal((hidden.data.posts || []).length, 0, "a private author's post must leave the shelf of a non-follower");
+  {
+    const db = open();
+    db.prepare("INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)").run(saver.id, writer.id, now);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  const back = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`, {}, saver.cookie);
+  assert.deepEqual(ids(back.data.posts).slice(0, 2), [older, newer], "an accepted follower sees the private author's posts on the shelf again");
+
+  // Unbookmark removes it.
+  const un = await api(`/api/posts/${older}/interact`, { method: "POST", body: JSON.stringify({ action: "bookmark" }) }, saver.cookie);
+  assert.equal(un.data.active, false, "second bookmark tap must undo the save");
+  const after = await api(`/api/feed?username=${saver.name}&tab=bookmarks&limit=50`, {}, saver.cookie);
+  assert.deepEqual(ids(after.data.posts), [newer], "an undone save leaves the shelf");
+  console.log("save order, privacy, visibility guards, undo → ok");
+}
+
 console.log("\nFEED PAGINATION VERIFIED");
