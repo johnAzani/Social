@@ -733,6 +733,15 @@ export default function ElskuApp() {
   const msgsConvRef = useRef<string | null>(null);
   const msgsReqIdRef = useRef(0);
   const msgsAbortRef = useRef<AbortController | null>(null);
+  // Which conversation currently has a messages request in flight. The 3.5s
+  // poll must SKIP a tick while one is outstanding instead of aborting it: on
+  // a slow link every request outlives the tick, so abort-per-tick starved the
+  // open chat forever (updates only landed in background, when ticks pause and
+  // the orphaned request finally completed — "leave the app and come back").
+  const msgsInFlightRef = useRef<string | null>(null);
+  // Same starvation/reorder guard for the chat list poll. A counter, not a
+  // flag: a forced reload (after sending) may briefly overlap a poll.
+  const convsInFlightRef = useRef(0);
   const [msgText, setMsgText] = useState("");
 
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
@@ -1529,9 +1538,13 @@ export default function ElskuApp() {
   );
 
   const loadCommunities = useCallback(async () => {
-    const res = await fetch("/api/communities");
-    const data = await res.json();
-    setCommunities(data.communities || []);
+    try {
+      const res = await fetch("/api/communities");
+      const data = await res.json();
+      setCommunities(data.communities || []);
+    } catch {
+      // The composer's circle picker stays empty; the next view entry retries.
+    }
   }, []);
 
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
@@ -2122,12 +2135,18 @@ export default function ElskuApp() {
   }, [me?.id, loadNotifications, sendPhoneNotification]);
 
   const loadSearch = useCallback(async (q: string) => {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    setSearchRes(data);
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      setSearchRes(data);
+    } catch {
+      // A search that cannot run keeps the previous results; the debounced
+      // input retries on the next keystroke. Escaping here used to land in
+      // unhandledrejection on every offline keystroke.
+    }
   }, []);
 
-  const loadConversations = useCallback(async () => {
+  const loadConversations = useCallback(async (opts?: { force?: boolean }) => {
     // Declining to load is not the same as loading. Without this the flag keeps the
     // value it was initialised with, and a list that is ever rendered for a signed-out
     // visitor shows a skeleton that no request will ever replace.
@@ -2135,6 +2154,10 @@ export default function ElskuApp() {
       setConvsLoading(false);
       return;
     }
+    // One request at a time: on a slow link overlapping polls could also land
+    // out of order and flash the list back to an older state.
+    if (!opts?.force && convsInFlightRef.current > 0) return;
+    convsInFlightRef.current += 1;
     const cached = cacheGet<Conversation[]>("conversations", []);
     if (cached.length > 0) setConversations(cached);
     setConvsLoading(true);
@@ -2154,21 +2177,27 @@ export default function ElskuApp() {
       if (isAbort(err)) return;
       setConvsFailure(failureOf(err));
     } finally {
+      convsInFlightRef.current = Math.max(0, convsInFlightRef.current - 1);
       setConvsLoading(false);
     }
   }, [me]);
 
-  const loadMessages = useCallback(async (convId: string) => {
+  const loadMessages = useCallback(async (convId: string, opts?: { force?: boolean }) => {
     // Switching chats must never leave the previous conversation on screen while
     // the new one loads: on a slow connection that is somebody else's messages
     // sitting in the wrong chat for as long as the request takes.
+    const switching = msgsConvRef.current !== convId;
+    // A periodic poll never aborts the poll already in flight — see the ref.
+    // Switching conversations or an explicit reload (send, edit, delete, retry)
+    // still supersedes whatever is outstanding.
+    if (!switching && !opts?.force && msgsInFlightRef.current === convId) return;
     const reqId = ++msgsReqIdRef.current;
-    msgsAbortRef.current?.abort();
+    if (switching || opts?.force) msgsAbortRef.current?.abort();
     const controller = new AbortController();
     msgsAbortRef.current = controller;
+    msgsInFlightRef.current = convId;
 
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
-    const switching = msgsConvRef.current !== convId;
     if (switching) setMembersOnline(null);
     if (switching) setPeerTyping([]);
     if (cached.length > 0) setMessages(cached);
@@ -2214,7 +2243,10 @@ export default function ElskuApp() {
       setMsgsFailure(failureOf(err));
       setPeerTyping([]);
     } finally {
-      if (reqId === msgsReqIdRef.current) setMsgsLoading(false);
+      if (reqId === msgsReqIdRef.current) {
+        msgsInFlightRef.current = null;
+        setMsgsLoading(false);
+      }
     }
   }, []);
 
@@ -2778,22 +2810,26 @@ export default function ElskuApp() {
   }, [adForm, loadAdmin]);
 
   const flipAdStatus = useCallback(async (id: string, status: string, reason?: string) => {
-    const res = await fetch(`/api/admin/ads/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(reason !== undefined ? { status, reason } : { status }),
-    });
-    if (!res.ok) {
-      showToast("Could not update campaign");
-      return;
+    try {
+      const res = await fetch(`/api/admin/ads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reason !== undefined ? { status, reason } : { status }),
+      });
+      if (!res.ok) {
+        showToast("Could not update campaign");
+        return;
+      }
+      showToast(
+        status === "active" ? "Campaign approved — now live"
+        : status === "rejected" ? "Campaign rejected — unspent budget refunded"
+        : status === "paused" ? "Campaign paused"
+        : "Campaign ended"
+      );
+      void loadAdmin();
+    } catch {
+      showToast("Check your connection and try again");
     }
-    showToast(
-      status === "active" ? "Campaign approved — now live"
-      : status === "rejected" ? "Campaign rejected — unspent budget refunded"
-      : status === "paused" ? "Campaign paused"
-      : "Campaign ended"
-    );
-    void loadAdmin();
   }, [loadAdmin]);
 
   const loadWallet = useCallback(async () => {
@@ -3537,11 +3573,18 @@ export default function ElskuApp() {
     setDataSaver(next);
     showToast(next ? "Data Saver ON — Autoplay paused & compact media" : "Data Saver OFF");
     if (me) {
-      await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data_saver: next }),
-      });
+      try {
+        await fetch("/api/users/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ data_saver: next }),
+        });
+      } catch {
+        // The toggle is optimistic; a dropped request must roll it back or the
+        // UI claims a setting the server never stored.
+        setDataSaver(!next);
+        showToast("Could not save the setting — check your connection");
+      }
     }
   };
 
@@ -3696,15 +3739,19 @@ export default function ElskuApp() {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("purpose", "post");
-    const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || "Upload failed");
-      return;
+    try {
+      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Upload failed");
+        return;
+      }
+      setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: data.asset.kind });
+      const savedKb = Math.max(0, Math.round((rawFile.size - file.size) / 1024));
+      showToast(savedKb > 20 ? `Uploaded! Compressed & saved ${savedKb}KB` : "Media uploaded!");
+    } catch {
+      showToast("Upload failed — check your connection");
     }
-    setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: data.asset.kind });
-    const savedKb = Math.max(0, Math.round((rawFile.size - file.size) / 1024));
-    showToast(savedKb > 20 ? `Uploaded! Compressed & saved ${savedKb}KB` : "Media uploaded!");
   };
 
   // Live elapsed ticker while recording a voice note + preview URL cleanup
@@ -3832,40 +3879,47 @@ export default function ElskuApp() {
       return;
     }
     setPosting(true);
-    const postType = showPollBuilder
-      ? "poll"
-      : composerMedia?.kind === "video"
-      ? "short"
-      : composerMedia?.kind === "audio"
-      ? "voice"
-      : composerMedia?.kind === "image"
-      ? "image"
-      : "text";
+    try {
+      const postType = showPollBuilder
+        ? "poll"
+        : composerMedia?.kind === "video"
+        ? "short"
+        : composerMedia?.kind === "audio"
+        ? "voice"
+        : composerMedia?.kind === "image"
+        ? "image"
+        : "text";
 
-    const res = await fetch("/api/posts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: composerText,
-        post_type: postType,
-        media_url: composerMedia?.url || "",
-        media_mime: composerMedia?.mime || "",
-        community_id: composerCommunity || activeCommunityId || null,
-        poll_options: showPollBuilder ? pollOptions : [],
-      }),
-    });
-    const data = await res.json();
-    setPosting(false);
-    if (!res.ok) {
-      showToast(data.error || "Could not publish post");
-      return;
+      const res = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: composerText,
+          post_type: postType,
+          media_url: composerMedia?.url || "",
+          media_mime: composerMedia?.mime || "",
+          community_id: composerCommunity || activeCommunityId || null,
+          poll_options: showPollBuilder ? pollOptions : [],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not publish post");
+        return;
+      }
+      setComposerText("");
+      setComposerMedia(null);
+      setShowPollBuilder(false);
+      setPollOptions(["", ""]);
+      showToast("Published!");
+      void loadFeed();
+    } catch {
+      // A publish that died mid-flight must say so AND release the button:
+      // a stuck "Posting…" with no error is indistinguishable from a hang.
+      showToast("Check your connection and try again");
+    } finally {
+      setPosting(false);
     }
-    setComposerText("");
-    setComposerMedia(null);
-    setShowPollBuilder(false);
-    setPollOptions(["", ""]);
-    showToast("Published!");
-    void loadFeed();
   };
 
   const handleInteract = async (postId: string, action: "like" | "repost" | "bookmark" | "vote", optionId?: string) => {
@@ -3938,11 +3992,17 @@ export default function ElskuApp() {
   };
 
   const handleDeletePost = async (postId: string) => {
-    const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
-    if (res.ok) {
-      showToast("Post deleted");
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-      setProfilePosts((prev) => prev.filter((p) => p.id !== postId));
+    try {
+      const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
+      if (res.ok) {
+        showToast("Post deleted");
+        setPosts((prev) => prev.filter((p) => p.id !== postId));
+        setProfilePosts((prev) => prev.filter((p) => p.id !== postId));
+      } else {
+        showToast("Could not delete the post");
+      }
+    } catch {
+      showToast("Check your connection and try again");
     }
   };
 
@@ -3953,12 +4013,17 @@ export default function ElskuApp() {
     }
     const reason = window.prompt("Why are you reporting this? (spam, harassment, scam, harmful)");
     if (!reason) return;
-    const res = await fetch("/api/reports", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }),
-    });
-    if (res.ok) showToast("Report submitted to moderators. Thank you.");
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_type: targetType, target_id: targetId, reason }),
+      });
+      if (res.ok) showToast("Report submitted to moderators. Thank you.");
+      else showToast("Could not submit the report");
+    } catch {
+      showToast("Check your connection and try again");
+    }
   };
 
   // Comments live in their own sheet (Instagram-style); the feed only shows one preview line
@@ -4057,19 +4122,29 @@ export default function ElskuApp() {
       setAuthModal("login");
       return;
     }
-    const res = await fetch("/api/conversations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || "Cannot start conversation");
+    let data: { id?: string; error?: string };
+    try {
+      const res = await fetch("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username }),
+      });
+      data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok) {
+        showToast(data.error || "Cannot start conversation");
+        return;
+      }
+    } catch {
+      showToast("Check your connection and try again");
+      return;
+    }
+    if (!data.id) {
+      showToast("Cannot start conversation");
       return;
     }
     setActiveConvId(data.id);
     setView("messages");
-    void loadConversations();
+    void loadConversations({ force: true });
   };
 
   const sendMessage = async (e: React.FormEvent) => {
@@ -4082,8 +4157,11 @@ export default function ElskuApp() {
     });
     if (res.ok) {
       setMsgText("");
-      void loadMessages(activeConvId);
-      void loadConversations();
+      // force: an in-flight poll started before the send would not contain the
+      // new message, and the reader would watch their own send "vanish" until
+      // the next completed poll.
+      void loadMessages(activeConvId, { force: true });
+      void loadConversations({ force: true });
     }
   };
 
@@ -5276,7 +5354,7 @@ export default function ElskuApp() {
                 }).catch(() => {});
               }}
               onReloadConversations={loadConversations}
-              onReloadMessages={loadMessages}
+              onReloadMessages={(id: string) => void loadMessages(id, { force: true })}
               onRequireLogin={() => setAuthModal("login")}
               onOpenProfile={(username) => {
                 setActiveConvId(null);
@@ -10022,15 +10100,26 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("Technology");
+  const [err, setErr] = useState("");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/communities", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, description, category }),
-    });
-    if (res.ok) onCreated();
+    setErr("");
+    try {
+      const res = await fetch("/api/communities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, description, category }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setErr(d.error || "Could not create the circle");
+        return;
+      }
+      onCreated();
+    } catch {
+      setErr("Check your connection and try again");
+    }
   };
 
   return (
@@ -10067,6 +10156,7 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
         <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold">
           Create Circle
         </button>
+        {err && <p className="text-[11px] text-rose-400 font-semibold">{err}</p>}
       </form>
     </div>
   );
@@ -10184,36 +10274,40 @@ function EditProfileModal({
         cleanedLinks.push({ url, label: draft.label.trim().slice(0, 40) });
       }
     }
-    const res = await fetch("/api/users/me", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        username,
-        display_name: displayName,
-        bio,
-        location,
-        website: cleanedLinks[0]?.url ?? "",
-        social_links: cleanedLinks,
-        gender,
-        birth_date: birthDate,
-        personalized_ads: personalizedAds,
-        ad_consent: adConsent,
-        billing_currency: billingCurrency,
-        business_name: businessName,
-        tax_id: taxId,
-        billing_country: billingCountry,
-        ads_on_my_content: adsOnMyContent,
-        ad_blocked_categories: adBlockedCats,
-        avatar_url: avatarUrl,
-        cover_url: coverUrl,
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (res.ok) {
-      onSaved();
-    } else {
-      setStatusMsg(d.error || "Could not save profile");
-      if (Array.isArray(d.suggestions)) setUsernameSuggestions(d.suggestions);
+    try {
+      const res = await fetch("/api/users/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username,
+          display_name: displayName,
+          bio,
+          location,
+          website: cleanedLinks[0]?.url ?? "",
+          social_links: cleanedLinks,
+          gender,
+          birth_date: birthDate,
+          personalized_ads: personalizedAds,
+          ad_consent: adConsent,
+          billing_currency: billingCurrency,
+          business_name: businessName,
+          tax_id: taxId,
+          billing_country: billingCountry,
+          ads_on_my_content: adsOnMyContent,
+          ad_blocked_categories: adBlockedCats,
+          avatar_url: avatarUrl,
+          cover_url: coverUrl,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        onSaved();
+      } else {
+        setStatusMsg(d.error || "Could not save profile");
+        if (Array.isArray(d.suggestions)) setUsernameSuggestions(d.suggestions);
+      }
+    } catch {
+      setStatusMsg("Check your connection and try again");
     }
   };
 
