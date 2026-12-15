@@ -129,6 +129,20 @@ try {
     assert.deepEqual(names, ["Home", "Search", "", "Shorts", "Chat"], `items are ${JSON.stringify(names)}`);
   });
 
+  check("the Chat tab wears the unread count — but not on top of the list itself", () => {
+    // Server render has no unread (effects never run), so the bar stays clean
+    // here; the pins below are the contract for the client.
+    assert.ok(!bar.markup.includes("data-nav-unread"), "an unread badge rendered with zero unread");
+    assert.match(appSource, /data-nav-unread/, "the Chat tab never shows unread messages");
+    assert.match(appSource, /navUnread > 9 \? "9\+" : navUnread/, "the count is unbounded inside a 15px pill");
+    assert.match(
+      appSource,
+      /item\.id === "messages" && !\(view === "messages" && !activeConvId\)/,
+      "the badge must hide exactly when the chat list is the screen showing"
+    );
+    assert.match(appSource, /totalUnreadMessages = conversations\.reduce/, "the count is invented, not summed");
+  });
+
   check("the create button is still the middle slot, with its label", () => {
     const labels = [...bar.markup.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(labels.includes("Create post"), `aria-labels are ${JSON.stringify(labels)}`);

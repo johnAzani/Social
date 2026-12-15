@@ -667,6 +667,11 @@ export default function ElskuApp() {
   const lastNotifIdRef = useRef<string | null>(null);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  // Every unread message across every conversation — the number the Chat tab
+  // in the bottom bar wears when the reader is somewhere else. Same rows the
+  // list badges come from, so the bar and the list can never disagree; the
+  // 30s poll (and the 4s one in Chats) keep it fresh wherever you are.
+  const totalUnreadMessages = conversations.reduce((n, c) => n + Number(c.unread_count || 0), 0);
   const [convsLoading, setConvsLoading] = useState(true);
   const [convsFailure, setConvsFailure] = useState<NetFailure | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -3277,6 +3282,14 @@ export default function ElskuApp() {
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, [loadMe]);
+
+  // Arriving anywhere refreshes the bar's unread count right away instead of
+  // waiting for the next 30s poll: the Chat badge should drop the moment the
+  // messages you just read are behind you, and appear the moment a new one
+  // lands while you are watching the feed.
+  useEffect(() => {
+    if (me?.id) void loadConversations();
+  }, [view, me?.id, loadConversations]);
 
   useEffect(() => {
     if (view === "home" || view === "shorts") {
@@ -8136,6 +8149,11 @@ export default function ElskuApp() {
           ].map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
+            // The bar's job is to tell you what needs you in a room you are NOT
+            // in: the Chat tab wears the unread count everywhere except on the
+            // chat list itself, where the rows already badge themselves.
+            const navUnread =
+              item.id === "messages" && !(view === "messages" && !activeConvId) ? totalUnreadMessages : 0;
             return (
               <button
                 key={item.id}
@@ -8144,7 +8162,17 @@ export default function ElskuApp() {
                   active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
               >
-                <Icon className="w-5 h-5" />
+                <span className="relative inline-flex">
+                  <Icon className="w-5 h-5" />
+                  {navUnread > 0 && (
+                    <span
+                      data-nav-unread
+                      className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums"
+                    >
+                      {navUnread > 9 ? "9+" : navUnread}
+                    </span>
+                  )}
+                </span>
                 <span>{item.label}</span>
               </button>
             );
