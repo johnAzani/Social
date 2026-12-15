@@ -26,6 +26,24 @@ export const metadata: Metadata = {
     images: ["/icons/icon-512.png"],
   },
   manifest: "/manifest.json",
+  // The favicon contract for crawlers — the little logo beside a result in
+  // Google is fetched from these links, and until now the page offered
+  // nothing explicit: only Next's app-dir file convention, which ships a
+  // content-hashed query URL (/icon.png?<hash>) that changes on every
+  // re-encode, plus no /favicon.ico at the domain root at all, so a crawler
+  // falling back to the root found a 404 and Google served its generic globe.
+  // These are plain, stable, crawlable public/ URLs (robots allows them),
+  // square and >= 48px, offered at three sizes so the crawler picks sharp:
+  // 96 for lists, 192/512 for anything larger, .ico for legacy root probes.
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icons/icon-96.png", sizes: "96x96", type: "image/png" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-180.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
