@@ -742,6 +742,9 @@ export default function ElskuApp() {
   // Same starvation/reorder guard for the chat list poll. A counter, not a
   // flag: a forced reload (after sending) may briefly overlap a poll.
   const convsInFlightRef = useRef(0);
+  // Whether the list has ever settled. Until then the skeleton is honest;
+  // afterwards a poll must never repaint an empty list into placeholders.
+  const convsDidLoadRef = useRef(false);
   const [msgText, setMsgText] = useState("");
 
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
@@ -1969,7 +1972,11 @@ export default function ElskuApp() {
   );
 
   const loadNotifications = useCallback(async () => {
-    setNotifLoading(true);
+    // Same flicker rule as the chats: the 30s poll must not repaint an empty
+    // inbox into a skeleton on every tick. Loading describes the first load —
+    // and stays truthful after a failure until a load finally succeeds, since
+    // notifInitializedRef only flips once a list has actually arrived.
+    if (!notifInitializedRef.current) setNotifLoading(true);
     try {
       const res = await fetchWithTimeout("/api/notifications");
       if (!res.ok) {
@@ -2160,7 +2167,7 @@ export default function ElskuApp() {
     convsInFlightRef.current += 1;
     const cached = cacheGet<Conversation[]>("conversations", []);
     if (cached.length > 0) setConversations(cached);
-    setConvsLoading(true);
+    if (!convsDidLoadRef.current || opts?.force) setConvsLoading(true);
     try {
       const res = await fetchWithTimeout("/api/conversations");
       if (res.ok) {
@@ -2178,6 +2185,7 @@ export default function ElskuApp() {
       setConvsFailure(failureOf(err));
     } finally {
       convsInFlightRef.current = Math.max(0, convsInFlightRef.current - 1);
+      convsDidLoadRef.current = true;
       setConvsLoading(false);
     }
   }, [me]);
@@ -2211,7 +2219,12 @@ export default function ElskuApp() {
     // From this moment whatever is on screen is about this conversation — cached,
     // or deliberately empty — so the pane may render it.
     setMsgsLoadedFor(convId);
-    setMsgsLoading(true);
+    // "Loading" means the pane has NOTHING yet and something is on the way. A
+    // background poll must not touch it: in an empty conversation, flipping it
+    // every 3.5s swapped the pane between a skeleton and "No messages yet" —
+    // the page looking like it reloads on a timer. First open and explicit
+    // reloads (send, retry, edit) still own the skeleton.
+    if (switching || opts?.force) setMsgsLoading(true);
     // The failure is cleared on success only. An open chat is polled every 3.5s, and
     // clearing it at the start of each attempt would make a "not updating" strip
     // blink on and off for as long as the connection is down.
