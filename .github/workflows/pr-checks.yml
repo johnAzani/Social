@@ -157,6 +157,12 @@ jobs:
       - name: Bottom navigation suite
         run: npm run test:bottomnav
 
+      # Pins the Search screen's Topics pane: with nothing typed it renders the
+      # trending tags the route already returns, and the old "now live on Home"
+      # redirect card never comes back.
+      - name: Search surface suite
+        run: npm run test:search
+
       - name: Back navigation suite
         run: npm run test:backnav
 

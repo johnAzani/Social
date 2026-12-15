@@ -5270,37 +5270,39 @@ export default function ElskuApp() {
               )}
 
               {(searchTab === "all" || searchTab === "topics") && (
-                searchQuery ? (
-                  <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">Matching Topics</h3>
-                    {searchRes.hashtags.length === 0 ? (
-                      <p className={`text-xs ${subtleText}`}>No topics match that. Try another keyword.</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {searchRes.hashtags.map((h) => (
-                          <button
-                            key={h.tag}
-                            onClick={() => {
-                              setActiveHashtag(h.tag);
-                              setView("home");
-                            }}
-                            className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                          >
-                            #{h.tag} ({h.post_count})
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className={`rounded-2xl border p-4 text-center space-y-2 ${cardBg} ${subtleText}`}>
-                    <TrendingUp className="w-5 h-5 text-emerald-400 mx-auto" />
-                    <p className="text-xs">Trending Topics now live in the <b className="text-emerald-400">Trending</b> tab on Home.</p>
-                    <button onClick={() => setView("home")} className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500">
-                      Go to Home
-                    </button>
-                  </div>
-                )
+                // With no query the search API already answers with the
+                // trending tags (route: `matchedTags.length ? matchedTags :
+                // trendingTags`), so the Topics pane shows THEM as chips —
+                // real content in place of the old "now live on Home, go
+                // there" redirect card, which sent people away from a screen
+                // that already had the data in hand.
+                <div className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    {searchQuery ? "Matching Topics" : "Trending Topics"}
+                  </h3>
+                  {searchRes.hashtags.length === 0 ? (
+                    <p className={`text-xs ${subtleText}`}>
+                      {searchQuery
+                        ? "No topics match that. Try another keyword."
+                        : "No topics yet — hashtags appear here once posts carry them."}
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {searchRes.hashtags.map((h) => (
+                        <button
+                          key={h.tag}
+                          onClick={() => {
+                            setActiveHashtag(h.tag);
+                            setView("home");
+                          }}
+                          className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                        >
+                          #{h.tag} ({h.post_count})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
