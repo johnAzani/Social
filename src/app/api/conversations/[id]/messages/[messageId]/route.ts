@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 
 /** WhatsApp lets senders edit a message for ~15 minutes after sending. */
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -65,7 +66,10 @@ export async function PATCH(
   }
 
   const body = await req.json().catch(() => ({}));
-  const content = String(body?.content || "").trim().slice(0, 2000);
+  const content = String(body?.content || "").trim();
+  if (content.length > MAX_CONTENT_CHARS) {
+    return NextResponse.json({ error: tooLongError(content.length) }, { status: 400 });
+  }
   if (!content) return NextResponse.json({ error: "Message can't be empty" }, { status: 400 });
   if (content === msg.content) {
     return NextResponse.json({ ok: true, edited_at: Number(msg.edited_at || 0), content });

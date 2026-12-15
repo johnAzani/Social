@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { logEvent } from "@/lib/analytics";
+import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -17,7 +18,10 @@ export async function POST(req: Request) {
   }
 
   const body = await req.json();
-  const content = String(body.content || "").trim().slice(0, 2000);
+  const content = String(body.content || "").trim();
+  if (content.length > MAX_CONTENT_CHARS) {
+    return NextResponse.json({ error: tooLongError(content.length) }, { status: 400 });
+  }
   const postType = String(body.post_type || "text");
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);

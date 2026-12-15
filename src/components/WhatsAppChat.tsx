@@ -50,6 +50,7 @@ import type { PollPlayInfo } from "./GroupPollManager";
 import EventModal from "./EventModal";
 import type { EventPlayInfo } from "./GroupEventManager";
 import QuizGameModal from "./QuizGameModal";
+import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 
 interface ListedGame {
   id: string;
@@ -784,6 +785,10 @@ export default function WhatsAppChat({
       showToast("Edited message can't be empty");
       return;
     }
+    if (content.length > MAX_CONTENT_CHARS) {
+      showToast(tooLongError(content.length));
+      return;
+    }
     try {
       const res = await fetch(`/api/conversations/${activeConvId}/messages/${editingMsg.id}`, {
         method: "PATCH",
@@ -892,8 +897,14 @@ export default function WhatsAppChat({
       inputRef.current?.focus();
       return;
     }
+    if (text.length > MAX_CONTENT_CHARS) {
+      showToast(tooLongError(text.length));
+      return;
+    }
+    // sendMessage clears the box itself on success (and when queueing offline).
+    // Clearing here unconditionally used to wipe drafts the server REFUSED —
+    // a too-long message must stay in the box, editable, not vanish.
     void sendMessage({ content: msgText });
-    setMsgText("");
     // Keep the Android keyboard open and the caret in the composer after sending
     const el = inputRef.current;
     if (el) {
@@ -2474,6 +2485,19 @@ export default function WhatsAppChat({
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                    </div>
+                  )}
+                  {msgText.length > MAX_CONTENT_CHARS * 0.8 && (
+                    /* The countdown appears as you approach the ceiling and turns
+                       red past it: the limit is stated before the send button can
+                       refuse, never after. */
+                    <div
+                      data-char-counter
+                      className={`px-3 pt-1 text-[10px] font-bold text-right tabular-nums ${
+                        msgText.length > MAX_CONTENT_CHARS ? "text-rose-400" : "text-[#8696a0]"
+                      }`}
+                    >
+                      {msgText.length.toLocaleString()} / {MAX_CONTENT_CHARS.toLocaleString()}
                     </div>
                   )}
                   <textarea

@@ -478,6 +478,18 @@ check("a group row names its typist, and a mic says recording", () => {
   assert.ok(html.includes("Bose is recording audio…"), `the group typing label is wrong: ${html.slice(0, 240)}`);
 });
 
+check("the composer states the ceiling before the server can refuse", () => {
+  assert.match(WHATSAPP, /data-char-counter/, "no countdown as the limit approaches");
+  assert.match(WHATSAPP, /if \(text\.length > MAX_CONTENT_CHARS\)/, "the send guard is missing");
+  assert.doesNotMatch(
+    WHATSAPP,
+    /void sendMessage\(\{ content: msgText \}\);\s*setMsgText\(""\);/,
+    "the draft is wiped even when the server refuses"
+  );
+  assert.match(MSGS_ROUTE, /tooLongError\(content\.length\)/, "the route still truncates in silence");
+  assert.doesNotMatch(MSGS_ROUTE, /slice\(0, 2000\)/, "the silent 2,000-character slice is back");
+});
+
 check("a sent message retires the list indicator at the source", () => {
   assert.match(ROUTE, /m\.created_at >= ts5\.expires_at - \?/, "the list would keep claiming typing after the message landed");
   assert.match(ROUTE, /as typing_names/, "the list has no typing feed at all");

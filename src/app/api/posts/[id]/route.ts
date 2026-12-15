@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
+import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 
 /**
  * One post, in the same shape the feed returns, for deep links: a push or a
@@ -85,7 +86,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 
   const { id } = await context.params;
   const body = await req.json().catch(() => ({}));
-  const content = String(body.content || "").trim().slice(0, 2000);
+  const content = String(body.content || "").trim();
+  if (content.length > MAX_CONTENT_CHARS) {
+    return NextResponse.json({ error: tooLongError(content.length) }, { status: 400 });
+  }
   if (!content) return NextResponse.json({ error: "Post content cannot be empty." }, { status: 400 });
 
   const db = await getDb();
