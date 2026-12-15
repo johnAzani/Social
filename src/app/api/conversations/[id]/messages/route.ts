@@ -5,11 +5,18 @@ import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 import { logEvent } from "@/lib/analytics";
 import { BRAND_SLUG } from "@/lib/brand";
 
-export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await context.params;
+  const url = new URL(req.url);
+  // `?peek=1` lists what is UNREAD without advancing the read cursor. The chat
+  // poll uses it to turn a burst of messages into one notification per message:
+  // the plain GET marks everything read as a side effect, so a notifier calling
+  // it would erase the unread state it came to report (and flip the other
+  // side's delivery ticks).
+  const peek = url.searchParams.get("peek") === "1";
   const db = await getDb();
   const isMember = await db.get("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ?", id, user.id);
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -21,7 +28,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   );
   const prevLastReadAt = Number(prevRow?.last_read_at || 0);
 
-  await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
+  if (!peek) {
+    await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
+  }
 
   const messages = await db.all(
     `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
@@ -37,10 +46,12 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
      LEFT JOIN users ru ON ru.id = rm.sender_id
      WHERE m.conversation_id = ?
        AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
+       ${peek ? "AND m.sender_id != ? AND m.created_at > ?" : ""}
      ORDER BY m.created_at ASC
      LIMIT 150`,
     id,
-    user.id
+    user.id,
+    ...(peek ? [user.id, prevLastReadAt] : [])
   );
 
   // The read cursor for receipts is the LEAST-advanced one among the people I am
@@ -261,7 +272,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
           // client's chat tap-handler routes on — not the generic action tag.
           pushTitle: isGroup && convInfo?.title ? `${senderName} in ${convInfo.title}` : senderName,
           pushBody: preview,
-          pushTag: `${BRAND_SLUG}-chat-${id}`,
+          // One tag per MESSAGE, not per conversation: the tray replaces
+          // notifications that share a tag, so a conversation-wide tag made
+          // three quick messages collapse into a single alert showing only
+          // the last one. Per-message tags keep all three visible; the chat
+          // poll uses the same scheme so a poll alert and a push alert for
+          // the same message replace each other instead of stacking.
+          pushTag: `${BRAND_SLUG}-chat-${id}-${mid}`,
         });
       }
     }

@@ -147,9 +147,13 @@ export async function createNotification(params: {
   /**
    * Push presentation overrides. The defaults are the brand name as title and
    * a generic `${BRAND_SLUG}-act-<type>` tag, which is right for social events
-   * but wrong for chat: a message push must carry the sender in the title,
-   * the preview as the body, and the `elsku-chat-<conversation>` tag the
-   * client's tap handler routes on (see ElskuApp's chat-notification branch).
+   * but wrong for chat: a message push must carry the sender in the title, the
+   * preview as the body, and a `elsku-chat-<conversation>-<message>` tag. The
+   * tag is per MESSAGE on purpose — the phone tray replaces notifications that
+   * share a tag, so a per-conversation tag collapsed a burst of messages into
+   * one alert showing only the last. The client's chat poll alerts with the
+   * same per-message tag, so its alert and the push alert for one message
+   * replace each other instead of stacking (see ElskuApp's chat poll).
    */
   pushTitle?: string;
   pushBody?: string;
