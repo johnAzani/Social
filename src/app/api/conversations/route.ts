@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { requestGroupAdd } from "@/lib/requests";
 import { insertSystemMessage, actorName } from "@/lib/system-messages";
+import { isOnlineAt, ONLINE_WINDOW_MS } from "@/lib/presence";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -17,7 +18,8 @@ export async function GET() {
   }
 
   const db = await getDb();
-  await db.run("UPDATE users SET last_seen_at = ? WHERE id = ?", Date.now(), user.id).catch(() => {});
+  const now = Date.now();
+  await db.run("UPDATE users SET last_seen_at = ? WHERE id = ?", now, user.id).catch(() => {});
   const convs = await db.all<{
     id: string;
     is_group: number;
@@ -31,6 +33,7 @@ export async function GET() {
     last_message_sender: string | null;
     others_read_at: number | null;
     others_seen_at: number | null;
+    members_online: number;
     last_message_duration_ms: number | null;
     unread_count: number;
     store_id?: string;
@@ -63,6 +66,13 @@ export async function GET() {
             (SELECT MAX(u2.last_seen_at) FROM conversation_members cm3
               JOIN users u2 ON u2.id = cm3.user_id
               WHERE cm3.conversation_id = c.id AND cm3.user_id != ?) as others_seen_at,
+            -- Live headcount for the list row's presence dot and "N online".
+            -- Same window and same counting rule as the open chat's header —
+            -- the reader counts too ("how many of us are here"), so the list
+            -- and the header can never disagree about the same group.
+            (SELECT COUNT(*) FROM conversation_members cm4
+              JOIN users u4 ON u4.id = cm4.user_id
+              WHERE cm4.conversation_id = c.id AND COALESCE(u4.last_seen_at, 0) > ?) as members_online,
             -- Duration of the media the row previews, so a voice note can say
             -- (0:01) in the list instead of making the reader open the chat.
             (SELECT ma.duration_ms FROM messages m
@@ -75,6 +85,7 @@ export async function GET() {
     user.id,
     user.id,
     user.id,
+    now - ONLINE_WINDOW_MS,
     user.id
   );
 
@@ -137,6 +148,11 @@ export async function GET() {
         peer_name: peer?.display_name || "Chat",
         peer_avatar: peer?.avatar_url || "",
         peer_last_seen: Number(peer?.last_seen_at || 0),
+        // Computed server-side on purpose: "online" compares a heartbeat against
+        // the server's clock, so a phone whose clock drifts cannot make itself
+        // see peers as online (or hide them) — the list and the open-chat header
+        // read the same truth.
+        peer_online: isOnlineAt(peer?.last_seen_at, now) ? 1 : 0,
       };
     })
   );

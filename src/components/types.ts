@@ -177,6 +177,10 @@ export interface Conversation {
   peer_name: string;
   peer_avatar: string;
   peer_last_seen?: number;
+  /** Server-computed presence: 1 when the direct peer's heartbeat is fresh. */
+  peer_online?: number;
+  /** Online member count (reader included, same rule as the open-chat header). */
+  members_online?: number;
   store_id?: string;
   store_handle?: string | null;
   store_name?: string | null;

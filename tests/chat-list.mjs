@@ -381,9 +381,15 @@ check("the previewed media carries its duration from the asset table", () => {
   assert.match(ROUTE, /as last_message_duration_ms/);
 });
 
-check("presence has one window, shared by the header and the online count", () => {
-  assert.match(WHATSAPP, /import \{ isOnlineAt \} from "@\/lib\/presence"/, "the header rolled its own window");
+check("presence has one window and one decider: the server", () => {
+  // The header used to age the peer's heartbeat with the PHONE's clock, so a
+  // drifting phone could disagree with the list's dot. Now the list route
+  // stamps peer_online with the server clock — the same clock that ages the
+  // heartbeat — and the client only renders what it was told.
+  assert.match(ROUTE, /import \{ isOnlineAt, ONLINE_WINDOW_MS \} from "@\/lib\/presence"/, "the list route does not ask the shared presence module");
+  assert.match(ROUTE, /peer_online: isOnlineAt\(/, "peer presence is not server-decided");
   assert.doesNotMatch(WHATSAPP, /diffMs < 2 \* 60 \* 1000/, "a second, private definition of online");
+  assert.doesNotMatch(WHATSAPP, /isOnlineAt\(/, "the client still decides 'online' from its own clock");
   assert.match(MSGS_ROUTE, /Date\.now\(\) - ONLINE_WINDOW_MS/, "the count does not use the shared window");
 });
 
@@ -422,6 +428,41 @@ check("today's row stamps a clock time, older rows a date — on the row itself"
   assert.match(today, /shrink-0 [^"]*">\d{1,2}:\d{2}/, "today's row does not stamp a clock time");
   const old = rowSlice(paintRow({ last_message_at: NOW - 30 * DAY }));
   assert.ok(old.includes(String(new Date(NOW - 30 * DAY).getFullYear())), "an old row does not stamp its date");
+});
+
+say("presence: the list shows who is here right now");
+
+check("the list asks the server, not the phone's clock, who is online", () => {
+  assert.match(ROUTE, /as members_online/, "the group headcount never reaches the list");
+  assert.match(ROUTE, /peer_online: isOnlineAt\(/, "the peer's presence is not server-decided");
+  assert.match(ROUTE, /now - ONLINE_WINDOW_MS/, "the headcount must age on the same window as the header");
+});
+
+check("an online peer gets the green dot on their face", () => {
+  const html = rowSlice(paintRow({ peer_online: 1 }));
+  assert.ok(html.includes('data-presence="online"'), "no dot for an online peer");
+});
+
+check("an offline peer gets no dot — absence is information too", () => {
+  const html = rowSlice(paintRow({ peer_online: 0 }));
+  assert.ok(!html.includes("data-presence="), "a dot rendered for an offline peer");
+});
+
+check("the dot sits on the photo as well as the initials disc", () => {
+  const html = rowSlice(paintRow({ peer_online: 1, peer_avatar: "/api/media/av1" }));
+  assert.ok(html.includes('data-presence="online"'), "the dot only rides one avatar variant");
+  assert.ok(html.includes("/api/media/av1"), "the photo row lost its photo");
+});
+
+check("a group row counts its online members beside the name", () => {
+  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, members_online: 3 }] }));
+  assert.ok(html.includes('data-presence="group-online"'), "no dot on a group with people in it");
+  assert.ok(html.includes(">3 online<"), `the count is missing: ${html.slice(0, 200)}`);
+});
+
+check("a group nobody is inside shows neither dot nor count", () => {
+  const html = rowSlice(paintGroup({ conversations: [{ ...GROUP_CONV, members_online: 0 }] }));
+  assert.ok(!html.includes("data-presence="), "an empty-hall group claims presence");
 });
 
 console.log(`\n${passed}/${passed + failed} chat-list checks passed`);
