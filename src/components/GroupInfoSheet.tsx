@@ -184,6 +184,8 @@ export default function GroupInfoSheet({
       }
       await load();
       if (reset) showToast("Invite link reset");
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }
@@ -228,6 +230,8 @@ export default function GroupInfoSheet({
       showToast(nextAdmin ? `${m.display_name} is now an admin` : `${m.display_name} is no longer an admin`);
       await load();
       onChanged();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }
@@ -247,6 +251,8 @@ export default function GroupInfoSheet({
       showToast("Group deleted");
       onExited();
       onClose();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }
@@ -304,6 +310,12 @@ export default function GroupInfoSheet({
       }
       showToast(nextVal ? "Only admins can send messages" : "All participants can send messages");
       onChanged();
+    } catch {
+      // Roll the toggle back: the server never confirmed the change.
+      setInfo((cur) =>
+        cur ? { ...cur, conversation: { ...cur.conversation, only_admins_send: prevVal } } : cur
+      );
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }

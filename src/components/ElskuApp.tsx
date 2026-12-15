@@ -2253,8 +2253,12 @@ export default function ElskuApp() {
           // connection" here would send the reader chasing a network that works.
           setProfileMissing(true);
         } else if (res.ok) {
-          const pData = await res.json();
-          setProfileData(pData.profile);
+          // A connection dropped mid-body hands back an empty response: parsing
+          // it must become a retryable failure, not an unhandled rejection on
+          // every profile open and notification deep-link tap.
+          const pData = (await res.json().catch(() => null)) as { profile?: typeof profileData } | null;
+          if (!pData) setProfileFailure("server");
+          else setProfileData(pData.profile ?? null);
         } else {
           const failure = httpFailure(res.status);
           if (failure) setProfileFailure(failure);
@@ -2265,8 +2269,9 @@ export default function ElskuApp() {
 
       if (posts.status === "fulfilled") {
         if (posts.value.ok) {
-          const fData = await posts.value.json();
-          setProfilePosts(fData.posts || []);
+          const fData = (await posts.value.json().catch(() => null)) as { posts?: Post[] } | null;
+          if (!fData) setProfilePostsFailure("server");
+          else setProfilePosts(fData.posts || []);
         } else {
           const failure = httpFailure(posts.value.status);
           if (failure) setProfilePostsFailure(failure);
@@ -2274,6 +2279,11 @@ export default function ElskuApp() {
       } else if (!isAbort(posts.reason)) {
         setProfilePostsFailure(failureOf(posts.reason));
       }
+    } catch (err) {
+      // Anything surprise (a truncated body, a state update on a dead ref)
+      // becomes the retryable failure strip. Without this catch the rejection
+      // escaped every `void loadProfile(...)` call site as an unhandled one.
+      if (!isAbort(err) && reqId === profileReqIdRef.current) setProfileFailure(failureOf(err));
     } finally {
       if (reqId === profileReqIdRef.current) {
         setProfileLoading(false);
@@ -2646,6 +2656,8 @@ export default function ElskuApp() {
       } else {
         showToast("Failed to load chat");
       }
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setAdminChatLoading(false);
     }
@@ -2758,6 +2770,8 @@ export default function ElskuApp() {
         content: "",
       }));
       void loadAdmin();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setAdSaving(false);
     }
@@ -2907,6 +2921,8 @@ export default function ElskuApp() {
         }
         setMyAdForm((f) => ({ ...f, creative_url: d.asset!.url!, creative_type: kind }));
         showToast("Creative uploaded");
+      } catch {
+        showToast("Upload failed — check your connection");
       } finally {
         setMyAdUploading(false);
       }
@@ -2975,6 +2991,8 @@ export default function ElskuApp() {
       }));
       void loadMyAds();
       void loadWallet();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setMyAdSaving(false);
     }
@@ -3028,6 +3046,8 @@ export default function ElskuApp() {
         setVariantsOpen((all) => ({ ...all, [campaignId]: true }));
         showToast("Variant added — traffic is being split across your creatives");
         void loadMyAds();
+      } catch {
+        showToast("Check your connection and try again");
       } finally {
         setVariantBusy(false);
       }
@@ -3440,6 +3460,11 @@ export default function ElskuApp() {
             : "Tip sent instantly from Wallet!"
         );
       }
+    } catch {
+      // A dropped connection mid-charge must never vanish into an unhandled
+      // rejection: the reader would think the money moved. The idempotency key
+      // makes the retry this message invites safe.
+      showToast("Payment did not finish — check your connection and try again");
     } finally {
       setPaying(false);
     }
@@ -8684,6 +8709,8 @@ export default function ElskuApp() {
                   setEditingPost(null);
                   showToast("Post updated!");
                 }
+              } catch {
+                showToast("Check your connection and try again");
               } finally {
                 setSavingPostEdit(false);
               }
@@ -9834,9 +9861,12 @@ function StoryCreateModal({
       fd.append("purpose", "story");
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       if (res.ok) {
-        const d = await res.json();
-        setMediaUrl(d.url || "");
+        const d = (await res.json().catch(() => null)) as { url?: string } | null;
+        if (d) setMediaUrl(d.url || "");
+        else setErrorText("Upload failed — check your connection");
       }
+    } catch {
+      setErrorText("Upload failed — check your connection");
     } finally {
       setUploading(false);
     }

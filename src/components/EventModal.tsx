@@ -151,6 +151,8 @@ export default function EventModal({
       }
       showToast((d.refunded_cents || 0) > 0 ? `Refunded ${money(d.refunded_cents)} to your wallet` : "Ticket released");
       void load();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }
@@ -173,6 +175,8 @@ export default function EventModal({
       }
       showToast(action === "close_sales" ? "Ticket sales closed" : "Event cancelled — tickets refunded");
       void load();
+    } catch {
+      showToast("Check your connection and try again");
     } finally {
       setBusy(false);
     }
