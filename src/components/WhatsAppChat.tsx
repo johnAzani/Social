@@ -4,7 +4,6 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
-import { isOnlineAt } from "@/lib/presence";
 import {
   ArrowLeft,
   Send,
@@ -409,12 +408,13 @@ export default function WhatsAppChat({
     };
   }, [activeConvId, scrollToBottom]);
 
+  // "Online" is no longer decided here: the server stamps peer_online with its
+  // own clock (the same one that ages the heartbeat), so a phone whose clock
+  // drifts cannot disagree with the list row's dot or the group header's count.
+  // This formats only the offline half — how long ago they were here.
   const formatLastSeen = (ts?: number) => {
     if (!ts) return "";
-    const diffMs = Date.now() - ts;
-    // The one presence window, from lib/presence: the header, the group online
-    // count and anything future must agree on what "online" means.
-    if (isOnlineAt(ts)) return "online";
+    const diffMs = Math.max(0, Date.now() - ts);
     const mins = Math.floor(diffMs / 60000);
     if (mins < 60) return `last seen ${mins}m ago`;
     const d = new Date(ts);
@@ -1411,6 +1411,13 @@ export default function WhatsAppChat({
                   </span>
                 );
                 const statusRing = Number(c.peer_status_unviewed || 0) > 0;
+                // Presence, server-decided: a direct row is online when the peer's
+                // heartbeat is fresh; a group row when at least one member's is.
+                // The count includes the reader, exactly like the open chat's
+                // header, so the list never tells a different story than the pane.
+                const onlineCount = Number(c.members_online || 0);
+                const isGroup = Number(c.is_group || 0) === 1;
+                const online = isGroup ? onlineCount > 0 : Number(c.peer_online || 0) === 1;
                 return (
                   <button
                     key={c.id}
@@ -1427,40 +1434,62 @@ export default function WhatsAppChat({
                         the reader has not seen rings the face in green, the same nudge
                         the status rail gives — history stays in the rail, the list only
                         says "there is something new". */}
-                    {statusRing ? (
-                      <div data-status-ring="unviewed" className="p-[2.5px] rounded-full bg-emerald-500 shrink-0">
-                        <div className="rounded-full bg-white dark:bg-zinc-950 p-[2px]">
-                          {c.peer_avatar ? (
-                            <img
-                              src={c.peer_avatar}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              className="w-10 h-10 rounded-full object-cover shrink-0"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                              {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
+                    <div className="relative shrink-0">
+                      {statusRing ? (
+                        <div data-status-ring="unviewed" className="p-[2.5px] rounded-full bg-emerald-500 shrink-0">
+                          <div className="rounded-full bg-white dark:bg-zinc-950 p-[2px]">
+                            {c.peer_avatar ? (
+                              <img
+                                src={c.peer_avatar}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                className="w-10 h-10 rounded-full object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                                {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ) : c.peer_avatar ? (
-                      <img
-                        src={c.peer_avatar}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/10"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-                        {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
+                      ) : c.peer_avatar ? (
+                        <img
+                          src={c.peer_avatar}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/10"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                          {c.is_group ? <Users className="w-5 h-5" /> : (c.peer_name || "C").slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      {/* The green dot sits on the avatar's edge in every variant
+                          (photo, initials, status ring) — presence is about the
+                          person, not about which fallback drew their face. */}
+                      {online && (
+                        <span
+                          data-presence={isGroup ? "group-online" : "online"}
+                          title={isGroup ? `${onlineCount} online` : "Online"}
+                          className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-500 border-2 border-white dark:border-[#0b141a]"
+                        />
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold truncate">{c.peer_name}</span>
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-semibold truncate">{c.peer_name}</span>
+                          {isGroup && onlineCount > 0 && (
+                            /* How many of the group are here right now — the number
+                               the reader asked the list for, in the same green as
+                               the dot on the group's face. */
+                            <span data-presence="group-count" className="text-[10px] font-bold text-green-500 shrink-0">
+                              {onlineCount} online
+                            </span>
+                          )}
+                        </span>
                         {c.last_message_at && (
                           /* Unread rows stamp in green, the same green as the badge:
                              "how old is this?" and "do I owe this a reply?" are one
@@ -1547,7 +1576,7 @@ export default function WhatsAppChat({
                     <div
                       className={`text-[11px] leading-tight truncate ${
                         typingLabel !== "" ||
-                        (!activeConv.is_group && formatLastSeen(activeConv.peer_last_seen) === "online") ||
+                        (!activeConv.is_group && Number(activeConv.peer_online || 0) === 1) ||
                         (activeConv.is_group && Number(membersOnline || 0) > 0)
                           ? "text-emerald-400 font-semibold"
                           : "text-emerald-100 dark:text-[#8696a0]"
@@ -1561,6 +1590,8 @@ export default function WhatsAppChat({
                         ? `${activeConv.member_count || 2} members${
                             membersOnline != null ? ` · ${membersOnline} online` : ""
                           }`
+                        : Number(activeConv.peer_online || 0) === 1
+                        ? "online"
                         : formatLastSeen(activeConv.peer_last_seen) || `@${activeConv.peer_username}`}
                     </div>
                   </div>
