@@ -163,6 +163,12 @@ jobs:
       - name: Search surface suite
         run: npm run test:search
 
+      # The favicon contract behind the logo beside Google results: explicit
+      # stable icon links in metadata, a real root .ico, square >=48px files
+      # that all exist, robots leaving them crawlable.
+      - name: Favicon contract suite
+        run: npm run test:favicon
+
       - name: Back navigation suite
         run: npm run test:backnav
 
