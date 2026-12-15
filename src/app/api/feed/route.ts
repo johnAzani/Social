@@ -71,11 +71,11 @@ export async function GET(req: Request) {
   )`;
   params.push(me?.id || "", me?.id || "");
 
-  // Not applied on the "reposts" tab: there the username selects WHOSE reposts
-  // to list (resolved to `repostTabOwnerId` below), not who wrote the posts —
-  // a reposted post is by definition somebody else's, so an author filter here
-  // would exclude every row the tab is supposed to show.
-  if (authorUsername && tab !== "reposts") {
+  // Not applied on the "reposts" and "bookmarks" tabs: there the username
+  // selects WHOSE list to show (resolved below), not who wrote the posts — a
+  // reposted or saved post is by definition somebody else's, so an author
+  // filter here would exclude every row the tab is supposed to show.
+  if (authorUsername && tab !== "reposts" && tab !== "bookmarks") {
     where += " AND u.username = ?";
     params.push(authorUsername.toLowerCase());
   }
@@ -120,8 +120,16 @@ export async function GET(req: Request) {
     )`;
     params.push(me.id, me.id, me.id, me.id);
   }
+  // Bookmarks are private: the list is always the SIGNED-IN VIEWER's own, and
+  // only ever served on their own profile (or with no username at all, which
+  // older builds of the app use for the same list). Asking for somebody else's
+  // profile with tab=bookmarks gets an empty page, never your saved posts
+  // under their name.
   if (tab === "bookmarks") {
     if (!me) return NextResponse.json({ posts: [] });
+    if (authorUsername && authorUsername.toLowerCase() !== me.username.toLowerCase()) {
+      return NextResponse.json({ posts: [] });
+    }
     where += " AND p.id IN (SELECT post_id FROM bookmarks WHERE user_id = ?)";
     params.push(me.id);
   }
@@ -197,7 +205,23 @@ export async function GET(req: Request) {
   // `cursorFor` all use it, so the (key, id) walk stays strictly monotonic even
   // when a repost lifts an old post back into the feed. It reads the joined
   // `ra` table, so it contains no placeholders of its own.
-  const sortKey = "COALESCE(ra.repost_at, p.created_at)";
+  const sortKey =
+    tab === "bookmarks"
+      ? "COALESCE(bk.bookmarked_at, p.created_at)"
+      : "COALESCE(ra.repost_at, p.created_at)";
+  // The Bookmarks list reads in the order things were SAVED, newest bookmark
+  // first — a saved-items shelf in post-creation order would put a post you
+  // bookmarked today underneath one from months ago. Same shape as the repost
+  // join: one derived table, so the sort key itself stays placeholder-free.
+  const bookmarkJoin =
+    tab === "bookmarks"
+      ? `LEFT JOIN (
+           SELECT post_id, MAX(created_at) AS bookmarked_at
+           FROM bookmarks WHERE user_id = ?
+           GROUP BY post_id
+         ) bk ON bk.post_id = p.id`
+      : "";
+  const bookmarkParams: SqlParam[] = tab === "bookmarks" && me ? [me.id] : [];
 
   // Older than the last row the client has: strictly older timestamp, or the same
   // timestamp with a smaller id (ties are broken by id so no row is skipped).
@@ -269,17 +293,21 @@ export async function GET(req: Request) {
               WHERE cm.post_id = p.id ORDER BY cm.created_at DESC LIMIT 1) as latest_comment_name,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count,
             ra.repost_by_name, ra.repost_by_username, ra.repost_at
+            ${tab === "bookmarks" ? ", bk.bookmarked_at" : ""}
      FROM posts p
      JOIN users u ON u.id = p.author_id
      LEFT JOIN communities c ON c.id = p.community_id
      ${repostJoin}
+     ${bookmarkJoin}
      WHERE ${where}
      ORDER BY ${sortKey} DESC, p.id DESC
      LIMIT ?`,
-    // Positional order matters: the attribution join sits in the FROM, so its
-    // parameters come first, then every WHERE clause parameter in the order
-    // the clauses were appended, then the limit.
+    // Positional order matters: both derived tables sit in the FROM, so their
+    // parameters come first (repost attribution, then bookmark time), then
+    // every WHERE clause parameter in the order the clauses were appended,
+    // then the limit.
     ...repostParams,
+    ...bookmarkParams,
     ...params,
     limit
   );
@@ -561,10 +589,11 @@ export async function GET(req: Request) {
 function cursorFor(posts: Array<Record<string, unknown>>): string | null {
   let oldest: { createdAt: number; id: string } | null = null;
   for (const p of posts) {
-    // The row's sort key, not its raw creation time: a post surfaced by a
-    // followee's repost travels at the repost time (see `sortKey` in GET), and
-    // the next page must start strictly below the key this page ended on.
-    const createdAt = Number(p.repost_at || p.created_at || 0);
+    // The row's sort key, not its raw creation time: on the bookmarks tab a
+    // row travels at the time it was saved, and a post surfaced by a
+    // followee's repost at the repost time (see `sortKey` in GET) — the next
+    // page must start strictly below the key this page ended on.
+    const createdAt = Number(p.bookmarked_at || p.repost_at || p.created_at || 0);
     const id = String(p.id || "");
     if (!id || !createdAt) continue;
     if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && id < oldest.id)) {
