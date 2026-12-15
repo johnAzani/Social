@@ -264,6 +264,8 @@ export default function PollModal({
                       setSelection(null);
                       showToast("Vote withdrawn");
                       void load();
+                    } catch {
+                      showToast("Check your connection and try again");
                     } finally {
                       setSaving(false);
                     }

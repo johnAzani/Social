@@ -101,6 +101,10 @@ export default function ShareLanding({ kind, id }: { kind: ShareKind; id: string
       }
       if (res.ok) openInApp();
       else router.push(`/invite/${encodeURIComponent(info.join_code)}`);
+    } catch {
+      // A dropped connection used to reject straight out of the tap handler
+      // into unhandledrejection, leaving the button spinning with no answer.
+      setError("Check your connection and try again");
     } finally {
       setBusy(false);
     }
