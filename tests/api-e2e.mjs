@@ -224,6 +224,33 @@ async function run() {
   const open = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
   assert.ok(Number(open.data.members_online) >= 1, "the reader's own heartbeat counts them online");
 
+  // 9b½. Peek: a burst of messages must be enumerable WITHOUT reading them —
+  // the chat poll turns each peeked message into its own phone notification,
+  // and a read-that-marks-read would erase the unread state it came to report.
+  for (const text of ["peek one", "peek two", "peek three"]) {
+    const sent = await api(
+      `/api/conversations/${cnv.data.id}/messages`,
+      { method: "POST", body: JSON.stringify({ content: text }) },
+      amaraCookie
+    );
+    assert.equal(sent.status, 201, `amara sends "${text}"`);
+  }
+  const peekRow = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(Number(peekRow.unread_count), 3, "three unseen messages must count as three unread");
+  const peek = await api(`/api/conversations/${cnv.data.id}/messages?peek=1`, {}, cookie);
+  assert.equal(peek.status, 200);
+  assert.equal((peek.data.messages || []).length, 3, "peek lists exactly the unread messages");
+  assert.ok(
+    (peek.data.messages || []).every((m) => m.content.startsWith("peek ")),
+    "peek returns only what the reader has not seen"
+  );
+  const stillRow = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(Number(stillRow.unread_count), 3, "peek must not advance the read cursor");
+  const readNow = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.equal(readNow.status, 200, "opening the chat still reads it");
+  const peekAfter = await api(`/api/conversations/${cnv.data.id}/messages?peek=1`, {}, cookie);
+  assert.equal((peekAfter.data.messages || []).length, 0, "after reading, nothing is unread");
+
   // 9c. Typing heartbeats: her composer signals, then her mic; my open chat's poll
   // carries both — and an expired heartbeat carries nothing at all.
   const typ = await api(

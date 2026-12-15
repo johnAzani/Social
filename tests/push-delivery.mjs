@@ -264,7 +264,9 @@ try {
   });
   check("payload routes the tap back into the app", () => {
     assert.equal(payload.url, "/");
-    assert.equal(payload.tag, `elsku-chat-${convId}`);
+    // Per-MESSAGE tag: the tray replaces notifications sharing a tag, so a
+    // per-conversation tag collapsed a burst of messages into one alert.
+    assert.equal(payload.tag, `elsku-chat-${convId}-${msg.data.message.id}`);
   });
 
   // 5. The server-side diagnostics must agree that an attempt happened.

@@ -1991,12 +1991,68 @@ export default function ElskuApp() {
             const alreadyViewingThisChat =
               activeChatStateRef.current.view === "chat" && activeChatStateRef.current.activeConvId === c.id;
             if (currTime > prevTime && Number(c.unread_count || 0) > 0 && !alreadyViewingThisChat) {
-              sendPhoneNotification(
-                c.peer_name || "New Message",
-                c.last_message || "Sent you a message",
-                `elsku-chat-${c.id}`,
-                { senderAvatar: c.peer_avatar || undefined, url: "/" }
-              );
+              // One alert per burst used to mean three quick messages arrived
+              // as a single "last message" notification — the earlier ones
+              // silently vanished. Notify per message instead: peek the unread
+              // ones (a read that does not advance the read cursor) and alert
+              // for each with the same per-message tag the server push uses, so
+              // a push and a poll alert for the same message replace each other
+              // rather than stacking. A long backlog (phone asleep all day)
+              // collapses into one counted summary instead of a wall of trays.
+              const unread = Number(c.unread_count || 0);
+              let alerted = false;
+              try {
+                const peekRes = await fetchWithTimeout(
+                  `/api/conversations/${encodeURIComponent(c.id)}/messages?peek=1`
+                );
+                if (peekRes.ok) {
+                  const peekData = await peekRes.json();
+                  const pending = (peekData.messages || []) as Array<{
+                    id: string;
+                    content?: string;
+                    media_mime?: string;
+                  }>;
+                  if (pending.length > 0 && pending.length <= 8) {
+                    for (const m of pending) {
+                      const mime = String(m.media_mime || "");
+                      const preview = m.content
+                        ? String(m.content).slice(0, 140)
+                        : mime.startsWith("image/")
+                          ? "📷 Photo"
+                          : mime.startsWith("video/")
+                            ? "🎬 Video"
+                            : mime.startsWith("audio/")
+                              ? "🎤 Voice note"
+                              : "Sent you a message";
+                      sendPhoneNotification(c.peer_name || "New Message", preview, `elsku-chat-${c.id}-${m.id}`, {
+                        senderAvatar: c.peer_avatar || undefined,
+                        url: "/",
+                      });
+                    }
+                    alerted = true;
+                  } else if (pending.length > 8) {
+                    sendPhoneNotification(
+                      c.peer_name || "New Message",
+                      `${pending.length} new messages · ${String(pending[pending.length - 1].content || "").slice(0, 100) || "Sent you a message"}`,
+                      `elsku-chat-${c.id}`,
+                      { senderAvatar: c.peer_avatar || undefined, url: "/" }
+                    );
+                    alerted = true;
+                  }
+                }
+              } catch {
+                // fall through to the counted summary below
+              }
+              if (!alerted) {
+                sendPhoneNotification(
+                  c.peer_name || "New Message",
+                  unread > 1
+                    ? `${unread} new messages · ${c.last_message || "Sent you a message"}`
+                    : c.last_message || "Sent you a message",
+                  `elsku-chat-${c.id}`,
+                  { senderAvatar: c.peer_avatar || undefined, url: "/" }
+                );
+              }
             }
           }
         }
