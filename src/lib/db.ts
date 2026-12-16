@@ -797,6 +797,12 @@ async function initSchema(db: DbClient) {
     "CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id)",
     "ALTER TABLE comments ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversation_members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
+    // When each member joined. Group read receipts ("seen by N of M") must not
+    // count a link-joiner as having seen messages that predate their joining —
+    // and their last_read_at starts at join time, so without this column every
+    // older message would look read to them the moment they arrive. 0 = founder
+    // (present from before the first message), which is what existing rows get.
+    "ALTER TABLE conversation_members ADD COLUMN joined_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversations ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN only_admins_send INTEGER NOT NULL DEFAULT 0",

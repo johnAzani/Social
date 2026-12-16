@@ -231,6 +231,11 @@ export interface Message {
   pinned_by?: string;
   created_at: number;
   status?: "sent" | "delivered" | "read";
+  /** Group read receipts: how many of the eligible members have opened the
+      chat past this message. `seen_of` excludes the sender and anyone who
+      joined after the message was sent. Rendered only in group chats. */
+  seen_by?: number;
+  seen_of?: number;
 }
 
 export interface NotificationItem {
