@@ -8837,6 +8837,10 @@ export default function ElskuApp() {
         <EditProfileModal
           dark={dark}
           user={me}
+          onImageApplied={(field, url) => {
+            setMe((prev) => (prev ? { ...prev, [field]: url } : prev));
+            setProfileData((prev) => (prev && prev.id === me.id ? { ...prev, [field]: url } : prev));
+          }}
           onClose={() => setEditProfileOpen(false)}
           onSaved={async () => {
             setEditProfileOpen(false);
@@ -10290,6 +10294,7 @@ function EditProfileModal({
   onClose,
   onSaved,
   onDeleteAccount,
+  onImageApplied,
 }: {
   dark: boolean;
   user: User;
@@ -10297,6 +10302,9 @@ function EditProfileModal({
   onSaved: () => void;
   /** Deletion lives in the shell so the confirmation and cleanup are shared with Settings. */
   onDeleteAccount: () => void;
+  /** An uploaded avatar/cover is persisted immediately; the shell swaps every
+      copy of it on screen (header, profile page) in the same tick. */
+  onImageApplied: (field: "avatar_url" | "cover_url", url: string) => void;
 }) {
   const [username, setUsername] = useState(user.username);
   const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
@@ -10336,10 +10344,30 @@ function EditProfileModal({
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.url) {
         setStatusMsg(d.error || "Image upload failed");
-      } else if (kind === "avatar") {
-        setAvatarUrl(d.url);
       } else {
-        setCoverUrl(d.url);
+        // The upload IS the change — apply it in real time. Staging the new
+        // URL in the form draft and waiting for Save meant a successful
+        // upload changed nothing on screen: the header avatar, the profile
+        // page and this sheet all kept showing the old photo until a manual
+        // save (or a reload). PATCH /api/users/me merges partial bodies
+        // (every absent field falls back to its current value), so persisting
+        // just this one field is safe; updating `me` swaps every avatar on
+        // screen in the same tick.
+        const field = kind === "avatar" ? "avatar_url" : "cover_url";
+        const patch = await fetch("/api/users/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [field]: d.url }),
+        });
+        const pd = await patch.json().catch(() => ({}));
+        if (!patch.ok) {
+          setStatusMsg(pd.error || "Uploaded, but it could not be saved to your profile");
+        } else {
+          onImageApplied(field, String(d.url));
+          if (kind === "avatar") setAvatarUrl(d.url);
+          else setCoverUrl(d.url);
+          setStatusMsg(kind === "avatar" ? "Profile photo updated." : "Cover updated.");
+        }
       }
     } catch {
       setStatusMsg("Network error uploading image");
