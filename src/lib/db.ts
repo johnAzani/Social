@@ -1080,6 +1080,12 @@ async function initSchema(db: DbClient) {
     // Ad creatives are an upload surface of their own, beside posts/stories/chat,
     // so they can be switched off platform-wide or per user like any other.
     "ALTER TABLE users ADD COLUMN upload_ads_enabled INTEGER NOT NULL DEFAULT 1",
+    // ── Profile media gallery ─────────────────────────────────────────────────
+    // "Everything I have uploaded" is a per-owner, newest-first, cursor-paged
+    // scan of media_assets. Without this index every page walks the whole table
+    // (every user's uploads) to find one person's rows, and the totals row walks
+    // it again.
+    "CREATE INDEX IF NOT EXISTS idx_media_assets_uploader ON media_assets(uploader_id, created_at DESC)",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
+import type { MediaKind } from "@/lib/media-format";
+import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
 // from the live worker. Equal = current tab, different = stale tab.
@@ -816,9 +818,26 @@ export default function ElskuApp() {
   const [profileFailure, setProfileFailure] = useState<NetFailure | null>(null);
   const [profileMissing, setProfileMissing] = useState(false);
   const [profilePostsFailure, setProfilePostsFailure] = useState<NetFailure | null>(null);
-  /** Which profile list is on screen: their posts, what they reposted, or — on
-   *  your own profile only — the posts you saved. */
-  const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "bookmarks">("posts");
+  /** Which profile list is on screen: their posts, what they reposted, the
+   *  posts you saved (your own profile only), or everything they have uploaded. */
+  const [profileTab, setProfileTab] = useState<"posts" | "reposts" | "bookmarks" | "media">("posts");
+  // ── Profile media gallery ────────────────────────────────────────────────
+  // The upload ledger (`media_assets`) as one grid. Kept entirely separate from
+  // `profilePosts`: a gallery of uploads is not a list of posts, and sharing a
+  // state slot would let one tab's rows render under the other's heading.
+  const [profileMedia, setProfileMedia] = useState<MediaItem[]>([]);
+  const [profileMediaTotals, setProfileMediaTotals] = useState<MediaTotals>({ items: 0, bytes: 0, by_kind: [] });
+  const [profileMediaScope, setProfileMediaScope] = useState<"self" | "public">("public");
+  const [profileMediaRestricted, setProfileMediaRestricted] = useState<null | "private" | "blocked" | "suspended">(null);
+  const [profileMediaCursor, setProfileMediaCursor] = useState<string | null>(null);
+  const [profileMediaLoading, setProfileMediaLoading] = useState(false);
+  const [profileMediaLoadingMore, setProfileMediaLoadingMore] = useState(false);
+  const [profileMediaFailure, setProfileMediaFailure] = useState<NetFailure | null>(null);
+  const [profileMediaFilter, setProfileMediaFilter] = useState<"" | MediaKind>("");
+  const [profileMediaVisibility, setProfileMediaVisibility] = useState<"" | "private">("");
+  const profileMediaReqRef = useRef(0);
+  /** Whose uploads the grid on screen actually belongs to. */
+  const profileMediaForRef = useRef<string | null>(null);
   /**
    * Which username the profile knowledge on screen actually belongs to.
    *
@@ -2517,6 +2536,86 @@ export default function ElskuApp() {
     }
   }, []);
 
+  /**
+   * Everything this person has uploaded, from the media ledger.
+   *
+   * Its own endpoint rather than a feed tab: `/api/feed` answers "which posts",
+   * and an orphaned photo from a deleted post, a chat attachment and a replaced
+   * profile picture are all uploads but none of them are posts. The route
+   * decides what THIS viewer may see — your own profile lists everything and
+   * flags the private and unattached items; anybody else gets only what is
+   * publicly on the platform right now — so the grid cannot leak by
+   * construction, whatever the client asks for.
+   */
+  const loadProfileMedia = useCallback(
+    async (
+      username: string,
+      opts: { cursor?: string | null; filter?: "" | MediaKind; visibility?: "" | "private"; append?: boolean } = {}
+    ) => {
+      const reqId = ++profileMediaReqRef.current;
+      const append = Boolean(opts.append && opts.cursor);
+      if (append) setProfileMediaLoadingMore(true);
+      else {
+        setProfileMediaLoading(true);
+        setProfileMediaFailure(null);
+      }
+      if (!append && profileMediaForRef.current !== username) {
+        profileMediaForRef.current = null;
+        setProfileMedia([]);
+        setProfileMediaTotals({ items: 0, bytes: 0, by_kind: [] });
+        setProfileMediaCursor(null);
+      }
+      const qs = new URLSearchParams();
+      if (opts.filter) qs.set("kind", opts.filter);
+      if (opts.visibility) qs.set("visibility", opts.visibility);
+      if (append && opts.cursor) qs.set("cursor", opts.cursor);
+      try {
+        const res = await fetchWithTimeout(
+          `/api/users/${encodeURIComponent(username)}/media${qs.toString() ? `?${qs.toString()}` : ""}`
+        );
+        if (reqId !== profileMediaReqRef.current) return;
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as {
+            items?: MediaItem[];
+            totals?: MediaTotals;
+            scope?: "self" | "public";
+            restricted?: null | "private" | "blocked" | "suspended";
+            next_cursor?: string | null;
+          } | null;
+          if (!data) {
+            setProfileMediaFailure("server");
+          } else {
+            const page = data.items || [];
+            setProfileMedia((prev) => (append ? [...prev, ...page] : page));
+            setProfileMediaTotals(data.totals || { items: 0, bytes: 0, by_kind: [] });
+            setProfileMediaScope(data.scope === "self" ? "self" : "public");
+            setProfileMediaRestricted(data.restricted || null);
+            setProfileMediaCursor(data.next_cursor || null);
+            profileMediaForRef.current = username;
+          }
+        } else if (res.status === 404) {
+          // No such person — an answer, not a connection failure. The profile
+          // view is already saying "we couldn't find that profile".
+          setProfileMedia([]);
+          setProfileMediaTotals({ items: 0, bytes: 0, by_kind: [] });
+          setProfileMediaRestricted(null);
+          setProfileMediaCursor(null);
+        } else {
+          const failure = httpFailure(res.status);
+          if (failure) setProfileMediaFailure(failure);
+        }
+      } catch (err) {
+        if (!isAbort(err) && reqId === profileMediaReqRef.current) setProfileMediaFailure(failureOf(err));
+      } finally {
+        if (reqId === profileMediaReqRef.current) {
+          setProfileMediaLoading(false);
+          setProfileMediaLoadingMore(false);
+        }
+      }
+    },
+    []
+  );
+
   const [userCategoryOpen, setUserCategoryOpen] = useState<string | null>(null);
 
   // Elsku Ads admin state
@@ -3520,16 +3619,32 @@ export default function ElskuApp() {
     } else if (view === "messages") {
       void loadConversations();
     } else if (view === "profile" && profileUsername) {
-      void loadProfile(profileUsername, profileTab);
+      // Media has its own endpoint. Asking /api/feed for tab=media would return
+      // somebody's POSTS under a Media heading — the wrong list, honestly
+      // labelled, which is worse than an empty one. The header is already
+      // loaded by the posts pass: every profile navigation resets to Posts.
+      if (profileTab === "media") void loadProfileMedia(profileUsername);
+      else void loadProfile(profileUsername, profileTab);
     } else if (view === "admin") {
       void loadAdmin();
     }
-  }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, profileUsername, profileTab, loadAdmin]);
+  }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, loadProfileMedia, profileUsername, profileTab, loadAdmin]);
 
   // A different person always starts on their Posts tab — walking into a
   // stranger's profile mid-Reposts would show the wrong list under their name.
   useEffect(() => {
     setProfileTab("posts");
+    // A different person is a different collection. Clearing the grid, cursor
+    // and chips is what stops the first frame of the new profile from showing
+    // the previous person's uploads under a new name.
+    setProfileMedia([]);
+    setProfileMediaTotals({ items: 0, bytes: 0, by_kind: [] });
+    setProfileMediaCursor(null);
+    setProfileMediaRestricted(null);
+    setProfileMediaFailure(null);
+    setProfileMediaFilter("");
+    setProfileMediaVisibility("");
+    profileMediaForRef.current = null;
   }, [profileUsername]);
 
   useEffect(() => {
@@ -6129,14 +6244,16 @@ export default function ElskuApp() {
                 </div>
               </div>
 
-              {/* Posts ↔ Reposts ↔ Bookmarks: a repost has to be findable on
-                  the reposter's profile, or the tap that made it looks like it
-                  did nothing. Bookmarks are private, so that tab exists only
-                  on your own profile — it replaced the old home-feed tab. */}
-              <div className="flex items-center gap-1" role="tablist" aria-label="Profile posts">
+              {/* Posts ↔ Reposts ↔ Bookmarks ↔ Media: a repost has to be
+                  findable on the reposter's profile, or the tap that made it
+                  looks like it did nothing. Bookmarks are private, so that tab
+                  exists only on your own profile — it replaced the old
+                  home-feed tab. Media is on everybody's: what is IN it differs
+                  by who is looking, and the endpoint decides that, not the tab. */}
+              <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Profile sections">
                 {((me && profileData.username === me.username
-                  ? ["posts", "reposts", "bookmarks"]
-                  : ["posts", "reposts"]) as Array<"posts" | "reposts" | "bookmarks">).map((t) => (
+                  ? ["posts", "reposts", "bookmarks", "media"]
+                  : ["posts", "reposts", "media"]) as Array<"posts" | "reposts" | "bookmarks" | "media">).map((t) => (
                   <button
                     key={t}
                     role="tab"
@@ -6148,17 +6265,72 @@ export default function ElskuApp() {
                       setProfilePosts([]);
                       setProfileTab(t);
                     }}
-                    className={`px-4 py-1.5 rounded-xl text-xs font-semibold transition ${
+                    className={`shrink-0 px-4 py-1.5 rounded-xl text-xs font-semibold transition ${
                       profileTab === t
                         ? "bg-emerald-600 text-white"
                         : `border border-zinc-700 ${subtleText} hover:text-white`
                     }`}
                   >
-                    {t === "posts" ? "Posts" : t === "reposts" ? "Reposts" : "Bookmarks"}
+                    {t === "posts"
+                      ? "Posts"
+                      : t === "reposts"
+                        ? "Reposts"
+                        : t === "bookmarks"
+                          ? "Bookmarks"
+                          : "Media"}
                   </button>
                 ))}
               </div>
 
+              {profileTab === "media" ? (
+                <MediaGallery
+                  items={profileMedia}
+                  totals={profileMediaTotals}
+                  scope={profileMediaScope}
+                  restricted={profileMediaRestricted}
+                  loading={profileMediaLoading}
+                  loadingMore={profileMediaLoadingMore}
+                  failed={profileMediaFailure}
+                  nextCursor={profileMediaCursor}
+                  filter={profileMediaFilter}
+                  visibility={profileMediaVisibility}
+                  dataSaver={dataSaver}
+                  ownerName={profileData.display_name || profileData.username}
+                  onFilter={(k) => {
+                    // The new value goes to the fetch explicitly: setState has
+                    // not landed yet, and reading the old one would request the
+                    // page the chip just left.
+                    setProfileMediaFilter(k);
+                    if (profileUsername) {
+                      void loadProfileMedia(profileUsername, { filter: k, visibility: profileMediaVisibility });
+                    }
+                  }}
+                  onVisibility={(v) => {
+                    setProfileMediaVisibility(v);
+                    if (profileUsername) {
+                      void loadProfileMedia(profileUsername, { filter: profileMediaFilter, visibility: v });
+                    }
+                  }}
+                  onLoadMore={() => {
+                    if (profileUsername && profileMediaCursor) {
+                      void loadProfileMedia(profileUsername, {
+                        cursor: profileMediaCursor,
+                        filter: profileMediaFilter,
+                        visibility: profileMediaVisibility,
+                        append: true,
+                      });
+                    }
+                  }}
+                  onRetry={() => {
+                    if (profileUsername) {
+                      void loadProfileMedia(profileUsername, {
+                        filter: profileMediaFilter,
+                        visibility: profileMediaVisibility,
+                      });
+                    }
+                  }}
+                />
+              ) : (
               <div className="space-y-3">
                 {profilePostsFailure && profilePosts.length === 0 ? (
                   <LoadFailed
@@ -6168,6 +6340,8 @@ export default function ElskuApp() {
                   />
                 ) : null}
                 {profilePosts.map(renderPostCard)}
+                {/* Inside the non-media branch, so `profileTab` is already narrowed to
+                    posts/reposts/bookmarks — the media tab has its own empty states. */}
                 {profileTab !== "posts" && !profileLoading && !profilePostsFailure && profilePosts.length === 0 ? (
                   <div className={`rounded-2xl border border-dashed border-zinc-700 p-6 text-center text-sm ${subtleText}`}>
                     {profileTab === "reposts"
@@ -6178,6 +6352,7 @@ export default function ElskuApp() {
                   </div>
                 ) : null}
               </div>
+              )}
             </div>
           )}
 

@@ -1,0 +1,262 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+import { MEDIA_KINDS, kindOfMime, surfaceLabel } from "@/lib/media-format";
+
+/**
+ * Everything one person has uploaded, newest first, cursor-paged.
+ *
+ * The ledger already exists — every upload through /api/media/upload writes a
+ * media_assets row with its uploader, surface (`purpose`), mime, size, duration
+ * and timestamp — but until now nobody could see their own side of it: the only
+ * reader was the admin storage monitor. This is the owner's view, and a
+ * deliberately narrower public view.
+ *
+ * WHO SEES WHAT, and why the line sits where it does:
+ *
+ * - The owner sees every byte they have uploaded, including chat attachments,
+ *   store deliverables and voice notes, each flagged so the UI can say "Only
+ *   you" rather than implying the item is on show. Orphans are flagged too: a
+ *   photo whose post was deleted, a story that expired, a profile picture that
+ *   was replaced. Storage is real whether or not the thing referencing it still
+ *   is, and pretending otherwise is how "why is my 10 GB gone" starts.
+ *
+ * - Everybody else sees only what is publicly on the platform RIGHT NOW: media
+ *   attached to a post that still exists, a story that has not expired, or the
+ *   profile's current avatar/cover. That excludes, on purpose:
+ *     * `chat` and `store` — /api/media/:id already gates the bytes, so listing
+ *       their ids here would hand out metadata (filename, size, when) that the
+ *       byte gate was built to protect;
+ *     * voice notes recorded in a chat — these carry `purpose='voice'`, which
+ *       the byte gate does NOT gate, so the only thing standing between a
+ *       private voice note and the open web is this query;
+ *     * expired stories, deleted posts, superseded profile photos — the owner
+ *       took them down, or time did; a gallery must not resurrect them;
+ *     * ad creatives — a pending or rejected creative is not public just
+ *       because it was uploaded.
+ *
+ * - A private account's gallery is for its accepted followers, mirroring the
+ *   rule the feed applies to its posts (`is_private`), including the anonymous
+ *   case. A blocked viewer and a suspended owner get nothing, with the reason
+ *   named in the response: an empty grid that does not say why is the silence
+ *   this repo keeps paying for.
+ */
+
+/** One page of a grid: enough to fill several screens, small enough that the
+ * lazy-loaded thumbnails it implies stay inside a phone's budget. */
+const PAGE = 24;
+
+type Row = {
+  id: string;
+  mime_type: string;
+  size_bytes: number;
+  purpose: string;
+  filename: string;
+  created_at: number;
+  duration_ms: number;
+  in_post: number;
+  in_live_story: number;
+  in_story: number;
+  in_message: number;
+  is_current_avatar: number;
+  is_current_cover: number;
+  in_ad: number;
+  in_ad_creative: number;
+  in_store: number;
+};
+
+/** Attached to a chat message — the test that makes a `voice` asset private. */
+const IN_MESSAGE = `EXISTS (SELECT 1 FROM messages msg WHERE msg.media_url = '/api/media/' || m.id)`;
+/** A surface whose bytes /api/media/:id already gates, plus anything living in a chat.
+ * No placeholders: the purpose test is a literal list and the message test is a join. */
+const PRIVATE_EXPR = `(lower(COALESCE(m.purpose, '')) IN ('chat', 'store') OR ${IN_MESSAGE})`;
+/** Public right now: a live post, an unexpired story, or the current profile image.
+ * One placeholder — the story expiry cutoff. */
+const PUBLIC_NOW = `(
+  EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id)
+  OR EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?)
+  OR EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id
+             AND (u.avatar_url = '/api/media/' || m.id OR u.cover_url = '/api/media/' || m.id))
+)`;
+
+export async function GET(req: Request, context: { params: Promise<{ username: string }> }) {
+  const { username } = await context.params;
+  const me = await getCurrentUser();
+  const db = await getDb();
+  const now = Date.now();
+
+  const owner = await db.get<{ id: string; is_private: number; is_suspended: number }>(
+    `SELECT id, COALESCE(is_private, 0) as is_private, COALESCE(is_suspended, 0) as is_suspended
+     FROM users WHERE username = ?`,
+    username.toLowerCase()
+  );
+  if (!owner) return NextResponse.json({ error: "User not found" }, { status: 404 });
+
+  const isSelf = Boolean(me && me.id === owner.id);
+
+  const empty = (restricted: string | null, scope: "self" | "public") =>
+    NextResponse.json({
+      scope,
+      restricted,
+      items: [],
+      totals: { items: 0, bytes: 0, by_kind: MEDIA_KINDS.map((k) => ({ kind: k, items: 0, bytes: 0 })) },
+      next_cursor: null,
+    });
+
+  if (!isSelf) {
+    const blocked = Boolean(
+      me &&
+        (await db.get("SELECT 1 FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?", owner.id, me.id))
+    );
+    if (blocked) return empty("blocked", "public");
+    if (owner.is_suspended) return empty("suspended", "public");
+    if (owner.is_private) {
+      const following = Boolean(
+        me && (await db.get("SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?", me.id, owner.id))
+      );
+      if (!following) return empty("private", "public");
+    }
+  }
+
+  const url = new URL(req.url);
+  const kind = (url.searchParams.get("kind") || "").toLowerCase();
+  const surface = (url.searchParams.get("surface") || "").toLowerCase();
+  const visibility = (url.searchParams.get("visibility") || "").toLowerCase();
+  const cursor = url.searchParams.get("cursor") || "";
+
+  // ── Base: whose uploads, and which of them this viewer may see at all.
+  // Kept separate from the chips so the totals can describe the whole visible
+  // collection while a filter narrows one page of it.
+  const baseWhere: string[] = ["m.uploader_id = ?"];
+  const baseParams: (string | number)[] = [owner.id];
+  if (isSelf) {
+    if (visibility === "private") baseWhere.push(PRIVATE_EXPR);
+    else if (visibility === "public") baseWhere.push(`NOT ${PRIVATE_EXPR}`);
+    // PRIVATE_EXPR binds nothing, so neither branch adds a parameter.
+  } else {
+    baseWhere.push(`NOT ${PRIVATE_EXPR}`, PUBLIC_NOW);
+    baseParams.push(now); // PUBLIC_NOW's expiry cutoff — its only placeholder
+  }
+  const baseWhereSql = baseWhere.join(" AND ");
+
+  // ── Totals over the whole visible set.
+  const totalsRow = await db.get<{ items: number; bytes: number }>(
+    `SELECT COUNT(*) as items, COALESCE(SUM(m.size_bytes), 0) as bytes FROM media_assets m WHERE ${baseWhereSql}`,
+    ...baseParams
+  );
+  const byKind = await db.all<{ kind: string; items: number; bytes: number }>(
+    `SELECT CASE
+        WHEN m.mime_type LIKE 'image/%' THEN 'image'
+        WHEN m.mime_type LIKE 'video/%' THEN 'video'
+        WHEN m.mime_type LIKE 'audio/%' THEN 'audio'
+        ELSE 'file'
+      END as kind,
+      COUNT(*) as items, COALESCE(SUM(m.size_bytes), 0) as bytes
+     FROM media_assets m WHERE ${baseWhereSql} GROUP BY kind`,
+    ...baseParams
+  );
+
+  // ── Page: base + chips + cursor.
+  const pageWhere = [...baseWhere];
+  const pageParams = [...baseParams];
+  if (MEDIA_KINDS.includes(kind as (typeof MEDIA_KINDS)[number])) {
+    if (kind === "file") {
+      pageWhere.push(
+        `m.mime_type NOT LIKE 'image/%' AND m.mime_type NOT LIKE 'video/%' AND m.mime_type NOT LIKE 'audio/%'`
+      );
+    } else {
+      pageWhere.push(`m.mime_type LIKE ?`);
+      pageParams.push(`${kind}/%`);
+    }
+  }
+  if (surface) {
+    pageWhere.push(`lower(COALESCE(m.purpose, '')) = ?`);
+    pageParams.push(surface);
+  }
+  if (cursor) {
+    // (created_at, id) descending: a page never shifts when a new upload lands
+    // mid-scroll, which is the same guarantee the ranked feed makes.
+    const [ts, id] = cursor.split("|");
+    const at = Number(ts);
+    if (Number.isFinite(at) && id) {
+      pageWhere.push(`(m.created_at < ? OR (m.created_at = ? AND m.id < ?))`);
+      pageParams.push(at, at, id);
+    }
+  }
+
+  const rows = await db.all<Row>(
+    `SELECT m.id, m.mime_type, m.size_bytes, COALESCE(m.purpose, '') as purpose, m.filename,
+            m.created_at, COALESCE(m.duration_ms, 0) as duration_ms,
+            EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id) as in_post,
+            EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?) as in_live_story,
+            EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id) as in_story,
+            ${IN_MESSAGE} as in_message,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id AND u.avatar_url = '/api/media/' || m.id) as is_current_avatar,
+            EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id AND u.cover_url = '/api/media/' || m.id) as is_current_cover,
+            EXISTS (SELECT 1 FROM ad_campaigns a WHERE a.creative_url = '/api/media/' || m.id) as in_ad,
+            EXISTS (SELECT 1 FROM ad_creatives ac WHERE ac.creative_url = '/api/media/' || m.id) as in_ad_creative,
+            EXISTS (SELECT 1 FROM store_products sp WHERE sp.file_media_id = m.id) as in_store
+     FROM media_assets m
+     WHERE ${pageWhere.join(" AND ")}
+     ORDER BY m.created_at DESC, m.id DESC
+     LIMIT ?`,
+    now, // the SELECT's story-expiry cutoff binds before every WHERE parameter
+    ...pageParams,
+    PAGE + 1
+  );
+
+  const page = rows.slice(0, PAGE);
+  const next = rows.length > PAGE ? page[page.length - 1] : null;
+
+  const items = page.map((r) => {
+    const purpose = (r.purpose || "").toLowerCase();
+    // Private to the owner: a gated surface, or anything that lives in a chat.
+    // For everybody else these rows were excluded in SQL, so the flag is false.
+    const isPrivate = isSelf && (purpose === "chat" || purpose === "store" || Boolean(r.in_message));
+    // Attached to nothing at all: a deleted post, a replaced profile picture, a
+    // creative whose campaign has gone. Only meaningful to the owner, and only
+    // worth a badge when nothing else already explains the tile — an expired
+    // story says so itself, so `in_story` (live or not) suppresses this one.
+    const detached =
+      !r.in_post &&
+      !r.in_story &&
+      !r.is_current_avatar &&
+      !r.is_current_cover &&
+      !r.in_ad &&
+      !r.in_ad_creative &&
+      !r.in_store &&
+      !r.in_message;
+    return {
+      id: r.id,
+      url: `/api/media/${r.id}`,
+      kind: kindOfMime(r.mime_type),
+      mime_type: r.mime_type,
+      filename: r.filename,
+      size_bytes: Number(r.size_bytes || 0),
+      duration_ms: Number(r.duration_ms || 0),
+      purpose,
+      surface: surfaceLabel(purpose),
+      created_at: Number(r.created_at || 0),
+      private: isPrivate,
+      expired_story: Boolean(r.in_story) && !Boolean(r.in_live_story),
+      detached: Boolean(detached),
+    };
+  });
+
+  const kindCounts = new Map(byKind.map((k) => [k.kind, k]));
+  return NextResponse.json({
+    scope: isSelf ? "self" : "public",
+    restricted: null,
+    items,
+    totals: {
+      items: Number(totalsRow?.items || 0),
+      bytes: Number(totalsRow?.bytes || 0),
+      by_kind: MEDIA_KINDS.map((k) => ({
+        kind: k,
+        items: Number(kindCounts.get(k)?.items || 0),
+        bytes: Number(kindCounts.get(k)?.bytes || 0),
+      })),
+    },
+    next_cursor: next ? `${next.created_at}|${next.id}` : null,
+  });
+}

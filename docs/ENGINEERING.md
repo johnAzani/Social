@@ -159,3 +159,34 @@ longer break it — but render overlays as **siblings** of a backdrop, not child
 so the tree reads the way it behaves. The sweep found 18 dialog backdrops and 6
 overlays that violated this after the reported bug was already fixed; the class was
 the bug, not the instance.
+
+## 11. A listing query is a privacy boundary, not only a byte gate
+
+`src/app/api/media/[id]/route.ts` refuses to *serve* gated bytes, and it is easy to
+read that as the whole story. It is not:
+
+- A **chat voice note is stored with `purpose = 'voice'`**, which the byte gate does
+  not cover. Its id is a bearer token; the only thing keeping it off the open web is
+  that no public query ever lists it.
+- So the exclusion is written twice in `users/[username]/media` — by `purpose`, *and*
+  by "referenced from `messages.media_url`". Either clause alone would have leaked
+  one of the two shapes.
+
+Generalise before trusting a new listing endpoint:
+
+- **Ask what the reader can already see, not what the row contains.** Public means
+  publicly on show *right now*: a live post, an unexpired story, the current avatar or
+  cover. Deleted posts, expired stories, superseded photos and ad creatives belong to
+  their owner's own view, badged as such, and nowhere else.
+- **A parameter must not be a lever on somebody else's account.** `visibility=private`
+  from a stranger returns exactly the public set — same rows, same shape, `scope:
+  "public"` — not an error that hints the private set exists.
+- **Totals and pages have different jobs.** Filters narrow the page; `totals` always
+  describe the whole visible collection, so the header does not move while filtering.
+- **Answer, don't go quiet.** A profile that does not exist is a 404; a private account
+  is `restricted: "private"`, blocked is `"blocked"`, suspended is `"suspended"`. An
+  empty grid that does not say why is the silence this repo keeps paying for.
+- **Prove the leak, not the crash.** When mutating a privacy query to show a test has
+  teeth, keep placeholder arity valid: a binding error turns five checks red for a
+  reason that proves nothing about who can see what. The red message must name the
+  leak.
