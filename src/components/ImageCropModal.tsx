@@ -54,6 +54,10 @@ export default function ImageCropModal({
   const [scale, setScale] = useState(1);
   const [off, setOff] = useState({ x: 0, y: 0 });
   const [saving, setSaving] = useState(false);
+  // Failures the EDITOR itself causes (as opposed to `error`, which is the
+  // app telling the editor why an upload was refused). Both render in the
+  // same alert above Save.
+  const [localError, setLocalError] = useState("");
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; scale: number; mid: { x: number; y: number }; off: { x: number; y: number } } | null>(null);
 
@@ -198,8 +202,18 @@ export default function ImageCropModal({
   // Export exactly what the frame shows: replay the transform onto a canvas
   // sized to the output, window-centred, then hand back the JPEG.
   const save = () => {
-    if (!img || !win.w || saving) return;
+    if (saving) return;
+    // Every way out of this handler must SAY something. A click that dies
+    // quietly (unmeasured window, no canvas context, toBlob handing back null
+    // on a low-memory phone) looks exactly like the server refusing without a
+    // reason — the user taps Save, the spinner stops, nothing happens, and the
+    // app gets blamed for silence it never explained.
+    if (!img || !win.w) {
+      setLocalError("The editor is still measuring your screen — try Save again.");
+      return;
+    }
     setSaving(true);
+    setLocalError("");
     const outH = Math.round(outWidth / aspect);
     const k = outWidth / win.w;
     const canvas = document.createElement("canvas");
@@ -208,6 +222,7 @@ export default function ImageCropModal({
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       setSaving(false);
+      setLocalError("This device could not open a canvas to prepare the image. Close other apps and try again.");
       return;
     }
     ctx.fillStyle = "#000";
@@ -222,7 +237,23 @@ export default function ImageCropModal({
     canvas.toBlob(
       (blob) => {
         setSaving(false);
-        if (blob) onSave(blob);
+        if (!blob) {
+          // toBlob returns null when the device cannot encode the canvas
+          // (memory pressure, tainted canvas). Previously the Save click just
+          // stopped here with no word at all.
+          setLocalError("This device could not prepare the image file. Try again, or pick a different photo.");
+          return;
+        }
+        try {
+          const result = onSave(blob);
+          if (result && typeof (result as Promise<void>).catch === "function") {
+            (result as Promise<void>).catch(() =>
+              setLocalError("Something interrupted the upload before it could report back — try again.")
+            );
+          }
+        } catch {
+          setLocalError("Something interrupted the upload before it could report back — try again.");
+        }
       },
       "image/jpeg",
       0.86
@@ -312,12 +343,12 @@ export default function ImageCropModal({
           />
           <ZoomIn className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
         </div>
-        {error && (
+        {(error || localError) && (
           <div
             role="alert"
             className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-400"
           >
-            {error}
+            {error || localError}
           </div>
         )}
         <button
