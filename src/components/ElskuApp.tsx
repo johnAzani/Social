@@ -2165,8 +2165,13 @@ export default function ElskuApp() {
   }, [me?.id, loadNotifications, sendPhoneNotification]);
 
   const loadSearch = useCallback(async (q: string) => {
+    // The route 401s anonymous queries; a signed-out tab must not fire them
+    // (or stash a 401 body as "results"). The search screen itself is a
+    // sign-in wall until `me` arrives.
+    if (!me) return;
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) return;
       const data = await res.json();
       setSearchRes(data);
     } catch {
@@ -2174,7 +2179,7 @@ export default function ElskuApp() {
       // input retries on the next keystroke. Escaping here used to land in
       // unhandledrejection on every offline keystroke.
     }
-  }, []);
+  }, [me]);
 
   const loadConversations = useCallback(async (opts?: { force?: boolean }) => {
     // Declining to load is not the same as loading. Without this the flag keeps the
@@ -5245,8 +5250,33 @@ export default function ElskuApp() {
             </div>
           )}
 
-          {/* DISCOVER & SEARCH ENGINE VIEW */}
-          {view === "discover" && (
+          {/* DISCOVER & SEARCH ENGINE VIEW — members only. Signed out, the
+              surface is a sign-in wall: no input, no tabs, no directory of
+              people, because the route itself 401s anonymous queries. The
+              wall keeps the Search tab in the bar (hiding it would make the
+              feature look missing rather than locked) and offers the same
+              Google sign-in the header does. */}
+          {view === "discover" && !me && (
+            <div
+              data-search-gate
+              className={`rounded-2xl border p-8 text-center space-y-3 ${cardBg}`}
+            >
+              <div className="mx-auto w-12 h-12 rounded-full flex items-center justify-center bg-zinc-800/60">
+                <Lock className={`w-5 h-5 ${subtleText}`} aria-hidden="true" />
+              </div>
+              <h2 className="text-sm font-bold">Search is for signed-in members</h2>
+              <p className={`text-xs leading-relaxed ${subtleText}`}>
+                Sign in to search posts, people and topics across Elsku.
+              </p>
+              <a
+                href="/api/auth/google"
+                className="inline-block px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                Sign in with Google
+              </a>
+            </div>
+          )}
+          {view === "discover" && me && (
             <div className="space-y-4">
               <div className="relative">
                 <Search className={`w-4 h-4 absolute left-3.5 top-3.5 ${subtleText}`} />

@@ -56,6 +56,32 @@ check("a topic chip still opens the hashtag-filtered feed", () => {
   assert.match(appSource, /setActiveHashtag\(h\.tag\)/, "chips no longer filter the feed by hashtag");
 });
 
+check("search is members-only: the route refuses anonymous queries above every branch", () => {
+  // Reported from a phone: the signed-out Search screen showed a full people
+  // directory, fresh posts and topic chips. Even an EMPTY query leaked all
+  // three, so the gate sits above every branch — and the 401 is the real
+  // enforcement; the client wall is only courtesy.
+  assert.match(searchRoute, /const user = await getCurrentUser\(\);/, "the route must resolve the caller first");
+  assert.match(searchRoute, /if \(!user\) \{/, "anonymous callers must be refused");
+  assert.match(searchRoute, /status: 401/, "the refusal must be a 401");
+  assert.ok(
+    searchRoute.indexOf("status: 401") < searchRoute.indexOf("trendingTags"),
+    "the gate must sit above the trending/directory branch, not beside it"
+  );
+});
+
+check("signed-out visitors get a sign-in wall, not a search box", () => {
+  assert.match(appSource, /data-search-gate/, "the signed-out search surface must be a gate");
+  assert.match(appSource, /\{view === "discover" && !me && \(/, "the gate must render for signed-out visitors");
+  assert.match(appSource, /\{view === "discover" && me && \(/, "the real search UI must require a signed-in member");
+  assert.match(appSource, /href="\/api\/auth\/google"/, "the wall must offer the same sign-in the header does");
+  assert.match(
+    appSource,
+    /if \(!me\) return;\n\s*try \{\n\s*const res = await fetch\(`\/api\/search\?q=/,
+    "a signed-out tab must never fire search queries"
+  );
+});
+
 check("the route backs the empty-query pane: no matches means the trending tags", () => {
   assert.match(
     searchRoute,

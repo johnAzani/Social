@@ -370,13 +370,19 @@ async function run() {
   );
   assert.equal(denied.status, 403, "a non-member must not claim a seat at the keyboard");
 
-  // 10. Search
-  const srch = await api(`/api/search?q=${encodeURIComponent("ElskuTest")}`);
+  // 10. Search — members only. Anonymous must be refused EVEN for an empty
+  // query: the empty query is precisely what leaks the people directory, the
+  // newest posts and the trending tags to a signed-out visitor.
+  const anonSrch = await api(`/api/search?q=${encodeURIComponent("ElskuTest")}`);
+  assert.equal(anonSrch.status, 401, "anonymous search must be refused");
+  const anonEmpty = await api("/api/search?q=");
+  assert.equal(anonEmpty.status, 401, "the empty-query directory must be refused too");
+  const srch = await api(`/api/search?q=${encodeURIComponent("ElskuTest")}`, {}, cookie);
   assert.ok(srch.data.posts.length >= 1, "Search should find new post");
   // With nothing typed the route must answer with the TRENDING tags: the
   // Search screen's Topics pane renders exactly those chips, so an empty
   // search may never come back topic-less.
-  const noQ = await api("/api/search?q=");
+  const noQ = await api("/api/search?q=", {}, cookie);
   assert.ok(
     Array.isArray(noQ.data.hashtags) && noQ.data.hashtags.length > 0,
     "an empty search must still offer trending topics"
