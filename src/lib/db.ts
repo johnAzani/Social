@@ -803,6 +803,31 @@ async function initSchema(db: DbClient) {
     // older message would look read to them the moment they arrive. 0 = founder
     // (present from before the first message), which is what existing rows get.
     "ALTER TABLE conversation_members ADD COLUMN joined_at INTEGER NOT NULL DEFAULT 0",
+    // ── Intelligence engine ──
+    // Explicit negative feedback ("see less like this"): one row per
+    // (reader, post); the feed score generalises it to author- and
+    // hashtag-level penalties, and the post itself leaves the reader's feed.
+    `CREATE TABLE IF NOT EXISTS feed_feedback (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      post_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(user_id, post_id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_feed_feedback_user ON feed_feedback(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_feed_feedback_post ON feed_feedback(post_id)",
+    // Post reach: one row per (post, viewer) the first time a signed-in feed
+    // shows it. Creator insights (views, follows-won, best hour) aggregate
+    // this; nothing else reads it, and it never blocks a request.
+    `CREATE TABLE IF NOT EXISTS post_views (
+      post_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      first_seen_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      PRIMARY KEY (post_id, user_id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id)",
+    "CREATE INDEX IF NOT EXISTS idx_post_views_user ON post_views(user_id)",
     "ALTER TABLE conversations ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN only_admins_send INTEGER NOT NULL DEFAULT 0",

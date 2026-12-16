@@ -11,6 +11,7 @@
     "test:api": "node tests/api-e2e.mjs",
     "test:legal": "node tests/analytics-legal-errors.mjs",
     "test:feed": "node tests/feed-pagination.mjs",
+    "test:intelligence": "node tests/intelligence.mjs",
     "test:group-receipts": "node tests/group-receipts.mjs",
     "test:crop-ssr": "node tests/crop-editor-ssr.mjs",
     "test:media": "node tests/media-cache.mjs",

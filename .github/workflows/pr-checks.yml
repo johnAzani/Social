@@ -119,6 +119,15 @@ jobs:
       - name: Feed pagination suite
         run: npm run test:feed
 
+      # The intelligence engine: For You ranks on an explainable affinity score
+      # whose cursor is score-shaped and monotonic, ranking never leaks into a
+      # profile/community/hashtag timeline, "see less like this" demotes the
+      # author and hashtags for that reader only, creator insights count reach
+      # and follows-won, discovery carries a reason per suggestion, and the
+      # moderation queue is priority-ordered.
+      - name: Intelligence engine suite
+        run: npm run test:intelligence
+
       - name: Media caching suite
         run: npm run test:media
 
