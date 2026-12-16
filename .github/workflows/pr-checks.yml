@@ -108,6 +108,11 @@ jobs:
       - name: Group read receipts suite
         run: npm run test:group-receipts
 
+      # The crop editor's refusal alert, proven in rendered markup (a regex
+      # can pass while the box never renders).
+      - name: Crop editor SSR suite
+        run: npm run test:crop-ssr
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

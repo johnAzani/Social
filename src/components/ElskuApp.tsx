@@ -3357,9 +3357,16 @@ export default function ElskuApp() {
     const onVisible = () => {
       if (document.visibilityState === "visible") void check();
     };
+    // A tab left OPEN IN FRONT across a deploy fires neither pageshow nor
+    // visibilitychange — the user is staring at it the whole time. Without a
+    // periodic check such a tab stays stale until the user happens to leave
+    // and come back; five minutes is the longest a foreground tab can be
+    // behind the times.
+    const timer = setInterval(() => void check(), 5 * 60 * 1000);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      clearInterval(timer);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -10398,6 +10405,33 @@ function EditProfileModal({
     setStatusOk(ok);
   };
 
+  // Is THIS tab the build the server is actually serving? A phone can keep an
+  // open tab on a morning-old bundle for hours (the JS heap survives; Chrome
+  // even restores it from the bfcache with no document load), and then every
+  // fixed bug looks unfixed — "tapping Save just closed the editor" was
+  // exactly that, on a tab older than the keep-open fix. The background guard
+  // reloads such tabs on wake; this line is the VISIBLE verdict for a human:
+  // "up to date", or a red "outdated — tap to update" button that does the
+  // reload by hand when the automatic one never got the chance.
+  const [buildState, setBuildState] = useState<"checking" | "current" | "stale">("checking");
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/build", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = (await res.json().catch(() => null)) as { id?: string } | null;
+        if (!live || !d?.id) return;
+        setBuildState(String(d.id) === BUILD_ID ? "current" : "stale");
+      } catch {
+        // offline: no verdict is better than a wrong one
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+
   // The crop editor hands back a JPEG already at upload size (512² avatar,
   // 1280×427 cover), so this path needs no second compression pass — what
   // the frame showed is what uploads, byte for byte.
@@ -10776,11 +10810,26 @@ function EditProfileModal({
             </a>
           </div>
 
-          {/* Which bundle this tab is actually running. A phone can keep an
-              open tab on an old deploy for hours, and "which build am I on"
-              is otherwise invisible to both the user and support — this line
-              and /api/build answer it in one glance. */}
-          <div className="pt-1 text-[10px] text-zinc-600 font-mono break-all">build {BUILD_ID}</div>
+          {/* Which bundle this tab is actually running, and whether it is the
+              one the server serves. A phone can keep an open tab on an old
+              deploy for hours; this line settles "which build am I on" in one
+              glance, and the red button is the manual fix when the automatic
+              stale-tab reload never got its chance. */}
+          <div className="pt-1 text-[10px] text-zinc-600 font-mono break-all flex items-center gap-2">
+            <span>build {BUILD_ID}</span>
+            {buildState === "stale" ? (
+              <button
+                type="button"
+                data-stale-update
+                onClick={() => window.location.reload()}
+                className="text-rose-400 font-bold underline underline-offset-2"
+              >
+                outdated — tap to update
+              </button>
+            ) : buildState === "current" ? (
+              <span className="text-zinc-700">• up to date</span>
+            ) : null}
+          </div>
         </div>
       </form>
       {crop && (
