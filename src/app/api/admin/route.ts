@@ -53,11 +53,28 @@ export async function GET() {
       )
     : [];
 
+  // Moderation assist: the queue orders by PRIORITY, not by arrival time.
+  // A target several people reported is a pattern; a report that is hours old
+  // is a fire. priority = 2×(open reports on the same target) + recency bonus
+  // (3 < 24h, 2 < 72h, 1 < 7d) — small, explainable, and visible in the UI as
+  // a P1/P2/P3 badge so a moderator can say why a row is on top.
   const reports = allowed("reports.view")
     ? await db.all(
-        `SELECT r.*, u.username as reporter_username
-         FROM reports r JOIN users u ON u.id = r.reporter_id
-         ORDER BY r.created_at DESC LIMIT 30`
+        `SELECT q.*, (q.target_open_count * 2 + q.recency_bonus) as priority
+         FROM (
+           SELECT r.*, u.username as reporter_username,
+                  (SELECT COUNT(*) FROM reports r2
+                    WHERE r2.target_id = r.target_id AND r2.status = 'open') as target_open_count,
+                  CASE WHEN ? - r.created_at < 86400000 THEN 3
+                       WHEN ? - r.created_at < 259200000 THEN 2
+                       WHEN ? - r.created_at < 604800000 THEN 1
+                       ELSE 0 END as recency_bonus
+           FROM reports r JOIN users u ON u.id = r.reporter_id
+         ) q
+         ORDER BY priority DESC, q.created_at DESC LIMIT 30`,
+        Date.now(),
+        Date.now(),
+        Date.now()
       )
     : [];
 

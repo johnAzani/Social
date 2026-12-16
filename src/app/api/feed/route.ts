@@ -223,11 +223,92 @@ export async function GET(req: Request) {
       : "";
   const bookmarkParams: SqlParam[] = tab === "bookmarks" && me ? [me.id] : [];
 
+  // ── Intelligence engine, phase 1: affinity-ranked For You ────────────────
+  // For You stops being a clock and starts being a score, built only from
+  // signals this server already stores: do I follow the author, have I
+  // interacted with them before, does the post share hashtags with posts I
+  // liked, is it from one of my communities, how fast is it earning
+  // engagement, and how old is it (hour-bucketed, so a score is constant
+  // within an hour and a cursor walk can never see it move mid-scroll).
+  // "See less like this" feeds two penalties: author-level and hashtag-level,
+  // so one tap generalises instead of hiding a single post.
+  // Every term is returned as its own column (c_*) so the middle layer can
+  // compose the score WITHOUT re-binding parameters, and so the response can
+  // explain itself ("why this post") from the same numbers.
+  // Ranking applies ONLY to the unscoped For You feed. The same endpoint also
+  // serves scoped timelines — a profile (`?username=`, which arrives with no
+  // tab and therefore defaults to "foryou"), a community (`?communityId=`) and
+  // a hashtag (`?hashtag=`). Those are chronologies the reader navigated to on
+  // purpose; reordering someone's profile by the visitor's affinity would be
+  // wrong, and a "why this post" chip on a profile grid would be noise.
+  const ranked =
+    tab === "foryou" && !!me && !authorUsername && !communityId && !hashtag;
+  const nowMs = Date.now();
+  const scoreComponents = ranked
+    ? `,
+       (SELECT COUNT(*) FROM follows f WHERE f.follower_id = ? AND f.following_id = p.author_id) AS c_follow,
+       ((SELECT COUNT(*) FROM likes l6 JOIN posts pa ON pa.id = l6.post_id WHERE l6.user_id = ? AND pa.author_id = p.author_id)
+        + (SELECT COUNT(*) FROM comments c6 JOIN posts pb2 ON pb2.id = c6.post_id WHERE c6.author_id = ? AND pb2.author_id = p.author_id)
+        + (SELECT COUNT(*) FROM reposts r6 JOIN posts pc2 ON pc2.id = r6.post_id WHERE r6.user_id = ? AND pc2.author_id = p.author_id)
+        + (SELECT COUNT(*) FROM bookmarks b3 JOIN posts pd2 ON pd2.id = b3.post_id WHERE b3.user_id = ? AND pd2.author_id = p.author_id)) AS c_interact,
+       (SELECT COUNT(DISTINCT ph.hashtag_id) FROM post_hashtags ph WHERE ph.post_id = p.id AND ph.hashtag_id IN
+          (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2 JOIN likes l7 ON l7.post_id = ph2.post_id WHERE l7.user_id = ?)) AS c_tag,
+       (SELECT h.tag FROM post_hashtags ph3 JOIN hashtags h ON h.id = ph3.hashtag_id
+         WHERE ph3.post_id = p.id AND ph3.hashtag_id IN
+          (SELECT DISTINCT ph4.hashtag_id FROM post_hashtags ph4 JOIN likes l8 ON l8.post_id = ph4.post_id WHERE l8.user_id = ?)
+         LIMIT 1) AS why_tag,
+       CASE WHEN COALESCE(p.community_id, '') <> '' AND EXISTS
+          (SELECT 1 FROM community_members cm4 WHERE cm4.user_id = ? AND cm4.community_id = p.community_id)
+        THEN 1 ELSE 0 END AS c_comm,
+       ((SELECT COUNT(*) FROM likes l9 WHERE l9.post_id = p.id)
+        + (SELECT COUNT(*) FROM comments c7 WHERE c7.post_id = p.id)
+        + (SELECT COUNT(*) FROM reposts r7 WHERE r7.post_id = p.id)) * 1.0
+        / MAX(1, CAST((? - p.created_at) / 3600000 AS INTEGER)) AS c_vel,
+       1.0 / (1 + CAST((? - p.created_at) / 3600000 AS INTEGER) / 12.0) AS c_dec,
+       EXISTS (SELECT 1 FROM feed_feedback ff JOIN posts pf ON pf.id = ff.post_id
+                WHERE ff.user_id = ? AND pf.author_id = p.author_id) AS c_penA,
+       EXISTS (SELECT 1 FROM post_hashtags ph5 WHERE ph5.post_id = p.id AND ph5.hashtag_id IN
+          (SELECT ph6.hashtag_id FROM feed_feedback ff2 JOIN post_hashtags ph6 ON ph6.post_id = ff2.post_id
+            WHERE ff2.user_id = ?)) AS c_penT`
+    : "";
+  // Textual order of the component placeholders — this must match the SQL above
+  // exactly, or D1 fails the whole request with "Wrong number of parameter
+  // bindings": follow(1), interact(4), tag(1), why_tag(1), community(1),
+  // velocity(now), decay(now), penA(1), penT(1) = 10× me.id + 2× nowMs.
+  const scoreParams: SqlParam[] = ranked && me
+    ? [
+        me.id, me.id, me.id, me.id, me.id, // follow + interact×4
+        me.id, me.id, // tag + why_tag
+        me.id, // community
+        nowMs, nowMs, // velocity + decay (hour-bucketed)
+        me.id, me.id, // penA + penT
+      ]
+    : [];
+
   // Older than the last row the client has: strictly older timestamp, or the same
   // timestamp with a smaller id (ties are broken by id so no row is skipped).
   // The timestamp is the row's sort key (repost time when a followee's repost
   // surfaced it, else its creation time) so the walk stays monotonic.
-  if (cursor) {
+  // "See less like this" removes the post itself from the viewer's feed
+  // entirely; the author- and hashtag-level penalties live in the score.
+  if (me) {
+    where += " AND p.id NOT IN (SELECT post_id FROM feed_feedback WHERE user_id = ?)";
+    params.push(me.id);
+  }
+
+  // Candidate window. The score costs ~10 correlated subqueries per row, so the
+  // ranked path must never score the whole posts table on every request. Decay
+  // already makes month-old posts negligible (c_dec ≈ 0.016 at 30 days), and
+  // posts by authors you follow stay eligible at any age — following is the
+  // heaviest signal in the score, so an old post from someone you follow is
+  // exactly the row this feed exists to surface.
+  if (ranked && me) {
+    where +=
+      " AND (p.created_at >= ? OR EXISTS (SELECT 1 FROM follows fw WHERE fw.follower_id = ? AND fw.following_id = p.author_id))";
+    params.push(nowMs - 30 * 24 * 60 * 60 * 1000, me.id);
+  }
+
+  if (cursor && !ranked) {
     where += ` AND (${sortKey} < ? OR (${sortKey} = ? AND p.id < ?))`;
     params.push(cursor.createdAt, cursor.createdAt, cursor.id);
   }
@@ -278,8 +359,7 @@ export async function GET(req: Request) {
     }
   }
 
-  const rows = await db.all<Record<string, unknown>>(
-    `SELECT p.*, u.username as author_username, u.display_name as author_name,
+  const selectBody = `SELECT p.*, u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, u.is_verified as author_verified,
             COALESCE(u.tips_enabled, 0) as author_tips_enabled,
             u.location as author_location,
@@ -294,23 +374,42 @@ export async function GET(req: Request) {
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count,
             ra.repost_by_name, ra.repost_by_username, ra.repost_at
             ${tab === "bookmarks" ? ", bk.bookmarked_at" : ""}
+            ${scoreComponents}
      FROM posts p
      JOIN users u ON u.id = p.author_id
      LEFT JOIN communities c ON c.id = p.community_id
      ${repostJoin}
      ${bookmarkJoin}
-     WHERE ${where}
-     ORDER BY ${sortKey} DESC, p.id DESC
-     LIMIT ?`,
-    // Positional order matters: both derived tables sit in the FROM, so their
-    // parameters come first (repost attribution, then bookmark time), then
-    // every WHERE clause parameter in the order the clauses were appended,
-    // then the limit.
-    ...repostParams,
-    ...bookmarkParams,
-    ...params,
-    limit
-  );
+     WHERE ${where}`;
+  // Positional order matters: the score components sit in the SELECT list, so
+  // their parameters bind FIRST, then the FROM derived tables (repost
+  // attribution, bookmark time), then every WHERE parameter in append order.
+  const baseParams: SqlParam[] = [...scoreParams, ...repostParams, ...bookmarkParams, ...params];
+  let rows: Record<string, unknown>[];
+  if (ranked) {
+    // The score is a pure function of the components, composed one layer out
+    // so the cursor can compare against it without re-binding a single
+    // component parameter (the D1 binding-count bug this file already survived
+    // once). +100 keeps every score positive so the cursor's >0 check holds
+    // even under both penalties. Velocity and decay are hour-bucketed, so
+    // within any hour the score is immutable and a keyset walk over
+    // (score, id) returns every post exactly once.
+    const scored = `SELECT q1.*, 100.0 + 3.0 * q1.c_follow + 1.0 * MIN(5, q1.c_interact) + 1.0 * MIN(3, q1.c_tag) + 1.5 * q1.c_comm + 0.5 * MIN(10, q1.c_vel) + 2.0 * q1.c_dec - 5.0 * q1.c_penA - 2.0 * q1.c_penT AS score FROM (${selectBody}) q1`;
+    const cursorWhere = cursor ? " WHERE (q2.score < ? OR (q2.score = ? AND q2.id < ?))" : "";
+    const cursorParams: SqlParam[] = cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : [];
+    rows = await db.all<Record<string, unknown>>(
+      `SELECT * FROM (${scored}) q2${cursorWhere} ORDER BY q2.score DESC, q2.id DESC LIMIT ?`,
+      ...baseParams,
+      ...cursorParams,
+      limit
+    );
+  } else {
+    rows = await db.all<Record<string, unknown>>(
+      `${selectBody} ORDER BY ${sortKey} DESC, p.id DESC LIMIT ?`,
+      ...baseParams,
+      limit
+    );
+  }
 
   const followingSet = new Set<string>();
   const likedSet = new Set<string>();
@@ -371,14 +470,22 @@ export async function GET(req: Request) {
       // unmuted. This is the only reader of `muted_users` in the ranking path; without
       // it the Settings switch would record a preference that changes nothing.
       const mutedPenalty = mutedAuthorIds.includes(String(authorId)) ? 0.25 : 1;
-      const score = computeFeedScore({
-        created_at: Number(row.created_at),
-        like_count: Number(row.like_count),
-        comment_count: Number(row.comment_count),
-        repost_count: Number(row.repost_count),
-        is_following_author: isFollowingAuthor,
-        post_type: String(row.post_type),
-      }) * seenPenalty * mutedPenalty;
+      // Phase 1 of the intelligence engine: on For You the ordering base is the
+      // SQL affinity score — global (older high-affinity posts can finally
+      // outrank newer noise), cursor-stable (hour-bucketed) and explainable
+      // (the c_* columns become the "why" chip). The other ranked tabs keep
+      // computeFeedScore's page-local engagement ordering, unchanged.
+      const base = ranked
+        ? Number(row.score || 0)
+        : computeFeedScore({
+            created_at: Number(row.created_at),
+            like_count: Number(row.like_count),
+            comment_count: Number(row.comment_count),
+            repost_count: Number(row.repost_count),
+            is_following_author: isFollowingAuthor,
+            post_type: String(row.post_type),
+          });
+      const score = base * seenPenalty * mutedPenalty;
 
       const likerRows =
         Number(row.like_count || 0) > 0
@@ -397,6 +504,22 @@ export async function GET(req: Request) {
         recent_likers: likerRows.map((r) => r.display_name),
         is_following_author: Boolean(isFollowingAuthor),
         poll,
+        // The explanation rides alongside the score it came from: the highest
+        // positive contributor wins, so the chip never claims a signal that
+        // did not fire.
+        why: ranked
+          ? Number(row.c_follow || 0) > 0
+            ? `You follow @${String(row.author_username || "")}`
+            : Number(row.c_interact || 0) > 0
+              ? `You've interacted with @${String(row.author_username || "")}`
+              : Number(row.c_tag || 0) > 0 && row.why_tag
+                ? `Because you liked #${String(row.why_tag)}`
+                : Number(row.c_comm || 0) > 0
+                  ? `From your community ${String(row.community_name || "")}`.trimEnd()
+                  : Number(row.c_vel || 0) >= 2
+                    ? "Trending on Elsku"
+                    : "New on Elsku"
+          : undefined,
         _score: score,
       };
     })
@@ -409,8 +532,14 @@ export async function GET(req: Request) {
   if (rankTab) {
     type Enriched = (Record<string, unknown> & { _score: number; author_id?: unknown; id?: unknown });
     const items = enriched as unknown as Enriched[];
-    for (const item of items) {
-      item._score = item._score * (0.85 + Math.random() * 0.3);
+    if (!ranked) {
+      // A slight random jitter keeps consecutive visits from producing the
+      // identical front page. For You skips it: a feed that explains itself
+      // ("why this post") must be reproducible, and its page order already
+      // varies through the diversity re-order below.
+      for (const item of items) {
+        item._score = item._score * (0.85 + Math.random() * 0.3);
+      }
     }
     items.sort((a, b) => b._score - a._score);
     const remaining = [...items];
@@ -587,6 +716,21 @@ export async function GET(req: Request) {
  * the window moving monotonically even though the visible order moved.
  */
 function cursorFor(posts: Array<Record<string, unknown>>): string | null {
+  // Ranked For You pages walk (score, id) instead of (time, id): the score is
+  // hour-bucketed, so it cannot move under a cursor mid-scroll.
+  const rankedRows = posts.filter((p) => typeof p.score === "number");
+  if (rankedRows.length > 0) {
+    let lowest: { score: number; id: string } | null = null;
+    for (const p of rankedRows) {
+      const score = Number(p.score);
+      const id = String(p.id || "");
+      if (!id || !Number.isFinite(score)) continue;
+      if (!lowest || score < lowest.score || (score === lowest.score && id < lowest.id)) {
+        lowest = { score, id };
+      }
+    }
+    return lowest ? `${lowest.score}|${lowest.id}` : null;
+  }
   let oldest: { createdAt: number; id: string } | null = null;
   for (const p of posts) {
     // The row's sort key, not its raw creation time: on the bookmarks tab a

@@ -279,6 +279,43 @@ function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?:
   );
 }
 
+/** A person suggested by /api/discover, always with a plain-language reason. */
+type DiscoverPerson = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  is_verified: boolean;
+  reason: string;
+};
+
+/** /api/insights payload: aggregates over my own posts for the last N days. */
+type InsightData = {
+  days: number;
+  totals: {
+    views: number;
+    likes: number;
+    comments: number;
+    reposts: number;
+    bookmarks: number;
+    follows_won: number;
+  };
+  best_hour: number | null;
+  best_hour_views: number;
+  posts: {
+    id: string;
+    content: string;
+    post_type: string;
+    created_at: number;
+    views: number;
+    likes: number;
+    comments: number;
+    reposts: number;
+    bookmarks: number;
+    follows_won: number;
+  }[];
+};
+
 export default function ElskuApp() {
   // Appearance is a *device* preference, so it is read from storage rather than the
   // database (see lib/settings-prefs.ts). It starts at the documented default and
@@ -1131,6 +1168,76 @@ export default function ElskuApp() {
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 3200);
   }, []);
 
+  // ── Intelligence engine: client state ─────────────────────────────────────
+  // "See less like this": the post leaves the feed immediately (optimistic —
+  // the ranking must feel responsive), the server records it, and the next
+  // For You load applies author- and hashtag-level penalties.
+  const seeLessLikeThis = useCallback(
+    async (postId: string, authorName: string) => {
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      showToast(`Showing you less like this from ${authorName}`);
+      try {
+        await fetch("/api/feed/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ post_id: postId }),
+        });
+      } catch {
+        // offline: the row is gone locally; the tap simply isn't remembered yet
+      }
+    },
+    [showToast]
+  );
+
+  // Creator insights: reach, engagement and follows-won on my own posts.
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insights, setInsights] = useState<InsightData | null>(null);
+  const loadInsights = useCallback(async () => {
+    setInsightsLoading(true);
+    try {
+      const res = await fetch("/api/insights?days=7", { credentials: "same-origin" });
+      if (!res.ok) return;
+      setInsights((await res.json()) as InsightData);
+    } catch {
+      // offline: the drawer keeps whatever it last had
+    } finally {
+      setInsightsLoading(false);
+    }
+  }, []);
+
+  // Discovery suggestions: people from the follow graph, topics from hashtag
+  // affinity. Loaded once per signed-in visit to Search.
+  const [discoverPeople, setDiscoverPeople] = useState<DiscoverPerson[]>([]);
+  const [discoverTopics, setDiscoverTopics] = useState<{ tag: string; posts: number }[]>([]);
+  const [discoverLoaded, setDiscoverLoaded] = useState(false);
+  const loadDiscoverSuggestions = useCallback(async () => {
+    if (discoverLoaded) return;
+    setDiscoverLoaded(true);
+    try {
+      const res = await fetch("/api/discover", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        people?: DiscoverPerson[];
+        topics?: { tag: string; posts: number }[];
+      };
+      setDiscoverPeople(Array.isArray(d.people) ? d.people : []);
+      setDiscoverTopics(Array.isArray(d.topics) ? d.topics : []);
+    } catch {
+      // offline: Search still works, suggestions just stay empty
+    }
+  }, [discoverLoaded]);
+
+  // Signed-in only, and only once Search is actually opened: the query walks
+  // the follow graph and hashtag affinity, so it must not run on every app
+  // open for a member who never visits Search. Suggestions are derived from
+  // the member's own graph, so an anonymous visitor gets nothing (and Search
+  // itself is a sign-in wall).
+  useEffect(() => {
+    if (view === "discover" && me && !discoverLoaded) void loadDiscoverSuggestions();
+  }, [view, me, discoverLoaded, loadDiscoverSuggestions]);
+
   // Log out only after the user confirms in the dialog (avoids accidental taps)
   const doLogout = useCallback(async () => {
     setLogoutConfirmOpen(false);
@@ -1209,6 +1316,25 @@ export default function ElskuApp() {
     () => cacheGet<string[]>(`feed_seen_${meRef.current?.id || "anon"}`, []),
     []
   );
+  // Reach ping: one request per post per browser session, fired only for
+  // signed-in readers (creator insights need a viewer identity). Deliberately
+  // fire-and-forget — a failed ping must never surface in the UI or block
+  // anything, because it is telemetry, not a user action.
+  const reachPingedRef = useRef<Set<string>>(new Set());
+  const pingReach = useCallback((ids: string[]) => {
+    if (!meRef.current) return;
+    const fresh = ids.filter((id) => id && !reachPingedRef.current.has(id));
+    if (fresh.length === 0) return;
+    fresh.forEach((id) => reachPingedRef.current.add(id));
+    void fetch("/api/feed/views", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ ids: fresh.slice(0, 50) }),
+      keepalive: true,
+    }).catch(() => {});
+  }, []);
+
   const recordSeenIds = useCallback((fresh: Post[]) => {
     if (!fresh || fresh.length === 0) return;
     const key = `feed_seen_${meRef.current?.id || "anon"}`;
@@ -1216,7 +1342,8 @@ export default function ElskuApp() {
     const freshIds = fresh.map((p) => p.id);
     const merged = Array.from(new Set([...freshIds, ...prev])).slice(0, 120);
     cacheSet(key, merged);
-  }, []);
+    pingReach(freshIds);
+  }, [pingReach]);
   useEffect(() => {
     meRef.current = me;
   }, [me]);
@@ -4422,20 +4549,42 @@ export default function ElskuApp() {
                 </button>
               )}
               {me?.id !== post.author_id && (
-                <button
-                  onClick={() => {
-                    setOpenPostMenuId(null);
-                    handleReport("post", post.id);
-                  }}
-                  className="w-full px-3 py-2 text-left text-amber-400 hover:bg-amber-500/15 flex items-center gap-2"
-                >
-                  <Flag className="w-3.5 h-3.5" /> Report post
-                </button>
+                <>
+                  <button
+                    data-see-less
+                    onClick={() => {
+                      setOpenPostMenuId(null);
+                      void seeLessLikeThis(post.id, post.author_name);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" /> See less like this
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOpenPostMenuId(null);
+                      handleReport("post", post.id);
+                    }}
+                    className="w-full px-3 py-2 text-left text-amber-400 hover:bg-amber-500/15 flex items-center gap-2"
+                  >
+                    <Flag className="w-3.5 h-3.5" /> Report post
+                  </button>
+                </>
               )}
             </div>
           )}
         </div>
       </div>
+
+      {post.why ? (
+        <div
+          data-post-why
+          className={`mt-1.5 mb-0.5 flex items-center gap-1.5 text-[11px] ${subtleText}`}
+        >
+          <Sparkles className="w-3 h-3 shrink-0 text-emerald-500/80" />
+          <span>{post.why}</span>
+        </div>
+      ) : null}
 
       {post.content && (() => {
         const urlRegex = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/i;
@@ -5265,7 +5414,30 @@ export default function ElskuApp() {
                 <Lock className={`w-5 h-5 ${subtleText}`} aria-hidden="true" />
               </div>
               <h2 className="text-sm font-bold">Search is for signed-in members</h2>
-              <p className={`text-xs leading-relaxed ${subtleText}`}>
+              {insights && insights.posts.length === 0 ? (
+            <p className={`text-xs ${subtleText}`}>No posts in the last 7 days.</p>
+          ) : (
+            <div className="space-y-2">
+              <h4 className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
+                Per post
+              </h4>
+              {insights ? insights.posts.map((p) => (
+                <div key={p.id} className="rounded-xl bg-zinc-800/40 p-2.5 text-xs space-y-1">
+                  <p className="truncate font-medium">
+                    {p.content || `[${p.post_type}]`}
+                  </p>
+                  <p className={subtleText}>
+                    {p.views.toLocaleString()} reached · {p.likes} likes · {p.comments} comments ·{" "}
+                    {p.reposts} reposts · {p.bookmarks} saves
+                    {p.follows_won > 0 ? (
+                      <span className="text-emerald-400 font-semibold"> · +{p.follows_won} follows</span>
+                    ) : null}
+                  </p>
+                </div>
+              )) : null}
+            </div>
+          )}
+          <p className={`text-xs leading-relaxed ${subtleText}`}>
                 Sign in to search posts, people and topics across Elsku.
               </p>
               <a
@@ -5306,6 +5478,64 @@ export default function ElskuApp() {
                   </button>
                 )}
               </div>
+
+              {/* ── Suggested for you (intelligence engine) ─────────────
+                  Only before a query is typed: once the member is searching,
+                  results outrank suggestions. Every row carries a reason. */}
+              {!searchQuery && (discoverPeople.length > 0 || discoverTopics.length > 0) ? (
+                <div data-discover-suggestions className="space-y-3">
+                  {discoverPeople.length > 0 ? (
+                    <div className={`rounded-2xl border p-4 space-y-3 ${cardBg}`}>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" /> People you may know
+                      </h3>
+                      {discoverPeople.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between gap-2">
+                          <button onClick={() => openProfile(p.username)} className="flex items-center gap-3 text-left min-w-0">
+                            <Avatar name={p.display_name} url={p.avatar_url} />
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold truncate flex items-center gap-1">
+                                {p.display_name}
+                                {p.is_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : null}
+                              </div>
+                              <div data-discover-reason className={`text-xs truncate ${subtleText}`}>
+                                {p.reason}
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            onClick={() => openProfile(p.username)}
+                            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-400 shrink-0"
+                          >
+                            View
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {discoverTopics.length > 0 ? (
+                    <div className={`rounded-2xl border p-4 space-y-2.5 ${cardBg}`}>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                        Topics near your likes
+                      </h3>
+                      <div className="flex flex-wrap gap-2">
+                        {discoverTopics.map((t) => (
+                          <button
+                            key={t.tag}
+                            onClick={() => {
+                              setSearchQuery(t.tag);
+                              void loadSearch(t.tag);
+                            }}
+                            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-zinc-800/60 hover:bg-emerald-500/15"
+                          >
+                            #{t.tag} <span className={subtleText}>· {t.posts}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Search Engine Filter Tabs */}
               <div className={`flex rounded-xl border p-1 ${cardBg}`}>
@@ -5793,6 +6023,16 @@ export default function ElskuApp() {
                             className="px-3 py-1.5 rounded-xl border border-zinc-700 text-xs font-semibold"
                           >
                             Edit Profile
+                          </button>
+                          <button
+                            data-open-insights
+                            onClick={() => {
+                              setInsightsOpen(true);
+                              void loadInsights();
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 text-xs font-semibold flex items-center gap-1"
+                          >
+                            <BarChart3 className="w-3.5 h-3.5" /> Insights
                           </button>
                           <button
                             onClick={() => {
@@ -8019,6 +8259,33 @@ export default function ElskuApp() {
                       <div className="min-w-0">
                         <span className="font-semibold">{String(r.target_type)}:{String(r.target_id)}</span> — {String(r.reason)}
                         <span className={`ml-2 px-1.5 py-0.5 rounded bg-zinc-700`}>{String(r.status)}</span>
+                        {/* Moderation assist: the queue is priority-ordered
+                            server-side; the badge says why at a glance. */}
+                        {Number(r.priority || 0) >= 6 ? (
+                          <span
+                            data-mod-priority="P1"
+                            title="Multiple open reports or very fresh — handle first"
+                            className="ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 font-bold"
+                          >
+                            P1
+                          </span>
+                        ) : Number(r.priority || 0) >= 3 ? (
+                          <span
+                            data-mod-priority="P2"
+                            title="Repeated or recent report"
+                            className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold"
+                          >
+                            P2
+                          </span>
+                        ) : (
+                          <span
+                            data-mod-priority="P3"
+                            title="Single older report"
+                            className="ml-1 px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-400 font-bold"
+                          >
+                            P3
+                          </span>
+                        )}
                         {(String(r.target_type) === "message" || String(r.target_type) === "conversation") && (
                           <div className="mt-1.5">
                             <button
@@ -8917,6 +9184,109 @@ export default function ElskuApp() {
           }}
         />
       )}
+
+      {/* ── Creator insights bottom sheet ──────────────────────────────────
+          Reach and engagement on my own posts, last 7 days. Every number is
+          an aggregate of rows this member can already see elsewhere, so the
+          sheet explains rather than impresses. Mobile-first: internal scroll,
+          nothing clipped. */}
+      {/* ── Creator insights bottom sheet ──────────────────────────────────
+          Reach and engagement on my own posts, last 7 days. Every number is an
+          aggregate of rows this member can already see elsewhere, so the sheet
+          explains rather than impresses. Mobile-first: the panel scrolls
+          internally and nothing is clipped. Each state is its own guarded
+          block rather than one chained ternary — clearer, and it keeps the
+          parser out of the JSX/less-than ambiguity that a fragment branch
+          inside a chain invites. */}
+      {insightsOpen ? (
+        <div
+          data-insights-sheet
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60"
+          onClick={() => setInsightsOpen(false)}
+        >
+          <div
+            className={`w-full sm:max-w-md max-h-[86vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border p-5 space-y-4 ${cardBg}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-400" /> Creator insights
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInsightsOpen(false)}
+                aria-label="Close insights"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {insightsLoading && !insights ? (
+              <p className={`text-xs ${subtleText}`}>Loading your last 7 days…</p>
+            ) : null}
+
+            {!insightsLoading && !insights ? (
+              <p className={`text-xs ${subtleText}`}>
+                Insights need a connection. Close this and try again.
+              </p>
+            ) : null}
+
+            {insights ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { label: "Reached", value: insights.totals.views },
+                      { label: "Likes", value: insights.totals.likes },
+                      { label: "Comments", value: insights.totals.comments },
+                      { label: "Reposts", value: insights.totals.reposts },
+                      { label: "Saves", value: insights.totals.bookmarks },
+                      { label: "Follows won", value: insights.totals.follows_won },
+                    ] as const
+                  ).map((s) => (
+                    <div key={s.label} className="rounded-xl bg-zinc-800/50 p-2.5 text-center">
+                      <div className="text-base font-bold">{s.value.toLocaleString()}</div>
+                      <div className={`text-[10px] ${subtleText}`}>{s.label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <p className={`text-xs leading-relaxed ${subtleText}`}>
+                  {insights.best_hour === null
+                    ? "No reach recorded yet this week — your posts have not appeared in a signed-in feed."
+                    : `People saw your posts most around ${String(insights.best_hour).padStart(2, "0")}:00 UTC (${insights.best_hour_views.toLocaleString()} views). Reach counts distinct signed-in members whose feed showed the post.`}
+                </p>
+
+                {insights.posts.length === 0 ? (
+                  <p className={`text-xs ${subtleText}`}>No posts in the last 7 days.</p>
+                ) : (
+                  <div className="space-y-2">
+                    <h4 className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
+                      Per post
+                    </h4>
+                    {insights.posts.map((row) => (
+                      <div key={row.id} className="rounded-xl bg-zinc-800/40 p-2.5 text-xs space-y-1">
+                        <p className="truncate font-medium">
+                          {row.content || `[${row.post_type}]`}
+                        </p>
+                        <p className={subtleText}>
+                          {row.views.toLocaleString()} reached · {row.likes} likes ·{" "}
+                          {row.comments} comments · {row.reposts} reposts · {row.bookmarks} saves
+                          {row.follows_won > 0 ? (
+                            <span className="text-emerald-400 font-semibold">
+                              {" "}· +{row.follows_won} follows
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       {/* Edit Profile Modal */}
       {editProfileOpen && me && (

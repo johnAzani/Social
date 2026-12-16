@@ -109,6 +109,12 @@ export interface Post {
   bookmarked: boolean;
   /** Whose repost surfaced this card in the viewer's feed (null for originals). */
   repost_by_name?: string | null;
+  /**
+   * Why the For You feed ranked this post up here — plain words, always derived
+   * from real signals (follow, past interaction, tag affinity, community,
+   * velocity). Only present on the ranked feed.
+   */
+  why?: string;
   repost_by_username?: string | null;
   repost_at?: number | null;
   /** When the viewer saved this post (bookmarks tab only). */
