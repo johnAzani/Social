@@ -176,6 +176,12 @@ jobs:
       - name: Performance contract suite
         run: npm run test:perf
 
+      # Long modals must be phone surfaces: bottom sheet with internal scroll
+      # on mobile, centred card from sm up, input rows that stack instead of
+      # clipping off-screen (the profile form's Country field did exactly that).
+      - name: Mobile surfaces suite
+        run: npm run test:mobile
+
       - name: Back navigation suite
         run: npm run test:backnav
 
