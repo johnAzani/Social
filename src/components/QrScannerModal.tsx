@@ -147,7 +147,9 @@ export default function QrScannerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black flex flex-col">
+    <div className="fixed inset-0 z-[60] bg-black flex flex-col"
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="flex items-center justify-between px-4 py-3">
         <button type="button" onClick={onClose} aria-label="Close scanner" className="p-2 text-zinc-300 hover:text-white">
           <X className="w-6 h-6" />

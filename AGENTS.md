@@ -17,6 +17,13 @@ Read it before touching anything. The short version:
 5. **Verify the way CI verifies.** Fresh `.wrangler`, `next start`, CI's order.
 6. Never re-baseline a test to make CI green without documenting the contract change.
 7. Never report success for work that did not happen.
+8. **Test the layer the person touches.** A device report is about composition: mount
+   the real components together in a real DOM (`tests/lib/dom.mjs`) and reproduce it
+   before fixing it. Regexes and isolated renders prove words exist, not what the
+   person meets. "You already fixed this" means the layer is wrong — look one up.
+9. **Overlays contain their clicks; backdrops dismiss only on their own.**
+   `stopPropagation` on every full-screen root, `e.target === e.currentTarget` on
+   every dismissal. `tests/overlay-composition.mjs` sweeps all of `src/`.
 
 ## Commands
 
@@ -34,4 +41,6 @@ npm run test:all            # needs a server on :3000 for most suites; the harne
 - `src/lib/payments/sweep.ts` — reconciliation for money in.
 - `src/lib/withdrawals.ts` — reconciliation for money out.
 - `tests/lib/*` — provider stubs; loopback only, driven over HTTP by the suites.
+- `tests/lib/dom.mjs` — a real DOM (jsdom) for behaviour suites; stubs only the
+  platform gaps jsdom lacks (layout, canvas, object URLs, image decoding).
 - `docs/PROGRESS.md` — what changed and why, appended at the end.

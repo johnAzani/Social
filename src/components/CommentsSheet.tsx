@@ -329,7 +329,10 @@ export default function CommentsSheet({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 flex items-end sm:items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] bg-black/70 flex items-end sm:items-center justify-center" onClick={(e) => {
+      e.stopPropagation();
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <div
         onClick={(e) => e.stopPropagation()}
         className={`w-full sm:max-w-md h-[92vh] sm:h-[85vh] sm:rounded-2xl rounded-t-2xl border flex flex-col overflow-hidden ${cardBg}`}

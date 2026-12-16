@@ -202,7 +202,10 @@ export default function EventModal({
   const faint = dark ? "text-zinc-400" : "text-zinc-500";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={(e) => {
+      e.stopPropagation();
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <div
         className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl max-h-[88vh] overflow-y-auto ${
           dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"

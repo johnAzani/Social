@@ -132,7 +132,10 @@ export default function PollModal({
   if (g) for (let i = 1; i < (g.counts || []).length; i++) if ((g.counts?.[i] || 0) > (g.counts?.[best] || 0)) best = i;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={(e) => {
+      e.stopPropagation();
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <div
         className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl max-h-[85vh] overflow-y-auto ${
           dark ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"

@@ -106,7 +106,10 @@ export default function ApkUpdateDialog() {
       role="dialog"
       aria-modal="true"
       aria-label="Update available"
-      onClick={dismiss}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) dismiss();
+      }}
     >
       <div
         className="w-full max-w-sm rounded-3xl border border-emerald-500/30 bg-gradient-to-b from-[#10241d] to-[#071410] text-white shadow-[0_24px_80px_-20px_rgba(16,185,129,0.45)] overflow-hidden animate-[apkUpdateIn_220ms_ease-out]"

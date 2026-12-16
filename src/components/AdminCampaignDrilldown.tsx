@@ -238,7 +238,9 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
   const paceOff = pac ? pac.spent_cents - pac.expected_spend_cents : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Campaign drill-down">
+    <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/60 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Campaign drill-down"
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="h-full w-full max-w-3xl overflow-y-auto bg-zinc-100 p-3 space-y-3 dark:bg-zinc-950 sm:p-4">
         {/* Sticky header with range controls */}
         <div className={`${CARD} sticky top-0 z-10 p-3 space-y-2`}>

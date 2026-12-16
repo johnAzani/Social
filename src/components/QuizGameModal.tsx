@@ -231,7 +231,9 @@ export default function QuizGameModal({
   const iFinishedAll = total > 0 && answeredCount >= total;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Group quiz">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Group quiz"
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className={`w-full sm:max-w-md max-h-[94vh] sm:rounded-2xl rounded-t-2xl border shadow-2xl flex flex-col overflow-hidden ${card}`}>
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/5 bg-gradient-to-r from-violet-600/20 via-purple-600/10 to-transparent">

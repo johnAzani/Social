@@ -130,7 +130,10 @@ function AdInfoMenu({ ad }: { ad: AdCreative }) {
         <Triangle className="w-2.5 h-2.5" />
       </button>
       {open && (
-        <div className="fixed inset-0 z-[70] bg-black/70 flex items-end sm:items-center justify-center" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-[70] bg-black/70 flex items-end sm:items-center justify-center" onClick={(e) => {
+          e.stopPropagation();
+          if (e.target === e.currentTarget) setOpen(false);
+        }}>
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-zinc-200 dark:border-[#222e35] bg-white dark:bg-[#111b21] text-zinc-900 dark:text-zinc-100 p-4 space-y-3"
@@ -492,7 +495,9 @@ export function RewardedAdPlayer({ onClose, onReward }: { onClose: () => void; o
   const pct = state === "watching" ? Math.round(((needSec - left) / needSec) * 100) : state === "paid" ? 100 : 0;
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black text-white flex flex-col select-none">
+    <div className="fixed inset-0 z-[70] bg-black text-white flex flex-col select-none"
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           {ad ? <BrandMark ad={ad} /> : null}
@@ -611,7 +616,9 @@ export function StoryAdSlide({ onDone }: { onDone: () => void }) {
 
   if (!ad) return null;
   return (
-    <div ref={viewRef} className="fixed inset-0 z-[65] bg-black text-white flex flex-col select-none">
+    <div ref={viewRef} className="fixed inset-0 z-[65] bg-black text-white flex flex-col select-none"
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="h-0.5 mx-3 mt-2 rounded-full bg-white/25 overflow-hidden">
         <div className="h-full bg-white transition-all duration-1000" style={{ width: `${((5 - left) / 5) * 100}%` }} />
       </div>
