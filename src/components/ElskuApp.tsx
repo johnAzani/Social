@@ -10034,8 +10034,12 @@ function StoryCreateModal({
       fd.append("purpose", "story");
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       if (res.ok) {
-        const d = (await res.json().catch(() => null)) as { url?: string } | null;
-        if (d) setMediaUrl(d.url || "");
+        // Same contract as every other upload client: the URL lives under
+        // `asset`. Reading a top-level url used to set an EMPTY media url on
+        // a successful upload — a story that silently lost its photo.
+        const d = (await res.json().catch(() => null)) as { asset?: { url?: string } } | null;
+        const url = String(d?.asset?.url || "");
+        if (url) setMediaUrl(url);
         else setErrorText("Upload failed — check your connection");
       }
     } catch {
@@ -10334,12 +10338,22 @@ function EditProfileModal({
   // A picked photo opens the crop-and-rotate editor first; the upload starts
   // from the editor's Save, never from the file picker directly.
   const [crop, setCrop] = useState<null | { file: File; kind: "avatar" | "cover" }>(null);
-  const [statusMsg, setStatusMsg] = useState("");
+  const [statusMsg, setStatusMsgRaw] = useState("");
+  const [statusOk, setStatusOk] = useState(false);
+  // Every failure path in this sheet writes to statusMsg — and for a while
+  // NOTHING read it: an upload refused by the admin's media switches reached
+  // the user as pure silence, the exact report this banner answers. The
+  // message now renders as an alert under the header, toned: green for
+  // "done", red for "refused", so a disabled surface explains itself.
+  const setStatusMsg = (msg: string, ok = false) => {
+    setStatusMsgRaw(msg);
+    setStatusOk(ok);
+  };
 
   // The crop editor hands back a JPEG already at upload size (512² avatar,
   // 1280×427 cover), so this path needs no second compression pass — what
   // the frame showed is what uploads, byte for byte.
-  const uploadProfileBlob = async (blob: Blob, kind: "avatar" | "cover") => {
+  const uploadProfileBlob = async (blob: Blob, kind: "avatar" | "cover"): Promise<boolean> => {
     setUploadingField(kind);
     setStatusMsg("");
     try {
@@ -10347,9 +10361,17 @@ function EditProfileModal({
       fd.append("file", blob, kind === "avatar" ? "avatar.jpg" : "cover.jpg");
       fd.append("purpose", kind);
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok || !d.url) {
+      // The route answers { asset: { url, mimeType, ... } } — every other
+      // upload client in the app reads asset.url. This one used to read a
+      // top-level `url` that never existed, so even a SUCCESSFUL upload fell
+      // into the failure branch: the photo landed on the server, the phone
+      // said nothing, and nothing changed on screen. That misread, plus the
+      // unrendered statusMsg, is the whole "failed silently" report.
+      const d = (await res.json().catch(() => ({}))) as { error?: string; asset?: { url?: string } };
+      const url = String(d.asset?.url || "");
+      if (!res.ok || !url) {
         setStatusMsg(d.error || "Image upload failed");
+        return false;
       } else {
         // The upload IS the change — apply it in real time. Staging the new
         // URL in the form draft and waiting for Save meant a successful
@@ -10363,20 +10385,22 @@ function EditProfileModal({
         const patch = await fetch("/api/users/me", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ [field]: d.url }),
+          body: JSON.stringify({ [field]: url }),
         });
         const pd = await patch.json().catch(() => ({}));
         if (!patch.ok) {
           setStatusMsg(pd.error || "Uploaded, but it could not be saved to your profile");
-        } else {
-          onImageApplied(field, String(d.url));
-          if (kind === "avatar") setAvatarUrl(d.url);
-          else setCoverUrl(d.url);
-          setStatusMsg(kind === "avatar" ? "Profile photo updated." : "Cover updated.");
+          return false;
         }
+        onImageApplied(field, url);
+        if (kind === "avatar") setAvatarUrl(url);
+        else setCoverUrl(url);
+        setStatusMsg(kind === "avatar" ? "Profile photo updated." : "Cover updated.", true);
+        return true;
       }
     } catch {
       setStatusMsg("Network error uploading image");
+      return false;
     } finally {
       setUploadingField(null);
     }
@@ -10453,6 +10477,18 @@ function EditProfileModal({
           <h3 className="font-bold">Edit Profile & Settings</h3>
           <button type="button" onClick={onClose}><X className="w-4 h-4" /></button>
         </div>
+        {statusMsg && (
+          <div
+            role="alert"
+            className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+              statusOk
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                : "border-rose-500/40 bg-rose-500/10 text-rose-400"
+            }`}
+          >
+            {statusMsg}
+          </div>
+        )}
 
         {/* Cover Banner & Profile Photo Uploaders */}
         <div className="space-y-2">
@@ -10700,11 +10736,15 @@ function EditProfileModal({
           aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
           outWidth={crop.kind === "avatar" ? 512 : 1280}
           title="Crop and rotate"
+          error={statusMsg && !statusOk ? statusMsg : ""}
           onCancel={() => setCrop(null)}
-          onSave={(blob) => {
-            const kind = crop.kind;
-            setCrop(null);
-            void uploadProfileBlob(blob, kind);
+          onSave={async (blob) => {
+            // A refused upload (admin switched the surface off, quota,
+            // network) keeps the editor open with the crop intact: losing
+            // somebody's framing to an error they can retry is its own kind
+            // of silence.
+            const ok = await uploadProfileBlob(blob, crop.kind);
+            if (ok) setCrop(null);
           }}
         />
       )}

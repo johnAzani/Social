@@ -27,6 +27,7 @@ export default function ImageCropModal({
   aspect,
   outWidth,
   title,
+  error,
   onCancel,
   onSave,
 }: {
@@ -38,8 +39,12 @@ export default function ImageCropModal({
   /** export width in px; height follows the aspect. */
   outWidth: number;
   title: string;
+  /** Why the last Save was refused, shown above the button: the editor
+      covers the sheet, so the sheet's alert banner alone would be invisible
+      to the person staring at the crop. */
+  error?: string;
   onCancel: () => void;
-  onSave: (blob: Blob) => void;
+  onSave: (blob: Blob) => void | Promise<void>;
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
@@ -307,6 +312,14 @@ export default function ImageCropModal({
           />
           <ZoomIn className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
         </div>
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-400"
+          >
+            {error}
+          </div>
+        )}
         <button
           type="button"
           onClick={save}
