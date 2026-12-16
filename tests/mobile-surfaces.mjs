@@ -40,7 +40,16 @@ check("the profile sheet is a phone bottom sheet with internal scroll", () => {
     /rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-\[90vh\] overflow-y-auto/,
     "the profile form is not a scrollable bottom sheet on phones"
   );
-  assert.match(appSource, /flex items-end sm:items-center justify-center p-0 sm:p-4" onClick=\{onClose\}/, "the backdrop must dock the sheet to the bottom on phones");
+  // Docked to the bottom on phones, AND dismissing only when the tap lands on
+  // the backdrop itself. The old `onClick={onClose}` shape is pinned out on
+  // purpose: it closed the sheet on any bubbled descendant click, which is how
+  // a tap on Save inside the crop editor used to unmount the whole profile
+  // sheet. See tests/crop-editor-ssr.mjs.
+  assert.match(
+    appSource,
+    /flex items-end sm:items-center justify-center p-0 sm:p-4"\s+onClick=\{\(e\) => \{\s+if \(e\.target === e\.currentTarget\) onClose\(\);/,
+    "the backdrop must dock the sheet to the bottom on phones and dismiss only on its own clicks"
+  );
 });
 
 check("the clipped-top trap is gone: no scrolling backdrop behind a centred card", () => {

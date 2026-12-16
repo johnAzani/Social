@@ -113,6 +113,15 @@ jobs:
       - name: Crop editor SSR suite
         run: npm run test:crop-ssr
 
+      # The same refusal, proven in a REAL DOM with real event bubbling: the
+      # sheet and the editor mounted together, Save clicked, sheet still there
+      # with the crop intact and the sentence legible in both places. Rendered
+      # markup and source regexes could not see this bug for three rounds,
+      # because it lived in how the two compose — the editor was a child of the
+      # sheet's click-to-dismiss backdrop, so the Save tap unmounted both.
+      - name: Crop refusal DOM suite
+        run: npm run test:crop-dom
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

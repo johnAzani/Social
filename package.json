@@ -16,6 +16,7 @@
     "test:photo-viewer": "node tests/photo-viewer.mjs",
     "test:group-receipts": "node tests/group-receipts.mjs",
     "test:crop-ssr": "node tests/crop-editor-ssr.mjs",
+    "test:crop-dom": "node tests/crop-refusal-dom.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",
@@ -62,6 +63,7 @@
     "@types/node": "^22.13.4",
     "@types/react": "^19.0.6",
     "@types/react-dom": "^19.0.4",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",
     "wrangler": "^4.169.0"
