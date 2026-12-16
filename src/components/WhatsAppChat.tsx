@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
@@ -42,6 +42,12 @@ import {
   Camera,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
+
+// useLayoutEffect without the server-render warning: during a server render
+// effects never run at all, so falling back to useEffect there is a no-op —
+// and on a browser the landing scroll happens between the DOM commit and the
+// paint, which is the only place it can be invisible.
+const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 import { compressImageFile } from "@/lib/compress";
 import { queueOfflineMessage } from "@/lib/offlineCache";
 import GroupInfoSheet from "./GroupInfoSheet";
@@ -356,6 +362,7 @@ export default function WhatsAppChat({
   // WhatsApp opens a chat with unreads AT the first unread message (pill on top),
   // not at the bottom — this tracks whether that initial landing happened yet.
   const initialScrollDoneFor = useRef<string | null>(null);
+  const skipFollowScrollRef = useRef(false);
   const jumpVisibleRef = useRef(false);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
 
@@ -679,15 +686,30 @@ export default function WhatsAppChat({
 
   useEffect(() => {
     if (initialScrollDoneFor.current !== activeConvId) return;
+    // The commit that LANDED this chat already placed the scroll where the
+    // reader should start; following "the length changed" on that same commit
+    // would smooth-scroll over the landing (first-unread included) and be
+    // exactly the entry scroll people hate.
+    if (skipFollowScrollRef.current) {
+      skipFollowScrollRef.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, activeConvId]);
 
   // One-time landing per opened chat: first unread message (WhatsApp behaviour),
-  // otherwise the bottom of the thread.
-  useEffect(() => {
+  // otherwise the bottom of the thread. Runs BEFORE PAINT (useLayoutEffect on a
+  // browser): as a plain effect it fired after the first paint, so an entering
+  // reader saw one frame of the TOP of the thread and then a jump/scroll to the
+  // landing point — "it scrolls when I come in". Re-entries never showed it
+  // because the cached messages landed in the same commit as the pane. Pre-paint
+  // placement makes first entry identical to re-entry: the thread is simply
+  // THERE, at the last message, from the first frame.
+  useBeforePaint(() => {
     if (!activeConvId || messages.length === 0) return;
     if (initialScrollDoneFor.current === activeConvId) return;
     initialScrollDoneFor.current = activeConvId;
+    skipFollowScrollRef.current = true;
     if (initialUnreadCount > 0) {
       let remaining = initialUnreadCount;
       let firstUnreadIdx = -1;

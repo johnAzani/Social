@@ -416,6 +416,28 @@ check("the poll carries the headcount and the switch clears it", () => {
   assert.match(ELSKU, /membersOnline=\{membersOnline\}/, "the count never reaches the header");
 });
 
+check("an entering reader never WATCHES the thread scroll: landing happens before paint", () => {
+  // Reported from a phone: first entry showed the top of the thread for one
+  // frame and then scrolled to the last message, while re-entries (cached
+  // messages, same commit as the pane) were already at the bottom. The
+  // difference was paint order, so the fix is paint order: the one-time
+  // landing runs as a layout effect — between the DOM commit and the paint —
+  // and the smooth follow-scroll must not fire on that same commit, or it
+  // would animate over the landing it just watched happen.
+  assert.match(
+    WHATSAPP,
+    /const useBeforePaint = typeof window === "undefined" \? useEffect : useLayoutEffect;/,
+    "the landing must use a pre-paint effect on a browser"
+  );
+  assert.match(
+    WHATSAPP,
+    /useBeforePaint\(\(\) => \{\s*if \(!activeConvId \|\| messages\.length === 0\) return;/,
+    "the one-time landing is no longer pre-paint"
+  );
+  assert.match(WHATSAPP, /skipFollowScrollRef\.current = true;/, "the landing commit must arm the follow-skip");
+  assert.match(WHATSAPP, /if \(skipFollowScrollRef\.current\) \{/, "the follow-scroll must skip the landing commit");
+});
+
 check("typing arrives on the poll and leaves on the switch", () => {
   // typing arrives on the poll — through the steady-state skip, so an
   // unchanged typist list commits nothing and re-renders nothing.
