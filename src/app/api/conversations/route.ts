@@ -19,7 +19,14 @@ export async function GET() {
 
   const db = await getDb();
   const now = Date.now();
-  await db.run("UPDATE users SET last_seen_at = ? WHERE id = ?", now, user.id).catch(() => {});
+  // Presence heartbeat, throttled at the door: the online window is two
+  // minutes and no UI reads last_seen_at at finer granularity than "online /
+  // Nm ago", so rewriting the row on every 4s poll bought nothing and paid
+  // for it in write amplification (WAL churn here, a D1 write in prod).
+  // One write per 20s per active client is indistinguishable upstairs.
+  await db
+    .run("UPDATE users SET last_seen_at = ? WHERE id = ? AND COALESCE(last_seen_at, 0) < ?", now, user.id, now - 20_000)
+    .catch(() => {});
   const convs = await db.all<{
     id: string;
     is_group: number;
@@ -47,15 +54,19 @@ export async function GET() {
             COALESCE(c.store_id, '') as store_id,
             st.handle as store_handle, st.name as store_name,
             c.updated_at, cm_me.last_read_at,
-            (SELECT COUNT(*) FROM conversation_members cm WHERE cm.conversation_id = c.id) as member_count,
-            (SELECT CASE WHEN COALESCE(m.is_deleted, 0) = 1 OR COALESCE(m.deleted_for_everyone, 0) = 1 THEN 'Message deleted' ELSE m.content END FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
-            (SELECT m.media_mime FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_mime,
-            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_at,
-            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at AND COALESCE(m.is_system, 0) = 0) as unread_count,
+            -- The row's head message is fetched ONCE per conversation: five
+            -- separate ORDER BY created_at DESC LIMIT 1 descents (content,
+            -- mime, time, sender, and the media duration further down) used
+            -- to run per row on every poll. The LEFT JOIN below descends the
+            -- messages index a single time and every column reads off it.
+            CASE WHEN COALESCE(lm.is_deleted, 0) = 1 OR COALESCE(lm.deleted_for_everyone, 0) = 1
+                 THEN 'Message deleted' ELSE lm.content END as last_message,
+            lm.media_mime as last_message_mime,
+            lm.created_at as last_message_at,
             -- Whose message heads the row. System rows head the row as text but are
             -- nobody's for receipt purposes, so they report no sender.
-            (SELECT CASE WHEN COALESCE(m.is_system, 0) = 1 THEN NULL ELSE m.sender_id END
-               FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_sender,
+            CASE WHEN COALESCE(lm.is_system, 0) = 1 THEN NULL ELSE lm.sender_id END as last_message_sender,
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > cm_me.last_read_at AND COALESCE(m.is_system, 0) = 0) as unread_count,
             -- The least-advanced read cursor among the people I am talking to: a
             -- message of mine is "read" only once EVERYONE else in the chat has
             -- read past it, which is what a blue double tick has always meant.
@@ -91,11 +102,16 @@ export async function GET() {
                      AND m.created_at >= ts5.expires_at - ?)) as typing_names,
             -- Duration of the media the row previews, so a voice note can say
             -- (0:01) in the list instead of making the reader open the chat.
-            (SELECT ma.duration_ms FROM messages m
-              JOIN media_assets ma ON m.media_url = '/api/media/' || ma.id
-              WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message_duration_ms
+            -- A primary-key seek on the id parsed out of the media URL; the
+            -- old form joined media_assets on a concatenated string, which no
+            -- index can serve and which re-scanned the asset table per row.
+            (SELECT ma.duration_ms FROM media_assets ma
+              WHERE lm.media_url LIKE '/api/media/%' AND ma.id = substr(lm.media_url, 12)) as last_message_duration_ms
      FROM conversations c
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
+     LEFT JOIN messages lm
+            ON lm.id = (SELECT m2.id FROM messages m2
+                         WHERE m2.conversation_id = c.id ORDER BY m2.created_at DESC LIMIT 1)
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
      ORDER BY c.updated_at DESC`,
     user.id,

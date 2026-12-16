@@ -563,6 +563,30 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at ASC)`,
   `CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories(expires_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash)`,
+  // ── Hot-path indexes added by the 2026-12 performance pass ────────────────
+  // Every one of these backs a query that runs on a poll or a feed page, and
+  // every one was a full-table scan because the table's PRIMARY KEY is keyed
+  // on the OTHER side of the lookup:
+  //   likes / reposts   PK (user_id, post_id) — but the feed counts them per
+  //                     post (`COUNT(*) WHERE post_id = p.id`, one correlated
+  //                     subquery per row of every page);
+  //   follows           PK (follower_id, following_id) — but a profile counts
+  //                     followers by following_id;
+  //   conversation_members / community_members  PK (x_id, user_id) — but "the
+  //                     conversations I am in" joins on user_id alone, on
+  //                     every 4s list poll;
+  //   post_hashtags     PK (post_id, hashtag_id) — but tag feeds and search
+  //                     match by hashtag_id;
+  //   push_tokens       — push fanout selects tokens by user_id.
+  // The second column on likes/reposts/follows/members makes the index
+  // COVERING for the paired "did I?" probe, so those never touch the table.
+  "CREATE INDEX IF NOT EXISTS idx_likes_post ON likes(post_id, user_id)",
+  "CREATE INDEX IF NOT EXISTS idx_reposts_post ON reposts(post_id, user_id)",
+  "CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id, follower_id)",
+  "CREATE INDEX IF NOT EXISTS idx_conv_members_user ON conversation_members(user_id, conversation_id)",
+  "CREATE INDEX IF NOT EXISTS idx_community_members_user ON community_members(user_id, community_id)",
+  "CREATE INDEX IF NOT EXISTS idx_post_hashtags_tag ON post_hashtags(hashtag_id, post_id)",
+  "CREATE INDEX IF NOT EXISTS idx_push_tokens_user ON push_tokens(user_id)",
   `CREATE TABLE IF NOT EXISTS ad_campaigns (
     id TEXT PRIMARY KEY,
     advertiser_name TEXT NOT NULL,

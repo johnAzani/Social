@@ -734,6 +734,16 @@ export default function ElskuApp() {
   const [membersOnline, setMembersOnline] = useState<number | null>(null);
   /** Who on the other side is composing or recording, per the same poll. */
   const [peerTyping, setPeerTyping] = useState<{ name: string; mode: string }[]>([]);
+  // Steady-state poll skips: an unchanged payload must never reach setState.
+  // The chat list polls every 4s and an open chat every 3.5s; re-rendering
+  // hundreds of rows or bubbles with byte-identical data is pure waste — CPU
+  // and battery on exactly the cheap phones this app targets — and it is the
+  // same class of pointless repaint #267 removed from the loading-flag side.
+  // The fingerprint is the payload's own JSON: building it is O(rows), the
+  // same order as the reconciliation it lets React skip entirely.
+  const convsJsonRef = useRef("");
+  const msgsJsonRef = useRef("");
+  const typingJsonRef = useRef("");
   /** Which conversation `messages` currently holds, and which load is newest. */
   const msgsConvRef = useRef<string | null>(null);
   const msgsReqIdRef = useRef(0);
@@ -2132,7 +2142,11 @@ export default function ElskuApp() {
         }
         convs.forEach((c) => seenChatTimesRef.current.set(c.id, Number(c.last_message_at || 0)));
         chatInitializedRef.current = true;
-        setConversations(convs);
+        const convsJson = JSON.stringify(convs);
+        if (convsJson !== convsJsonRef.current) {
+          convsJsonRef.current = convsJson;
+          setConversations(convs);
+        }
       } catch {}
     };
     const onVis = () => {
@@ -2171,15 +2185,22 @@ export default function ElskuApp() {
     if (!opts?.force && convsInFlightRef.current > 0) return;
     convsInFlightRef.current += 1;
     const cached = cacheGet<Conversation[]>("conversations", []);
-    if (cached.length > 0) setConversations(cached);
+    if (cached.length > 0) {
+      convsJsonRef.current = JSON.stringify(cached);
+      setConversations(cached);
+    }
     if (!convsDidLoadRef.current || opts?.force) setConvsLoading(true);
     try {
       const res = await fetchWithTimeout("/api/conversations");
       if (res.ok) {
         const data = await res.json();
         const fresh = data.conversations || [];
-        setConversations(fresh);
-        cacheSet("conversations", fresh);
+        const json = JSON.stringify(fresh);
+        if (json !== convsJsonRef.current) {
+          convsJsonRef.current = json;
+          setConversations(fresh);
+          cacheSet("conversations", fresh);
+        }
         setConvsFailure(null);
       } else {
         const failure = httpFailure(res.status);
@@ -2213,8 +2234,10 @@ export default function ElskuApp() {
     const cached = cacheGet<Message[]>(`msgs_${convId}`, []);
     if (switching) setMembersOnline(null);
     if (switching) setPeerTyping([]);
-    if (cached.length > 0) setMessages(cached);
-    else if (switching) setMessages([]);
+    if (cached.length > 0) {
+      msgsJsonRef.current = JSON.stringify(cached);
+      setMessages(cached);
+    } else if (switching) setMessages([]);
     // A failure belongs to the conversation it happened on. Carried into the next
     // one it would explain the wrong chat's blank pane — and clearing it on every
     // attempt instead would make the strip blink on each 3.5s poll, so it is cleared
@@ -2240,14 +2263,24 @@ export default function ElskuApp() {
         const data = await res.json();
         if (reqId !== msgsReqIdRef.current) return;
         const fresh = data.messages || [];
-        setMessages(fresh);
-        cacheSet(`msgs_${convId}`, fresh);
+        const json = JSON.stringify(fresh);
+        if (json !== msgsJsonRef.current) {
+          msgsJsonRef.current = json;
+          setMessages(fresh);
+          cacheSet(`msgs_${convId}`, fresh);
+        }
         setMsgsFailure(null);
         // The poll carries the group's live headcount; between polls the header
         // keeps the last number it was told, and a conversation switch clears it
         // so a stale count can never label the next group.
         if (typeof data.others_online === "number") setMembersOnline(data.others_online);
-        if (Array.isArray(data.typing)) setPeerTyping(data.typing);
+        if (Array.isArray(data.typing)) {
+          const tj = JSON.stringify(data.typing);
+          if (tj !== typingJsonRef.current) {
+            typingJsonRef.current = tj;
+            setPeerTyping(data.typing);
+          }
+        }
       } else {
         const failure = httpFailure(res.status);
         if (failure) setMsgsFailure(failure);

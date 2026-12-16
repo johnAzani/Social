@@ -169,6 +169,13 @@ jobs:
       - name: Favicon contract suite
         run: npm run test:favicon
 
+      # Pins the 2026-12 performance pass: hot-path indexes present, the chat
+      # list descends the messages index once per row, duration by PK seek,
+      # throttled presence write, and unchanged poll payloads skip setState.
+      # scripts/perf-bench.mjs measures the same shapes locally.
+      - name: Performance contract suite
+        run: npm run test:perf
+
       - name: Back navigation suite
         run: npm run test:backnav
 
