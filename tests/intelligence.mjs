@@ -151,6 +151,28 @@ seed((db) => {
   insLike.run(V.id, P.s1, now - 10 * 60_000); // V liked a #beta post
 });
 
+/**
+ * Walk the entire ranked feed and return id → row.
+ *
+ * One page is not enough to assert on scores: a demoted post sinks, so once
+ * the corpus outgrows a page it would read as "missing" rather than "penalised"
+ * — and every score here sits in a tight band around the +100 base, so even an
+ * undemoted post is not guaranteed a place on page one.
+ */
+async function walkRanked(cookie) {
+  const out = new Map();
+  let cursor = "";
+  for (let page = 0; page < 60; page++) {
+    const q = `/api/feed?tab=foryou&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const r = await api(q, {}, cookie);
+    assert.equal(r.status, 200, "every ranked page must return 200");
+    for (const row of r.data.posts || []) out.set(row.id, row);
+    if (!r.data.has_more || !r.data.cursor) break;
+    cursor = r.data.cursor;
+  }
+  return out;
+}
+
 console.log("\n== 1. ranked For You ==");
 
 // The unscoped For You feed is ranked: rows explain themselves, and the cursor
@@ -172,9 +194,9 @@ console.log(`  cursor score-shaped (${firstSeg}) · ${whyRows.length}/${rankedRo
 // Affinity beats recency: a 3-hour-old post from someone V follows outranks the
 // newest post in the database by a stranger. Compared on score, not position —
 // the demo seed contributes other rows and position would be brittle.
-const byId = new Map(rankedRows.map((r) => [r.id, r]));
+const byId = await walkRanked(V.cookie);
 for (const id of [P.f1, P.s1]) {
-  assert.ok(byId.has(id), `fixture ${id} must be reachable on the ranked feed`);
+  assert.ok(byId.has(id), `fixture ${id} must be reachable somewhere in the ranked feed`);
 }
 const f1Score = Number(byId.get(P.f1)._score);
 const s1Score = Number(byId.get(P.s1)._score);
@@ -209,7 +231,19 @@ for (const [label, query] of [
   // Chronological, newest first.
   const times = rows.map((r) => Number(r.repost_at || r.created_at || 0));
   assert.deepEqual(times, [...times].sort((a, b) => b - a), `${label} timeline must stay chronological`);
-  console.log(`  ${label} timeline stays chronological (no why, timestamp cursor)`);
+
+  // And STABLE: the page-local re-rank carries a ±15% jitter, so a scoped
+  // timeline that went through it would reshuffle between visits — a profile
+  // grid that moves by itself reads as a broken screen. Two identical requests
+  // must return an identical order. This is the assertion that catches jitter
+  // deterministically; ordering alone only catches it sometimes.
+  const again = await api(`/api/feed?${query}&limit=50`, {}, V.cookie);
+  assert.deepEqual(
+    (again.data.posts || []).map((r) => r.id),
+    rows.map((r) => r.id),
+    `${label} timeline must return the same order on every visit — no jitter on a chronology`
+  );
+  console.log(`  ${label} timeline stays chronological and identical across visits`);
 }
 
 // Walking score cursors must return every eligible post exactly once: the score
@@ -240,7 +274,7 @@ for (const [label, query] of [
 
 console.log("\n== 2. see less like this ==");
 {
-  const before = new Map((await api(`/api/feed?tab=foryou&limit=50`, {}, V.cookie)).data.posts.map((r) => [r.id, Number(r._score)]));
+  const before = new Map([...(await walkRanked(V.cookie))].map(([id, r]) => [id, Number(r._score)]));
   assert.ok(before.has(P.s2) && before.has(P.f1), "both comparison posts must be on the feed before feedback");
 
   const fb = await api(`/api/feed/feedback`, { method: "POST", body: JSON.stringify({ post_id: P.s1 }) }, V.cookie);
@@ -249,7 +283,7 @@ console.log("\n== 2. see less like this ==");
   const again = await api(`/api/feed/feedback`, { method: "POST", body: JSON.stringify({ post_id: P.s1 }) }, V.cookie);
   assert.equal(again.status, 201, "repeated feedback must stay accepted");
 
-  const after = new Map((await api(`/api/feed?tab=foryou&limit=50`, {}, V.cookie)).data.posts.map((r) => [r.id, Number(r._score)]));
+  const after = new Map([...(await walkRanked(V.cookie))].map(([id, r]) => [id, Number(r._score)]));
   assert.ok(!after.has(P.s1), "the rejected post must leave this reader's feed entirely");
 
   // s2 shares the author AND #beta with the rejected post: -5 author, -2 tag.
@@ -263,8 +297,7 @@ console.log("\n== 2. see less like this ==");
   console.log(`  rejected post gone · matching post -${drop.toFixed(2)} (author 5 + tag 2) · unrelated author unchanged`);
 
   // Per-reader: somebody else still sees the post at full score.
-  const other = await api(`/api/feed?tab=foryou&limit=50`, {}, V2.cookie);
-  const otherRows = new Map((other.data.posts || []).map((r) => [r.id, Number(r._score)]));
+  const otherRows = await walkRanked(V2.cookie);
   assert.ok(otherRows.has(P.s1), "negative feedback is per-reader — another member must still see the post");
 
   // Guardrails: no post id, and a post that does not exist.

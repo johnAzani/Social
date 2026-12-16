@@ -9201,11 +9201,11 @@ export default function ElskuApp() {
       {insightsOpen ? (
         <div
           data-insights-sheet
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setInsightsOpen(false)}
         >
           <div
-            className={`w-full sm:max-w-md max-h-[86vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border p-5 space-y-4 ${cardBg}`}
+            className={`w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 max-h-full sm:max-h-[90vh] overflow-y-auto ${cardBg}`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
