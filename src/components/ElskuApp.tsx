@@ -8852,7 +8852,7 @@ export default function ElskuApp() {
       {/* Edit Post Modal */}
       {editingPost && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setEditingPost(null)}
         >
           <form
@@ -8883,7 +8883,7 @@ export default function ElskuApp() {
                 setSavingPostEdit(false);
               }
             }}
-            className={`w-full max-w-md rounded-2xl border p-5 space-y-3 ${cardBg}`}
+            className={`w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-[90vh] overflow-y-auto ${cardBg}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Edit Post</h3>
@@ -10213,11 +10213,11 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
+        className={`w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-[90vh] overflow-y-auto ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Create a Circle</h3>
@@ -10401,12 +10401,19 @@ function EditProfileModal({
     }
   };
 
+  // A phone gets the same bottom sheet the rest of the app uses — full width,
+  // rounded top, the sheet itself scrolling — instead of a small centred
+  // desktop card floating in margins: `items-center` plus `overflow-y-auto`
+  // on the BACKDROP is the classic clipped-top trap (the first fields sat
+  // above the scrollport, unreachable), and a card that scrolls its backdrop
+  // never feels like a mobile surface. Desktop keeps the centred card, capped
+  // at 90vh with the same internal scroll.
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
-        className={`w-full max-w-sm rounded-2xl border p-5 space-y-3 my-8 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
+        className={`w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-[90vh] overflow-y-auto ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold">Edit Profile & Settings</h3>
@@ -10578,18 +10585,22 @@ function EditProfileModal({
             placeholder="Business name (for invoices)"
             className="w-full rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
           />
-          <div className="flex gap-2">
+          {/* Stacked on a phone: two flex-1 inputs share a row only down to
+              their intrinsic width (min-width:auto), which on a 360px screen
+              pushed "Country" clean off the right edge. Side by side from
+              sm up, where the row actually has room for both. */}
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               value={taxId}
               onChange={(e) => setTaxId(e.target.value)}
               placeholder="Tax / VAT ID (optional)"
-              className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full min-w-0 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
             />
             <input
               value={billingCountry}
               onChange={(e) => setBillingCountry(e.target.value)}
               placeholder="Country"
-              className="flex-1 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full min-w-0 rounded-xl border border-zinc-700 bg-transparent px-3 py-2 text-sm"
             />
           </div>
         </div>
