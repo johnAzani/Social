@@ -182,6 +182,12 @@ jobs:
       - name: Mobile surfaces suite
         run: npm run test:mobile
 
+      # An uploaded avatar/cover must persist and apply in real time: the
+      # upload PATCHes its one field immediately, the route merges partial
+      # bodies, and the shell swaps every on-screen copy in the same tick.
+      - name: Profile realtime suite
+        run: npm run test:profile
+
       - name: Back navigation suite
         run: npm run test:backnav
 
