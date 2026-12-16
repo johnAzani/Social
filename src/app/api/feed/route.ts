@@ -241,8 +241,8 @@ export async function GET(req: Request) {
   // a hashtag (`?hashtag=`). Those are chronologies the reader navigated to on
   // purpose; reordering someone's profile by the visitor's affinity would be
   // wrong, and a "why this post" chip on a profile grid would be noise.
-  const ranked =
-    tab === "foryou" && !!me && !authorUsername && !communityId && !hashtag;
+  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag;
+  const ranked = tab === "foryou" && !!me && !scopedTimeline;
   const nowMs = Date.now();
   const scoreComponents = ranked
     ? `,
@@ -528,7 +528,12 @@ export async function GET(req: Request) {
   // Ranked tabs: sort by score, then re-order greedily so no single author
   // dominates a run (divide by 1.7^timesAlreadyPicked). A slight random jitter
   // keeps consecutive visits from producing the identical front page.
-  const rankTab = tab !== "bookmarks" && tab !== "trending";
+  // Scoped timelines are excluded here too, and this is the part that matters
+  // on a phone: the page-local re-rank below carries a ±15% jitter, so a
+  // profile grid used to reshuffle itself between visits — the same class of
+  // "why did this move?" as a screen that appears to reload. A chronology the
+  // reader navigated to on purpose keeps the order SQL produced.
+  const rankTab = !scopedTimeline && tab !== "bookmarks" && tab !== "trending";
   if (rankTab) {
     type Enriched = (Record<string, unknown> & { _score: number; author_id?: unknown; id?: unknown });
     const items = enriched as unknown as Enriched[];

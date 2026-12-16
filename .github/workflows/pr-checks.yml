@@ -128,6 +128,15 @@ jobs:
       - name: Intelligence engine suite
         run: npm run test:intelligence
 
+      # The same engine's surfaces, pinned in source: the why chip prints the
+      # server's reason verbatim, "see less like this" is a real button that is
+      # never silent, the insights sheet is the shell's phone bottom sheet with
+      # internal scroll, the admin P1/P2/P3 bands stay tied to the priority
+      # formula the server computes, and ranking never reaches a timeline the
+      # reader navigated to on purpose.
+      - name: Intelligence surface suite
+        run: npm run test:intelligence-surface
+
       - name: Media caching suite
         run: npm run test:media
 
