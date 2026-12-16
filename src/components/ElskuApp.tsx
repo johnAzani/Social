@@ -7113,7 +7113,9 @@ export default function ElskuApp() {
               {adminActiveChat && (
                 <div
                   className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-                  onClick={() => setAdminActiveChat(null)}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setAdminActiveChat(null);
+                  }}
                 >
                   <div
                     className="w-full max-w-lg max-h-[85vh] rounded-2xl bg-zinc-950 border border-zinc-800 flex flex-col overflow-hidden shadow-2xl"
@@ -8580,7 +8582,9 @@ export default function ElskuApp() {
 
       {/* Create Post Modal */}
       {composerModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setComposerModalOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
+          if (e.target === e.currentTarget) setComposerModalOpen(false);
+        }}>
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreatePost}
@@ -9141,7 +9145,9 @@ export default function ElskuApp() {
       {deleteStoryTarget && (
         <div
           className="fixed inset-0 z-[85] bg-black/75 flex items-center justify-center p-4"
-          onClick={() => !deletingStory && setDeleteStoryTarget(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingStory) setDeleteStoryTarget(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -9212,7 +9218,9 @@ export default function ElskuApp() {
         <div
           data-insights-sheet
           className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setInsightsOpen(false)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInsightsOpen(false);
+          }}
         >
           <div
             className={`w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border p-5 space-y-4 max-h-full sm:max-h-[90vh] overflow-y-auto ${cardBg}`}
@@ -9323,7 +9331,9 @@ export default function ElskuApp() {
       {editingPost && (
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setEditingPost(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingPost(null);
+          }}
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -9400,7 +9410,9 @@ export default function ElskuApp() {
         return (
           <div
             className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-3"
-            onClick={() => setSharePost(null)}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSharePost(null);
+            }}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -9549,7 +9561,9 @@ export default function ElskuApp() {
       {logoutConfirmOpen && (
         <div
           className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4"
-          onClick={() => setLogoutConfirmOpen(false)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLogoutConfirmOpen(false);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -9629,7 +9643,9 @@ export default function ElskuApp() {
 
       {/* User self-serve ads */}
       {createAdOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-4 overflow-y-auto" onClick={() => setCreateAdOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-4 overflow-y-auto" onClick={(e) => {
+          if (e.target === e.currentTarget) setCreateAdOpen(false);
+        }}>
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-md my-4 rounded-2xl border p-5 space-y-4 ${cardBg}`}
@@ -10280,7 +10296,9 @@ export default function ElskuApp() {
       {boostModalPostId && (
         <div
           className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          onClick={() => setBoostModalPostId(null)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBoostModalPostId(null);
+          }}
         >
           <div
             className={`w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl ${cardBg}`}
@@ -10419,7 +10437,9 @@ function AuthModal({
   onSuccess: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={(e) => {
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <div
         onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-sm rounded-2xl border p-6 space-y-5 text-center ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
@@ -10558,7 +10578,9 @@ function StoryCreateModal({
       : "font-medium";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80  flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/80  flex items-center justify-center p-4" onClick={(e) => {
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
@@ -10697,7 +10719,9 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
+      if (e.target === e.currentTarget) onClose();
+    }}>
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
@@ -10768,7 +10792,9 @@ function platformNameForDraft(raw: string): string {
   return platformName(normalizeSocialUrl(raw) || "https://example.com");
 }
 
-function EditProfileModal({
+/** Exported for tests/crop-refusal-dom.mjs, which mounts the REAL sheet in a
+ * real DOM to prove the crop editor survives a refused Save. */
+export function EditProfileModal({
   dark,
   user,
   onClose,
@@ -10828,8 +10854,11 @@ function EditProfileModal({
   // Is THIS tab the build the server is actually serving? A phone can keep an
   // open tab on a morning-old bundle for hours (the JS heap survives; Chrome
   // even restores it from the bfcache with no document load), and then every
-  // fixed bug looks unfixed — "tapping Save just closed the editor" was
-  // exactly that, on a tab older than the keep-open fix. The background guard
+  // fixed bug looks unfixed, so a stale tab deserves an honest verdict. It is
+  // NOT the explanation for every "your fix did not work" report, though: the
+  // crop editor closing on Save was blamed on this once, and the real cause was
+  // the sheet unmounting itself from under the editor on a bubbled click
+  // (tests/crop-refusal-dom.mjs reproduces it). The background guard
   // reloads such tabs on wake; this line is the VISIBLE verdict for a human:
   // "up to date", or a red "outdated — tap to update" button that does the
   // reload by hand when the automatic one never got the chance.
@@ -10969,7 +10998,13 @@ function EditProfileModal({
   // never feels like a mobile surface. Desktop keeps the centred card, capped
   // at 90vh with the same internal scroll.
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+    <>
+    <div
+      className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <form
         onClick={(e) => e.stopPropagation()}
         onSubmit={submit}
@@ -11021,6 +11056,7 @@ function EditProfileModal({
               <input
                 type="file"
                 accept="image/*"
+                data-avatar-picker
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -11252,25 +11288,26 @@ function EditProfileModal({
           </div>
         </div>
       </form>
-      {crop && (
-        <ImageCropModal
-          file={crop.file}
-          shape={crop.kind === "avatar" ? "circle" : "rect"}
-          aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
-          outWidth={crop.kind === "avatar" ? 512 : 1280}
-          title="Crop and rotate"
-          error={statusMsg && !statusOk ? statusMsg : ""}
-          onCancel={() => setCrop(null)}
-          onSave={async (blob) => {
-            // A refused upload (admin switched the surface off, quota,
-            // network) keeps the editor open with the crop intact: losing
-            // somebody's framing to an error they can retry is its own kind
-            // of silence.
-            const ok = await uploadProfileBlob(blob, crop.kind);
-            if (ok) setCrop(null);
-          }}
-        />
-      )}
     </div>
+    {crop && (
+      <ImageCropModal
+        file={crop.file}
+        shape={crop.kind === "avatar" ? "circle" : "rect"}
+        aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
+        outWidth={crop.kind === "avatar" ? 512 : 1280}
+        title="Crop and rotate"
+        error={statusMsg && !statusOk ? statusMsg : ""}
+        onCancel={() => setCrop(null)}
+        onSave={async (blob) => {
+          // A refused upload (admin switched the surface off, quota,
+          // network) keeps the editor open with the crop intact: losing
+          // somebody's framing to an error they can retry is its own kind
+          // of silence.
+          const ok = await uploadProfileBlob(blob, crop.kind);
+          if (ok) setCrop(null);
+        }}
+      />
+    )}
+    </>
   );
 }

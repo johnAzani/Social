@@ -261,7 +261,17 @@ export default function ImageCropModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black flex flex-col" role="dialog" aria-label={title}>
+    // stopPropagation is not decoration: this overlay is a full-screen dialog
+    // that hosts sometimes nest BESIDE their own click-stopping panel (the
+    // profile sheet did). Without containment, every tap in here — Save
+    // included — bubbles to a click-to-dismiss backdrop and unmounts the
+    // editor, and any explanation it was showing, in the same tick.
+    <div
+      className="fixed inset-0 z-[60] bg-black flex flex-col"
+      role="dialog"
+      aria-label={title}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="flex items-center justify-between px-4 py-3 shrink-0">
         <button type="button" onClick={onCancel} aria-label="Cancel crop" className="p-1 text-zinc-200">
           <X className="w-5 h-5" />
