@@ -22,6 +22,7 @@ import {
   X,
   Check,
   CheckCheck,
+  Eye,
   Lock,
   Pin,
   PinOff,
@@ -2054,6 +2055,24 @@ export default function WhatsAppChat({
                             ) : (
                               <Check className="w-3.5 h-3.5 opacity-75" aria-label="Sent" />
                             )
+                          )}
+                          {/* Group read receipts: how many of the members who
+                              were already here when this was sent have opened
+                              the chat past it. Direct chats keep the plain
+                              ticks — there the "M" would always be 1 and the
+                              eye would only repeat what the tick just said. */}
+                          {Boolean(activeConv?.is_group) && Number(m.seen_of || 0) > 0 && (
+                            <span
+                              data-seen-count
+                              className={`inline-flex items-center gap-0.5 ${
+                                Number(m.seen_by || 0) >= Number(m.seen_of || 0) ? "text-sky-400" : ""
+                              }`}
+                              title={`Seen by ${Number(m.seen_by || 0)} of ${Number(m.seen_of || 0)} members`}
+                              aria-label={`Seen by ${Number(m.seen_by || 0)} of ${Number(m.seen_of || 0)} members`}
+                            >
+                              <Eye className="w-3 h-3" aria-hidden="true" />
+                              {Number(m.seen_by || 0)}/{Number(m.seen_of || 0)}
+                            </span>
                           )}
                         </div>
                       </div>

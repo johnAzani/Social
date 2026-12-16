@@ -71,6 +71,20 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
   const maxReadAt = Number(peerState?.others_read_at || 0);
   const maxSeenAt = Number(peerState?.max_seen_at || 0);
 
+  // Per-message group read receipts: "seen by N of M". Every member's read
+  // cursor (last_read_at, advanced each time their app actually opens this
+  // chat) is fetched once, then each message counts the cursors that have
+  // moved past it. The audience is everyone who was ALREADY a member when the
+  // message was sent, minus the sender: a link-joiner who arrives next month
+  // neither saw nor owes a read on messages from before they joined, so they
+  // enter the denominator only from their joined_at onward. The reader's own
+  // cursor was advanced above, so "have I seen this" is counted like anyone
+  // else's — for someone else's message, you are one of the M.
+  const memberCursors = await db.all<{ user_id: string; last_read_at: number | null; joined_at: number | null }>(
+    "SELECT user_id, last_read_at, COALESCE(joined_at, 0) as joined_at FROM conversation_members WHERE conversation_id = ?",
+    id
+  );
+
   // How many OTHER members are online right now, for the group header's
   // subtitle. The reader is not counted — the list and the header agree on
   // this, and a lone reader reads "only you online", never a phantom "1".
@@ -100,6 +114,11 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     const goneForEveryone =
       Number((m as { is_deleted?: number }).is_deleted || 0) === 1 ||
       Number((m as { deleted_for_everyone?: number }).deleted_for_everyone || 0) === 1;
+    const senderId = String((m as { sender_id?: string }).sender_id || "");
+    const audience = memberCursors.filter(
+      (cm) => cm.user_id !== senderId && Number(cm.joined_at || 0) <= createdAt
+    );
+    const seenBy = audience.filter((cm) => Number(cm.last_read_at || 0) >= createdAt).length;
     return {
       ...m,
       content: goneForEveryone ? "" : (m as { content?: string }).content,
@@ -107,6 +126,8 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       media_mime: goneForEveryone ? "" : (m as { media_mime?: string }).media_mime,
       reactions: goneForEveryone ? "{}" : (m as { reactions?: string }).reactions,
       status,
+      seen_by: seenBy,
+      seen_of: audience.length,
     };
   });
 

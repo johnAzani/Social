@@ -102,6 +102,12 @@ jobs:
       - name: API end-to-end suite
         run: npm run test:api
 
+      # Group "seen by N of M" receipts: source pins plus a live three-act
+      # flow (founder speaks into an empty room, a link-joiner arrives, the
+      # next message counts reads) against the server this job started.
+      - name: Group read receipts suite
+        run: npm run test:group-receipts
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

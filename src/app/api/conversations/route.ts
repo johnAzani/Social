@@ -244,10 +244,11 @@ export async function POST(req: Request) {
     }
     for (const mid of memberIds) {
       await db.run(
-        "INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)",
+        "INSERT INTO conversation_members (conversation_id, user_id, last_read_at, joined_at) VALUES (?, ?, ?, ?)",
         cid,
         mid,
-        mid === user.id ? now : 0
+        mid === user.id ? now : 0,
+        now
       );
       if (mid === user.id) {
         try {
@@ -310,8 +311,8 @@ export async function POST(req: Request) {
   const cid = newId("cnv");
   const now = Date.now();
   await db.run("INSERT INTO conversations (id, is_group, title, created_at, updated_at) VALUES (?, 0, '', ?, ?)", cid, now, now);
-  await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)", cid, user.id, now);
-  await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES (?, ?, ?)", cid, target.id, 0);
+  await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at, joined_at) VALUES (?, ?, ?, ?)", cid, user.id, now, now);
+  await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at, joined_at) VALUES (?, ?, ?, ?)", cid, target.id, 0, 0);
 
   return NextResponse.json({ id: cid }, { status: 201 });
 }

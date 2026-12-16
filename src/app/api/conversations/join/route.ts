@@ -26,9 +26,10 @@ export async function POST(req: Request) {
   if (!existing) {
     const now = Date.now();
     await db.run(
-      "INSERT INTO conversation_members (conversation_id, user_id, last_read_at, is_admin) VALUES (?, ?, ?, 0)",
+      "INSERT INTO conversation_members (conversation_id, user_id, last_read_at, is_admin, joined_at) VALUES (?, ?, ?, 0, ?)",
       conv.id,
       me.id,
+      now,
       now
     );
     await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, conv.id);
