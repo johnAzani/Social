@@ -4,7 +4,7 @@ node_modules/
 .open-next/
 .wrangler/
 out/
-build/
+/build/
 dist/
 
 # Local DB & uploads (runtime data)
@@ -27,3 +27,6 @@ tsconfig.tsbuildinfo
 android-apk/release.p12
 android-apk/*.p12
 android-apk/*.jks
+
+# Generated per build by scripts/gen-build-id.mjs (next.config build/dev phases, CI pre-typecheck)
+src/generated/build-id.ts
