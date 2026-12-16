@@ -162,6 +162,16 @@ jobs:
       - name: Media caching suite
         run: npm run test:media
 
+      # Needs the running server: it writes real media_assets rows and asks the
+      # profile-media route who may see them, as owner, stranger, anonymous
+      # viewer, accepted follower of a private account, and blocked viewer. It
+      # also mounts the real MediaGallery in a real DOM. The privacy assertions
+      # are the point — a chat voice note is stored with purpose 'voice', which
+      # /api/media/[id] does NOT byte-gate, so this query is the only thing
+      # keeping it off the open web.
+      - name: Profile media gallery suite
+        run: npm run test:profile-media
+
       # Runs above the push suite on purpose: that step currently fails on main,
       # and a failed step skips every step after it.
       - name: Media duration probe suite

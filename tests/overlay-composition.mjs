@@ -38,6 +38,7 @@ const LAYOUT_PANES = [
 const VIEWERS = [
   { match: "closeStoryFeed", why: "the story viewer: tap anywhere to leave the story" },
   { match: "setAvatarLightbox", why: "the photo viewer: tap anywhere to close the photo" },
+  { match: "setViewerItem", why: "the profile media viewer: tap anywhere to close the photo or video" },
 ];
 
 // ── A small JSX tag scanner: enough to read one opening tag honestly ─────────

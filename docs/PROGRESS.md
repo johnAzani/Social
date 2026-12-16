@@ -1571,3 +1571,76 @@ What keeps it from coming back:
 Verified: `tsc --noEmit` clean, `npm run build`, and the full battery green against
 a production `next start` on an empty `.wrangler`, including the new sweep and the
 DOM suite.
+
+## Everything you ever uploaded (December 2026)
+
+The ask was one line: people should be able to see all the media they have
+uploaded, in their profile. The app already had the answer in a table nobody
+looked at. Every upload lands in `media_assets` with an `uploader_id`, and there
+was no index on it and no screen over it — a photo you uploaded in March and
+later deleted from a post was still costing storage, still on your account, and
+invisible to the only person it belonged to.
+
+Three decisions, all of them about where the line between *yours* and *public*
+falls:
+
+- **The Media tab is on every profile**, not only your own. Somebody else's tab
+  shows what is publicly on the platform right now — the same thing you would
+  already see by visiting their profile, their posts and their stories, gathered
+  in one place.
+- **Your own tab additionally shows everything you uploaded that nobody else can
+  reach**: chat attachments, store deliverables, voice notes, expired stories,
+  superseded profile photos, uploads whose post was deleted. Each one is badged
+  **Only you**, and the ones no longer on show say why (*Expired*, *Not in use*).
+  A stranger asking for those gets the public set and nothing more —
+  `visibility=private` is not a lever on somebody else's account.
+- **It is view-only.** No delete button. Deleting an upload is a storage decision
+  with consequences the person cannot see from a thumbnail, and this repo has
+  already paid for irreversible actions taken behind a pleasant-looking grid.
+
+The line that matters most is the one that is easy to get wrong. `chat` and
+`store` uploads are byte-gated in `/api/media/[id]`, so listing them publicly
+would only produce tiles that refuse to load. But a **chat voice note is stored
+with `purpose='voice'`**, which the byte gate does *not* cover — the recording is
+fetchable by anybody holding its id. The gallery query is the only thing standing
+between a private voice message and the open web, so the exclusion is written
+twice: by purpose, and by "referenced from `messages.media_url`". A suite now
+pins the second form with a deliberately hostile fixture — an account whose
+*cover photo* is a chat-purpose upload, i.e. publicly referenced and privately
+gated at once. Mutating the route to drop either clause turns five checks red
+with a message that names the leak ("a gated upload was listed for somebody who
+cannot load its bytes"), and the mutated queries stay arity-valid, so a red run
+can only mean a real leak rather than a binding error.
+
+What shipped:
+
+- `GET /api/users/:username/media` — one owner's uploads, newest first, paged at
+  24 by a `(created_at, id)` cursor that stays stable when a new upload lands
+  mid-scroll. Filters (`kind`, `surface`, `visibility`) narrow the *page*; the
+  `totals` block always describes the whole visible collection, so the header
+  does not move while you filter. Non-self viewers get an answer instead of
+  silence: `restricted: "private" | "blocked" | "suspended"`, and a 404 for a
+  profile that does not exist — which is a fact, not a failure.
+- `src/lib/media-format.ts` — the labels and formatters, deliberately a sibling
+  of `src/lib/media.ts` rather than part of it: the upload pipeline imports
+  `node:crypto`, and the client must not.
+- `src/components/MediaGallery.tsx` — the grid, the chips, the per-kind counts
+  and the storage total, plus a viewer that obeys rule 10 (the root stops its own
+  clicks; only a tap on the backdrop closes it) and is on the sweep's `VIEWERS`
+  allowlist because tap-anywhere-close *is* the feature here.
+- The ledger is indexed: `idx_media_assets_uploader ON media_assets(uploader_id,
+  created_at DESC)`, appended to `additiveMigrations`.
+
+One honesty fix came out of the DOM layer rather than the API layer. With a
+failed load and an empty grid the header was printing "0 items" and a row of
+chips — stating a count the request never returned. "You have no uploads" and
+"we could not reach Elsku" are different sentences, and only the second one was
+true; the gallery now says **Not loaded** and hides the chips.
+
+Verified: `tsc --noEmit` clean, `npm run build`, and `tests/profile-media.mjs`
+24/24 — formatters as units, the route against a live server with owner /
+stranger / anonymous / private-follower / blocked-viewer fixtures across eleven
+asset kinds, cursor stability, and the real `MediaGallery` mounted in a real DOM.
+The full battery is green on a production `next start` over an empty `.wrangler`.
+(`npm run test:backnav:legacy` reports 22/26 both before and after this change —
+four pre-existing failures at the base commit, reproduced in a clean worktree.)
