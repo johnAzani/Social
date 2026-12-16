@@ -137,6 +137,37 @@ const ipBase = Math.floor(Math.random() * 240) + 8;
 const nextIp = () => `10.${ipBase}.${Math.floor(ipCounter / 250)}.${(ipCounter++ % 250) + 1}`;
 
 /**
+ * Start a clean, CONTAINED impression rate-limit window.
+ *
+ * Two separate problems, both of which make these checks flake for reasons that
+ * have nothing to do with the product:
+ *
+ *  1. Other suites ping /api/ads/impression from the same loopback address, and
+ *     the limiter deliberately ignores X-Forwarded-For — so header rotation
+ *     cannot isolate one suite from another. The shared rows have to be deleted.
+ *  2. The limiter is clock-aligned (`window_start = now - now % 60s`), so a
+ *     45-request loop that straddles a boundary splits across two windows —
+ *     22 and 23, say — and *neither* reaches the 30-request cap. Every request
+ *     is accepted, `limited` stays 0, and "hits the rate limit" fails while the
+ *     limit is working perfectly. Waiting for a fresh window when the current
+ *     one is nearly over puts the whole loop inside a single window, which is
+ *     the only arrangement in which the assertion means anything.
+ */
+async function freshImpressionWindow() {
+  const d = db();
+  d.prepare("DELETE FROM rate_limits WHERE key LIKE 'adimp:%'").run();
+  d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  d.close();
+  const msIntoWindow = Date.now() % 60_000;
+  // 45 local requests take a couple of seconds; 20s of remaining window is ample.
+  if (msIntoWindow > 40_000) {
+    const wait = 60_000 - msIntoWindow + 200;
+    console.log(`        (waiting ${(wait / 1000).toFixed(1)}s for a fresh rate-limit window)`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
+/**
  * Assert inside `fn`. It must be a function: passing the *result* of an assertion
  * instead makes this a no-op that reports "ok" for anything, which is how a
  * broken check passed silently here once already.
@@ -221,12 +252,7 @@ try {
   // clearing the shared clock-aligned 60s window first, whether "a single
   // impression is charged" passes depends on where the window boundary falls
   // between the two suites: a flake with nothing to do with the product.
-  {
-    const d = db();
-    d.prepare("DELETE FROM rate_limits WHERE key LIKE 'adimp:%'").run();
-    d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    d.close();
-  }
+  await freshImpressionWindow();
 
   // Budget large enough that the loop cannot exhaust it: the bound being tested is
   // the rate limit, not the campaign running dry.
@@ -282,6 +308,11 @@ try {
   // Forging the client end of X-Forwarded-For must not mint a fresh bucket. The
   // left-most value is whatever the caller typed; only the hop our proxy appended
   // (the right-most) is trustworthy.
+  //
+  // Fresh window first: the loop above left this bucket exhausted, and whether
+  // 45 more requests trip the cap depends entirely on where the clock-aligned
+  // window boundary falls (see freshImpressionWindow).
+  await freshImpressionWindow();
   const honestIp = nextIp();
   let forgedCharged = 0;
   let forgedLimited = 0;
