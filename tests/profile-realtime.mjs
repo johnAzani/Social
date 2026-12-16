@@ -166,7 +166,19 @@ check("a tab older than the deploy reloads itself instead of running old code", 
   assert.match(appSource, /elsku-stale-reload/, "the reload must be throttled so no loop is possible");
   assert.match(appSource, /event\.persisted\) void check\(\)/, "a bfcache restore must re-check the build");
   assert.match(appSource, /document\.visibilityState === "visible"\) void check\(\)/, "returning to the tab must re-check the build");
+  assert.match(appSource, /setInterval\(\(\) => void check\(\), 5 \* 60 \* 1000\)/, "a foreground tab across a deploy must re-check on a timer");
   assert.match(swSource, /elsku-offline-v13/, "the offline cache name must move on so old chunks are purged");
+});
+
+check("the settings sheet shows a human-readable staleness verdict", () => {
+  // The automatic reload can miss (a tab restored from a dead browser process,
+  // a fetch blocked while the guard was young). The sheet then says so in
+  // plain sight and offers the reload as a button — "which build am I on"
+  // stops being a support guessing game.
+  assert.match(appSource, /data-stale-update/, "the sheet must offer a manual update when stale");
+  assert.match(appSource, /outdated — tap to update/, "the stale verdict must be readable English");
+  assert.match(appSource, /• up to date/, "the current verdict must be visible too");
+  assert.match(appSource, /setBuildState\(String\(d\.id\) === BUILD_ID \? "current" : "stale"\)/, "the verdict must compare against the live build id");
 });
 
 console.log(`\n${checks - failures}/${checks} profile-realtime checks passed`);

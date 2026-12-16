@@ -12,6 +12,7 @@
     "test:legal": "node tests/analytics-legal-errors.mjs",
     "test:feed": "node tests/feed-pagination.mjs",
     "test:group-receipts": "node tests/group-receipts.mjs",
+    "test:crop-ssr": "node tests/crop-editor-ssr.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",
