@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { migrateGoogleAvatars } from "./avatar";
 
 export type SqlParam = string | number | null;
 
@@ -1195,6 +1196,22 @@ async function initSchema(db: DbClient) {
         Date.now()
       );
     }
+  } catch {
+    // Migration bookkeeping unavailable right now; retried next cold start
+  }
+
+  // ── One-off data migration: Google avatars stored at 96px → 1024px URL ──
+  // Sign-in used to store Google's `picture` verbatim, and Google serves that
+  // as a 96px square. Every surface that draws an avatar above ~48 CSS px has
+  // been upscaling it since the day the account was created, and the
+  // full-screen photo viewer showed the 96px file at its intrinsic size — a
+  // stamp in a black void. The URL suffix is the only thing that changes; the
+  // bytes come from Google at the best resolution the source holds. The body
+  // of the migration lives in lib/avatar so a test can run it against a real
+  // database: boot-only migrations cannot be proven by a suite that runs
+  // against an already-booted server.
+  try {
+    await migrateGoogleAvatars(db);
   } catch {
     // Migration bookkeeping unavailable right now; retried next cold start
   }

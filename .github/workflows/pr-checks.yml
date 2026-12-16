@@ -137,6 +137,12 @@ jobs:
       - name: Intelligence surface suite
         run: npm run test:intelligence-surface
 
+      # The full-screen photo viewer and the 96px Google avatar behind it: the
+      # URL normaliser as a unit, the stored-row migration end to end, and the
+      # viewer's markup (explicit phone-filling width, bounded stage).
+      - name: Photo viewer suite
+        run: npm run test:photo-viewer
+
       - name: Media caching suite
         run: npm run test:media
 

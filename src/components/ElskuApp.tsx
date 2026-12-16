@@ -9512,27 +9512,37 @@ export default function ElskuApp() {
         />
       )}
 
+      {/* Full-screen photo viewer. The sizing rule is the whole point: an img
+          with only `max-*` classes renders a small source at its intrinsic
+          size, which turned a 96px avatar into a postage stamp marooned in a
+          black screen. An explicit phone-filling width scales the image UP to
+          the viewport, and the flex-1 min-h-0 stage with max-h-full keeps a
+          tall image inside the screen instead of under the caption. */}
       {avatarLightbox && (
         <div
-          className="fixed inset-0 z-[70] bg-black/95 flex flex-col items-center justify-center p-4"
+          data-avatar-lightbox
+          className="fixed inset-0 z-[70] bg-black/95 flex flex-col p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))]"
           onClick={() => setAvatarLightbox(null)}
         >
-          <div className="w-full max-w-md flex items-center justify-between mb-3 text-white">
+          <div className="w-full flex items-center justify-between gap-3 mb-3 text-white">
             <span className="text-sm font-bold truncate">{avatarLightbox.name}</span>
             <button
               type="button"
               onClick={() => setAvatarLightbox(null)}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20"
+              aria-label="Close photo"
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-          <img
-            src={avatarLightbox.url}
-            alt={avatarLightbox.name}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
-          />
+          <div className="flex-1 min-h-0 flex items-center justify-center">
+            <img
+              src={avatarLightbox.url}
+              alt={avatarLightbox.name}
+              onClick={(e) => e.stopPropagation()}
+              className="w-[min(92vw,30rem)] max-h-full object-contain rounded-2xl shadow-2xl select-none"
+            />
+          </div>
         </div>
       )}
 

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getDb, hashPasswordSync, newId } from "@/lib/db";
+import { hiResAvatar } from "@/lib/avatar";
 import { logEvent } from "@/lib/analytics";
 import { hashToken, logAudit, SESSION_COOKIE } from "@/lib/auth";
 
@@ -106,7 +107,10 @@ export async function GET(req: Request) {
         email,
         randomPassHash,
         (profile.name || username).slice(0, 50),
-        (profile.picture || "").slice(0, 300),
+        // Google's default rendition is 96px. Stored verbatim that is a soft
+        // avatar everywhere and a stamp in the full-screen viewer, so ask the
+        // photo URL for the largest square the source actually holds.
+        hiResAvatar(profile.picture || "").slice(0, 300),
         now,
         now
       );

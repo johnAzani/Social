@@ -13,6 +13,7 @@
     "test:feed": "node tests/feed-pagination.mjs",
     "test:intelligence": "node tests/intelligence.mjs",
     "test:intelligence-surface": "node tests/intelligence-surface.mjs",
+    "test:photo-viewer": "node tests/photo-viewer.mjs",
     "test:group-receipts": "node tests/group-receipts.mjs",
     "test:crop-ssr": "node tests/crop-editor-ssr.mjs",
     "test:media": "node tests/media-cache.mjs",
