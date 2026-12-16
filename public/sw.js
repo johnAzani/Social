@@ -1,5 +1,5 @@
 // Elsku Offline-First PWA Service Worker
-const CACHE_NAME = "elsku-offline-v12";
+const CACHE_NAME = "elsku-offline-v13";
 const SHELL_URLS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

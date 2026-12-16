@@ -3,6 +3,9 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
+// Inlined by the compiler into this bundle; /api/build serves the same module
+// from the live worker. Equal = current tab, different = stale tab.
+import { BUILD_ID } from "@/generated/build-id";
 import { MAX_AD_AUDIO_SECONDS, MAX_AD_VIDEO_SECONDS, maxAdSecondsFor } from "@/lib/ad-limits";
 import {
   Gift,
@@ -3316,6 +3319,51 @@ export default function ElskuApp() {
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, [loadMe]);
+
+  // Stale-tab self-heal.
+  //
+  // A deploy cannot reach a tab that was opened before it: the phone keeps the
+  // old JS heap in memory (and Chrome restores it from the bfcache with NO
+  // document load), so the user keeps clicking yesterday's code and reporting
+  // yesterday's bugs — "still failing silently" an hour after the fix shipped.
+  // The build id is baked into this bundle at compile time and served by the
+  // live worker at /api/build; when they disagree, this tab IS the stale one
+  // and reloads itself. Checked on boot, on every bfcache restore, and on
+  // every return to the foreground — the three moments a stale tab wakes up.
+  // A 30s sessionStorage throttle makes any unexpected redirect loop impossible
+  // (a failed fetch — offline, flaky 4G — skips the check entirely).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mine = BUILD_ID;
+    const check = async () => {
+      try {
+        const res = await fetch("/api/build", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = (await res.json().catch(() => null)) as { id?: string } | null;
+        const live = String(d?.id || "");
+        if (!mine || !live || live === mine) return;
+        const last = Number(sessionStorage.getItem("elsku-stale-reload") || 0);
+        if (Date.now() - last < 30_000) return;
+        sessionStorage.setItem("elsku-stale-reload", String(Date.now()));
+        window.location.reload();
+      } catch {
+        // offline or request blocked — nothing to compare, stay on this build
+      }
+    };
+    void check();
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void check();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   // Arriving anywhere refreshes the bar's unread count right away instead of
   // waiting for the next 30s poll: the Chat badge should drop the moment the

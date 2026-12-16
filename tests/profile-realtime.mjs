@@ -21,6 +21,11 @@ import { readFile } from "node:fs/promises";
 
 const appSource = await readFile(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const meRoute = await readFile(new URL("../src/app/api/users/me/route.ts", import.meta.url), "utf8");
+const nextConfig = await readFile(new URL("../next.config.ts", import.meta.url), "utf8");
+const buildRoute = await readFile(new URL("../src/app/api/build/route.ts", import.meta.url), "utf8");
+const swSource = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
+const genScript = await readFile(new URL("../scripts/gen-build-id.mjs", import.meta.url), "utf8");
+const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
 
 let checks = 0;
 let failures = 0;
@@ -102,6 +107,40 @@ check("uploadProfileBlob reports success and failure to its caller", () => {
     /setStatusMsg\(kind === "avatar" \? "Profile photo updated\." : "Cover updated\.", true\)/,
     "success must carry the ok tone"
   );
+});
+
+check("every build carries a unique id, baked into client and worker alike", () => {
+  // The id is a JSON module imported by BOTH sides, so the compiler inlines
+  // the same value into the client chunk and the server bundle of one build.
+  // An env var cannot do this: Next re-injects config env into process.env at
+  // every server start, so a served worker would answer with a fresh id per
+  // isolate restart and every tab would reload in a storm.
+  assert.match(nextConfig, /nextCmd === "build"/, "the id must regenerate on build");
+  assert.match(nextConfig, /nextCmd === "dev"/, "dev must stamp too");
+  assert.match(nextConfig, /existsSync\("src\/generated\/build-id\.ts"\)/, "a fresh checkout must stamp before compiling");
+  assert.match(nextConfig, /gen-build-id\.mjs/, "next.config must stamp via the generator");
+  assert.match(buildRoute, /import \{ BUILD_ID \} from "@\/generated\/build-id"/, "the route must serve the compiled-in build id");
+  assert.match(buildRoute, /no-store/, "a cached build id would tell every stale tab it is current");
+  assert.match(genScript, /GITHUB_SHA/, "a CI build must stamp with its commit");
+  // A bare `build/` pattern matches ANY directory named build at ANY depth —
+  // it silently kept src/app/api/build/route.ts out of git once already, and
+  // an uncommitted route means the guard 404s in production forever.
+  assert.ok(!/^build\/$/m.test(gitignore), "the ignore list must scope build/ to the repo root");
+});
+
+check("a tab older than the deploy reloads itself instead of running old code", () => {
+  // The phone keeps an open tab's JS heap alive for hours and restores it from
+  // the bfcache with no document load — that is how a user clicks through
+  // yesterday's bundle an hour after the fix shipped and reports the fixed bug
+  // as "still broken". The guard compares the baked id with the live one on
+  // boot, on bfcache restore and on every return to the foreground.
+  assert.match(appSource, /import \{ BUILD_ID \} from "@\/generated\/build-id"/, "the client must carry the compiled-in build id");
+  assert.match(appSource, /fetch\("\/api\/build", \{ cache: "no-store" \}\)/, "the client must ask the server which build is live");
+  assert.match(appSource, /window\.location\.reload\(\)/, "a stale tab must reload itself");
+  assert.match(appSource, /elsku-stale-reload/, "the reload must be throttled so no loop is possible");
+  assert.match(appSource, /event\.persisted\) void check\(\)/, "a bfcache restore must re-check the build");
+  assert.match(appSource, /document\.visibilityState === "visible"\) void check\(\)/, "returning to the tab must re-check the build");
+  assert.match(swSource, /elsku-offline-v13/, "the offline cache name must move on so old chunks are purged");
 });
 
 console.log(`\n${checks - failures}/${checks} profile-realtime checks passed`);

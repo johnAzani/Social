@@ -51,6 +51,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The client and /api/build both import src/generated/build-id.json to
+      # detect stale tabs; tsc must find the module on a fresh checkout.
+      - name: Generate build id
+        run: node scripts/gen-build-id.mjs
+
       - name: Type-check
         run: npx tsc --noEmit
 
