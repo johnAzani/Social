@@ -48,6 +48,14 @@ export const KIND_LABELS: Record<MediaKind, string> = {
   file: "Files",
 };
 
+/** One attached thing, named the way a person names it: "Image", not "Photos". */
+export function kindNoun(kind: MediaKind | string): string {
+  if (kind === "image") return "Image";
+  if (kind === "video") return "Video";
+  if (kind === "audio") return "Audio";
+  return "File";
+}
+
 /** 512 → "512 B", 839680 → "820 KB", 431932416 → "412 MB". */
 export function formatBytes(bytes: number): string {
   const n = Number(bytes);

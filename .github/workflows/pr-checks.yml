@@ -129,6 +129,13 @@ jobs:
       - name: Overlay composition sweep
         run: npm run test:overlays
 
+      # Pick-is-not-commit: the composer previews local bytes (image shown,
+      # video first frame, audio player), uploads only at Post/Send, refunds
+      # every object URL on cancel, and says refusals inside the sheet.
+      # Mounts the real AttachmentPreview in a real DOM; no server needed.
+      - name: Composer preview suite
+        run: npm run test:composer-preview
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 
