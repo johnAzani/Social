@@ -203,6 +203,47 @@ check("ranking stays out of every timeline the reader navigated to on purpose", 
   );
 });
 
+check("the feed never explains you to yourself", () => {
+  // Own posts lead the why chain: ownership and repost attribution, before any
+  // affinity claim that would name the reader to themselves.
+  const why = around(feedSource, "why: ranked", 0, 1400);
+  assert.match(
+    why,
+    /String\(row\.author_id \|\| ""\) === me\?\.id/,
+    "the why chain must test for your own post before any affinity branch"
+  );
+  assert.match(why, /reposted your post/, "an own post resurfaced by a followee must say who reposted it");
+  assert.match(why, /Reposted by @\$\{String\(row\.repost_by_username\)\}, whom you follow/,
+    "a followee's repost of someone else's post must be named as the reason");
+  // The repost citation is only honest while attribution is limited to
+  // followees. Widen that filter and every "whom you follow" becomes a lie.
+  assert.match(
+    feedSource,
+    /r\.user_id IN \(SELECT following_id FROM follows WHERE follower_id = \?\)/,
+    "repost attribution must stay limited to people the viewer follows, or c_rep stops meaning endorsement"
+  );
+  assert.match(feedSource, /2\.0 \* q1\.c_rep/, "the endorsement weight the chip cites must exist in the score");
+  // Your own actions on your own posts are not affinity.
+  assert.match(
+    feedSource,
+    /CASE WHEN p\.author_id = \? THEN 0 ELSE/,
+    "self-interaction must be zeroed before it can boost your own post"
+  );
+});
+
+check("the likers line says You, and says it first", () => {
+  const block = around(appSource, "const rawLikers = post.recent_likers", 200, 500);
+  assert.match(block, /\["You"\]/, "your own like must render as You, not as your display name");
+  assert.match(
+    block,
+    /rawLikers\.filter\(\(n\) => !\(me && n === me\.display_name\)\)/,
+    "and your name must not also appear in third person further along the line"
+  );
+  // "You" is spread first, so a two-like post reads "You and X liked this post".
+  const youFirst = block.indexOf('["You"]') < block.indexOf("rawLikers.filter");
+  assert.ok(youFirst, "You must lead the likers line");
+});
+
 console.log(`\n${checks - failures}/${checks} intelligence-surface checks passed`);
 if (failures > 0) process.exit(1);
 console.log("\nINTELLIGENCE SURFACES VERIFIED");

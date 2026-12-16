@@ -108,6 +108,8 @@ const P = {
   s1: `pst_${sfx}_s1`, // newest post in the DB, by a stranger; V likes it
   s2: `pst_${sfx}_s2`, // shares #beta with s1, also carries #gamma
   s3: `pst_${sfx}_s3`,
+  v1: `pst_${sfx}_v1`, // the viewer's OWN post, reposted by a followee
+  s4: `pst_${sfx}_s4`, // a stranger's post, reposted by a followee
 };
 const TAG = { alpha: `alpha${sfx}`, beta: `beta${sfx}`, gamma: `gamma${sfx}` };
 
@@ -122,6 +124,8 @@ seed((db) => {
     [P.s1, S.id, `stranger newest ${sfx}`, now - 60_000],
     [P.s2, S.id, `stranger neighbour ${sfx}`, now - 30 * 60_000],
     [P.s3, S.id, `stranger other ${sfx}`, now - 20 * 60_000],
+    [P.v1, V.id, `the viewer's own post ${sfx}`, now - 4 * HOUR],
+    [P.s4, S.id, `stranger reposted ${sfx}`, now - 50 * 60_000],
   ];
   for (const [id, author, content, ts] of rows) insPost.run(id, author, content, "text", ts, ts);
 
@@ -149,6 +153,15 @@ seed((db) => {
     "INSERT INTO likes (user_id, post_id, created_at) VALUES (?,?,?)"
   );
   insLike.run(V.id, P.s1, now - 10 * 60_000); // V liked a #beta post
+  insLike.run(V.id, P.v1, now - 3 * HOUR); // V liked their OWN post: not affinity
+
+  // A followee's repost is the reason these two rows exist on For You at all:
+  // the attribution join only carries reposts by people the viewer follows.
+  const insRepost = db.prepare(
+    "INSERT INTO reposts (user_id, post_id, created_at) VALUES (?,?,?)"
+  );
+  insRepost.run(F.id, P.v1, now - 30 * 60_000); // F reposted the viewer's post
+  insRepost.run(F.id, P.s4, now - 25 * 60_000); // F reposted a stranger's post
 });
 
 /**
@@ -210,6 +223,58 @@ assert.match(
   "the followed author's post must say the follow is why"
 );
 console.log(`  followed 3h-old ${f1Score.toFixed(2)} > stranger newest ${s1Score.toFixed(2)} · why="${byId.get(P.f1).why}"`);
+
+// Your own post and a stranger's post, both reaching the feed through a
+// followee's repost — the two shapes a phone actually shows. The explanation
+// must name the repost, and must never explain your own post to you in the
+// second person: "You've interacted with @you" is a mirror, not a reason.
+{
+  const own = byId.get(P.v1);
+  assert.ok(own, "your own post, reposted by a followee, must reach For You");
+  assert.equal(
+    String(own.why),
+    `@${F.name} reposted your post`,
+    `own-post explanation wrong: "${own.why}"`
+  );
+  assert.ok(
+    !/you'?ve interacted with @/i.test(String(own.why)),
+    "your own post must not be explained as interacting with yourself"
+  );
+  assert.ok(!String(own.why).includes(V.name), "the chip must never name you to yourself");
+  assert.equal(Number(own.c_interact), 0, "liking your own post is not affinity — c_interact must be zero");
+  assert.equal(Number(own.c_rep), 1, "a followee's repost must register as an endorsement");
+
+  const rep = byId.get(P.s4);
+  assert.ok(rep, "a stranger's post reposted by a followee must reach For You");
+  assert.equal(
+    String(rep.why),
+    `Reposted by @${F.name}, whom you follow`,
+    `repost explanation wrong: "${rep.why}"`
+  );
+  // The score must equal the documented composition of the components the row
+  // itself carries — weights included. Deriving it from the row's components
+  // (rather than hand-counting which signals fire) keeps this a pin on the
+  // WEIGHTS, not on my arithmetic: s4's author is S, and V liked another of
+  // S's posts, so c_interact legitimately fires here too.
+  const n = (x) => Number(x || 0);
+  const expected =
+    100 +
+    3 * n(rep.c_follow) +
+    Math.min(5, n(rep.c_interact)) +
+    Math.min(3, n(rep.c_tag)) +
+    1.5 * n(rep.c_comm) +
+    2 * n(rep.c_rep) +
+    0.5 * Math.min(10, n(rep.c_vel)) +
+    2 * n(rep.c_dec) -
+    5 * n(rep.c_penA) -
+    2 * n(rep.c_penT);
+  assert.ok(
+    Math.abs(Number(rep._score) - expected) < 0.001,
+    `score must equal the documented composition (got ${rep._score}, expected ${expected})`
+  );
+  assert.equal(n(rep.c_rep), 1, "and the repost component must be part of that composition");
+  console.log(`  own post: "${own.why}" · stranger repost: "${rep.why}" (+2 endorsement)`);
+}
 
 // Ranking must NOT leak into a scoped timeline. A profile arrives at this
 // endpoint as ?username= with no tab, which defaults to "foryou" — the exact
@@ -358,7 +423,7 @@ console.log("\n== 3. creator insights ==");
   const asStranger = await api(`/api/insights?days=7`, {}, S.cookie);
   assert.equal(asStranger.status, 200);
   assert.ok(
-    asStranger.data.posts.every((p) => [P.s1, P.s2, P.s3].includes(p.id)),
+    asStranger.data.posts.every((p) => [P.s1, P.s2, P.s3, P.s4].includes(p.id)),
     "insights must only ever return the caller's own posts"
   );
   console.log("  insights never leak another creator's posts");

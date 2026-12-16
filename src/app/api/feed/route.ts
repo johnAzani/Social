@@ -247,10 +247,12 @@ export async function GET(req: Request) {
   const scoreComponents = ranked
     ? `,
        (SELECT COUNT(*) FROM follows f WHERE f.follower_id = ? AND f.following_id = p.author_id) AS c_follow,
+       CASE WHEN p.author_id = ? THEN 0 ELSE
        ((SELECT COUNT(*) FROM likes l6 JOIN posts pa ON pa.id = l6.post_id WHERE l6.user_id = ? AND pa.author_id = p.author_id)
         + (SELECT COUNT(*) FROM comments c6 JOIN posts pb2 ON pb2.id = c6.post_id WHERE c6.author_id = ? AND pb2.author_id = p.author_id)
         + (SELECT COUNT(*) FROM reposts r6 JOIN posts pc2 ON pc2.id = r6.post_id WHERE r6.user_id = ? AND pc2.author_id = p.author_id)
-        + (SELECT COUNT(*) FROM bookmarks b3 JOIN posts pd2 ON pd2.id = b3.post_id WHERE b3.user_id = ? AND pd2.author_id = p.author_id)) AS c_interact,
+        + (SELECT COUNT(*) FROM bookmarks b3 JOIN posts pd2 ON pd2.id = b3.post_id WHERE b3.user_id = ? AND pd2.author_id = p.author_id))
+       END AS c_interact,
        (SELECT COUNT(DISTINCT ph.hashtag_id) FROM post_hashtags ph WHERE ph.post_id = p.id AND ph.hashtag_id IN
           (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2 JOIN likes l7 ON l7.post_id = ph2.post_id WHERE l7.user_id = ?)) AS c_tag,
        (SELECT h.tag FROM post_hashtags ph3 JOIN hashtags h ON h.id = ph3.hashtag_id
@@ -269,15 +271,20 @@ export async function GET(req: Request) {
                 WHERE ff.user_id = ? AND pf.author_id = p.author_id) AS c_penA,
        EXISTS (SELECT 1 FROM post_hashtags ph5 WHERE ph5.post_id = p.id AND ph5.hashtag_id IN
           (SELECT ph6.hashtag_id FROM feed_feedback ff2 JOIN post_hashtags ph6 ON ph6.post_id = ff2.post_id
-            WHERE ff2.user_id = ?)) AS c_penT`
+            WHERE ff2.user_id = ?)) AS c_penT,
+       CASE WHEN ra.repost_by_username IS NOT NULL THEN 1 ELSE 0 END AS c_rep`
     : "";
   // Textual order of the component placeholders — this must match the SQL above
   // exactly, or D1 fails the whole request with "Wrong number of parameter
-  // bindings": follow(1), interact(4), tag(1), why_tag(1), community(1),
-  // velocity(now), decay(now), penA(1), penT(1) = 10× me.id + 2× nowMs.
+  // bindings": follow(1), interact-self(1), interact(4), tag(1), why_tag(1),
+  // community(1), velocity(now), decay(now), penA(1), penT(1) = 11× me.id +
+  // 2× nowMs. c_rep binds nothing: it reads the attribution join, which on this
+  // tab only ever carries reposts by people the viewer follows.
   const scoreParams: SqlParam[] = ranked && me
     ? [
-        me.id, me.id, me.id, me.id, me.id, // follow + interact×4
+        me.id, // follow
+        me.id, // interact: zeroed for your own posts
+        me.id, me.id, me.id, me.id, // interact×4
         me.id, me.id, // tag + why_tag
         me.id, // community
         nowMs, nowMs, // velocity + decay (hour-bucketed)
@@ -394,7 +401,7 @@ export async function GET(req: Request) {
     // even under both penalties. Velocity and decay are hour-bucketed, so
     // within any hour the score is immutable and a keyset walk over
     // (score, id) returns every post exactly once.
-    const scored = `SELECT q1.*, 100.0 + 3.0 * q1.c_follow + 1.0 * MIN(5, q1.c_interact) + 1.0 * MIN(3, q1.c_tag) + 1.5 * q1.c_comm + 0.5 * MIN(10, q1.c_vel) + 2.0 * q1.c_dec - 5.0 * q1.c_penA - 2.0 * q1.c_penT AS score FROM (${selectBody}) q1`;
+    const scored = `SELECT q1.*, 100.0 + 3.0 * q1.c_follow + 1.0 * MIN(5, q1.c_interact) + 1.0 * MIN(3, q1.c_tag) + 1.5 * q1.c_comm + 2.0 * q1.c_rep + 0.5 * MIN(10, q1.c_vel) + 2.0 * q1.c_dec - 5.0 * q1.c_penA - 2.0 * q1.c_penT AS score FROM (${selectBody}) q1`;
     const cursorWhere = cursor ? " WHERE (q2.score < ? OR (q2.score = ? AND q2.id < ?))" : "";
     const cursorParams: SqlParam[] = cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : [];
     rows = await db.all<Record<string, unknown>>(
@@ -507,18 +514,31 @@ export async function GET(req: Request) {
         // The explanation rides alongside the score it came from: the highest
         // positive contributor wins, so the chip never claims a signal that
         // did not fire.
+        // The explanation names the strongest signal THAT ACTUALLY FIRED, and
+        // it must never talk about you in the second person when the post is
+        // yours: "You've interacted with @you" is not an explanation, it is a
+        // mirror. Your own posts lead with ownership, and a row that is here
+        // because somebody you follow reposted it says exactly that — the
+        // attribution join only carries followees' reposts, so c_rep is an
+        // honest citation, not a guess.
         why: ranked
-          ? Number(row.c_follow || 0) > 0
-            ? `You follow @${String(row.author_username || "")}`
-            : Number(row.c_interact || 0) > 0
-              ? `You've interacted with @${String(row.author_username || "")}`
-              : Number(row.c_tag || 0) > 0 && row.why_tag
-                ? `Because you liked #${String(row.why_tag)}`
-                : Number(row.c_comm || 0) > 0
-                  ? `From your community ${String(row.community_name || "")}`.trimEnd()
-                  : Number(row.c_vel || 0) >= 2
-                    ? "Trending on Elsku"
-                    : "New on Elsku"
+          ? String(row.author_id || "") === me?.id
+            ? row.repost_by_username
+              ? `@${String(row.repost_by_username)} reposted your post`
+              : "Your post"
+            : Number(row.c_rep || 0) > 0 && row.repost_by_username
+              ? `Reposted by @${String(row.repost_by_username)}, whom you follow`
+              : Number(row.c_follow || 0) > 0
+                ? `You follow @${String(row.author_username || "")}`
+                : Number(row.c_interact || 0) > 0
+                  ? `You've interacted with @${String(row.author_username || "")}`
+                  : Number(row.c_tag || 0) > 0 && row.why_tag
+                    ? `Because you liked #${String(row.why_tag)}`
+                    : Number(row.c_comm || 0) > 0
+                      ? `From your community ${String(row.community_name || "")}`.trimEnd()
+                      : Number(row.c_vel || 0) >= 2
+                        ? "Trending on Elsku"
+                        : "New on Elsku"
           : undefined,
         _score: score,
       };

@@ -4799,7 +4799,17 @@ export default function ElskuApp() {
       {/* Social Proof Like Summary ("Liked by Chi Chi, Oge and 2k others") */}
       {Number(post.like_count || 0) > 0 && (() => {
         const count = Number(post.like_count || 0);
-        const likers = post.recent_likers || [];
+        // Your own like reads as "You", and leads the line: it is the one like
+        // on the post you already know about, and "Azani John Egbune liked
+        // this post" beneath your own filled heart is the app narrating you
+        // back to yourself. The server sends display names only, so the
+        // substitution happens here — on the loaded list and on the
+        // optimistically patched one alike.
+        const rawLikers = post.recent_likers || [];
+        const likers = [
+          ...(me && rawLikers.includes(me.display_name) ? ["You"] : []),
+          ...rawLikers.filter((n) => !(me && n === me.display_name)),
+        ];
         const fmt = (n: number) => (n >= 1000000 ? `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n));
         let summary = `${fmt(count)} ${count === 1 ? "person" : "people"} liked this post`;
         if (likers.length === 1 && count === 1) {
