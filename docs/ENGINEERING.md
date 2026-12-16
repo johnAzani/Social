@@ -190,3 +190,26 @@ Generalise before trusting a new listing endpoint:
   teeth, keep placeholder arity valid: a binding error turns five checks red for a
   reason that proves nothing about who can see what. The red message must name the
   leak.
+
+## 12. Pick is not commit
+
+A file a thumb just chose is already on the device. Showing it back costs
+nothing; uploading it "just in case" costs mobile data, orphaned rows, and the
+one chance to catch a mistake. So:
+
+- **Preview from local bytes.** `URL.createObjectURL` on pick; render the image,
+  the video's first frame (`preload="metadata"`), a player for audio. A sentence
+  about an attachment ("Attached image (image/jpeg)") is not a preview.
+- **Upload at the commit.** Post, Send — the tap that means "I mean it". Publish
+  what the upload returns, never the object URL.
+- **Cancel refunds everything.** Every exit (backdrop, X, cancel, leaving the
+  chat) revokes its object URLs and stages nothing. One door out of a composer,
+  and the suite counts the doors.
+- **A refusal at commit time stays in the sheet**, in red, with the text and the
+  preview intact (rule 3, rule 8). A toast that closes the sheet is silence.
+- **A taller sheet still scrolls inside itself** on a phone (rule: bottom sheets
+  own their scroll). A preview that makes the sheet clip is a new bug, not a
+  feature landing.
+
+`tests/composer-preview.mjs` pins all of it; `src/components/AttachmentPreview.tsx`
+is the shared eye.

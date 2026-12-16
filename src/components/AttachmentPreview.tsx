@@ -1,0 +1,120 @@
+// The thing a person sees between picking a file and committing to it.
+//
+// A phone reported the Create Post sheet as "not international level": pick a
+// photo and the sheet answered with a sentence — "Attached image (image/jpeg)"
+// — while the bytes had already uploaded out of sight. There was nothing to
+// look at, nothing to play, nothing to weigh, and no way to catch picking the
+// wrong file before paying for it.
+//
+// So this shows the bytes back: the image itself, the video's first frame with
+// controls, a player for audio, an honest card for anything else — plus the
+// file's name and true size, and a Remove that actually removes. It is
+// deliberately presentational: WHO uploads, and when, belongs to the composer
+// (the contract there is "never on pick"), and `busy` is how a composer says
+// "your Post tap is pushing this up right now".
+//
+// Pinned by tests/composer-preview.mjs.
+
+import React from "react";
+import { FileText, Loader2, X } from "lucide-react";
+import { formatBytes, kindNoun, kindOfMime } from "@/lib/media-format";
+
+export function AttachmentPreview({
+  url,
+  mime,
+  name,
+  size,
+  onRemove,
+  busy = false,
+}: {
+  /** Where the bytes come from: an object URL before upload, an asset URL after. */
+  url: string;
+  mime: string;
+  name: string;
+  size: number;
+  onRemove: () => void;
+  /** True while a commit (Post / Send) is uploading this very file. */
+  busy?: boolean;
+}) {
+  const kind = kindOfMime(mime);
+  const noun = kindNoun(kind);
+  // Bounded stage, whole file visible: object-contain on a capped height, the
+  // same rule the photo viewer learned — a preview that crops is a preview
+  // that can hide the mistake you were checking for.
+  const stage = "w-full max-h-64 rounded-xl bg-black/40";
+
+  return (
+    <div
+      data-attach-preview
+      data-attach-kind={kind}
+      aria-busy={busy ? "true" : "false"}
+      className="relative rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-2"
+    >
+      {kind === "image" ? (
+        <img
+          src={url}
+          alt={name ? `Preview of ${name}` : "Preview of attached image"}
+          decoding="async"
+          className={`${stage} object-contain`}
+        />
+      ) : kind === "video" ? (
+        // preload="metadata": enough for the first frame and the duration,
+        // not enough to pull a whole video across mobile data twice.
+        <video
+          src={url}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label={name ? `Preview of ${name}` : "Preview of attached video"}
+          className={stage}
+        />
+      ) : kind === "audio" ? (
+        <audio
+          src={url}
+          controls
+          preload="metadata"
+          aria-label={name ? `Preview of ${name}` : "Preview of attached audio"}
+          className="w-full h-10"
+        />
+      ) : (
+        <div className="flex items-center gap-2.5 rounded-xl bg-black/30 px-3 py-3">
+          <FileText className="w-6 h-6 shrink-0 text-emerald-400" aria-hidden="true" />
+          <span className="min-w-0 truncate text-xs">{name || "Attached file"}</span>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-300">
+        <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold">
+          {noun}
+        </span>
+        {kind !== "file" && (
+          <span className="min-w-0 truncate" title={name}>
+            {name || "Unnamed file"}
+          </span>
+        )}
+        <span className="shrink-0 tabular-nums text-zinc-500 dark:text-zinc-400">{formatBytes(size)}</span>
+        <button
+          type="button"
+          data-attach-remove
+          onClick={onRemove}
+          disabled={busy}
+          aria-label={`Remove attached ${noun.toLowerCase()}`}
+          className="ml-auto shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-rose-500 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50 font-semibold"
+        >
+          <X className="w-3.5 h-3.5" aria-hidden="true" /> Remove
+        </button>
+      </div>
+
+      {busy && (
+        <span
+          data-attach-busy
+          className="absolute inset-0 rounded-2xl bg-black/45 flex items-center justify-center gap-2 text-xs font-semibold text-white"
+        >
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Uploading…
+        </span>
+      )}
+    </div>
+  );
+}
+
+export default AttachmentPreview;

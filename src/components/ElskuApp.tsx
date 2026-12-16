@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
-import type { MediaKind } from "@/lib/media-format";
+import { kindOfMime, type MediaKind } from "@/lib/media-format";
+import { AttachmentPreview } from "./AttachmentPreview";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
@@ -904,7 +905,21 @@ export default function ElskuApp() {
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [composerCommunity, setComposerCommunity] = useState("");
-  const [composerMedia, setComposerMedia] = useState<{ url: string; mime: string; kind: string } | null>(null);
+  /** Media staged for a post. While `file` is set, `url` is a local object URL
+   *  and NOTHING has left the device — the preview renders from those bytes.
+   *  At Post time the file uploads and `url` becomes the asset url, `file` null. */
+  const [composerMedia, setComposerMedia] = useState<{
+    url: string;
+    mime: string;
+    kind: string;
+    name: string;
+    size: number;
+    file: File | null;
+    savedKb: number;
+  } | null>(null);
+  /** An upload refused at Post time (admin gate, size cap). Said inside the
+   *  sheet, in red, keeping text and preview — never a silent close. */
+  const [composerUploadError, setComposerUploadError] = useState("");
   const [showPollBuilder, setShowPollBuilder] = useState(false);
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
@@ -4104,30 +4119,31 @@ export default function ElskuApp() {
     }
   }, [me?.id, showToast, sendPhoneNotification]);
 
-  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  /** Picking is previewing, not committing. Compress locally, mint an object
+   *  URL, stage the File — no byte leaves the device until Post is tapped. The
+   *  old handler uploaded right here: the person saw a text line instead of
+   *  their own photo, and a draft abandoned mid-sheet left an orphaned asset
+   *  on the account (the "Not in use" rows the profile Media tab badges). */
+  const handlePickComposerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFile = e.target.files?.[0];
+    e.target.value = ""; // re-picking the same file after Remove must fire change again
     if (!rawFile) return;
     if (!me) {
       setAuthModal("login");
       return;
     }
     const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("purpose", "post");
-    try {
-      const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(data.error || "Upload failed");
-        return;
-      }
-      setComposerMedia({ url: data.asset.url, mime: data.asset.mimeType, kind: data.asset.kind });
-      const savedKb = Math.max(0, Math.round((rawFile.size - file.size) / 1024));
-      showToast(savedKb > 20 ? `Uploaded! Compressed & saved ${savedKb}KB` : "Media uploaded!");
-    } catch {
-      showToast("Upload failed — check your connection");
-    }
+    if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
+    setComposerUploadError("");
+    setComposerMedia({
+      url: URL.createObjectURL(file),
+      mime: file.type || rawFile.type,
+      kind: kindOfMime(file.type || rawFile.type),
+      name: rawFile.name || "attachment",
+      size: file.size,
+      file,
+      savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
+    });
   };
 
   // Live elapsed ticker while recording a voice note + preview URL cleanup
@@ -4235,9 +4251,10 @@ export default function ElskuApp() {
   };
 
   const confirmVoiceNote = async () => {
+    const blobSize = voicePreview?.blob.size || 0;
     const asset = await uploadVoicePreview();
     if (asset) {
-      setComposerMedia(asset);
+      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0 });
       showToast("Voice note attached 🎤");
     }
   };
@@ -4248,6 +4265,20 @@ export default function ElskuApp() {
     showToast("Recording discarded");
   };
 
+  /** Let go of the staged media and refund its object URL. The only way the
+   *  composer releases a pick: every exit (backdrop tap, X) goes through
+   *  closeComposer, so an abandoned draft costs zero bytes and zero rows. */
+  const clearComposerMedia = () => {
+    if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
+    setComposerMedia(null);
+    setComposerUploadError("");
+  };
+
+  const closeComposer = () => {
+    clearComposerMedia();
+    setComposerModalOpen(false);
+  };
+
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!me) {
@@ -4256,6 +4287,33 @@ export default function ElskuApp() {
     }
     setPosting(true);
     try {
+      // A staged file is still local: push it up NOW, at the commit, then
+      // publish what the upload returned. A refusal (admin gate, size cap)
+      // lands in the sheet in red and keeps text + preview for a retry.
+      let mediaUrl = composerMedia?.url || "";
+      let mediaMime = composerMedia?.mime || "";
+      const savedKb = composerMedia?.savedKb || 0;
+      if (composerMedia?.file) {
+        const fd = new FormData();
+        fd.append("file", composerMedia.file);
+        fd.append("purpose", "post");
+        try {
+          const up = await fetch("/api/media/upload", { method: "POST", body: fd });
+          const ud = await up.json().catch(() => ({}));
+          if (!up.ok) {
+            setComposerUploadError(ud.error || "Upload failed — nothing left this sheet.");
+            return;
+          }
+          mediaUrl = String(ud.asset?.url || "");
+          mediaMime = String(ud.asset?.mimeType || mediaMime);
+          if (composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
+          setComposerMedia({ ...composerMedia, url: mediaUrl, file: null });
+          setComposerUploadError("");
+        } catch {
+          setComposerUploadError("Upload failed — check your connection and try again.");
+          return;
+        }
+      }
       const postType = showPollBuilder
         ? "poll"
         : composerMedia?.kind === "video"
@@ -4272,8 +4330,8 @@ export default function ElskuApp() {
         body: JSON.stringify({
           content: composerText,
           post_type: postType,
-          media_url: composerMedia?.url || "",
-          media_mime: composerMedia?.mime || "",
+          media_url: mediaUrl,
+          media_mime: mediaMime,
           community_id: composerCommunity || activeCommunityId || null,
           poll_options: showPollBuilder ? pollOptions : [],
         }),
@@ -4284,10 +4342,10 @@ export default function ElskuApp() {
         return;
       }
       setComposerText("");
-      setComposerMedia(null);
+      clearComposerMedia();
       setShowPollBuilder(false);
       setPollOptions(["", ""]);
-      showToast("Published!");
+      showToast(savedKb > 20 ? `Published! Compressed & saved ${savedKb}KB` : "Published!");
       void loadFeed();
     } catch {
       // A publish that died mid-flight must say so AND release the button:
@@ -8760,16 +8818,16 @@ export default function ElskuApp() {
       {composerModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
                     e.stopPropagation();
-          if (e.target === e.currentTarget) setComposerModalOpen(false);
+          if (e.target === e.currentTarget) closeComposer();
         }}>
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreatePost}
-            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
+            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-[90vh] overflow-y-auto ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Create Post</h3>
-              <button type="button" onClick={() => setComposerModalOpen(false)}>
+              <button type="button" onClick={() => closeComposer()} aria-label="Close Create Post">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -8925,18 +8983,24 @@ export default function ElskuApp() {
               </div>
             )}
 
-            {composerMedia && (
-              <div className="px-3 py-2 rounded-xl bg-emerald-500/10 text-xs space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate">Attached {composerMedia.kind} ({composerMedia.mime})</span>
-                  <button type="button" onClick={() => setComposerMedia(null)} className="shrink-0 text-rose-400">
-                    Remove
-                  </button>
-                </div>
-                {composerMedia.kind === "audio" && (
-                  <audio src={composerMedia.url} controls preload="none" className="w-full h-9" aria-label="Attached voice note preview" />
-                )}
+            {composerUploadError && composerMedia && (
+              <div
+                role="alert"
+                className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-400"
+              >
+                {composerUploadError} Your text and preview are right where you left them.
               </div>
+            )}
+
+            {composerMedia && (
+              <AttachmentPreview
+                url={composerMedia.url}
+                mime={composerMedia.mime}
+                name={composerMedia.name}
+                size={composerMedia.size}
+                busy={posting}
+                onRemove={clearComposerMedia}
+              />
             )}
 
             {showPollBuilder && (
@@ -8973,7 +9037,7 @@ export default function ElskuApp() {
                   ref={fileInputRef}
                   type="file"
                   accept="image/*,video/mp4,video/webm,audio/*"
-                  onChange={handleUploadFile}
+                  onChange={handlePickComposerFile}
                   className="hidden"
                 />
                 <button

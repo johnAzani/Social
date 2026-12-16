@@ -24,7 +24,9 @@ Read it before touching anything. The short version:
 9. **Overlays contain their clicks; backdrops dismiss only on their own.**
    `stopPropagation` on every full-screen root, `e.target === e.currentTarget` on
    every dismissal. `tests/overlay-composition.mjs` sweeps all of `src/`.
-10. **A listing query is a privacy boundary.** The byte gate in `/api/media/[id]`
+10. **Pick is not commit.** Preview picked files from local object URLs; upload at
+    Post/Send; cancel revokes every byte. `tests/composer-preview.mjs`, rule 12.
+11. **A listing query is a privacy boundary.** The byte gate in `/api/media/[id]`
     does not cover chat voice notes (`purpose='voice'`), so a public query that lists
     one is the leak. List only what the reader can already see *right now*, keep
     `visibility`-style parameters inert for somebody else's account, and answer a

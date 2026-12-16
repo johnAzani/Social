@@ -1644,3 +1644,51 @@ asset kinds, cursor stability, and the real `MediaGallery` mounted in a real DOM
 The full battery is green on a production `next start` over an empty `.wrangler`.
 (`npm run test:backnav:legacy` reports 22/26 both before and after this change —
 four pre-existing failures at the base commit, reproduced in a clean worktree.)
+
+## Pick is not commit (December 2026)
+
+A phone sent the Create Post sheet back with a verdict: "no looking
+international level at all — I could not even preview the image before
+uploading." Both halves of that sentence were true, and the second half was
+the worse one. The pick handler uploaded on selection: bytes left the device
+the moment a thumb chose a file, and what the sheet showed in return was a
+sentence — *Attached image (image/jpeg)* — with a Remove link. There was
+nothing to look at, nothing to play, nothing to weigh, and no way to catch
+"wrong photo" before paying for it on mobile data. Abandoning the sheet mid-
+draft left the uploaded asset on the account with no post referring to it:
+exactly the "Not in use" rows the profile Media tab had just learned to badge.
+
+The rule this produced, now written as `ENGINEERING.md` rule 12: **picking a
+file is a preview, not a commit.** The bytes a thumb just chose are already on
+the device; showing them back costs nothing. Uploading belongs to the moment
+the person commits — Post, Send — and cancelling before that must cost zero
+bytes and zero rows.
+
+What changed:
+
+- `src/components/AttachmentPreview.tsx` shows the bytes back: the image
+  itself on a bounded `object-contain` stage (a preview that crops can hide
+  the mistake you were checking for), a `<video controls preload="metadata">`
+  for the first frame and duration without re-pulling the file, a player for
+  audio, an honest card for anything else — plus name, true size and a Remove
+  that removes. `busy` is how a composer says "your Post tap is pushing this
+  up right now", and it disables Remove so a cancel cannot strand a request.
+- The post composer stages `{ file, objectUrl }` on pick and uploads at Post,
+  before `/api/posts`, publishing what the upload returned. A refusal (admin
+  gate, size cap) lands **inside the sheet** in red with text and preview
+  intact — the r172 rule, one surface further out. The composer now has
+  exactly one door out (`closeComposer`), and it revokes the object URL; the
+  suite fails any `setComposerModalOpen(false)` written anywhere else.
+- The chat composer stages the same way: the strip previews real bytes
+  (videos show their first frame instead of a film icon), Send uploads in
+  order then sends, a refused upload keeps its item staged because those
+  bytes never left, and cancel / remove / leaving the chat all refund their
+  object URLs.
+- The Create Post sheet gained the scroll the rest of the sheets already had
+  (`max-h-full sm:max-h-[90vh] overflow-y-auto`) — a taller sheet that clips
+  on a small phone is the r160 bug wearing a new hat.
+
+Verified: `tests/composer-preview.mjs`, 17/17 — the component in a real DOM
+with real `File` bytes, and source pins for every wiring invariant above.
+Against the pre-fix code the same suite is 0/17. `tsc --noEmit` clean,
+`npm run build`, full battery green on a production `next start`.

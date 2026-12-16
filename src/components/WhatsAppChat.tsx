@@ -225,9 +225,17 @@ export default function WhatsAppChat({
   // Media picked + uploaded but not sent yet. WhatsApp shows a preview with a
   // caption and the view-once toggle there — view-once exists for media only,
   // so the toggle lives on this strip and nowhere else.
-  const [pendingMedia, setPendingMedia] = useState<{ url: string; mime: string }[]>([]);
+  /** Picked but not sent. While `file` is set the `url` is a local object URL:
+   *  the strip previews real bytes and cancelling costs nothing. Send uploads
+   *  each file first, then sends what the upload returned. */
+  const [pendingMedia, setPendingMedia] = useState<
+    { url: string; mime: string; name: string; size: number; file: File | null }[]
+  >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
   useEffect(() => {
+    for (const pm of pendingMedia) {
+      if (pm.file && pm.url.startsWith("blob:")) URL.revokeObjectURL(pm.url);
+    }
     setPendingMedia([]);
     setViewOnceMode(false);
     // Leaving the chat ends recording/review without sending anything.
@@ -893,15 +901,49 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
-      const remaining: { url: string; mime: string }[] = [];
+      const remaining: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
+      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
+      // The commit point: anything still local uploads now, in order, and only
+      // then sends. A refused upload keeps its item staged — the bytes never
+      // left, nothing is lost — and says why out loud.
       for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item.file) {
+          uploaded.push(item);
+          continue;
+        }
+        setUploadingAttach((n) => n + 1);
+        try {
+          const fd = new FormData();
+          fd.append("file", item.file);
+          fd.append("purpose", "chat");
+          const res = await fetch("/api/media/upload", { method: "POST", body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showToast(data.error || "Upload failed");
+            remaining.push(...items.slice(i));
+            break;
+          }
+          if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+          uploaded.push({ ...item, url: String(data.asset.url), file: null });
+        } catch {
+          showToast("Upload failed — check your connection");
+          remaining.push(...items.slice(i));
+          break;
+        } finally {
+          setUploadingAttach((n) => n - 1);
+        }
+      }
+      for (let i = 0; i < uploaded.length; i++) {
         const ok = await sendMessage({
-          media_url: items[i].url,
-          media_mime: items[i].mime,
+          media_url: uploaded[i].url,
+          media_mime: uploaded[i].mime,
           content: i === 0 ? caption : "",
         });
         if (!ok) {
-          remaining.push(...items.slice(i));
+          // Sent bytes stay sent. What never sent stays staged — already
+          // uploaded, so a retry does not pay for it twice.
+          remaining.push(...uploaded.slice(i));
           break;
         }
       }
@@ -955,25 +997,21 @@ export default function WhatsAppChat({
     }
     const batch = picked.slice(0, room);
     if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
-    setUploadingAttach((n) => n + batch.length);
-    const staged: { url: string; mime: string }[] = [];
+    // Stage locally: compress + object URL, no upload. The strip shows the real
+    // bytes; Send is the commit that uploads. Cancelling now costs nothing.
+    const staged: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
     for (const raw of batch) {
       try {
         const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("purpose", "chat");
-        const res = await fetch("/api/media/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          showToast(data.error || "Upload failed");
-          continue;
-        }
-        staged.push({ url: data.asset.url, mime: data.asset.mimeType });
+        staged.push({
+          url: URL.createObjectURL(file),
+          mime: file.type || raw.type,
+          name: raw.name || "attachment",
+          size: file.size,
+          file,
+        });
       } catch {
-        showToast("Upload failed");
-      } finally {
-        setUploadingAttach((n) => n - 1);
+        showToast(`Could not read ${raw.name || "a file"}`);
       }
     }
     if (staged.length) {
@@ -2476,9 +2514,17 @@ export default function WhatsAppChat({
                           <div key={`${pm.url}-${i}`} className="relative shrink-0">
                             {pm.mime.startsWith("image/") ? (
                               <img src={pm.url} alt={`Attachment ${i + 1}`} className="w-12 h-12 rounded-lg object-cover" />
+                            ) : pm.mime.startsWith("video/") ? (
+                              <video src={pm.url}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                aria-label={`Attachment ${i + 1}`}
+                                className="w-12 h-12 rounded-lg object-cover"
+                              />
                             ) : (
                               <span className="w-12 h-12 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center">
-                                {pm.mime.startsWith("video/") ? <Film className="w-5 h-5" /> : <Music2 className="w-5 h-5" />}
+                                <Music2 className="w-5 h-5" />
                               </span>
                             )}
                             <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-emerald-500 text-zinc-950 text-[9px] font-bold flex items-center justify-center">
@@ -2486,7 +2532,11 @@ export default function WhatsAppChat({
                             </span>
                             <button
                               type="button"
-                              onClick={() => setPendingMedia(pendingMedia.filter((_, j) => j !== i))}
+                              onClick={() => {
+                                const gone = pendingMedia[i];
+                                if (gone?.file && gone.url.startsWith("blob:")) URL.revokeObjectURL(gone.url);
+                                setPendingMedia(pendingMedia.filter((_, j) => j !== i));
+                              }}
                               aria-label={`Remove attachment ${i + 1}`}
                               className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900/90 border border-zinc-600 text-zinc-200 flex items-center justify-center hover:text-red-400"
                             >
@@ -2518,6 +2568,9 @@ export default function WhatsAppChat({
                       <button
                         type="button"
                         onClick={() => {
+                          for (const pm of pendingMedia) {
+                            if (pm.file && pm.url.startsWith("blob:")) URL.revokeObjectURL(pm.url);
+                          }
                           setPendingMedia([]);
                           setViewOnceMode(false);
                         }}
