@@ -56,5 +56,21 @@ check("the shell swaps every on-screen copy in the same tick", () => {
   );
 });
 
+check("a picked photo opens the crop-and-rotate editor, never a bare upload", () => {
+  assert.match(appSource, /setCrop\(\{ file: f, kind: "avatar" \}\)/, "the avatar picker must open the editor");
+  assert.match(appSource, /setCrop\(\{ file: f, kind: "cover" \}\)/, "the cover picker must open the editor");
+  assert.ok(!/void uploadProfileImage\(f/.test(appSource), "a picker still uploads without cropping");
+  assert.match(appSource, /void uploadProfileBlob\(blob, kind\)/, "the editor's Save must feed the upload");
+});
+
+const cropSource = await readFile(new URL("../src/components/ImageCropModal.tsx", import.meta.url), "utf8");
+check("the editor crops, rotates, zooms and can never show background in the frame", () => {
+  assert.match(cropSource, /setRot\(\(r\) => \(r \+ 270\) % 360\)/, "rotate must turn a quarter turn a step");
+  assert.match(cropSource, /pointers\.current\.size === 2/, "two-finger pinch must zoom");
+  assert.match(cropSource, /Math\.max\(win\.w \/ fp\.w, win\.h \/ fp\.h/, "zoom must floor at covering the window");
+  assert.match(cropSource, /shape === "circle" \? "50%"/, "the avatar frame must be round, the cover frame rectangular");
+  assert.match(cropSource, /canvas\.toBlob/, "Save must export exactly what the frame shows");
+});
+
 console.log(`\n${checks - failures}/${checks} profile-realtime checks passed`);
 if (failures > 0) process.exit(1);

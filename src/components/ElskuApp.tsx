@@ -114,6 +114,7 @@ import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
 import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
+import ImageCropModal from "./ImageCropModal";
 import AdminOverview from "./AdminOverview";
 import AdminCampaignDrilldown from "./AdminCampaignDrilldown";
 import AdminStaff from "./AdminStaff";
@@ -10330,15 +10331,20 @@ function EditProfileModal({
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || "");
   const [coverUrl, setCoverUrl] = useState(user.cover_url || "");
   const [uploadingField, setUploadingField] = useState<null | "avatar" | "cover">(null);
+  // A picked photo opens the crop-and-rotate editor first; the upload starts
+  // from the editor's Save, never from the file picker directly.
+  const [crop, setCrop] = useState<null | { file: File; kind: "avatar" | "cover" }>(null);
   const [statusMsg, setStatusMsg] = useState("");
 
-  const uploadProfileImage = async (file: File, kind: "avatar" | "cover") => {
+  // The crop editor hands back a JPEG already at upload size (512² avatar,
+  // 1280×427 cover), so this path needs no second compression pass — what
+  // the frame showed is what uploads, byte for byte.
+  const uploadProfileBlob = async (blob: Blob, kind: "avatar" | "cover") => {
     setUploadingField(kind);
     setStatusMsg("");
     try {
-      const compressed = await compressImageFile(file, kind === "cover" ? 1280 : 512, 0.82);
       const fd = new FormData();
-      fd.append("file", compressed);
+      fd.append("file", blob, kind === "avatar" ? "avatar.jpg" : "cover.jpg");
       fd.append("purpose", kind);
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       const d = await res.json().catch(() => ({}));
@@ -10460,7 +10466,8 @@ function EditProfileModal({
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void uploadProfileImage(f, "cover");
+                  e.target.value = "";
+                  if (f) setCrop({ file: f, kind: "cover" });
                 }}
               />
             </label>
@@ -10479,7 +10486,8 @@ function EditProfileModal({
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void uploadProfileImage(f, "avatar");
+                  e.target.value = "";
+                  if (f) setCrop({ file: f, kind: "avatar" });
                 }}
               />
             </label>
@@ -10685,6 +10693,21 @@ function EditProfileModal({
           </div>
         </div>
       </form>
+      {crop && (
+        <ImageCropModal
+          file={crop.file}
+          shape={crop.kind === "avatar" ? "circle" : "rect"}
+          aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
+          outWidth={crop.kind === "avatar" ? 512 : 1280}
+          title="Crop and rotate"
+          onCancel={() => setCrop(null)}
+          onSave={(blob) => {
+            const kind = crop.kind;
+            setCrop(null);
+            void uploadProfileBlob(blob, kind);
+          }}
+        />
+      )}
     </div>
   );
 }
