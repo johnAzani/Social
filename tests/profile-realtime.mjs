@@ -37,7 +37,18 @@ const check = (label, fn) => {
 
 check("a successful upload persists itself with a one-field PATCH", () => {
   assert.match(appSource, /const patch = await fetch\("\/api\/users\/me"/, "the upload no longer PATCHes the profile");
-  assert.match(appSource, /body: JSON\.stringify\(\{ \[field\]: d\.url \}\)/, "the immediate PATCH must carry only the uploaded field");
+  assert.match(appSource, /body: JSON\.stringify\(\{ \[field\]: url \}\)/, "the immediate PATCH must carry only the uploaded field");
+});
+
+check("every profile/story upload client reads the shape the route actually returns", () => {
+  // The route answers { asset: { url } }. A top-level `url` never existed, so
+  // a SUCCESSFUL upload fell into the failure branch — the photo reached the
+  // server, the phone said nothing, nothing changed on screen. That misread
+  // (plus the unrendered statusMsg) was the entire "failed silently" report;
+  // the story composer had its own copy of the same misread.
+  assert.match(appSource, /const url = String\(d\.asset\?\.url \|\| ""\);/, "the profile upload must read asset.url");
+  assert.match(appSource, /const url = String\(d\?\.asset\?\.url \|\| ""\);/, "the story upload must read asset.url");
+  assert.ok(!/setMediaUrl\(d\.url/.test(appSource), "the story upload still reads a url that never existed");
 });
 
 check("the route merges partial PATCHes, so one field cannot reset the rest", () => {
@@ -46,7 +57,7 @@ check("the route merges partial PATCHes, so one field cannot reset the rest", ()
 });
 
 check("the shell swaps every on-screen copy in the same tick", () => {
-  assert.match(appSource, /onImageApplied\(field, String\(d\.url\)\)/, "the modal must report the applied image upward");
+  assert.match(appSource, /onImageApplied\(field, url\)/, "the modal must report the applied image upward");
   assert.match(appSource, /onImageApplied=\{\(field, url\) =>/, "the shell must accept the applied image");
   assert.match(appSource, /setMe\(\(prev\) => \(prev \? \{ \.\.\.prev, \[field\]: url \} : prev\)\)/, "me must carry the new image");
   assert.match(
@@ -60,7 +71,6 @@ check("a picked photo opens the crop-and-rotate editor, never a bare upload", ()
   assert.match(appSource, /setCrop\(\{ file: f, kind: "avatar" \}\)/, "the avatar picker must open the editor");
   assert.match(appSource, /setCrop\(\{ file: f, kind: "cover" \}\)/, "the cover picker must open the editor");
   assert.ok(!/void uploadProfileImage\(f/.test(appSource), "a picker still uploads without cropping");
-  assert.match(appSource, /void uploadProfileBlob\(blob, kind\)/, "the editor's Save must feed the upload");
 });
 
 const cropSource = await readFile(new URL("../src/components/ImageCropModal.tsx", import.meta.url), "utf8");
@@ -70,6 +80,28 @@ check("the editor crops, rotates, zooms and can never show background in the fra
   assert.match(cropSource, /Math\.max\(win\.w \/ fp\.w, win\.h \/ fp\.h/, "zoom must floor at covering the window");
   assert.match(cropSource, /shape === "circle" \? "50%"/, "the avatar frame must be round, the cover frame rectangular");
   assert.match(cropSource, /canvas\.toBlob/, "Save must export exactly what the frame shows");
+});
+
+check("a refused upload is never silent: the sheet banners it, the editor repeats it", () => {
+  // The admin's media switches answer a blocked avatar with a clear server
+  // error — and the sheet wrote it to a state NOTHING rendered. Every
+  // failure path in the form was pure silence. The message must render as an
+  // alert, the editor (which covers the sheet) must repeat it, and a refused
+  // Save must keep the crop open so the framing survives a retry.
+  assert.match(appSource, /\{statusMsg && \(/, "the sheet must render its status message");
+  assert.match(appSource, /role="alert"/, "the status must be announced as an alert");
+  assert.match(appSource, /const ok = await uploadProfileBlob\(blob, crop\.kind\);/, "the editor must learn whether the upload landed");
+  assert.match(appSource, /if \(ok\) setCrop\(null\);/, "a refused upload must keep the crop open for retry");
+  assert.match(appSource, /error=\{statusMsg && !statusOk \? statusMsg : ""\}/, "the editor must show the refusal inside itself");
+});
+
+check("uploadProfileBlob reports success and failure to its caller", () => {
+  assert.match(appSource, /Promise<boolean> =>/, "the upload must return whether it landed");
+  assert.match(
+    appSource,
+    /setStatusMsg\(kind === "avatar" \? "Profile photo updated\." : "Cover updated\.", true\)/,
+    "success must carry the ok tone"
+  );
 });
 
 console.log(`\n${checks - failures}/${checks} profile-realtime checks passed`);
