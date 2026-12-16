@@ -26,6 +26,8 @@ const buildRoute = await readFile(new URL("../src/app/api/build/route.ts", impor
 const swSource = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
 const genScript = await readFile(new URL("../scripts/gen-build-id.mjs", import.meta.url), "utf8");
 const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
+const prChecksWf = await readFile(new URL("../.github/workflows/pr-checks.yml", import.meta.url), "utf8");
+const deployWf = await readFile(new URL("../.github/workflows/deploy-cloudflare.yml", import.meta.url), "utf8");
 
 let checks = 0;
 let failures = 0;
@@ -126,6 +128,11 @@ check("every build carries a unique id, baked into client and worker alike", () 
   // it silently kept src/app/api/build/route.ts out of git once already, and
   // an uncommitted route means the guard 404s in production forever.
   assert.ok(!/^build\/$/m.test(gitignore), "the ignore list must scope build/ to the repo root");
+  // The id module is gitignored, so EVERY workflow that type-checks a fresh
+  // checkout must generate it first — the deploy workflow once missed the step
+  // and died in its own Type-check after the merge was already green in CI.
+  assert.match(prChecksWf, /node scripts\/gen-build-id\.mjs/, "pr-checks must generate the build id before tsc");
+  assert.match(deployWf, /node scripts\/gen-build-id\.mjs/, "the deploy workflow must generate the build id before tsc");
 });
 
 check("a tab older than the deploy reloads itself instead of running old code", () => {
