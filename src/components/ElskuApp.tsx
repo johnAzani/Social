@@ -10775,6 +10775,12 @@ function EditProfileModal({
               Privacy Policy
             </a>
           </div>
+
+          {/* Which bundle this tab is actually running. A phone can keep an
+              open tab on an old deploy for hours, and "which build am I on"
+              is otherwise invisible to both the user and support — this line
+              and /api/build answer it in one glance. */}
+          <div className="pt-1 text-[10px] text-zinc-600 font-mono break-all">build {BUILD_ID}</div>
         </div>
       </form>
       {crop && (

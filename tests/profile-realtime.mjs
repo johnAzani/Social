@@ -24,6 +24,7 @@ const meRoute = await readFile(new URL("../src/app/api/users/me/route.ts", impor
 const nextConfig = await readFile(new URL("../next.config.ts", import.meta.url), "utf8");
 const buildRoute = await readFile(new URL("../src/app/api/build/route.ts", import.meta.url), "utf8");
 const swSource = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
+const cropModalSource = await readFile(new URL("../src/components/ImageCropModal.tsx", import.meta.url), "utf8");
 const genScript = await readFile(new URL("../scripts/gen-build-id.mjs", import.meta.url), "utf8");
 const gitignore = await readFile(new URL("../.gitignore", import.meta.url), "utf8");
 const prChecksWf = await readFile(new URL("../.github/workflows/pr-checks.yml", import.meta.url), "utf8");
@@ -133,6 +134,24 @@ check("every build carries a unique id, baked into client and worker alike", () 
   // and died in its own Type-check after the merge was already green in CI.
   assert.match(prChecksWf, /node scripts\/gen-build-id\.mjs/, "pr-checks must generate the build id before tsc");
   assert.match(deployWf, /node scripts\/gen-build-id\.mjs/, "the deploy workflow must generate the build id before tsc");
+});
+
+check("no click inside the crop editor can die without a word", () => {
+  // A Save click used to have four silent exits: window not measured yet,
+  // canvas context null, toBlob returning null (low-memory phones), and a
+  // rejecting onSave. Each looked exactly like "the server refused and told
+  // me nothing" — the spinner stopped and the screen said zero. Every exit
+  // now writes the same rose alert above Save.
+  const cropSource = cropModalSource;
+  assert.match(cropSource, /const \[localError, setLocalError\] = useState\(""\)/, "the editor must own a voice for its own failures");
+  assert.match(cropSource, /setLocalError\("The editor is still measuring your screen/, "an unmeasured window must speak");
+  assert.match(cropSource, /setLocalError\("This device could not open a canvas/, "a null canvas context must speak");
+  assert.match(cropSource, /setLocalError\("This device could not prepare the image file/, "a null toBlob must speak");
+  assert.match(cropSource, /setLocalError\("Something interrupted the upload/, "a rejecting onSave must speak");
+  assert.match(cropSource, /\{error \|\| localError\}/, "both voices must render in the alert above Save");
+  // And the tab can always say WHICH build it is running, for the next time
+  // a phone reports a bug that shipped hours ago.
+  assert.match(appSource, /build \{BUILD_ID\}/, "the settings sheet must show the running build id");
 });
 
 check("a tab older than the deploy reloads itself instead of running old code", () => {
