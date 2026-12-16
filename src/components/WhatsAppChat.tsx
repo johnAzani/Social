@@ -2623,7 +2623,10 @@ export default function WhatsAppChat({
       {safetyOpen && activeConv && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center"
-          onClick={() => setSafetyOpen(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setSafetyOpen(false);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2686,7 +2689,10 @@ export default function WhatsAppChat({
       {reportingMsg && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center"
-          onClick={() => setReportingMsg(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setReportingMsg(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2816,7 +2822,10 @@ export default function WhatsAppChat({
 
       {/* New DM / Group Modal — People You Follow Picker */}
       {newChatModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setNewChatModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={(e) => {
+          e.stopPropagation();
+          if (e.target === e.currentTarget) setNewChatModal(null);
+        }}>
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={createConversation}
@@ -2934,7 +2943,10 @@ export default function WhatsAppChat({
       {forwardMsg && (
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center"
-          onClick={() => !forwarding && setForwardMsg(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget && !forwarding) setForwardMsg(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -3046,7 +3058,10 @@ export default function WhatsAppChat({
       {deleteTargetMsg && (
         <div
           className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          onClick={() => setDeleteTargetMsg(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setDeleteTargetMsg(null);
+          }}
         >
           <div
             className="w-full max-w-xs rounded-2xl bg-zinc-900 border border-zinc-800 p-4 space-y-2 shadow-2xl"
@@ -3087,7 +3102,10 @@ export default function WhatsAppChat({
       {viewOnceModal && (
         <div
           className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4"
-          onClick={() => setViewOnceModal(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setViewOnceModal(null);
+          }}
         >
           <button
             type="button"

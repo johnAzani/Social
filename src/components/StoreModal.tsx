@@ -324,7 +324,10 @@ export default function StoreModal({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex flex-col sm:items-center sm:justify-center justify-end"
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Elsku Store"

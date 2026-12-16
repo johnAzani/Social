@@ -116,33 +116,9 @@ check("the profile sheet hosts the editor OUTSIDE its click-to-dismiss backdrop"
   );
 });
 
-check("no dialog backdrop in the shell closes on a bubbled descendant click", () => {
-  // Walk every full-screen root that carries an onClick and classify its
-  // handler. Guarded = dismisses only when the click landed on the backdrop
-  // itself. The two exceptions are VIEWERS: tapping the photo or the dark
-  // area to dismiss is the feature there, not the landmine.
-  const lines = appSource.split("\n");
-  const roots = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].includes('className="fixed inset-0')) continue;
-    const window = lines.slice(i, i + 4).join("\n");
-    const m = window.match(/onClick=\{([\s\S]{0,160}?)\}/);
-    if (!m) continue;
-    roots.push({
-      at: i + 1,
-      guarded: m[1].includes("e.target === e.currentTarget"),
-      label: m[1].replace(/\s+/g, " ").trim().slice(0, 60),
-    });
-  }
-  const unguarded = roots.filter((r) => !r.guarded);
-  assert.ok(roots.length >= 9, `expected to find the shell's backdrop roots, found ${roots.length}`);
-  assert.ok(
-    unguarded.every((r) => r.label.includes("closeStoryFeed") || r.label.includes("setAvatarLightbox")),
-    `a dialog backdrop closes on bubbled descendant clicks (line ${unguarded.map((r) => r.at).join(", ")}): ${unguarded.map((r) => r.label).join(" | ")}`
-  );
-  const guarded = roots.filter((r) => r.guarded).length;
-  assert.ok(guarded >= 7, `expected the self-click guard on all seven dialog backdrops, found ${guarded}`);
-});
+// The shell-wide backdrop sweep that used to live here now covers EVERY
+// component, not just ElskuApp, and enforces both halves of the invariant
+// (containment and self-click dismissal): tests/overlay-composition.mjs.
 
 console.log(`\n${checks - failures}/${checks} crop-editor SSR checks passed`);
 if (failures > 0) process.exit(1);

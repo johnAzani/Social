@@ -120,7 +120,9 @@ export default function ProfileQrModal({
   );
 
   return (
-    <div className={`fixed inset-0 z-50 bg-gradient-to-br ${theme.bg} flex flex-col`}>
+    <div className={`fixed inset-0 z-50 bg-gradient-to-br ${theme.bg} flex flex-col`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="flex items-center justify-between px-4 pt-4">
         <button type="button" onClick={onClose} aria-label="Close QR code" className="p-2 text-white/90 hover:text-white">
           <X className="w-6 h-6" />

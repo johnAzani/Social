@@ -17,6 +17,7 @@
     "test:group-receipts": "node tests/group-receipts.mjs",
     "test:crop-ssr": "node tests/crop-editor-ssr.mjs",
     "test:crop-dom": "node tests/crop-refusal-dom.mjs",
+    "test:overlays": "node tests/overlay-composition.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",

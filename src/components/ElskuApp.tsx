@@ -7114,6 +7114,7 @@ export default function ElskuApp() {
                 <div
                   className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
                   onClick={(e) => {
+                                        e.stopPropagation();
                     if (e.target === e.currentTarget) setAdminActiveChat(null);
                   }}
                 >
@@ -8583,6 +8584,7 @@ export default function ElskuApp() {
       {/* Create Post Modal */}
       {composerModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
+                    e.stopPropagation();
           if (e.target === e.currentTarget) setComposerModalOpen(false);
         }}>
           <form
@@ -8878,7 +8880,10 @@ export default function ElskuApp() {
           if (storyIndex > 0) setStoryIndex(storyIndex - 1);
         };
         return (
-          <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-3" onClick={closeStoryFeed}>
+          <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-3" onClick={(e) => {
+            e.stopPropagation();
+            closeStoryFeed();
+          }}>
             <div
               onClick={(e) => e.stopPropagation()}
               style={{ backgroundColor: activeStory.bg_color || "#00a884" }}
@@ -9146,6 +9151,7 @@ export default function ElskuApp() {
         <div
           className="fixed inset-0 z-[85] bg-black/75 flex items-center justify-center p-4"
           onClick={(e) => {
+                        e.stopPropagation();
             if (e.target === e.currentTarget && !deletingStory) setDeleteStoryTarget(null);
           }}
         >
@@ -9219,6 +9225,7 @@ export default function ElskuApp() {
           data-insights-sheet
           className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
+                        e.stopPropagation();
             if (e.target === e.currentTarget) setInsightsOpen(false);
           }}
         >
@@ -9332,6 +9339,7 @@ export default function ElskuApp() {
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
+                        e.stopPropagation();
             if (e.target === e.currentTarget) setEditingPost(null);
           }}
         >
@@ -9411,6 +9419,7 @@ export default function ElskuApp() {
           <div
             className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-3"
             onClick={(e) => {
+                            e.stopPropagation();
               if (e.target === e.currentTarget) setSharePost(null);
             }}
           >
@@ -9534,7 +9543,10 @@ export default function ElskuApp() {
         <div
           data-avatar-lightbox
           className="fixed inset-0 z-[70] bg-black/95 flex flex-col p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))]"
-          onClick={() => setAvatarLightbox(null)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setAvatarLightbox(null);
+          }}
         >
           <div className="w-full flex items-center justify-between gap-3 mb-3 text-white">
             <span className="text-sm font-bold truncate">{avatarLightbox.name}</span>
@@ -9562,6 +9574,7 @@ export default function ElskuApp() {
         <div
           className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4"
           onClick={(e) => {
+                        e.stopPropagation();
             if (e.target === e.currentTarget) setLogoutConfirmOpen(false);
           }}
         >
@@ -9603,7 +9616,9 @@ export default function ElskuApp() {
       )}
 
       {errorDialog && (
-        <div className="fixed inset-0 z-[60] bg-black/75  flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/75  flex items-center justify-center p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-rose-400">Error Details</h3>
@@ -9644,6 +9659,7 @@ export default function ElskuApp() {
       {/* User self-serve ads */}
       {createAdOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-4 overflow-y-auto" onClick={(e) => {
+                    e.stopPropagation();
           if (e.target === e.currentTarget) setCreateAdOpen(false);
         }}>
           <div
@@ -10188,7 +10204,9 @@ export default function ElskuApp() {
       <ApkUpdateDialog />
 
       {tipModal && (
-        <div className="fixed inset-0 z-50 bg-black/70  flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/70  flex items-center justify-center p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 ${cardBg}`}>
             <div className="flex items-center justify-between">
               <div>
@@ -10297,6 +10315,7 @@ export default function ElskuApp() {
         <div
           className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
           onClick={(e) => {
+                        e.stopPropagation();
             if (e.target === e.currentTarget) setBoostModalPostId(null);
           }}
         >
@@ -10438,6 +10457,7 @@ function AuthModal({
 }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={(e) => {
+            e.stopPropagation();
       if (e.target === e.currentTarget) onClose();
     }}>
       <div
@@ -10467,11 +10487,11 @@ function AuthModal({
             // Inside the Android APK: open Google sign-in in a Custom Tab so the
             // phone's connected Gmail accounts are offered (WebView has no Google session).
             const bridge = (
-              window as unknown as { AndroidPush?: { openGoogleSignIn?: () => void } }
+            window as unknown as { AndroidPush?: { openGoogleSignIn?: () => void } }
             ).AndroidPush;
             if (bridge?.openGoogleSignIn) {
-              e.preventDefault();
-              bridge.openGoogleSignIn();
+            e.preventDefault();
+            bridge.openGoogleSignIn();
             }
           }}
           className="w-full py-3.5 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 border border-zinc-300 text-sm font-bold flex items-center justify-center gap-2.5 shadow-sm transition"
@@ -10579,6 +10599,7 @@ function StoryCreateModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80  flex items-center justify-center p-4" onClick={(e) => {
+            e.stopPropagation();
       if (e.target === e.currentTarget) onClose();
     }}>
       <form
@@ -10720,6 +10741,7 @@ function CircleCreateModal({ dark, onClose, onCreated }: { dark: boolean; onClos
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
+            e.stopPropagation();
       if (e.target === e.currentTarget) onClose();
     }}>
       <form
@@ -11002,6 +11024,7 @@ export function EditProfileModal({
     <div
       className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
+                e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
     >

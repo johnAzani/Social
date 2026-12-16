@@ -122,6 +122,13 @@ jobs:
       - name: Crop refusal DOM suite
         run: npm run test:crop-dom
 
+      # Every full-screen root in src/ must contain its clicks, and every
+      # dismissal must be a tap on the backdrop itself. The crop editor closed on
+      # Save because the sheet hosted it inside a click-to-dismiss backdrop; the
+      # sweep afterwards found 24 more surfaces shaped the same way.
+      - name: Overlay composition sweep
+        run: npm run test:overlays
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

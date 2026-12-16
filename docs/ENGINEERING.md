@@ -76,6 +76,9 @@ reporting green: stash the fix, run the new suite against the old behaviour, and
 count the failures. Put that count in the PR. If nothing fails, the test is
 decoration.
 
+The failure has to happen at the layer the report came from — see rule 9. A suite
+that goes red for the right words in the wrong place is still decoration.
+
 ## 5. Verify the way CI verifies
 
 Local green on a warm dev database is not evidence.
@@ -109,3 +112,50 @@ Never report success for work that did not happen. The withdrawal route used to
 return `completed` with no provider configured; a payment callback used to say
 `success` for money it had not credited. If a feature is unconfigured, say so in the
 response, log it once per boot, and let the UI show the truth.
+
+## 9. Test the layer the person touches
+
+A report from a device is a claim about **composition**, not about a component.
+Tapping Save in the crop editor closed the editor with no explanation, and for
+three rounds every pin agreed the explanation existed: source regexes proved the
+sentence was in the file, and a server-render of the editor proved it draws a red
+`role="alert"`. Both were true. The sheet was rendering the editor *inside* its own
+click-to-dismiss backdrop, so the Save tap bubbled up and unmounted the sheet along
+with the alert it had just set. Nothing that watched the editor alone could ever
+have seen it.
+
+- **Reproduce the report before fixing it**, at the layer it arrived from: mount the
+  real components together in a real DOM (`tests/lib/dom.mjs`), dispatch the real
+  event, and assert what the person sees — not what the component returns.
+  `tests/crop-refusal-dom.mjs` is the exemplar.
+- **Watch the harness flatter the bug.** The first version of that suite spied on
+  `onClose` instead of unmounting, so the refusal stayed on screen and the silent
+  close would have reported green. A harness must do what the app does.
+- **Derive the strings.** The refusal sentence comes from the same label map and
+  route template the server uses, so a rename fails the suite instead of leaving a
+  stale expectation passing.
+- **"You already fixed this" means the layer is wrong.** Believe the report and go
+  looking one level up — the host, the router, the bundle, the nesting — before
+  re-fixing the thing that was already correct.
+
+## 10. Overlays contain their clicks; backdrops dismiss only on their own
+
+Two invariants, enforced across every component by `tests/overlay-composition.mjs`:
+
+- **A. Every full-screen root calls `stopPropagation`**, so no tap inside an overlay
+  can reach a host behind it. A self-click guard is *not* containment: it stops the
+  dialog closing, but the click still travels on.
+- **B. A full-screen root that dismisses does so only when the tap landed on the
+  root itself** (`e.target === e.currentTarget`), so no descendant can close a dialog
+  by being used.
+
+Two allowlists, both required to still match something — a fossil entry is a hole
+that looks like a decision: full-screen **layout panes** (the chat pane, which is
+not a dialog) and **viewers** (story feed, photo lightbox), where tapping anywhere
+to dismiss is the feature. Viewers still satisfy A.
+
+Because both invariants hold everywhere, *where* an overlay is rendered can no
+longer break it — but render overlays as **siblings** of a backdrop, not children,
+so the tree reads the way it behaves. The sweep found 18 dialog backdrops and 6
+overlays that violated this after the reported bug was already fixed; the class was
+the bug, not the instance.

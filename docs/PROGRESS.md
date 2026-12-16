@@ -1523,3 +1523,51 @@ That is now a rule rather than a habit, in `docs/ENGINEERING.md` and `AGENTS.md`
 Written to be checkable rather than aspirational: each rule names the concrete thing
 to look at (units, headers, status strings, the `WHERE` guard, the empty database),
 because the failures it prevents were all noticed by looking at one of those.
+
+## The class behind the crop editor (December 2026)
+
+A phone reported that tapping **Save** in the crop editor "just closed the crop
+editor" — no red explanation, framing lost — with Avatars switched off in
+Admin → Media uploads. It had been reported before and "fixed" before, twice. The
+fixes were real and the silence shipped anyway, because every pin watched the
+editor: source regexes proved the sentence was in the file, and a server-render
+proved the editor draws a red alert. The sheet was rendering the editor *inside*
+its own click-to-dismiss backdrop, outside the one element that stopped
+propagation, so the Save tap bubbled up and unmounted the sheet together with the
+alert it had just set (#289).
+
+What changed for the person using it:
+
+- A refused Save keeps the editor open with the crop intact and says why, in red,
+  in the editor **and** in the sheet behind it. Retrying after the admin switches
+  Avatars back on applies the photo immediately.
+- **Dialogs no longer close when you tap inside them.** 18 full-screen backdrops
+  (comments, group info, events, polls, store, QR, the ad sheet, the APK update
+  dialog, six chat dialogs and the shell's own sheets) dismissed on any click that
+  reached them. They now dismiss only when the tap lands on the backdrop itself.
+  Tapping anywhere still closes the two surfaces where that is the feature: the
+  story viewer and the photo viewer.
+- 6 full-screen overlays (campaign drill-down, both ad viewers, the error dialog,
+  the tip dialog, the quiz sheet, the QR pages) now contain their clicks, so
+  nothing they host can reach through them.
+
+What keeps it from coming back:
+
+- `tests/overlay-composition.mjs` sweeps **every** component for both invariants —
+  containment (`stopPropagation` on every full-screen root) and self-click
+  dismissal — with two allowlists that must keep matching something, so a fossil
+  entry cannot hide a future violation.
+- `tests/lib/dom.mjs` is a reusable real DOM (jsdom) for behaviour suites; it stubs
+  only what jsdom genuinely lacks (layout, canvas, object URLs, image decoding) and
+  each stub stays too dumb to decide an outcome.
+- `tests/crop-refusal-dom.mjs` mounts the real sheet and the real editor, clicks the
+  real Save, and asserts what the person sees; its harness unmounts on close because
+  a spy that only counted calls would have reported the silent close as a pass.
+  Against the pre-fix code it reproduces the report verbatim — 5 of 8 checks red.
+- Rules 9 and 10 in `docs/ENGINEERING.md`: test the layer the person touches, and
+  the overlay invariant. Rule 4 gained the clause it was missing — the test must go
+  red *at that layer*, or it is decoration.
+
+Verified: `tsc --noEmit` clean, `npm run build`, and the full battery green against
+a production `next start` on an empty `.wrangler`, including the new sweep and the
+DOM suite.
