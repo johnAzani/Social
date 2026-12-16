@@ -1,7 +1,18 @@
 import { NextResponse } from "next/server";
 import { getDb, SqlParam } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 
 export async function GET(req: Request) {
+  // Search is a member surface: even an EMPTY query leaks a directory of
+  // suggested users, the newest posts and the trending tags, so the gate sits
+  // above every branch, not just the keyword one. The client shows a sign-in
+  // wall instead of the search screen; this 401 is the actual enforcement —
+  // the wall is only courtesy.
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in to search Elsku." }, { status: 401 });
+  }
+
   const url = new URL(req.url);
   const rawQ = String(url.searchParams.get("q") || "").trim();
   const cleanQ = rawQ.replace(/^[#@]+/, "").trim();

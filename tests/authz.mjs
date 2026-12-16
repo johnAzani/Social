@@ -214,6 +214,20 @@ try {
 
   console.log("\nThe public spend lever: /api/ads/impression");
 
+  // Suite isolation: CI runs the ad-duration suite immediately before this one
+  // and both ping /api/ads/impression from the same loopback address — the
+  // limiter DELIBERATELY ignores X-Forwarded-For (see the forged-address check
+  // below), so header rotation cannot isolate suites from each other. Without
+  // clearing the shared clock-aligned 60s window first, whether "a single
+  // impression is charged" passes depends on where the window boundary falls
+  // between the two suites: a flake with nothing to do with the product.
+  {
+    const d = db();
+    d.prepare("DELETE FROM rate_limits WHERE key LIKE 'adimp:%'").run();
+    d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    d.close();
+  }
+
   // Budget large enough that the loop cannot exhaust it: the bound being tested is
   // the rate limit, not the campaign running dry.
   const campaign = makeCampaign({ budgetCents: 100_000, cpvCents: 10 });
