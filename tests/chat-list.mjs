@@ -361,7 +361,7 @@ const TYPING_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/typing
 
 check("the conversations query reports whose message heads the row", () => {
   assert.match(ROUTE, /as last_message_sender/, "the row's sender is not selected");
-  assert.match(ROUTE, /COALESCE\(m\.is_system, 0\) = 1 THEN NULL/, "system rows must not wear anybody's receipts");
+  assert.match(ROUTE, /COALESCE\(lm\.is_system, 0\) = 1 THEN NULL/, "system rows must not wear anybody's receipts");
 });
 
 check("read means every other member's cursor has passed the message", () => {
@@ -377,7 +377,12 @@ check("delivered is the other side's heartbeat, in the list and the pane alike",
 });
 
 check("the previewed media carries its duration from the asset table", () => {
-  assert.match(ROUTE, /JOIN media_assets ma ON m\.media_url = '\/api\/media\/' \|\| ma\.id/, "no duration join");
+  // By primary-key seek on the id parsed out of the media URL. The old form
+  // joined media_assets on a concatenated string — unservable by any index,
+  // re-scanned per row — and the 2026-12 perf pass retired it; a regression
+  // back to the concat join must fail here.
+  assert.match(ROUTE, /ma\.id = substr\(lm\.media_url, 12\)/, "duration must seek the asset by parsed id");
+  assert.ok(!/'\/api\/media\/' \|\| ma\.id/.test(ROUTE), "the unservable concat join is back");
   assert.match(ROUTE, /as last_message_duration_ms/);
 });
 
@@ -412,7 +417,11 @@ check("the poll carries the headcount and the switch clears it", () => {
 });
 
 check("typing arrives on the poll and leaves on the switch", () => {
-  assert.match(ELSKU, /if \(Array\.isArray\(data\.typing\)\) setPeerTyping\(data\.typing\)/);
+  // typing arrives on the poll — through the steady-state skip, so an
+  // unchanged typist list commits nothing and re-renders nothing.
+  assert.match(ELSKU, /if \(Array\.isArray\(data\.typing\)\) \{/);
+  assert.match(ELSKU, /if \(tj !== typingJsonRef\.current\) \{/, "an unchanged typing list must not re-render");
+  assert.match(ELSKU, /setPeerTyping\(data\.typing\)/);
   assert.match(ELSKU, /if \(switching\) setPeerTyping\(\[\]\)/, "the next chat would inherit this chat's typist");
   assert.match(ELSKU, /api\/conversations\/\$\{activeConvId\}\/typing/, "the heartbeat has nowhere to go");
 });
