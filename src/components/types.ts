@@ -101,6 +101,8 @@ export interface Post {
   media_alt: string;
   media_width?: number;
   media_height?: number;
+  /** The photo's dominant colour, measured at upload: the placeholder palette. */
+  media_bg_color?: string;
   created_at: number;
   like_count: number;
   comment_count: number;
@@ -156,6 +158,9 @@ export interface Story {
   media_url: string;
   media_mime: string;
   bg_color: string;
+  /** Reserved viewer geometry, inherited from the asset at upload. */
+  media_width?: number;
+  media_height?: number;
   view_count: number;
   expires_at: number;
   created_at: number;
@@ -221,6 +226,10 @@ export interface Message {
   content: string;
   media_url: string;
   media_mime?: string;
+  /** Reserved bubble geometry + wash, inherited from the asset at send time. */
+  media_width?: number;
+  media_height?: number;
+  media_bg_color?: string;
   reply_to_id?: string | null;
   reply_to_content?: string | null;
   reply_to_sender?: string | null;

@@ -17,17 +17,36 @@
 // Pinned by tests/feed-media-reserve.mjs.
 
 import React, { useState } from "react";
+import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
 /** 1.91:1 — the landscape window Facebook clamps feed media to. */
 export const MEDIA_RATIO_MAX = 1.91;
+/**
+ * 9:16 — a full-screen status. A *contained* stage (the status viewer, where
+ * cropping is not an option) may reserve a box this tall; a covering feed card
+ * still clamps at 4:5 so one panorama cannot own the screen.
+ */
+export const STORY_RATIO_FALLBACK = 9 / 16;
 
-export function mediaAspectRatio(width?: number, height?: number): number {
+/**
+ * The ratio a stage should reserve.
+ *
+ * Known dimensions are clamped into `[min, MEDIA_RATIO_MAX]`; unknown ones fall
+ * back to `fallback`, because a legacy row with no dimensions must still
+ * reserve *something* — a wrong-but-stable box beats a zero-height one.
+ */
+export function mediaAspectRatio(
+  width?: number,
+  height?: number,
+  fallback: number = MEDIA_RATIO_MIN,
+  min: number = MEDIA_RATIO_MIN
+): number {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
-  if (!w || !h) return MEDIA_RATIO_MIN; // legacy rows: reserve anyway, never zero
-  return Math.min(MEDIA_RATIO_MAX, Math.max(MEDIA_RATIO_MIN, w / h));
+  if (!w || !h) return fallback; // legacy rows: reserve anyway, never zero
+  return Math.min(MEDIA_RATIO_MAX, Math.max(min, w / h));
 }
 
 /**
@@ -58,6 +77,48 @@ export function readMediaDimensions(url: string, mime: string): Promise<{ w: num
   });
 }
 
+/**
+ * Dimensions *and* the dominant colour, measured from bytes the browser already
+ * holds. The colour is a placeholder palette, so it is allowed to come from the
+ * client (a wrong hue costs nothing but a slightly off wash) — the server still
+ * validates it as a hex before storing, because it ends up in a style attribute.
+ *
+ * Anything that fails — a tainted canvas, a video, a browser with no 2D context
+ * — resolves to an empty colour, and the neutral skeleton takes over.
+ */
+export async function readMediaGeometry(
+  url: string,
+  mime: string
+): Promise<{ w: number; h: number; bg: string }> {
+  const { w, h } = await readMediaDimensions(url, mime);
+  if (!mime.startsWith("image/") || !w || !h) return { w, h, bg: "" };
+  try {
+    if (typeof document === "undefined") return { w, h, bg: "" };
+    // 24px on the long edge is plenty to name a photo's colour and cheap enough
+    // to draw on a phone mid-scroll.
+    const SAMPLE = 24;
+    const scale = Math.min(SAMPLE / w, SAMPLE / h, 1);
+    const cw = Math.max(1, Math.round(w * scale));
+    const ch = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return { w, h, bg: "" };
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("image did not load"));
+      img.src = url;
+    });
+    ctx.drawImage(img, 0, 0, cw, ch);
+    const shot = ctx.getImageData(0, 0, cw, ch);
+    return { w, h, bg: normalizeHexColor(dominantColorHex(shot.data, cw, ch)) };
+  } catch {
+    return { w, h, bg: "" };
+  }
+}
+
 export type VideoStageProps = React.VideoHTMLAttributes<HTMLVideoElement>;
 
 export function PostMedia({
@@ -67,6 +128,10 @@ export function PostMedia({
   width,
   height,
   dataSaver = false,
+  bgColor = "",
+  fit = "cover",
+  fallbackRatio,
+  stageClassName,
   imageAddon = null,
   videoFrame = null,
   audioFrame = null,
@@ -77,6 +142,19 @@ export function PostMedia({
   width?: number;
   height?: number;
   dataSaver?: boolean;
+  /**
+   * The photo's own dominant colour, measured at upload and stored on the
+   * asset. Painted behind the skeleton so the placeholder wears the palette of
+   * what is about to appear instead of a grey slab. Validated again here: this
+   * lands in a style attribute, so anything that is not a hex is dropped.
+   */
+  bgColor?: string;
+  /** "cover" fills the reserved box (feed, chat); "contain" never crops (viewer). */
+  fit?: "cover" | "contain";
+  /** Reserve this ratio when the ledger has no dimensions (9:16 for statuses). */
+  fallbackRatio?: number;
+  /** Overrides the stage's classes — the viewer needs max-height, not w-full. */
+  stageClassName?: string;
   /** Rendered after the stage for images (e.g. the in-feed banner slot). */
   imageAddon?: React.ReactNode;
   /** Ads wrap the video element; pass a frame that receives the video props. */
@@ -93,14 +171,22 @@ export function PostMedia({
     return <>{audioFrame ?? <audio src={url} controls className="w-full h-9" />}</>;
   }
 
-  const ratio = mediaAspectRatio(width, height);
+  const wash = normalizeHexColor(bgColor);
+  const contained = fit === "contain";
+  const ratio = mediaAspectRatio(
+    width,
+    height,
+    fallbackRatio ?? (contained ? STORY_RATIO_FALLBACK : MEDIA_RATIO_MIN),
+    contained ? STORY_RATIO_FALLBACK : MEDIA_RATIO_MIN
+  );
+  const fitClass = contained ? "object-contain" : "object-cover";
   const videoProps: VideoStageProps = {
     src: url,
     controls: true,
     playsInline: true,
     preload: dataSaver ? "none" : "metadata",
     onLoadedMetadata: () => setLoaded(true),
-    className: `absolute inset-0 w-full h-full bg-black ${loaded ? "" : "opacity-0"}`,
+    className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
   };
 
   return (
@@ -108,20 +194,27 @@ export function PostMedia({
       <div
         data-post-media
         data-media-loaded={loaded ? "true" : "false"}
-        style={{ aspectRatio: String(ratio) }}
-        className="relative w-full overflow-hidden bg-zinc-900/70"
+        data-media-wash={wash ? "true" : "false"}
+        style={{ aspectRatio: String(ratio), ...(wash ? { backgroundColor: wash } : null) }}
+        className={stageClassName ?? "relative w-full overflow-hidden bg-zinc-900/70"}
       >
         {!loaded && (
-          // The promise that this post is not text-only: a pulsing box in the
-          // exact shape the media will fill, so nothing moves when it lands.
+          // The promise that this post is not text-only: a box in the exact
+          // shape the media will fill, so nothing moves when it lands. When we
+          // measured the photo's colour it wears that instead of slate — the
+          // placeholder is the palette of what is coming, not a generic grey.
           <div
             data-media-skeleton
             aria-hidden="true"
-            className="absolute inset-0 animate-pulse bg-zinc-800/70 flex items-center justify-center"
+            className={`absolute inset-0 animate-pulse flex items-center justify-center ${
+              wash ? "bg-black/10" : "bg-zinc-800/70"
+            }`}
           >
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              {isVideo ? "video" : "image"}
-            </span>
+            {!wash && (
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                {isVideo ? "video" : "image"}
+              </span>
+            )}
           </div>
         )}
         {isImage ? (
@@ -131,7 +224,7 @@ export function PostMedia({
             loading="lazy"
             decoding="async"
             onLoad={() => setLoaded(true)}
-            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+            className={`absolute inset-0 w-full h-full ${fitClass} transition-opacity duration-300 ${
               loaded ? "opacity-100" : "opacity-0"
             }`}
           />

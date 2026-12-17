@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeHexColor } from "./dominant-color";
 import { getCloudflareBindings, getDb, newId } from "./db";
 import { durationBreach, durationUnreadableMessage } from "./ad-policy";
 import { probeDurationMs } from "./media-duration";
@@ -92,7 +93,7 @@ export async function saveUploadedMedia(
   uploaderId: string,
   file: File,
   purpose: string = "",
-  dims: { w: number; h: number } = { w: 0, h: 0 }
+  dims: { w: number; h: number; bg?: string } = { w: 0, h: 0, bg: "" }
 ) {
   const spec = ALLOWED_TYPES[file.type];
   if (!spec) {
@@ -152,8 +153,8 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
@@ -168,6 +169,10 @@ export async function saveUploadedMedia(
     // off box — the clamped stage absorbs it.
     Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
     Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
+    // Validated here, on the server, because this string ends up inside a style
+    // attribute on somebody else's screen: anything that is not a hex colour is
+    // dropped, and the neutral skeleton takes over.
+    normalizeHexColor(dims.bg),
     Date.now()
   );
 
@@ -181,5 +186,7 @@ export async function saveUploadedMedia(
     durationMs,
     width: Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
     height: Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
+    /** The dominant colour, or "" when it was not measured or not a hex. */
+    bgColor: normalizeHexColor(dims.bg),
   };
 }

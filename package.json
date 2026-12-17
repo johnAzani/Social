@@ -23,6 +23,7 @@
     "test:post-landing": "node tests/post-landing.mjs",
     "test:admin-telemetry": "node tests/admin-telemetry.mjs",
     "test:feed-media": "node tests/feed-media-reserve.mjs",
+    "test:media-polish": "node tests/media-polish.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",

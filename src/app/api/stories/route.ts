@@ -46,15 +46,32 @@ export async function POST(req: Request) {
   const now = Date.now();
   const expiresAt = now + 86400000;
 
+  // The full-screen viewer reserves the status's box from these, so the photo
+  // cannot pop into size and shove its own caption. Read from the asset, like
+  // every other surface: 0×0 means the viewer falls back to 9:16.
+  let mediaWidth = 0;
+  let mediaHeight = 0;
+  const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
+  if (assetId) {
+    const dims = await db.get<{ width?: number; height?: number }>(
+      "SELECT width, height FROM media_assets WHERE id = ?",
+      assetId
+    );
+    mediaWidth = Number(dims?.width || 0);
+    mediaHeight = Number(dims?.height || 0);
+  }
+
   await db.run(
-    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
     mediaUrl,
     mediaMime,
     bgColor,
+    mediaWidth,
+    mediaHeight,
     expiresAt,
     now
   );

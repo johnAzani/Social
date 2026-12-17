@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { normalizeHexColor } from "@/lib/dominant-color";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
@@ -228,17 +229,37 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     }
   }
 
+  // A bubble reserves its box from the ledger, exactly like a feed card: the
+  // geometry and the wash are read from the ASSET the media_url points at, so a
+  // client cannot dictate the shape of a conversation it is typing into.
+  let mediaWidth = 0;
+  let mediaHeight = 0;
+  let mediaBgColor = "";
+  const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
+  if (assetId) {
+    const dims = await db.get<{ width?: number; height?: number; bg_color?: string }>(
+      "SELECT width, height, bg_color FROM media_assets WHERE id = ?",
+      assetId
+    );
+    mediaWidth = Number(dims?.width || 0);
+    mediaHeight = Number(dims?.height || 0);
+    mediaBgColor = normalizeHexColor(dims?.bg_color);
+  }
+
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, media_width, media_height, media_bg_color, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
     mid,
     id,
     user.id,
     content,
     mediaUrl,
     mediaMime,
+    mediaWidth,
+    mediaHeight,
+    mediaBgColor,
     replyToId,
     isForwarded,
     viewOnce,
