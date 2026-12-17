@@ -1125,6 +1125,18 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE media_assets ADD COLUMN height INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN media_width INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN media_height INTEGER NOT NULL DEFAULT 0",
+    // The photo's own dominant colour, measured on the phone at pick time and
+    // validated as a hex on the way in. Painted behind the reserved skeleton so
+    // the placeholder wears the palette of what is about to appear.
+    "ALTER TABLE media_assets ADD COLUMN bg_color TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN media_bg_color TEXT NOT NULL DEFAULT ''",
+    // Chat bubbles and statuses reserve their boxes from the same ledger, so
+    // they inherit the same three hints when the row is written.
+    "ALTER TABLE messages ADD COLUMN media_width INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN media_height INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN media_bg_color TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE stories ADD COLUMN media_width INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN media_height INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { normalizeHexColor } from "@/lib/dominant-color";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
@@ -54,19 +55,21 @@ export async function POST(req: Request) {
   // lie its way into somebody else's layout.
   let mediaWidth = 0;
   let mediaHeight = 0;
+  let mediaBgColor = "";
   const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
   if (assetId) {
-    const dims = await db.get<{ width?: number; height?: number }>(
-      "SELECT width, height FROM media_assets WHERE id = ?",
+    const dims = await db.get<{ width?: number; height?: number; bg_color?: string }>(
+      "SELECT width, height, bg_color FROM media_assets WHERE id = ?",
       assetId
     );
     mediaWidth = Number(dims?.width || 0);
     mediaHeight = Number(dims?.height || 0);
+    mediaBgColor = normalizeHexColor(dims?.bg_color);
   }
 
   await db.run(
-    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, country_code, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, country_code, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     communityId,
@@ -77,6 +80,7 @@ export async function POST(req: Request) {
     mediaAlt,
     mediaWidth,
     mediaHeight,
+    mediaBgColor,
     postCountry,
     now,
     now

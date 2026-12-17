@@ -4,7 +4,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
-import { PostMedia, readMediaDimensions } from "./PostMedia";
+import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
@@ -926,6 +926,8 @@ export default function ElskuApp() {
     savedKb: number;
     w: number;
     h: number;
+    /** The photo's dominant colour, measured from the staged bytes. */
+    bg: string;
   } | null>(null);
   /** An upload refused at Post time (admin gate, size cap). Said inside the
    *  sheet, in red, keeping text and preview — never a silent close. */
@@ -4210,10 +4212,11 @@ export default function ElskuApp() {
     if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
     setComposerUploadError("");
     const stagedUrl = URL.createObjectURL(file);
-    // Dimensions from bytes the phone already holds, so the upload carries
-    // them into the ledger and every future feed reserves the exact box.
-    void readMediaDimensions(stagedUrl, file.type || rawFile.type).then((d) => {
-      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h } : m));
+    // Dimensions AND the dominant colour, from bytes the phone already holds,
+    // so the upload carries them into the ledger: every future feed reserves
+    // the exact box and paints the placeholder in the photo's own palette.
+    void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
+      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h, bg: d.bg } : m));
     });
     setComposerMedia({
       url: stagedUrl,
@@ -4225,6 +4228,7 @@ export default function ElskuApp() {
       savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
       w: 0,
       h: 0,
+      bg: "",
     });
   };
 
@@ -4336,7 +4340,7 @@ export default function ElskuApp() {
     const blobSize = voicePreview?.blob.size || 0;
     const asset = await uploadVoicePreview();
     if (asset) {
-      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0 });
+      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "" });
       showToast("Voice note attached 🎤");
     }
   };
@@ -4400,6 +4404,7 @@ export default function ElskuApp() {
         fd.append("purpose", "post");
         fd.append("w", String(composerMedia.w || 0));
         fd.append("h", String(composerMedia.h || 0));
+        fd.append("bg", composerMedia.bg || "");
         try {
           const up = await fetch("/api/media/upload", { method: "POST", body: fd });
           const ud = await up.json().catch(() => ({}));
@@ -4984,6 +4989,7 @@ export default function ElskuApp() {
             alt={post.media_alt}
             width={post.media_width}
             height={post.media_height}
+            bgColor={post.media_bg_color}
             dataSaver={dataSaver}
             imageAddon={post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
             videoFrame={(vp) => <VideoAdFrame postId={post.id} videoProps={vp} />}
@@ -9374,20 +9380,23 @@ export default function ElskuApp() {
                 }}
               >
                 {activeStory.media_url ? (
-                  activeStory.media_mime?.startsWith("video") ? (
-                    <video
-                      src={activeStory.media_url}
-                      controls
-                      playsInline
-                      className="max-h-full max-w-full rounded-2xl object-contain"
+                  // Reserved like every other media surface: a status used to be
+                  // zero pixels tall until it decoded, then pop into size and
+                  // shove its own caption. 9:16 when the ledger has no
+                  // dimensions, `contain` because a full-screen status is the
+                  // one place cropping is never acceptable.
+                  <div className="w-full flex-1 min-h-0 flex items-center justify-center">
+                    <PostMedia
+                      url={activeStory.media_url}
+                      mime={activeStory.media_mime || ""}
+                      width={activeStory.media_width}
+                      height={activeStory.media_height}
+                      bgColor={activeStory.bg_color}
+                      fit="contain"
+                      fallbackRatio={STORY_RATIO_FALLBACK}
+                      stageClassName="relative w-full max-h-full overflow-hidden rounded-2xl"
                     />
-                  ) : (
-                    <img
-                      src={activeStory.media_url}
-                      alt="Status"
-                      className="max-h-full max-w-full rounded-2xl object-contain"
-                    />
-                  )
+                  </div>
                 ) : null}
                 {activeStory.content && (
                   <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>

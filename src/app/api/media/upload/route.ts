@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { mediaKindForMime, saveUploadedMedia } from "@/lib/media";
+import { normalizeHexColor } from "@/lib/dominant-color";
 import { getDb } from "@/lib/db";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -105,7 +106,10 @@ export async function POST(req: Request) {
   try {
     const w = Math.min(20000, Math.max(0, Math.round(Number(form.get("w")) || 0)));
     const h = Math.min(20000, Math.max(0, Math.round(Number(form.get("h")) || 0)));
-    const asset = await saveUploadedMedia(user.id, file, purpose, { w, h });
+    // A hint the client measured from bytes it already holds. It lands in a
+    // style attribute, so saveUploadedMedia validates it as a hex colour.
+    const bg = normalizeHexColor(form.get("bg"));
+    const asset = await saveUploadedMedia(user.id, file, purpose, { w, h, bg });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Upload failed";

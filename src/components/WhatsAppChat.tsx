@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
-import { PostMedia, readMediaDimensions } from "./PostMedia";
+import { PostMedia, readMediaGeometry } from "./PostMedia";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
@@ -230,7 +230,7 @@ export default function WhatsAppChat({
    *  the strip previews real bytes and cancelling costs nothing. Send uploads
    *  each file first, then sends what the upload returned. */
   const [pendingMedia, setPendingMedia] = useState<
-    { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[]
+    { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[]
   >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
   useEffect(() => {
@@ -902,8 +902,8 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
-      const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
-      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
+      const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
+      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
       // The commit point: anything still local uploads now, in order, and only
       // then sends. A refused upload keeps its item staged — the bytes never
       // left, nothing is lost — and says why out loud.
@@ -920,6 +920,7 @@ export default function WhatsAppChat({
           fd.append("purpose", "chat");
           fd.append("w", String(item.w || 0));
           fd.append("h", String(item.h || 0));
+          fd.append("bg", item.bg || "");
           const res = await fetch("/api/media/upload", { method: "POST", body: fd });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
@@ -1002,7 +1003,7 @@ export default function WhatsAppChat({
     if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
     // Stage locally: compress + object URL, no upload. The strip shows the real
     // bytes; Send is the commit that uploads. Cancelling now costs nothing.
-    const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
+    const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
     for (const raw of batch) {
       try {
         const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
@@ -1014,14 +1015,17 @@ export default function WhatsAppChat({
           file,
           w: 0,
           h: 0,
+          bg: "",
         });
       } catch {
         showToast(`Could not read ${raw.name || "a file"}`);
       }
     }
     for (const item of staged) {
-      void readMediaDimensions(item.url, item.mime).then((d) => {
-        setPendingMedia((prev) => prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h } : p)));
+      // Same measurement the post composer makes: the bubble reserves the exact
+      // box and wears the photo's own colour while the bytes are still coming.
+      void readMediaGeometry(item.url, item.mime).then((d) => {
+        setPendingMedia((prev) => prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h, bg: d.bg } : p)));
       });
     }
     if (staged.length) {
@@ -2077,12 +2081,27 @@ export default function WhatsAppChat({
                           <>
                             {m.media_url && m.media_mime?.startsWith("image/") && (
                               <div className="rounded-xl overflow-hidden mb-1.5">
-                                <PostMedia url={m.media_url} mime={m.media_mime} alt="attachment" dataSaver={dataSaver} />
+                                <PostMedia
+                                  url={m.media_url}
+                                  mime={m.media_mime}
+                                  alt="attachment"
+                                  width={m.media_width}
+                                  height={m.media_height}
+                                  bgColor={m.media_bg_color}
+                                  dataSaver={dataSaver}
+                                />
                               </div>
                             )}
                             {m.media_url && m.media_mime?.startsWith("video/") && (
                               <div className="rounded-xl overflow-hidden mb-1.5">
-                                <PostMedia url={m.media_url} mime={m.media_mime} dataSaver={dataSaver} />
+                                <PostMedia
+                                  url={m.media_url}
+                                  mime={m.media_mime}
+                                  width={m.media_width}
+                                  height={m.media_height}
+                                  bgColor={m.media_bg_color}
+                                  dataSaver={dataSaver}
+                                />
                               </div>
                             )}
                             {m.media_url && m.media_mime?.startsWith("audio/") && (

@@ -1838,3 +1838,64 @@ carries 1200×1500 read from the asset), and pins for the feed card, the chat
 bubbles and the migrations. 0/10 against the pre-fix code. Full battery green
 on a production `next start`, with `test:fcm`, `test:payment`, `test:withdraw`,
 `test:settle` and `test:money` re-run against a free port.
+
+## A placeholder in the photo's own colours (December 2026)
+
+The reserved box stopped the jump. What it left behind was a grey slab where a
+sunset was about to appear — correct geometry, no personality. Instagram and
+Facebook paint the placeholder in the photo's own palette, and the two offers
+that followed the layout-shift fix were exactly that, plus the surfaces that
+still sized themselves after load: the full-screen status viewer.
+
+**The wash.** New `src/lib/dominant-color.ts` measures a photo's dominant
+colour from its pixels. Not the average — averaging a blue sky with a brown
+roof gives mud. Pixels are quantised into 4096 buckets, the busiest bucket
+wins, and the reported colour is the average *inside* that bucket, so a bucket
+of near-identical blues returns the blue that was actually there. Ties go to
+the bucket with more chroma: half grey card and half red shirt washes red,
+because that is the colour a person would name. Fully transparent pixels are
+skipped, and nothing to measure returns `""` — no wash, neutral skeleton, never
+a guess.
+
+It runs on the phone at pick time, from bytes the phone already holds:
+`readMediaGeometry()` draws the staged image into a 24-pixel canvas and returns
+`{w, h, bg}` where `{w, h}` used to come from `readMediaDimensions`. The hex
+travels with the upload, is stored on `media_assets.bg_color`, and is inherited
+server-side onto `posts.media_bg_color` and `messages.media_bg_color` — the
+same rule as the dimensions: the client may *measure*, it may not *dictate*
+what somebody else's screen looks like.
+
+A colour is a hint, so unlike duration it is allowed to come from a client: a
+wrong hue costs a slightly off placeholder and nothing else. But it lands in a
+`style` attribute, so `normalizeHexColor` validates it on the way in —
+`#abc`, `#A1B2C3` and a bare `ff8800` pass; `javascript:alert(1)`,
+`rgb(1,2,3)`, a seven-digit hex and every non-string are stored as empty.
+`PostMedia` validates again before painting, because the ledger is not the only
+caller.
+
+**The status viewer.** A status was still
+`<img className="max-h-full max-w-full object-contain">` — zero pixels tall
+until it decoded, then popping into size and shoving its own caption. It now
+renders `PostMedia` with `fit="contain"` (the one place cropping is never
+acceptable), `fallbackRatio={STORY_RATIO_FALLBACK}` — 9:16, since a status with
+no stored dimensions is a portrait photo until proven otherwise — and the
+story's own `bg_color` as the wash, so the letterbox matches the card behind
+it. A contained stage may reserve a box taller than the feed's 4:5 floor;
+covering surfaces still clamp to the 4:5…1.91:1 window.
+
+Stories, chat messages and posts all inherit their geometry from the asset now,
+so a chat bubble reserves the *exact* box instead of the 4:5 fallback, and
+`SELECT m.*` / `SELECT s.*` / `SELECT p.*` carry the new columns out with no
+query changes. Seven additive `ALTER TABLE … ADD COLUMN` migrations.
+
+Verified: `tests/media-polish.mjs`, 19/19 — the colour as units (a solid photo
+returns its own hex, a majority beats four loud pixels, a tie goes to chroma
+not grey, transparency returns nothing, eight hostile values normalise to
+empty), the wash in a real DOM (painted before a byte arrives, absent without a
+measurement, `contain` letterboxing while the feed still covers), the live
+round trips (upload stores the colour, a hostile colour stores empty, a post
+and a chat message inherit colour *and* geometry from the asset with nothing in
+the request body, a status inherits 1080×1920), and pins for the viewer, both
+composers and the migrations. 0/19 against the pre-fix code. Full battery
+green on a production `next start`, with `test:fcm`, `test:payment`,
+`test:withdraw`, `test:settle` and `test:money` re-run against a free port.
