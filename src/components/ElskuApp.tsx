@@ -1459,7 +1459,7 @@ export default function ElskuApp() {
           if (Date.now() - seedHold.born < 60_000) {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
-            if (seed && !activeHashtag && seedCommunity === String(activeCommunityId || "")) {
+            if (seed && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
               if (!page.some((p) => p.id === seed.id)) page = [seed, ...fresh];
               // Land the eye ON it: a post below the fold is not landed on.
               if (typeof window !== "undefined") window.scrollTo({ top: 0 });
@@ -4443,10 +4443,19 @@ export default function ElskuApp() {
       // from anywhere else the view change owns the load and consumes the seed.
       closeComposer();
       const publishedId = String(data.id || "");
+      // Land on the GLOBAL home, as asked: clear any community or hashtag
+      // scope so the feed that loads is the whole platform's. The unscoped
+      // feed carries community posts too, so a post published into a
+      // community is still right there at the top.
+      const scopeWasGlobal = !activeCommunityId && !activeHashtag;
+      setActiveCommunityId(null);
+      setActiveHashtag(null);
       const alreadyHome = view === "home";
       if (publishedId) void landOnPublishedPost(publishedId);
-      if (alreadyHome) void loadFeed();
-      else setView("home");
+      if (alreadyHome && scopeWasGlobal) void loadFeed();
+      else if (!alreadyHome) setView("home");
+      // alreadyHome with a scope just cleared: the scope change re-fires the
+      // feed effect with the unscoped closure, and that load consumes the seed.
     } catch {
       // A publish that died mid-flight must say so AND release the button:
       // a stuck "Posting…" with no error is indistinguishable from a hang.

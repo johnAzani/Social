@@ -1713,6 +1713,11 @@ Three moves, in the order a thumb experiences them:
   whole job is showing posts. From home the view-change effect will not
   re-fire, so the publish loads the feed explicitly; from anywhere else the
   view change owns the load. Exactly one load either way.
+- **The landing is the GLOBAL home.** Any community or hashtag scope is
+  cleared on the way, because the person who just published asked to see the
+  post in their home feed, not in the room it went into. The unscoped feed
+  carries community posts too, so nothing is hidden by the move — pinned by a
+  live check that posts a community post and finds it in `?tab=foryou`.
 - **The published post is what the eye lands on.** The client fetches the new
   post as a feed-shaped card (`GET /api/posts/:id` — the same shape the feed
   returns, privacy included, so the landing can never leak) and hands it to

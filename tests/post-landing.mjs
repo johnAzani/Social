@@ -111,6 +111,29 @@ await check("a stranger cannot fetch the card of a private author's new post", a
   assert.equal(peek.status, 404, "a private author's post must 404 for strangers, or the landing card would leak");
 });
 
+await check("a community post still belongs to the global home feed", async () => {
+  const me = makeUser("comml");
+  const comId = `com_${Math.random().toString(36).slice(2, 8)}`;
+  const h = db();
+  try {
+    h.exec(
+      `INSERT INTO communities (id, slug, name, owner_id, created_at)
+       VALUES ('${comId}', 'landing-${comId}', 'Landing Test', '${me.id}', ${Date.now()})`
+    );
+  } finally {
+    h.close();
+  }
+  const created = await api(
+    "/api/posts",
+    { method: "POST", body: JSON.stringify({ content: "community landing check", community_id: comId }) },
+    me.cookie
+  );
+  assert.equal(created.status, 201);
+  const feed = await api("/api/feed?tab=foryou", {}, me.cookie);
+  const ids = (feed.data?.posts || []).map((post) => post.id);
+  assert.ok(ids.includes(created.data.id), "the unscoped home feed must carry community posts, or landing there would hide them");
+});
+
 // ── Layer 2: the wiring the thumb actually meets ────────────────────────────
 const sliceOf = (src, marker) => {
   const at = src.indexOf(marker);
@@ -125,6 +148,13 @@ await check("a successful publish closes the sheet and carries the person home",
   const success = submit.slice(submit.indexOf("showToast(savedKb"));
   assert.match(success, /closeComposer\(\)/, "the sheet must close on success — an emptied sheet over the old view is the report");
   assert.match(success, /setView\("home"\)/, "publishing must carry the person to the view whose job is showing posts");
+});
+
+await check("landing clears community and hashtag scope so home is the GLOBAL home", () => {
+  const submit = sliceOf(appSource, "const handleCreatePost");
+  const success = submit.slice(submit.indexOf("showToast(savedKb"));
+  assert.match(success, /setActiveCommunityId\(null\)/, "a community scope would keep the person away from the global feed");
+  assert.match(success, /setActiveHashtag\(null\)/, "a hashtag scope could filter the very post away");
 });
 
 await check("the published post is fetched as a card and seeded into the feed", () => {
@@ -145,7 +175,11 @@ await check("loadFeed is the only writer, and it lands the seed at the top", () 
 await check("the seed respects scope, expires, and is consumed once", () => {
   const loader = sliceOf(appSource, "const loadFeed = useCallback");
   assert.match(loader, /activeHashtag/, "a hashtag-scoped feed must never be seeded");
-  assert.match(loader, /community_id/, "a community post seeds its community feed, not another");
+  assert.match(
+    loader,
+    /!activeCommunityId \|\| seedCommunity === activeCommunityId/,
+    "once landed, the scope is global: the guard must let a community post seed the unscoped feed"
+  );
   const seed = appSource.slice(appSource.indexOf("publishedSeedRef = useRef"), appSource.indexOf("publishedSeedRef = useRef") + 900);
   assert.match(seed, /ttl|expires|born|at:|ts:/i, "a stranded seed must expire, not pin an old post later");
   const consumers = (loader.match(/publishedSeedRef\.current = null/g) || []).length;
