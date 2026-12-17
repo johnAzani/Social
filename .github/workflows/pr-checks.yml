@@ -322,6 +322,13 @@ jobs:
       - name: Moderation flag suite
         run: npm run test:moderation-flag
 
+      # Deleting a post deletes its media: the cascade (author delete, moderator
+      # removal, week-up purge) plus the day-grace sweep for orphans no event
+      # owns. Live API + database, with the survival half pinned too — shared
+      # photos, live stories and current avatars must NOT go.
+      - name: Media cascade suite
+        run: npm run test:media-cascade
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

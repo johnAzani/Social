@@ -279,7 +279,7 @@ export default function MediaGallery({
                   ) : null}
                   {item.detached ? (
                     <span
-                      title="Nothing on Elsku references this file any more — the post was deleted, the story expired, or the photo was replaced. It still counts toward your storage."
+                      title="Nothing on Elsku references this file any more — the post was deleted, the story expired, or the photo was replaced. Files like this are cleared from your storage automatically within a day."
                       className="rounded-full bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-zinc-300"
                     >
                       Not in use

@@ -28,6 +28,7 @@
 
 import { getDb } from "./db";
 import { logAudit } from "./auth";
+import { deleteUnreferencedMedia, mediaIdsFromUrls } from "./media-cleanup";
 
 /** One week from the day it was flagged — not from the day anyone noticed. */
 export const FLAG_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -71,16 +72,18 @@ export async function purgeExpiredFlags(options: { force?: boolean; limit?: numb
     const now = Date.now();
     const cutoff = now - FLAG_GRACE_MS;
     const limit = options.limit ?? 50;
-    const rows = await db.all<{ id: string; flagged_at: number; author_id: string }>(
-      `SELECT id, flagged_at, author_id FROM posts
+    const rows = await db.all<{ id: string; flagged_at: number; author_id: string; media_url: string | null }>(
+      `SELECT id, flagged_at, author_id, media_url FROM posts
        WHERE flagged_at > 0 AND flagged_at <= ?
        ORDER BY flagged_at ASC
        LIMIT ?`,
       cutoff,
       limit
     );
+    const freedUrls: string[] = [];
     for (const row of rows || []) {
       await db.run("DELETE FROM posts WHERE id = ?", row.id);
+      freedUrls.push(String(row.media_url || ""));
       result.ids.push(String(row.id));
       result.removed += 1;
       await logAudit(
@@ -93,6 +96,10 @@ export async function purgeExpiredFlags(options: { force?: boolean; limit?: numb
     }
     if (result.removed > 0) {
       console.log(`[elsku] flag purge: removed ${result.removed} post(s) past their week`);
+      // An automatic deletion is still a deletion: the post's upload goes with
+      // it, under the same "nothing references it any more" rule the author's
+      // own delete uses.
+      await deleteUnreferencedMedia(mediaIdsFromUrls(freedUrls));
     }
   } catch (err) {
     // A sweep that throws must never take a request down with it. The next kick

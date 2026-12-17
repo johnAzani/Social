@@ -3,6 +3,7 @@ import { sweepPendingPayments } from "@/lib/payments/sweep";
 import { settleWithdrawals } from "@/lib/withdrawals";
 import { sweepReversals } from "@/lib/payments/reversals";
 import { purgeExpiredFlags } from "@/lib/moderation-flags";
+import { purgeDetachedMedia } from "@/lib/media-cleanup";
 
 /**
  * Unattended settlement, for when nobody opens the app.
@@ -43,6 +44,11 @@ export async function POST(req: NextRequest) {
     // is not a guarantee — and this is the same function, so there is no second
     // implementation of the deadline to drift.
     purgeExpiredFlags({ force }).catch((err) => ({ error: String(err) })),
+    // Orphaned uploads older than a day: replaced avatars, expired stories,
+    // soft-deleted messages, and anything a deletion path missed. Same posture
+    // as the flag purge — the gallery sweeps on ordinary traffic, this is the
+    // guarantee for the hours nobody opens theirs.
+    purgeDetachedMedia().catch((err) => ({ error: String(err) })),
   ]);
 
   return NextResponse.json({ ok: true, payments, withdrawals, reversals, flags, at: Date.now() });

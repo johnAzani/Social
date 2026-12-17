@@ -35,6 +35,8 @@ const PREFIXES = [
   "ledr", "leda", "ledo",
   // tests/moderation-flag.mjs — the flagged-post quarantine suite.
   "flga", "flgv", "flgm",
+  // tests/media-cascade.mjs — deleting a post deletes its media.
+  "mca", "mcm",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { deleteUnreferencedMedia, mediaIdsFromUrls } from "@/lib/media-cleanup";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
@@ -73,7 +74,10 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   const { id } = await context.params;
   const db = await getDb();
-  const post = await db.get<{ id: string; author_id: string }>("SELECT id, author_id FROM posts WHERE id = ?", id);
+  const post = await db.get<{ id: string; author_id: string; media_url: string | null }>(
+    "SELECT id, author_id, media_url FROM posts WHERE id = ?",
+    id
+  );
 
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
   // Moderators hold reports.act; the old role check gave it to them implicitly.
@@ -83,6 +87,9 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   await db.run("DELETE FROM posts WHERE id = ?", id);
   await logAudit(user.id, "post.delete", "post", id);
+  // The upload goes with the post — unless something else still references it,
+  // which only the row-less world after this delete can answer honestly.
+  await deleteUnreferencedMedia(mediaIdsFromUrls([post.media_url]));
   return NextResponse.json({ ok: true });
 }
 

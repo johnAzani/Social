@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { createNotification, logAudit } from "@/lib/auth";
 import { FLAG_GRACE_MS, flagDeadline, purgeExpiredFlags } from "@/lib/moderation-flags";
+import { deleteMediaBytes, deleteUnreferencedMedia, mediaIdsFromUrls } from "@/lib/media-cleanup";
 import { can, requireStaff, type Permission } from "@/lib/staff";
 import { isTelegramConfigured, sendTelegramArchive } from "@/lib/telegram";
 import { UPLOAD_CATEGORY_KEYS } from "@/lib/upload-categories";
@@ -311,14 +312,47 @@ export async function POST(req: Request) {
     if (!table) {
       return NextResponse.json({ error: `Unsupported target_type: ${targetType}` }, { status: 400 });
     }
-    const existing = await db.get<{ id: string }>(`SELECT id FROM ${table} WHERE id = ?`, targetId);
+    // The five tables do not share columns — media_assets has a storage_path
+    // and no media_url, the others the reverse — so the existence check selects
+    // what each one actually has and nulls the rest.
+    const existing =
+      table === "media_assets"
+        ? await db.get<{ id: string; media_url: string | null; storage_path: string | null }>(
+            `SELECT id, NULL as media_url, storage_path FROM media_assets WHERE id = ?`,
+            targetId
+          )
+        : await db.get<{ id: string; media_url: string | null; storage_path: string | null }>(
+            `SELECT id, media_url, NULL as storage_path FROM ${table} WHERE id = ?`,
+            targetId
+          );
     if (!existing) {
       // Say so plainly: "removed" for something already gone would let a
       // moderator believe they had acted when they had not.
       return NextResponse.json({ error: `${targetType} not found` }, { status: 404 });
     }
+    // A conversation takes its messages with it through the foreign key, so the
+    // media those messages carried must be collected BEFORE the row goes.
+    let conversationMediaUrls: string[] = [];
+    if (table === "conversations") {
+      const msgs = await db.all<{ media_url: string | null }>(
+        "SELECT media_url FROM messages WHERE conversation_id = ?",
+        targetId
+      );
+      conversationMediaUrls = (msgs || []).map((m) => String(m.media_url || ""));
+    }
     const res = await db.run(`DELETE FROM ${table} WHERE id = ?`, targetId);
     await logAudit(user.id, "admin.remove_content", targetType, targetId, `table=${table}`);
+
+    if (table === "media_assets") {
+      // The row is the reference and the target at once: its bytes go with it.
+      await deleteMediaBytes([{ storage_path: existing.storage_path }]);
+    } else {
+      // Removal is deletion, so it cascades like every other deletion: the
+      // post's or message's upload is freed if nothing else still references it.
+      await deleteUnreferencedMedia(
+        mediaIdsFromUrls([String(existing.media_url || ""), ...conversationMediaUrls])
+      );
+    }
     return NextResponse.json({ ok: true, removed: Number(res?.changes ?? 0), target_type: targetType });
   }
 
