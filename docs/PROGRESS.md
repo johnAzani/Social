@@ -2176,3 +2176,80 @@ round. The assertion is the weak part, not the ranking.
 Full battery green on a production `next start` — 41 suites, including the
 overlay sweep and both new pins — and `test:fcm`, `test:payment`,
 `test:withdraw`, `test:settle`, `test:money` re-run against a free port.
+
+## The ledger you can read: "Less like this" in Settings (December 2026)
+
+The previous round made "see less like this" reversible — for six seconds. Undo
+lived in the toast, so if you were driving, or the phone was in your pocket, or
+you simply read the sentence before reaching the button, the mark was permanent
+again: one row in `feed_feedback` costing that author `-5.0` in your For You
+score (the largest single term there) and `-2.0` on every hashtag the post
+carried. And there was **no read path at all** — no way to answer "what have I
+told the feed to hide?", which is the first question anyone asks when their feed
+starts feeling strangely thin.
+
+`blocked_users` had exactly this gap and exactly this fix, and its route says so
+in its own doc comment: *the app could block someone and then had no way to ever
+show — let alone undo — it*. A surface that can mark must be able to show its
+marks, or the marking is not honest. So the ledger is now readable from
+**Settings → Your feed**, with a way back on every row.
+
+`GET /api/feed/feedback` returns your own marks, newest first, capped at 200 —
+each with the author, enough of the post text to recognise it, and when you
+marked it. Content is truncated server-side: this is a recognition list, not a
+reader, and 200 full posts is a lot of bytes to scroll past to reach one button.
+
+**What the read path exposed.** `feed_feedback` has no foreign key, so a mark
+*outlives the post it was made on* — and both ranking penalties `JOIN posts`, so
+an orphan row silently stops shaping the feed while sitting in the table forever
+with no way to see or clear it. Nobody could have found that before, because
+nothing read the table. The list therefore uses a `LEFT JOIN` and flags those
+rows `post_gone` rather than `INNER JOIN`-ing them out of sight: they are shown,
+dimmed, explained ("Deleted after you marked it · not shaping your feed any
+more"), and still clearable. An inner join would have hidden them permanently.
+
+**A second honesty detail, caught while writing the toast.** Undoing one post by
+an author does not necessarily bring the author back — the penalty is
+`EXISTS (any mark by this author)`, so it lifts only when the *last* mark on them
+goes. Promising "Showing @ada in your feed again" while three other marks on Ada
+still stand would be a lie the member can disprove on the next scroll. The toast
+now says which of the two happened, and the page footer counts the marks still
+in force.
+
+The page follows the settings house pattern (`Section`/`Row`/`EmptyState` from
+`settings/ui.tsx`, the same row shape as Blocked and Muted), and keeps the
+standard the insights sheet set: **loading, offline and empty each say something
+different** — a spinner, a "your marks need a connection" state with a retry,
+and an empty state that names the action which creates a mark. "Nothing marked
+yet" and "could not load your marks" are not the same sentence, and only one of
+them is true when the fetch fails. A refused undo leaves the row exactly where
+it was, because the mark is still on the server and hiding it would show a feed
+preference that is still in force.
+
+Verified: `tests/feed-feedback-ledger.mjs`, 21/21 (0/13 pre-fix on the layers
+that could run without a server), in three layers because each can be right
+while the others are wrong —
+
+- **live API**: anonymous reader gets 401 rather than an empty list; a mark
+  appears with enough to recognise it; another member's ledger never carries it;
+  newest first; a mark on a post that was then deleted is still listed and
+  flagged `post_gone` (proved against a real deleted post, not a fixture); undo
+  clears exactly that row; undoing somebody else's mark reports `removed: 0` and
+  changes nothing; and an unscoped `DELETE` still 400s rather than wiping the
+  ledger;
+- **real DOM**: the page fetches on open, both marks render legibly, the orphan
+  row is distinguished, "Show again" fires the `DELETE` naming that post and
+  drops *only* that row, a refused undo keeps both rows and says so, the empty
+  state names the action, an unresolved fetch never flashes "nothing marked",
+  and the index row really leads here;
+- **source pins**: the read is scoped by `user_id` and contains no write, the
+  `LEFT JOIN` and the cap are load-bearing, the two ranking penalties still
+  resolve through `posts` (which is *why* the `post_gone` copy is true — if that
+  ever changes, the sentence becomes a lie and this pin fails), and `"feed"` is
+  a real destination rather than an orphan page.
+
+Full battery green on a production `next start` — 43 suites, including
+`test:post-landing` at 9/9, which flaked twice in the previous round on the For
+You tab's ±15% score jitter and passed cleanly here — and `test:fcm`,
+`test:payment`, `test:withdraw`, `test:settle`, `test:money` re-run against a
+free port.
