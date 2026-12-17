@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { BRAND_NAME } from "@/lib/brand";
-import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw, Store } from "lucide-react";
+import { X, Users, UserPlus, LogOut, Pencil, Check, Loader2, ShieldCheck, Search, Link2, Copy, Share2, RotateCcw, Store, Trash2 } from "lucide-react";
 import type { User } from "./types";
+import { useConfirm } from "./ConfirmSheet";
 import GroupQuizManager, { type QuizPlayInfo } from "./GroupQuizManager";
 import GroupPollManager, { type PollPlayInfo } from "./GroupPollManager";
 import GroupEventManager, { type EventPlayInfo } from "./GroupEventManager";
@@ -77,6 +78,9 @@ export default function GroupInfoSheet({
   onPlayPoll?: (poll: PollPlayInfo) => void;
   onOpenEvent?: (event: EventPlayInfo) => void;
 }) {
+  // Destructive actions in this sheet ask first (ConfirmSheet.tsx).
+  const confirm = useConfirm();
+
   const [info, setInfo] = useState<GroupInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
@@ -239,7 +243,17 @@ export default function GroupInfoSheet({
 
   const deleteGroup = async () => {
     if (busy) return;
-    if (!window.confirm(`Permanently delete "${info?.conversation.title || "this group"}" for everyone? This cannot be undone.`)) return;
+    // Deleting a group deletes it for every member, not just for the person
+    // tapping — the widest blast radius in the app, so it asks by name.
+    const ok = await confirm({
+      title: `Delete "${info?.conversation.title || "this group"}"?`,
+      body: "It disappears for every member, along with its messages, events and polls. This cannot be undone.",
+      confirmLabel: "Delete group",
+      cancelLabel: "Keep it",
+      tone: "danger",
+      icon: <Trash2 className="w-5 h-5" />,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/conversations/${conversationId}`, { method: "DELETE" });

@@ -136,6 +136,9 @@ jobs:
       - name: Action sheet suite
         run: npm run test:action-sheet
 
+      - name: Confirm & undo safety suite
+        run: npm run test:confirm-safety
+
       # Pick-is-not-commit: the composer previews local bytes (image shown,
       # video first frame, audio player), uploads only at Post/Send, refunds
       # every object URL on cancel, and says refusals inside the sheet.

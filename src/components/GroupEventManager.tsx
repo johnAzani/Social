@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Plus, Loader2, ChevronDown, ChevronUp, Users2, Link2 } from "lucide-react";
+import { useConfirm } from "./ConfirmSheet";
 
 export type EventRow = {
   id: string;
@@ -84,6 +85,9 @@ export default function GroupEventManager({
   showToast: (msg: string) => void;
   onOpenEvent?: (event: EventPlayInfo) => void;
 }) {
+  // Destructive actions in this sheet ask first (ConfirmSheet.tsx).
+  const confirm = useConfirm();
+
   const [events, setEvents] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -199,7 +203,16 @@ export default function GroupEventManager({
   };
 
   const act = async (eventId: string, action: "close_sales" | "cancel") => {
-    if (action === "cancel" && !window.confirm("Cancel this event and refund every ticket?")) return;
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: "Cancel this event?",
+        body: "Every ticket is refunded and every member who booked is told the event is off. This cannot be undone.",
+        confirmLabel: "Cancel event",
+        cancelLabel: "Keep it",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     const res = await fetch(`/api/group-events/${eventId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

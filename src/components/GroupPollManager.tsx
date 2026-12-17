@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { BarChart3, Plus, Trash2, Loader2, ChevronDown, ChevronUp, XCircle, CheckCircle2, Link2 } from "lucide-react";
+import { useConfirm } from "./ConfirmSheet";
 
 export type PollRow = {
   id: string;
@@ -73,6 +74,9 @@ export default function GroupPollManager({
   showToast: (msg: string) => void;
   onPlayPoll?: (poll: PollPlayInfo) => void;
 }) {
+  // Destructive actions in this sheet ask first (ConfirmSheet.tsx).
+  const confirm = useConfirm();
+
   const [polls, setPolls] = useState<PollRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -167,6 +171,18 @@ export default function GroupPollManager({
   };
 
   const act = async (pollId: string, action: "start_now" | "close" | "cancel") => {
+    // Only cancelling is irreversible — starting and closing are the poll doing
+    // its job. Asking about those too would be friction dressed as safety.
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: "Cancel this poll?",
+        body: "Votes are discarded and members are told it is off. This cannot be undone.",
+        confirmLabel: "Cancel poll",
+        cancelLabel: "Keep it",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     const res = await fetch(`/api/group-polls/${pollId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

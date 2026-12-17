@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useConfirm } from "./ConfirmSheet";
 import {
   BadgeCheck,
   Check,
@@ -294,8 +295,22 @@ export default function StoreModal({
     }
   }, [newTitle, newDesc, newPrice, deliveryType, fileMediaId, deliveryLink, showToast, loadMyStore, loadProducts]);
 
+  const confirm = useConfirm();
+
   const removeProduct = useCallback(
-    async (id: string) => {
+    async (id: string, title?: string) => {
+      // Irreversible for the storefront, so it asks — and it asks about the
+      // product BY NAME, because "Remove this product?" over a list of twelve
+      // is how the wrong one gets removed.
+      const ok = await confirm({
+        title: `Remove ${title ? `"${title}"` : "this product"} from your store?`,
+        body: "It stops being available to buy immediately. Anyone who already bought it keeps their access.",
+        confirmLabel: "Remove",
+        cancelLabel: "Keep it",
+        tone: "danger",
+        icon: <Trash2 className="w-5 h-5" />,
+      });
+      if (!ok) return;
       try {
         const res = await fetch(`/api/stores/me/products/${id}`, {
           method: "DELETE",
@@ -312,7 +327,7 @@ export default function StoreModal({
         showToast("Could not remove product");
       }
     },
-    [showToast, loadProducts]
+    [showToast, loadProducts, confirm]
   );
 
   useEffect(() => {
@@ -627,7 +642,7 @@ export default function StoreModal({
                             </p>
                           </div>
                           <button
-                            onClick={() => void removeProduct(p.id)}
+                            onClick={() => void removeProduct(p.id, p.title)}
                             aria-label="Remove product"
                             title="Remove from store (buyers keep access)"
                             className="p-2 rounded-lg hover:bg-rose-500/10 text-rose-400 shrink-0"
