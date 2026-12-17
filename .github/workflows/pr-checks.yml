@@ -129,6 +129,13 @@ jobs:
       - name: Overlay composition sweep
         run: npm run test:overlays
 
+      # The options menus are bottom sheets on a phone: dialog semantics, 52px
+      # rows, scrim/Cancel/Escape out, scroll lock, safe-area inset, a rise
+      # that reduced-motion opts out of. Mounts the real ActionSheet in a real
+      # DOM and pins the three desktop popovers out of the source; no server.
+      - name: Action sheet suite
+        run: npm run test:action-sheet
+
       # Pick-is-not-commit: the composer previews local bytes (image shown,
       # video first frame, audio player), uploads only at Post/Send, refunds
       # every object URL on cancel, and says refusals inside the sheet.
