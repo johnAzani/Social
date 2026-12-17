@@ -1,0 +1,156 @@
+// Reported from a phone: "After successfully uploading the post it is supposed
+// to take me to home page to see the successfully upload post."
+//
+// It didn't. On a successful publish the Create Post sheet emptied and STAYED
+// OPEN over whatever view the person had posted from; the feed reloaded in the
+// background, wherever that was. Nothing carried the eye to the post that had
+// just been published — on a ranked For You feed a brand-new own post scores
+// around 102 while a hot post can score near 120, so even a home feed reload
+// could bury it below the fold.
+//
+// The contract pinned here:
+//
+//   1. Publishing CLOSES the sheet (one door out, same as cancel).
+//   2. Publishing carries the person HOME — setView("home") — the view whose
+//      whole job is showing posts.
+//   3. The just-published post is what the eye lands on: the client fetches
+//      its card (GET /api/posts/:id, the same shape the feed returns) and
+//      hands it to loadFeed as a seed; loadFeed — the only writer of the feed
+//      list — prepends it if the ranked page did not include it, then scrolls
+//      to the top. Server ranking is untouched: the seed is a client-side
+//      landing guarantee that expires with the next refresh.
+//   4. The seed is scoped (a community post lands in its community feed, a
+//      hashtag-scoped feed is never seeded), consumed once, and time-boxed so
+//      a stranded seed can never pin an old post to somebody's top later.
+//
+// Run: npm run test:post-landing   (needs a server on :3000 for layer 1)
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+
+register("./lib/tsx-loader.mjs", import.meta.url);
+
+const { openTestDb } = await import("./lib/testdb.mjs");
+
+const BASE = "http://127.0.0.1:3000";
+const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+
+let passed = 0;
+let failed = 0;
+const check = async (label, fn) => {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${label}`);
+  } catch (err) {
+    failed++;
+    console.log(`  FAIL  ${label}`);
+    console.log(`        ${err.message.split("\n").slice(0, 6).join("\n        ")}`);
+  }
+};
+
+const db = () => openTestDb();
+
+function makeUser(prefix) {
+  const handle = db();
+  try {
+    const id = `usr_${prefix}_${Math.random().toString(36).slice(2, 8)}`;
+    const username = `${prefix}_${Math.random().toString(36).slice(2, 6)}`;
+    handle.exec(
+      `INSERT INTO users (id, username, display_name, email, password_hash, role, created_at, updated_at)
+       VALUES ('${id}', '${username}', '${prefix} Tester', '${username}@example.com', 'x', 'user', ${Date.now()}, ${Date.now()})`
+    );
+    const raw = `tok_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    const hash = createHash("sha256").update(raw).digest("hex");
+    handle.exec(
+      `INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at)
+       VALUES ('ses_${prefix}_${Math.random().toString(36).slice(2, 8)}', '${id}', '${hash}', ${Date.now()}, ${Date.now() + 86400000})`
+    );
+    return { id, username, cookie: `kora_session=${raw}` };
+  } finally {
+    handle.close();
+  }
+}
+
+const api = async (path, opts = {}, cookie) => {
+  const res = await fetch(`${BASE}${path}`, {
+    ...opts,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+};
+
+// ── Layer 1: the two endpoints the landing stands on, against the live app ──
+await check("publishing answers with an id the landing can fetch", async () => {
+  const me = makeUser("lander");
+  const created = await api("/api/posts", { method: "POST", body: JSON.stringify({ content: "Landing check #elsku" }) }, me.cookie);
+  assert.equal(created.status, 201, `POST /api/posts said ${created.status}`);
+  assert.ok(created.data?.id, "the publish response must carry the new post's id");
+
+  const card = await api(`/api/posts/${encodeURIComponent(created.data.id)}`, {}, me.cookie);
+  assert.equal(card.status, 200, "the published post must be fetchable as a feed-shaped card");
+  assert.equal(card.data?.post?.author_username, me.username, "the card must carry its author");
+  assert.match(String(card.data?.post?.content || ""), /Landing check/, "the card must carry the text that was published");
+});
+
+await check("a stranger cannot fetch the card of a private author's new post", async () => {
+  const author = makeUser("shy");
+  const stranger = makeUser("nosy");
+  const h = db();
+  try {
+    h.exec(`UPDATE users SET is_private = 1 WHERE id = '${author.id}'`);
+  } finally {
+    h.close();
+  }
+  const created = await api("/api/posts", { method: "POST", body: JSON.stringify({ content: "private landing" }) }, author.cookie);
+  assert.equal(created.status, 201);
+  const peek = await api(`/api/posts/${encodeURIComponent(created.data.id)}`, {}, stranger.cookie);
+  assert.equal(peek.status, 404, "a private author's post must 404 for strangers, or the landing card would leak");
+});
+
+// ── Layer 2: the wiring the thumb actually meets ────────────────────────────
+const sliceOf = (src, marker) => {
+  const at = src.indexOf(marker);
+  assert.ok(at !== -1, `marker not found: ${marker}`);
+  const end = src.indexOf("\n  };", at);
+  assert.ok(end !== -1, `no close for ${marker}`);
+  return src.slice(at, end);
+};
+
+await check("a successful publish closes the sheet and carries the person home", () => {
+  const submit = sliceOf(appSource, "const handleCreatePost");
+  const success = submit.slice(submit.indexOf("showToast(savedKb"));
+  assert.match(success, /closeComposer\(\)/, "the sheet must close on success — an emptied sheet over the old view is the report");
+  assert.match(success, /setView\("home"\)/, "publishing must carry the person to the view whose job is showing posts");
+});
+
+await check("the published post is fetched as a card and seeded into the feed", () => {
+  const submit = sliceOf(appSource, "const handleCreatePost");
+  assert.match(submit, /landOnPublishedPost\(/, "the publish must hand the landing a seed");
+  const lander = sliceOf(appSource, "const landOnPublishedPost");
+  assert.match(lander, /\/api\/posts\//, "the landing must fetch the published card in the feed's own shape");
+  assert.match(lander, /publishedSeedRef\.current =/, "the fetched card becomes the seed");
+});
+
+await check("loadFeed is the only writer, and it lands the seed at the top", () => {
+  const loader = sliceOf(appSource, "const loadFeed = useCallback");
+  assert.match(loader, /publishedSeedRef/, "loadFeed must consume the seed — two writers of the feed list would race");
+  assert.match(loader, /\[seed, \.\.\.fresh\]|\[seed, \.\.\.page\]/, "the seed goes ABOVE the ranked page, not into it");
+  assert.match(loader, /scrollTo/, "landing on a post below the fold is not landing on it");
+});
+
+await check("the seed respects scope, expires, and is consumed once", () => {
+  const loader = sliceOf(appSource, "const loadFeed = useCallback");
+  assert.match(loader, /activeHashtag/, "a hashtag-scoped feed must never be seeded");
+  assert.match(loader, /community_id/, "a community post seeds its community feed, not another");
+  const seed = appSource.slice(appSource.indexOf("publishedSeedRef = useRef"), appSource.indexOf("publishedSeedRef = useRef") + 900);
+  assert.match(seed, /ttl|expires|born|at:|ts:/i, "a stranded seed must expire, not pin an old post later");
+  const consumers = (loader.match(/publishedSeedRef\.current = null/g) || []).length;
+  assert.ok(consumers >= 1, "the seed must be consumed, never replayed on every refresh");
+});
+
+console.log(`\n${passed}/${passed + failed} post-landing checks passed`);
+process.exit(failed ? 1 : 0);

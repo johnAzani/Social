@@ -439,6 +439,13 @@ export default function ElskuApp() {
 
   const viewHistoryRef = useRef<NavView[]>([]);
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
+  /** The post this person JUST published, waiting at the top of the feed for
+   *  them. loadFeed — the only writer of the list — consumes it once: prepends
+   *  the card if the ranked page did not include it and scrolls to the top.
+   *  Server ranking is untouched (a ranked page that already holds the post
+   *  renders exactly as ranked), and the seed expires, so a stranded one can
+   *  never pin an old post to somebody's top later. */
+  const publishedSeedRef = useRef<{ promise: Promise<Post | null>; born: number } | null>(null);
   const [trendRange, setTrendRange] = useState<"today" | "week" | "month" | "all">("week");
   const [trendCountry, setTrendCountryRaw] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -1440,6 +1447,25 @@ export default function ElskuApp() {
         feedFailedKeyRef.current = null;
         setFeedFailure(null);
         const fresh: Post[] = data.posts || [];
+        // Landing guarantee for the post this person just published: it waits
+        // at the top until the feed next refreshes on its own. Only loadFeed
+        // writes the list, so the seed cannot race a reload; it is consumed
+        // once and time-boxed, and a scoped feed is never seeded (a community
+        // post belongs to its community's page, a hashtag feed to its tag).
+        let page: Post[] = fresh;
+        const seedHold = publishedSeedRef.current;
+        if (seedHold) {
+          publishedSeedRef.current = null;
+          if (Date.now() - seedHold.born < 60_000) {
+            const seed = await seedHold.promise;
+            const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
+            if (seed && !activeHashtag && seedCommunity === String(activeCommunityId || "")) {
+              if (!page.some((p) => p.id === seed.id)) page = [seed, ...fresh];
+              // Land the eye ON it: a post below the fold is not landed on.
+              if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+            }
+          }
+        }
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (trendCountry === "auto" && data.meta?.activeCountry) {
           const resolved = String(data.meta.activeCountry).toUpperCase();
@@ -1447,11 +1473,11 @@ export default function ElskuApp() {
           setTrendCountry(resolved);
         }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
-        setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh));
+        setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(page) ? prev : page));
         feedCursorRef.current = typeof data.cursor === "string" ? data.cursor : null;
         setHasMore(Boolean(data.has_more));
-        cacheSet(cacheKey, fresh);
-        recordSeenIds(fresh);
+        cacheSet(cacheKey, page);
+        recordSeenIds(page);
       } else {
         // A 500 used to fall straight through to the empty state. It is a failure
         // to load, so it now renders as one — unless the status is an answer
@@ -4279,6 +4305,25 @@ export default function ElskuApp() {
     setComposerModalOpen(false);
   };
 
+  /** Fetch the just-published post as a feed-shaped card (the same shape the
+   *  feed returns, privacy included — a private author's card 404s for
+   *  strangers, so the landing can never leak) and hand it to the next feed
+   *  load as the landing seed. */
+  const landOnPublishedPost = async (id: string) => {
+    const born = Date.now();
+    const promise = (async (): Promise<Post | null> => {
+      try {
+        const res = await fetchWithTimeout(`/api/posts/${encodeURIComponent(id)}`);
+        if (!res.ok) return null;
+        const data = (await res.json().catch(() => null)) as { post?: Post } | null;
+        return data?.post || null;
+      } catch {
+        return null;
+      }
+    })();
+    publishedSeedRef.current = { promise, born };
+  };
+
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!me) {
@@ -4346,7 +4391,17 @@ export default function ElskuApp() {
       setShowPollBuilder(false);
       setPollOptions(["", ""]);
       showToast(savedKb > 20 ? `Published! Compressed & saved ${savedKb}KB` : "Published!");
-      void loadFeed();
+      // Carry the person to the post they just published: the sheet closes
+      // (same door as cancel), the app goes home — the view whose whole job is
+      // showing posts — and the feed load that follows lands the new post at
+      // the top. From home the effect will not re-fire, so load explicitly;
+      // from anywhere else the view change owns the load and consumes the seed.
+      closeComposer();
+      const publishedId = String(data.id || "");
+      const alreadyHome = view === "home";
+      if (publishedId) void landOnPublishedPost(publishedId);
+      if (alreadyHome) void loadFeed();
+      else setView("home");
     } catch {
       // A publish that died mid-flight must say so AND release the button:
       // a stuck "Posting…" with no error is indistinguishable from a hang.

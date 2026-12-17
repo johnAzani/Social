@@ -179,6 +179,12 @@ jobs:
       - name: Profile media gallery suite
         run: npm run test:profile-media
 
+      # Needs the running server: publishing must close the sheet, carry the
+      # person home, and land the just-published post at the top of the feed
+      # (client seed consumed by loadFeed, the single writer of the list).
+      - name: Post landing suite
+        run: npm run test:post-landing
+
       # Runs above the push suite on purpose: that step currently fails on main,
       # and a failed step skips every step after it.
       - name: Media duration probe suite
