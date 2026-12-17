@@ -103,7 +103,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    const asset = await saveUploadedMedia(user.id, file, purpose);
+    const w = Math.min(20000, Math.max(0, Math.round(Number(form.get("w")) || 0)));
+    const h = Math.min(20000, Math.max(0, Math.round(Number(form.get("h")) || 0)));
+    const asset = await saveUploadedMedia(user.id, file, purpose, { w, h });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Upload failed";

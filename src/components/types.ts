@@ -99,6 +99,8 @@ export interface Post {
   media_url: string;
   media_mime: string;
   media_alt: string;
+  media_width?: number;
+  media_height?: number;
   created_at: number;
   like_count: number;
   comment_count: number;

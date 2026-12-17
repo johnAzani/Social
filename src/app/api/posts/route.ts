@@ -48,9 +48,25 @@ export async function POST(req: Request) {
     await db.run("UPDATE users SET country_code = ? WHERE id = ? AND (country_code = '' OR country_code IS NULL)", postCountry, user.id);
   }
 
+  // Reserved media geometry: the post inherits its media's pixel dimensions
+  // from the ASSET row (server-read), never from the request body — so every
+  // feed can reserve the exact box before a byte arrives, and a client cannot
+  // lie its way into somebody else's layout.
+  let mediaWidth = 0;
+  let mediaHeight = 0;
+  const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
+  if (assetId) {
+    const dims = await db.get<{ width?: number; height?: number }>(
+      "SELECT width, height FROM media_assets WHERE id = ?",
+      assetId
+    );
+    mediaWidth = Number(dims?.width || 0);
+    mediaHeight = Number(dims?.height || 0);
+  }
+
   await db.run(
-    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, country_code, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, country_code, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     communityId,
@@ -59,6 +75,8 @@ export async function POST(req: Request) {
     mediaUrl,
     mediaMime,
     mediaAlt,
+    mediaWidth,
+    mediaHeight,
     postCountry,
     now,
     now

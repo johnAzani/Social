@@ -91,7 +91,8 @@ export async function measureStoredAssetDuration(assetId: string): Promise<numbe
 export async function saveUploadedMedia(
   uploaderId: string,
   file: File,
-  purpose: string = ""
+  purpose: string = "",
+  dims: { w: number; h: number } = { w: 0, h: 0 }
 ) {
   const spec = ALLOWED_TYPES[file.type];
   if (!spec) {
@@ -151,8 +152,8 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
@@ -162,6 +163,11 @@ export async function saveUploadedMedia(
     surface,
     contentHash,
     durationMs ?? 0,
+    // Layout hints, not policy: unlike duration (read from the container,
+    // never trusted from a client) a wrong dimension only reserves a slightly
+    // off box — the clamped stage absorbs it.
+    Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
+    Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
     Date.now()
   );
 
@@ -173,5 +179,7 @@ export async function saveUploadedMedia(
     sizeBytes: buffer.length,
     /** Milliseconds, or null when the container does not declare a length. */
     durationMs,
+    width: Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
+    height: Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
   };
 }
