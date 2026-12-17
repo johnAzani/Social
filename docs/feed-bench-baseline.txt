@@ -1,0 +1,26 @@
+BASELINE (de6cb8f, before any change) — 301 users, 6,000 posts, 24,830 likes,
+9,000 comments, 3,990 reposts, viewer follows 120, 288 impressions, local workerd+D1.
+
+  For You page 1 (ranked)            median 1411-1472 ms   min 1305   max 1695
+  For You page 2 (ranked walk)       median 2398-2489 ms   min 2076   max 2649
+  Following page 1                   median  303-340 ms
+  Trending (week, auto country)      median  293-307 ms
+  Profile chronology (scoped)        median   70-91 ms
+  Anonymous For You                  median  218-259 ms
+
+  ranked candidate window: 4912 rows scored to serve a 25-row page
+
+  EXPLAIN QUERY PLAN, c_interact comments component:
+      SCAN c6                       <- full comments scan, once PER CANDIDATE ROW
+      SEARCH pb2 USING COVERING INDEX sqlite_autoindex_posts_1 (id=?)
+  c_interact likes component:
+      SEARCH l6 USING COVERING INDEX sqlite_autoindex_likes_1 (user_id=?)
+  seen (post_views):
+      SEARCH post_views USING INDEX idx_post_views_user (user_id=?)
+      USE TEMP B-TREE FOR ORDER BY
+
+  cold start (0 followers, 1 fresh post)   NOT FOUND in 150 served rows
+  discovery vs follow graph             96.7% of served rows are from the 120 authors already followed
+  creator diversity over 150 rows       45 distinct authors, top 5 hold 33.3% of the feed
+  paid boost on For You                 boosted: not served | identical organic: not served
+  paid boost on Trending                boosted post at index 0 of 25

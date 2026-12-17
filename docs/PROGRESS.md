@@ -2760,3 +2760,188 @@ something.
 Full battery green on a production `next start`: 46 live suites, then the five
 port-free ones against a stopped port. CI gains a `Feed pin suite` step beside the
 moderation-flag and media-cascade ones.
+
+## A feed that could not find you (December 2026)
+
+The audit started by refusing to believe the code's own vocabulary. There is a
+`ranking.ts`, a `computeFeedScore`, a `c_vel` for velocity and a `c_dec` for
+decay, and it would have been easy to conclude that Elsku had a recommendation
+engine. What it had was one SQL query over the follow graph and the last thirty
+days, scored, and a page-local re-sort. `ranked` is true for exactly one shape of
+request — signed-in, unscoped, `tab=foryou` — and the client's home screen only
+renders `foryou` and `trending`, so the server's `following` tab is unreachable
+from home. Every other surface is SQL chronology re-sorted in memory. That is not
+a criticism; it is the shape of the thing, and improving it meant knowing which
+parts were load-bearing.
+
+Then the measurement. `scripts/feed-bench.mjs` seeds a real network — 301 people,
+6,000 posts, 24,830 likes, 9,000 comments, 3,990 reposts, a viewer following 120
+of 300 authors — into the same database the running server uses, and times the
+live endpoint. The baseline is committed at `docs/feed-bench-baseline.txt`, and
+two numbers in it decided the round. The ranked path scored **4,912 candidate rows
+to serve 25**, taking 1,411 ms for page one and 2,398 ms for page two. And a
+creator with zero followers and one fresh post was **NOT FOUND in 150 served
+rows**, while 96.7% of everything served came from the 120 authors the reader
+already followed. "For You" was a Following tab with extra latency, and it was
+slow about it.
+
+`EXPLAIN QUERY PLAN` said where the time went. The `c_interact` component ran four
+correlated subqueries per candidate row, and the comments one was a **full scan of
+the comments table for each of 4,912 rows** — `comments` had no author index at
+all. Nine display-only subqueries (counts, newest comment, its author) were also
+running per candidate row rather than per served row, and four unbounded queries
+downloaded the viewer's *entire* like, repost, save and follow history into Sets
+that were then probed in memory, plus a per-row `recent_likers` lookup. A person
+with 20,000 likes paid for 20,000 rows on every scroll of every tab.
+
+So the work went in two layers, performance first, because a fairness feature
+nobody can afford to ship is not a feature.
+
+**The performance layer** added the missing `comments(author_id, post_id)` index
+and two for `post_views`, replaced the four correlated interaction subqueries with
+four derived aggregate joins bound once, moved every display-only subquery out of
+the candidate SELECT into a `hydrate()` wrapper that sees only the finished page,
+deleted the four whole-history Set queries in favour of columns on the row, cached
+the country list for a minute, and stopped the country backfill from writing on
+every request. One 500 shipped on the way there and is worth keeping: placeholder
+binding in this file is **textual and split across six arrays**, so moving SQL
+from the SELECT list into the FROM without moving its four parameters bound four
+values too many and failed every ranked request with `Wrong number of parameter
+bindings`. The benchmark caught it within a second. The ordering rule is now
+written above `scoreParams` where the next person will hit it.
+
+Result on the same 6,000-post pool: page one **1,411 → 226 ms**, page two
+**2,398 → 195 ms**, Following 303 → 75, Trending 293 → 73, profile chronology
+70 → 34, anonymous 218 → 41. `post_views` went from a scan plus a temp B-tree to
+an index seek. Every relevance metric reproduced *exactly* after this layer, which
+is the proof it moved the execution plan and not the ranking.
+
+**The intelligence layer** started from an admission: the ranking rewarded three
+things a newcomer cannot have — being followed, being interacted with, and having
+velocity — and nothing on the platform measured reach. `post_views` was the only
+impression store and the ranking never read it, so "engagement rate" was not
+computable and "underexposed" had no definition. Two snapshot tables
+(`post_reach`, `creator_reach`) are now swept hourly by `src/lib/feed-reach.ts`,
+off the request path, on the same throttled-kick idiom as the media and flag
+sweeps, with the cron running the identical function for quiet hours.
+
+The sweep is hour-locked, and that is load-bearing rather than tidy. The ranked
+feed paginates with a keyset cursor over `(score, id)`, which only works if a
+row's score cannot change while the reader scrolls. Impressions arrive by the
+dozen a minute, so a live count would drift under the cursor and serve the same
+post twice. The sweep writes at most one snapshot per row per hour and refuses to
+overwrite the hour it already wrote; a reader's own new impressions are excluded
+from the walk by the hour floor rather than by "ever", because older impressions
+are demoted by `c_seen` and not removed — a small network still has to fill a
+page.
+
+Three signals came out of it. `c_qual` is weighted engagement per impression,
+Beta-smoothed toward the feed's baseline, which is what lets a post forty people
+loved outrank a post forty thousand were merely shown. `c_seen` demotes what this
+reader was already shown, which finally works across pages instead of only within
+the page the client happened to name. And the page-local re-rank, which already
+prevented one *voice* dominating a run, now prevents one *subject* and one
+*format* doing the same — a feed could previously read as diverse by author while
+being eleven photos of the same hashtag in a row. Both new dimensions only fire
+when there is a hashtag or a non-text format, because penalising "no hashtag"
+would punish plain writing for not being tagged.
+
+**Discovery was wrong twice before it was right, and both failures were
+measured.** The first cut gave an underexposed creator's fresh post +7.0.
+`tests/feed-pin.mjs` failed, and the instrumentation showed why: a stranger's post
+with **zero engagement scored 109.72 and beat a followee's post carrying five
+likes at 109.57**. Exploration was outranking relevance outright, which is not
+fairness. The same run caught a subtler error — the subsidy was also lifting the
+reader's *own* posts, because "give this creator a first audience" makes no sense
+when the audience is the author. Gated on `c_own`.
+
+Lowered to +2.5, the feed-pin contract passed again with the test byte-identical,
+and the benchmark then said the feature did not work: cold start still NOT FOUND.
+A direct read of the score distribution explained it. Rank 25 scored 109.08 and
+rank 200 scored 108.73 — **175 ranks inside 0.35 points** — while a newcomer's
+first post scores about 105.2, needing roughly +3.6 to reach page six. And 586
+candidates in that pool are discovery-eligible, so any subsidy large enough to
+lift one of them into view lifts all 586 above the entire follow graph at once:
+twenty-three pages of content nobody has reacted to. A score subsidy is
+structurally incapable of *bounded* discovery. Too small and the newcomer is
+invisible; large enough and relevance is destroyed; there is no setting in
+between.
+
+So discovery became a reserved budget. A second bounded retrieval, reusing the
+candidate query's `FROM`/`WHERE` **verbatim**, gets five guaranteed slots on a
+25-row page (`DISCOVERY_SHARE`), least-exposed creator first, which is exposure
+fairness with a denominator instead of a lottery. Reusing the WHERE is the entire
+safety argument: it carries suspension, blocks, private accounts, the moderator's
+quarantine and this reader's negative feedback, so a second source that restated
+those rules would be a second chance to leak a private or flagged post into a
+feed. Slots start at index 2, because index 0 is the own-post guarantee's and
+index 1 belongs to the strongest relevance candidate; one voice per creator; never
+your own post, somebody you follow, or something you were already shown.
+
+It vets cheaply and hydrates only what it keeps. The first cut hydrated all
+twenty candidates to keep five, which meant 180 correlated subqueries a request to
+throw fifteen results away, and turned a 144 ms page into a 249 ms one. Splitting
+it into a two-column vetting query and a primary-key hydration of the survivors
+brought page one back to 226 ms.
+
+Two bugs the new suite caught that reasoning did not. An injected row scores far
+below the ranked window it was blended into, so page two of the keyset walk — which
+continues below the cursor — **served it a second time**. The fix is that the
+server records the impression it just caused, and the walk skips anything
+impressed in the current hour; relying on the client's reach beacon instead would
+make pagination depend on something asynchronous, capped and lossy. And the
+discovery rows had to have their `score` deleted, because `cursorFor` takes the
+lowest-scoring row on the page and a low-scoring injected row would drag the
+cursor backwards and re-serve a page the reader already read.
+
+The benchmark now reports: cold start **found on page 1 at position 3**, labelled
+"Giving @bench_newbie a first audience"; the budget holding at **5 of 155 served
+rows** with the cap respected; follow-graph share 96.7% → 94.8%; distinct authors
+45 → 48 with the top five holding 33.3% → 30.3%. The label is not decoration — a
+chip reading "New on Elsku" on a post the feed deliberately made room for would be
+a lie of omission.
+
+**Paid placement became disclosed placement.** The audit found `boostPoints`
+reading the paid boost columns straight into Trending's organic scorer, and the
+benchmark confirmed a boosted post landing at index 0 of 25 with nothing on screen
+to say so — an ad presenting itself as a recommendation. Deleting it was the
+obvious move and the wrong one: `boosted_until` has exactly **one reader in the
+entire product**, that scorer, so removing it would leave people paying for
+nothing, which is editing monetisation rather than fixing a feed. Instead the
+purchase keeps working and becomes honest — `PromotedPostStrip` labels it for the
+readers its own targeting actually matched, and `promoted` is only set where the
+boost is live. Separation is enforced the other way: the ranked For You score has
+never read a boost column, and the discovery budget refuses boosted and house-ad
+posts in SQL. The benchmark's sponsorship probe makes the point better than prose
+— `boosted: not served | identical organic: page 1 pos 3 [DISCOVERY SLOT]`. The
+paid post buys nothing organic while its unpaid twin gets the fairness slot.
+
+Verification: `tests/feed-discovery.mjs` is new, 29 checks against the live app
+and database — reach and labelling, the cap and the reserved top slots, the
+own-post guarantee coexisting with discovery, rotation (a creator who got a first
+audience does not immediately get another, asserted against `post_views` rather
+than assumed), private and flagged and suspended and blocked and "see less"
+content all unable to arrive through the second source, boost and house ad unable
+to buy a slot, boost-that-did-buy labelled, scoreless discovery rows with a cursor
+that still points at the ranked window, a four-page walk repeating nothing, and
+quality measured as a rate at 100 impressions (1.92) versus the neutral prior at
+none (0.72) for the same twenty likes. Its first version passed every safety check
+and failed every reach check, because on an empty database every post is already
+inside the organic window and there is nothing left to reserve — it now seeds a
+busy follow graph of thirty followed authors first, which is the real shape of the
+problem. `tests/intelligence.mjs` pins the new composition and the evidence gate
+on the rate. `feed-pin` is unchanged at 15/15. Full battery green on a production
+`next start`: 47 live suites, then the five port-free ones against a stopped port
+(`test:backnav:legacy` still fails 4 of 26 by design). CI gains a
+`Feed discovery suite` step.
+
+Two benchmark hygiene bugs are recorded here because both produced confident
+wrong numbers. Seeding random `(user_id, post_id)` pairs violates the likes
+primary key, so the bench silently measured a fraction of the network it claimed
+to have built — it now uses `INSERT OR IGNORE` and reads the landed counts back
+out of the tables. And a JS LCG written as `seed * 1103515245 + 12345` exceeds
+2^53 and degenerates: 25,000 draws produced 2,720 distinct pairs until it became
+`Math.imul(a, b) >>> 0` with the high bits extracted. Separately, the reach
+sweep's ten-minute throttle meant two benchmark runs measured a feed whose
+snapshot tables were empty — the bench now prints the row counts so the output
+says whether the numbers were produced with live reach data.

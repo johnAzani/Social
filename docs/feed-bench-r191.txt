@@ -1,0 +1,26 @@
+feed-bench: database before seeding {"users":0,"posts":0,"likes":0,"comments":0}
+feed-bench: interaction rows landed — likes=24830 comments=9000 reposts=3990 views=288"
+feed-bench: seeded users=301 posts=6000 likes=24830 comments=9000 follows=120 views=300
+(node:6723) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+Timings — 7 samples after 2 warmups, viewer follows 120 of 300 authors
+  For You page 1 (ranked)            200  rows=30  median    226 ms   min   208   max    247
+  For You page 2 (ranked walk)       200  rows=25  median    195 ms   min   176   max    226
+  Following page 1                   200  rows=25  median     75 ms   min    66   max     89
+  Trending (week, auto country)      200  rows=25  median     73 ms   min    65   max     86
+  Profile chronology (scoped)        200  rows=0   median     34 ms   min    32   max     41
+  Anonymous For You                  200  rows=25  median     41 ms   min    35   max     59
+
+Relevance, fairness and sponsorship
+  reach snapshots                       post_reach=219 creator_reach=192
+  cold start (0 followers, 1 fresh post)   found on page 1 at position 3 — "Giving @bench_newbie a first audience"
+  reserved discovery budget             5 of 155 served rows (cap 5/page)
+  discovery vs follow graph             94.8% of served rows are from the 120 authors already followed
+  creator diversity over 155  rows      48 distinct authors, top 5 hold 30.3% of the feed
+  paid boost on For You                  boosted: not served   |   identical organic: page 1 pos 3 [DISCOVERY SLOT]
+  paid boost on Trending                 boosted post at index 0 of 25 · labelled PROMOTED — disclosed paid placement
+
+ranked candidate window: 4912 rows scored to serve a 25-row page
+
+headline: ranked For You median 226 ms over a 4912-post ranked candidate window

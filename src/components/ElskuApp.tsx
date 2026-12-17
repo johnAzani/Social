@@ -125,7 +125,7 @@ import {
 import { INTEREST_TAXONOMY } from "@/lib/ad-taxonomy";
 import CommentsSheet from "./CommentsSheet";
 import VoiceNotePlayer from "./VoiceNotePlayer";
-import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
+import { VideoAdFrame, AudioAdFrame, ImageBannerAd, SponsoredPostStrip, PromotedPostStrip, AdImpressionPing, RewardedAdPlayer, StoryAdSlide } from "./Ads";
 import SeeMoreText from "./SeeMoreText";
 import ImageCropModal from "./ImageCropModal";
 import AdminOverview from "./AdminOverview";
@@ -5203,6 +5203,12 @@ function ElskuAppInner() {
           </>
         );
       })()}
+
+      {/* Paid-boost chrome: this post is here because its author paid to promote
+          it, and the reader is entitled to know that before judging it as a
+          recommendation. Only the feed marks `promoted`, and only where the boost
+          actually bought the placement. */}
+      {post.promoted && !post.is_ad ? <PromotedPostStrip /> : null}
 
       {/* Sponsored (house ad) chrome for ad posts, e.g. branded polls */}
       {post.is_ad && post.ad_campaign_id ? (

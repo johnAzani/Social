@@ -409,6 +409,28 @@ export function SponsoredPostStrip({ postId, campaignId }: { postId: string; cam
   );
 }
 
+/**
+ * Paid-boost chrome for a user-boosted post.
+ *
+ * Distinct from `SponsoredPostStrip` on purpose: that one is a house ad campaign
+ * (a brand's creative, served by the ad engine's auction), this one is an
+ * ordinary creator's own post that they paid to promote. Same disclosure duty,
+ * different product — and a reader who cannot tell a promoted post from an
+ * organic one is being shown an ad that claims to be a recommendation.
+ */
+export function PromotedPostStrip() {
+  return (
+    <div className="flex items-center justify-between gap-2 mb-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-2.5 py-1.5">
+      <div className="flex items-center gap-2 min-w-0">
+        <Megaphone className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+        <span className="text-[10px] font-bold uppercase tracking-wide text-sky-300/90">Promoted</span>
+        <AdLabel />
+      </div>
+      <span className="text-[9px] text-zinc-500 shrink-0">Paid boost</span>
+    </div>
+  );
+}
+
 /** Monetized impression ping for ad posts rendered in the feed. Renders nothing. */
 export function AdImpressionPing({ campaignId, postId }: { campaignId: string; postId: string }) {
   // Fires only once the sponsored post is actually in view (≥50% for 1s).

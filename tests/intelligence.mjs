@@ -257,6 +257,19 @@ console.log(`  followed 3h-old ${f1Score.toFixed(2)} > stranger newest ${s1Score
   // WEIGHTS, not on my arithmetic: s4's author is S, and V liked another of
   // S's posts, so c_interact legitimately fires here too.
   const n = (x) => Number(x || 0);
+  // r191 added two terms to this composition and each is a NAMED column on the
+  // row, so the sum below still pins the weights rather than my arithmetic:
+  //   c_qual  engagement per impression — a RATE, so it is only computed once
+  //           reach has actually been measured
+  //   c_seen  a demotion for what THIS reader was already shown, which is what
+  //           lets "see less of this" work across pages instead of only within
+  //           the page the client happened to name
+  // Discovery is deliberately NOT a term here. It was implemented as one first
+  // (+2.5 for underexposed creators) and the benchmark measured it failing: the
+  // score distribution is so compressed — rank 25 at 109.08, rank 200 at 108.73 —
+  // that no subsidy is big enough to surface a newcomer without also lifting
+  // every other underexposed post above the whole follow graph. It is a reserved
+  // retrieval budget instead, pinned by tests/feed-discovery.mjs.
   const expected =
     100 +
     3 * n(rep.c_follow) +
@@ -265,7 +278,9 @@ console.log(`  followed 3h-old ${f1Score.toFixed(2)} > stranger newest ${s1Score
     1.5 * n(rep.c_comm) +
     2 * n(rep.c_rep) +
     0.5 * Math.min(10, n(rep.c_vel)) +
-    2 * n(rep.c_dec) -
+    2 * n(rep.c_dec) +
+    n(rep.c_qual) -
+    6 * n(rep.c_seen) -
     5 * n(rep.c_penA) -
     2 * n(rep.c_penT);
   assert.ok(
@@ -273,6 +288,16 @@ console.log(`  followed 3h-old ${f1Score.toFixed(2)} > stranger newest ${s1Score
     `score must equal the documented composition (got ${rep._score}, expected ${expected})`
   );
   assert.equal(n(rep.c_rep), 1, "and the repost component must be part of that composition");
+
+  // The gate that keeps the quality term honest: a rate is only a rate once reach
+  // has been measured, so an unmeasured row sits on the neutral prior (the same
+  // value as every other unmeasured row) instead of scoring its raw engagement a
+  // second time — this fixture's single like is already credited by c_interact,
+  // c_tag and c_vel, and a fourth crediting is popularity wearing a rate's clothes.
+  assert.ok(
+    n(rep.c_imp) >= 10 || Math.abs(n(rep.c_qual) - 0.72) < 0.001,
+    `with ${n(rep.c_imp)} impressions quality must be the neutral prior, got ${rep.c_qual}`
+  );
   console.log(`  own post: "${own.why}" · stranger repost: "${rep.why}" (+2 endorsement)`);
 }
 

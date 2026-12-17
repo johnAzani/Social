@@ -4,6 +4,7 @@ import { settleWithdrawals } from "@/lib/withdrawals";
 import { sweepReversals } from "@/lib/payments/reversals";
 import { purgeExpiredFlags } from "@/lib/moderation-flags";
 import { purgeDetachedMedia } from "@/lib/media-cleanup";
+import { refreshReachSnapshots } from "@/lib/feed-reach";
 
 /**
  * Unattended settlement, for when nobody opens the app.
@@ -49,6 +50,16 @@ export async function POST(req: NextRequest) {
     // as the flag purge — the gallery sweeps on ordinary traffic, this is the
     // guarantee for the hours nobody opens theirs.
     purgeDetachedMedia().catch((err) => ({ error: String(err) })),
+    // Impression counts behind the feed's ranking. The feed sweeps on ordinary
+    // traffic and never waits on it (a missing snapshot reads as zero
+    // impressions, which opens the discovery budget rather than closing it), so
+    // what this adds is the guarantee that a quiet hour cannot leave the ranking
+    // judging engagement rate on stale reach. Calling the sweep directly rather
+    // than the kick is deliberate: the kick is throttled per isolate, and an
+    // unattended run must not be turned away because a request got there first.
+    // Same function either way, so there is no second implementation of the
+    // window or the hour guard to drift.
+    refreshReachSnapshots().catch((err) => ({ error: String(err) })),
   ]);
 
   return NextResponse.json({ ok: true, payments, withdrawals, reversals, flags, at: Date.now() });
