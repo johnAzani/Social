@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { MEDIA_KINDS, kindOfMime, surfaceLabel } from "@/lib/media-format";
+import { kickMediaSweep } from "@/lib/media-cleanup";
 
 /**
  * Everything one person has uploaded, newest first, cursor-paged.
@@ -131,6 +132,15 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
   // ── Base: whose uploads, and which of them this viewer may see at all.
   // Kept separate from the chips so the totals can describe the whole visible
   // collection while a filter narrows one page of it.
+  // Looking at your own uploads is the moment orphans matter, so it is also the
+  // moment they get collected: a replaced avatar, an expired story, a
+  // soft-deleted message — anything unreferenced for over a day. Throttled to
+  // one indexed pass per isolate per minute, awaited so the totals below cannot
+  // count files this request is about to free, and the unattended cron covers
+  // galleries nobody opens. Visitors' views kick nothing: the storage is not
+  // theirs to sweep.
+  if (isSelf) await kickMediaSweep();
+
   const baseWhere: string[] = ["m.uploader_id = ?"];
   const baseParams: (string | number)[] = [owner.id];
   if (isSelf) {

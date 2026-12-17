@@ -699,7 +699,19 @@ await check("12d the admin panel owns removal: the queue can remove the reported
   for (const kind of ["posts", "comments", "messages", "conversations", "media_assets"]) {
     assert.match(route, new RegExp(`"${kind}"`), `a reported ${kind} row must be reachable by the lever`);
   }
-  assert.match(route, /SELECT id FROM \$\{table\}/, "and it must check the row exists first");
+  // The existence check selects what each table actually has — media_assets has
+  // a storage_path and no media_url, the others the reverse — so the pin names
+  // both branches rather than one literal.
+  assert.match(
+    route,
+    /NULL as media_url, storage_path FROM media_assets WHERE id = \?/,
+    "and it must check the row exists first, media branch"
+  );
+  assert.match(
+    route,
+    /media_url, NULL as storage_path FROM \$\{table\} WHERE id = \?/,
+    "and it must check the row exists first, the other four tables"
+  );
   assert.match(route, /status: 404/, "claiming success for content that was already gone would be a lie");
   assert.match(route, /logAudit\(user\.id, "admin\.remove_content"/, "every removal attributed in the audit log");
 });

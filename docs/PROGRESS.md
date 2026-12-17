@@ -2579,3 +2579,79 @@ Full battery green on a production `next start` — 44 live suites including the
 new one, and the five port-free suites (payment, withdraw, settle, money, fcm)
 against a stopped port. `test:backnav:legacy` still fails 4 of 26 by design; it
 is the negative control against the retired back-guard.
+
+---
+
+## Deleting a post deletes its media (December 2026)
+
+> *"I deleted the post of the one that is not in use I want you to delete the
+> media along with it."*
+
+A screenshot of the Media tab, one tile badged **Not in use**, and the sentence
+above. The badge was the app confessing: nothing on Elsku references this file
+any more — the post was deleted — *and it still counts toward your storage*.
+Every deleted post, replaced avatar and expired story added a corpse to the
+pile; the gallery named them, totalled them, and kept them forever. The row in
+`media_assets` stayed, and behind it the bytes in R2 stayed with it.
+
+One rule now decides everything, and it lives in one place
+(`src/lib/media-cleanup.ts`) so no deletion path can drift from it:
+
+> a media row goes when **nothing left on Elsku references it** — no post, no
+> LIVE story, no undeleted message, no current avatar or cover, no ad campaign
+> or creative, no store product.
+
+That rule is what makes cascading safe, and the survival half is pinned as hard
+as the deletion half: a photo two posts share survives the first post's delete
+and goes with the last; the picture that is still somebody's avatar survives
+every post delete on the platform; a photo a live story is showing survives; a
+voice note sitting in a chat is untouched. Because the check runs *after* the
+post row is gone, the dying post can never vouch for its own upload. The check
+is one round trip of OR'd `EXISTS` terms, not a `UNION ALL` chain — SQLite caps
+the terms in a compound SELECT, and seven branches per probe per sweep candidate
+is exactly how you meet that cap in production (the first cut did, loudly).
+
+**Three deletion paths cascade.** The author's own `DELETE /api/posts/[id]`;
+a moderator's `remove_content` (for a post, a message, or a whole conversation —
+whose messages' media is collected before the foreign key takes the rows); and
+the week-up flag purge, because an automatic deletion is still a deletion and
+must not leave the quarantine's leftovers behind. Removing a `media_assets` row
+directly now takes its R2 bytes too, in account-deletion's exact idiom: row
+first, object second, so a failure between the two leaves an invisible orphan
+object, never a broken file for someone still referencing it.
+
+**A sweep for the orphans no event owns.** A replaced avatar, an expired story,
+a soft-deleted message — none of those is a deletion *event*, so
+`purgeDetachedMedia()` collects them: anything unreferenced and older than a
+day. The day is the point. An upload is unreferenced for the minutes between
+picking a photo and publishing the post, and a cleanup that eats a composition
+in progress is data loss with good intentions; two hours old is untouched,
+twenty-five hours old is gone. The sweep kicks off the gallery read path when
+—and only when — you are looking at your *own* storage (throttled to one indexed
+pass per isolate per minute, awaited so the totals below it cannot count files
+the request is about to free), and the unattended cron runs it for the hours
+nobody opens theirs. An expired story counts as no reference at all: a story
+that cannot render its photo is storage, not content.
+
+The gallery's tooltip no longer promises the corpse a future. It said "It still
+counts toward your storage"; it now says files like this are cleared from your
+storage automatically within a day, which is what happens.
+
+Verified by `tests/media-cascade.mjs` (20 checks): the cascade on all three
+paths against the live database; the survival half (shared photo, avatar, live
+story); the sweep at both ends of its grace day in a single gallery read; the
+gallery's totals agreeing with what is left; and source pins that one library
+owns the rule, that every deletion path calls it, that rows and bytes go
+together, and that the sweep has its unattended kick. The sweep check gives the
+throttled kick up to three windows to land, because in a full regression run an
+earlier suite may have kicked it seconds before this one arrives — proven by
+running the gallery suite immediately ahead of it and watching the retry do its
+one patient minute.
+
+Full battery green on a production `next start`: 45 live suites, then the five
+port-free ones against a stopped port. (The three media-geometry suites failed
+once mid-batch on a grown fixture database — their known rank-not-membership
+fuse, green again on a fresh one, untouched as agreed rounds ago.) Server logs
+through the run read like the feature working: `media cascade: freed 1
+unreferenced upload(s)` after every delete, `media sweep: freed 1 detached
+upload(s) past the grace day` when the clock, not a person, did it.
