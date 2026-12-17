@@ -1899,3 +1899,61 @@ the request body, a status inherits 1080×1920), and pins for the viewer, both
 composers and the migrations. 0/19 against the pre-fix code. Full battery
 green on a production `next start`, with `test:fcm`, `test:payment`,
 `test:withdraw`, `test:settle` and `test:money` re-run against a free port.
+
+## A preview of *this* photo, not a description of it (December 2026)
+
+The reserved box stopped the jump, and the dominant colour stopped the
+placeholder looking generic. What neither could do was show the photo. "Yes do
+it — add the tiny blurred thumbnail (LQIP) stored beside the asset."
+
+This is the blur-up Medium, Gatsby and Next.js use: a thumbnail so small it can
+ride along with the page itself, blurred past its own detail to fill the
+reserved box, then cross-faded out when the real image lands. **24 pixels on the
+long edge at JPEG quality 0.4** — a few hundred bytes, under a kilobyte of
+base64, against a photo a hundred times larger.
+
+It is made on the phone at pick time, from bytes the phone already holds, so
+nothing is decoded twice and the server never needs an image library. One
+canvas draw now serves both measurements: `getImageData` names the photo's
+colour, `toDataURL` exports the thumbnail. A busy photo that overshoots the
+byte budget gets one smaller retry (16px, q0.3) rather than shipping no
+placeholder at all.
+
+**The server decides what a thumbnail is.** New `src/lib/lqip.ts` is the door:
+`normalizeLqip` accepts only `data:image/(jpeg|png|webp);base64,…` under a hard
+`LQIP_MAX_CHARS` budget of 1600, and returns `""` for everything else. Not a
+general data-URL check on purpose — `data:image/svg+xml` is an image MIME that
+can carry `<script>`, and `data:text/html` in an `<img>` is a probe, not a
+thumbnail. The value is stored on `media_assets.lqip` and inherited
+**server-side** onto `posts.media_lqip`, `messages.media_lqip` and
+`stories.media_lqip`, exactly like the geometry and the wash: a client may
+*measure*, it may not *dictate* what somebody else's screen shows. `PostMedia`
+validates a third time before painting, because the ledger is not its only
+caller.
+
+**A placeholder must never become the problem.** So the hierarchy degrades
+rather than fails: thumbnail → dominant-colour wash → skeleton, and each step
+down is quiet. A thumbnail that cannot decode fires `onError`, retires, and the
+skeleton takes back over — a broken-image icon where a preview should be would
+be worse than no preview. Cross-origin photos give up their pixels to nobody
+(tainted canvas), which lands in the same place: no colour, no thumbnail,
+skeleton.
+
+Four additive `ALTER TABLE … ADD COLUMN` migrations; the feed, message and
+story queries are `SELECT … *`, so the columns travel with no query changes.
+
+Verified: `tests/lqip-blurup.mjs`, 20/20 — the validator as units (a real
+raster thumbnail passes through untouched; eleven hostile values are refused,
+SVG and HTML among them; the budget is enforced at the character, so exactly
+1600 passes and 1601 does not), the encoder degrading instead of throwing in a
+browser with no canvas export, the stage in a real DOM (the thumbnail paints
+before the photo arrives and is actually blurred, retires on decode without
+resizing, steps down to the skeleton when it cannot decode, is never painted
+from a hostile prop, and letterboxes to match a contained stage), the live
+round trips (upload stores it, hostile and oversized store empty, and a post, a
+chat message seen by the *recipient*, and a status all inherit it with nothing
+in the request body), and pins for the three surfaces, both composers and the
+migrations. 1/20 against the pre-fix code, the single pass being a vacuous
+regression guard. Full battery green on a production `next start`, with
+`test:fcm`, `test:payment`, `test:withdraw`, `test:settle` and `test:money`
+re-run against a free port.

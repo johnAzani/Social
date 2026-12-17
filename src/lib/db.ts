@@ -1137,6 +1137,14 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN media_bg_color TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN media_width INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE stories ADD COLUMN media_height INTEGER NOT NULL DEFAULT 0",
+    // The blur-up: a ~1 KB thumbnail of the photo, made on the phone at pick
+    // time and validated as a raster data URL on the way in. Inherited onto the
+    // row that displays it, like the geometry and the wash, so every surface
+    // that reads the row can paint a preview of THIS photo on first paint.
+    "ALTER TABLE media_assets ADD COLUMN lqip TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE messages ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE stories ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

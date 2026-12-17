@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { normalizeLqip } from "@/lib/lqip";
 import { getCurrentUser } from "@/lib/auth";
 import { mediaKindForMime, saveUploadedMedia } from "@/lib/media";
 import { normalizeHexColor } from "@/lib/dominant-color";
@@ -109,7 +110,8 @@ export async function POST(req: Request) {
     // A hint the client measured from bytes it already holds. It lands in a
     // style attribute, so saveUploadedMedia validates it as a hex colour.
     const bg = normalizeHexColor(form.get("bg"));
-    const asset = await saveUploadedMedia(user.id, file, purpose, { w, h, bg });
+    const lqip = normalizeLqip(form.get("lqip"));
+    const asset = await saveUploadedMedia(user.id, file, purpose, { w, h, bg, lqip });
     return NextResponse.json({ asset }, { status: 201 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Upload failed";

@@ -230,7 +230,7 @@ export default function WhatsAppChat({
    *  the strip previews real bytes and cancelling costs nothing. Send uploads
    *  each file first, then sends what the upload returned. */
   const [pendingMedia, setPendingMedia] = useState<
-    { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[]
+    { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[]
   >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
   useEffect(() => {
@@ -902,8 +902,8 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
-      const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
-      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
+      const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
+      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
       // The commit point: anything still local uploads now, in order, and only
       // then sends. A refused upload keeps its item staged — the bytes never
       // left, nothing is lost — and says why out loud.
@@ -921,6 +921,7 @@ export default function WhatsAppChat({
           fd.append("w", String(item.w || 0));
           fd.append("h", String(item.h || 0));
           fd.append("bg", item.bg || "");
+          fd.append("lqip", item.lqip || "");
           const res = await fetch("/api/media/upload", { method: "POST", body: fd });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
@@ -1003,7 +1004,7 @@ export default function WhatsAppChat({
     if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
     // Stage locally: compress + object URL, no upload. The strip shows the real
     // bytes; Send is the commit that uploads. Cancelling now costs nothing.
-    const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string }[] = [];
+    const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
     for (const raw of batch) {
       try {
         const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
@@ -1016,6 +1017,7 @@ export default function WhatsAppChat({
           w: 0,
           h: 0,
           bg: "",
+          lqip: "",
         });
       } catch {
         showToast(`Could not read ${raw.name || "a file"}`);
@@ -1023,9 +1025,12 @@ export default function WhatsAppChat({
     }
     for (const item of staged) {
       // Same measurement the post composer makes: the bubble reserves the exact
-      // box and wears the photo's own colour while the bytes are still coming.
+      // box, wears the photo's own colour, and previews the photo itself while
+      // the bytes are still coming.
       void readMediaGeometry(item.url, item.mime).then((d) => {
-        setPendingMedia((prev) => prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h, bg: d.bg } : p)));
+        setPendingMedia((prev) =>
+          prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : p))
+        );
       });
     }
     if (staged.length) {
@@ -2088,6 +2093,7 @@ export default function WhatsAppChat({
                                   width={m.media_width}
                                   height={m.media_height}
                                   bgColor={m.media_bg_color}
+                                  lqip={m.media_lqip}
                                   dataSaver={dataSaver}
                                 />
                               </div>
@@ -2100,6 +2106,7 @@ export default function WhatsAppChat({
                                   width={m.media_width}
                                   height={m.media_height}
                                   bgColor={m.media_bg_color}
+                                  lqip={m.media_lqip}
                                   dataSaver={dataSaver}
                                 />
                               </div>
