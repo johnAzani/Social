@@ -4431,31 +4431,35 @@ export default function ElskuApp() {
         showToast(data.error || "Could not publish post");
         return;
       }
+      const publishedText = composerText;
       setComposerText("");
       clearComposerMedia();
       setShowPollBuilder(false);
       setPollOptions(["", ""]);
       showToast(savedKb > 20 ? `Published! Compressed & saved ${savedKb}KB` : "Published!");
       // Carry the person to the post they just published: the sheet closes
-      // (same door as cancel), the app goes home — the view whose whole job is
-      // showing posts — and the feed load that follows lands the new post at
-      // the top. From home the effect will not re-fire, so load explicitly;
-      // from anywhere else the view change owns the load and consumes the seed.
+      // (same door as cancel) and the app lands where the post LIVES — the
+      // international standard. Facebook and Discord keep you in the group or
+      // channel you posted to; Reddit carries you to the post itself; X keeps
+      // you in context with a View link. So a post into a community lands in
+      // that community's feed (chronological, so the new post is its first
+      // row), and a global post lands on the global home, seeded to the top.
+      // A hashtag scope survives only when the post actually carries that
+      // tag — otherwise the scope would filter the post out of its own landing.
       closeComposer();
       const publishedId = String(data.id || "");
-      // Land on the GLOBAL home, as asked: clear any community or hashtag
-      // scope so the feed that loads is the whole platform's. The unscoped
-      // feed carries community posts too, so a post published into a
-      // community is still right there at the top.
-      const scopeWasGlobal = !activeCommunityId && !activeHashtag;
-      setActiveCommunityId(null);
-      setActiveHashtag(null);
+      const postedCommunity = composerCommunity || activeCommunityId || null;
+      const tag = activeHashtag;
+      const tagStillTrue = Boolean(tag) && new RegExp(`#${tag}\\b`, "i").test(publishedText);
+      const scopeUnchanged = activeCommunityId === postedCommunity && (tag === null || tagStillTrue);
+      setActiveCommunityId(postedCommunity);
+      if (tag && !tagStillTrue) setActiveHashtag(null);
       const alreadyHome = view === "home";
       if (publishedId) void landOnPublishedPost(publishedId);
-      if (alreadyHome && scopeWasGlobal) void loadFeed();
+      if (alreadyHome && scopeUnchanged) void loadFeed();
       else if (!alreadyHome) setView("home");
-      // alreadyHome with a scope just cleared: the scope change re-fires the
-      // feed effect with the unscoped closure, and that load consumes the seed.
+      // alreadyHome with the scope just moved: the scope change re-fires the
+      // feed effect with the matching closure, and that load consumes the seed.
     } catch {
       // A publish that died mid-flight must say so AND release the button:
       // a stuck "Posting…" with no error is indistinguishable from a hang.

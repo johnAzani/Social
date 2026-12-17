@@ -150,11 +150,40 @@ await check("a successful publish closes the sheet and carries the person home",
   assert.match(success, /setView\("home"\)/, "publishing must carry the person to the view whose job is showing posts");
 });
 
-await check("landing clears community and hashtag scope so home is the GLOBAL home", () => {
+await check("landing takes the person to the feed the post was published into", () => {
+  // The international standard is context-preserving: Facebook and Discord
+  // keep you in the group or channel you posted to, Reddit carries you to the
+  // post itself, X keeps you in context with a View link. A post into a
+  // community lands in that community's feed; a global post lands on the
+  // global home. A hashtag scope survives only if the post carries that tag.
   const submit = sliceOf(appSource, "const handleCreatePost");
   const success = submit.slice(submit.indexOf("showToast(savedKb"));
-  assert.match(success, /setActiveCommunityId\(null\)/, "a community scope would keep the person away from the global feed");
-  assert.match(success, /setActiveHashtag\(null\)/, "a hashtag scope could filter the very post away");
+  assert.match(success, /setActiveCommunityId\(postedCommunity\)/, "the landing must follow the post into its community, not away from it");
+  assert.match(success, /tagStillTrue/, "a hashtag scope that the post does not carry would filter the post out of its own landing");
+  assert.ok(!/setActiveCommunityId\(null\)/.test(success), "blanking the scope would strand a community post outside its own landing");
+});
+
+await check("a community post is the FIRST row of its community feed", async () => {
+  const me = makeUser("toprow");
+  const comId = `com_${Math.random().toString(36).slice(2, 8)}`;
+  const h = db();
+  try {
+    h.exec(
+      `INSERT INTO communities (id, slug, name, owner_id, created_at)
+       VALUES ('${comId}', 'toprow-${comId}', 'Top Row', '${me.id}', ${Date.now()})`
+    );
+  } finally {
+    h.close();
+  }
+  const created = await api(
+    "/api/posts",
+    { method: "POST", body: JSON.stringify({ content: "first row check", community_id: comId }) },
+    me.cookie
+  );
+  assert.equal(created.status, 201);
+  const feed = await api(`/api/feed?tab=foryou&communityId=${comId}`, {}, me.cookie);
+  const ids = (feed.data?.posts || []).map((post) => post.id);
+  assert.equal(ids[0], created.data.id, "a scoped community feed is chronological: the new post must be its first row");
 });
 
 await check("the published post is fetched as a card and seeded into the feed", () => {
