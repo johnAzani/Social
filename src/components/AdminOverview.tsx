@@ -10,7 +10,7 @@
  * here; actions live in the Console tab.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CARD, SUBTLE, ago, compact, hours, pct1, usd, BarChart, Delta, Kpi, LineChart, Section } from "./AdminUi";
+import { CARD, SUBTLE, ago, compact, hours, pct1, usd, BarChart, Delta, Kpi, LineChart, MixList, Section } from "./AdminUi";
 
 type Queue = {
   name: string;
@@ -51,6 +51,14 @@ type Overview = {
     creators: Array<{ username: string; display_name: string; earned: number; payouts: number }>;
     campaigns: Array<{ id: string; advertiser_name: string; format: string; status: string; budget_cents: number; spent_cents: number; views: number; clicks: number }>;
     countries: Array<{ code: string; users: number }>;
+    regions: Array<{ label: string; users: number }>;
+    cities: Array<{ label: string; users: number }>;
+    devices: Array<{ label: string; users: number }>;
+    browsers: Array<{ label: string; users: number }>;
+    deviceKinds: Array<{ label: string; users: number }>;
+    appModes: Array<{ label: string; users: number }>;
+    communities: Array<{ label: string; users: number }>;
+    telemetry: { users: number; precise: number; freshest: number };
   };
   audit: Array<{ id: string; actor: string; action: string; target_type: string; target_id: string; details: string; created_at: number }>;
   config: Record<string, unknown>;
@@ -265,6 +273,21 @@ export default function AdminOverview({
                   ))}
                   {data.top.countries.length === 0 && <p className={`text-[11px] ${SUBTLE}`}>No country data yet.</p>}
                 </div>
+              </div>
+              <MixList title="Regions" rows={data.top.regions} empty="No region data yet." subtle={SUBTLE} />
+              <MixList title="Cities" rows={data.top.cities} empty="No city data yet." subtle={SUBTLE} />
+              <MixList title="Devices" rows={data.top.devices} empty="No device data yet." subtle={SUBTLE} />
+              <MixList title="Browsers" rows={data.top.browsers} empty="No browser data yet." subtle={SUBTLE} />
+              <MixList title="Form factor" rows={data.top.deviceKinds} empty="No device data yet." subtle={SUBTLE} />
+              <MixList title="App mode" rows={data.top.appModes} empty="No device data yet." subtle={SUBTLE} />
+              <MixList title="Communities by members" rows={data.top.communities} empty="No communities yet." subtle={SUBTLE} />
+              <div>
+                <div className={`text-[10px] font-bold uppercase ${SUBTLE}`}>Telemetry</div>
+                <p className={`text-[11px] pt-1 ${SUBTLE}`}>
+                  {compact(data.top.telemetry.users)} device{data.top.telemetry.users === 1 ? "" : "s"} reported ·{" "}
+                  {compact(data.top.telemetry.precise)} precise-location opt-in{data.top.telemetry.precise === 1 ? "" : "s"}
+                  {data.top.telemetry.precise > 0 ? " (consent given in Settings)" : ""}
+                </p>
               </div>
             </div>
           </Section>

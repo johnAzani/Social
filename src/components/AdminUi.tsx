@@ -154,3 +154,31 @@ export function ShareBar({ label, value, total, note }: { label: string; value: 
     </div>
   );
 }
+
+/** One labelled count list — the telemetry mixes beside Top countries. */
+export function MixList({
+  title,
+  rows,
+  empty,
+  subtle,
+}: {
+  title: string;
+  rows: Array<{ label: string; users: number }>;
+  empty: string;
+  subtle: string;
+}) {
+  return (
+    <div>
+      <div className={`text-[10px] font-bold uppercase ${subtle}`}>{title}</div>
+      <div className="space-y-1 pt-1">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold truncate pr-2">{r.label}</span>
+            <span className={subtle}>{compact(r.users)}</span>
+          </div>
+        ))}
+        {rows.length === 0 && <p className={`text-[11px] ${subtle}`}>{empty}</p>}
+      </div>
+    </div>
+  );
+}
