@@ -96,5 +96,87 @@ check("manifest and service worker only promise icons that exist", () => {
   }
 });
 
-console.log(`\n${checks - failures}/${checks} favicon-contract checks passed`);
+// ── The served contract ─────────────────────────────────────────────────────
+// Everything above reads the repository. But Googlebot never sees the
+// repository — it sees what the built app answers over HTTP. A metadata export
+// can stop rendering its links, an edge can rewrite a content type, a deploy
+// can drop public/: each of those turns the logo back into the globe with
+// every file on disk still perfect. So the same rules are re-asserted against
+// a running server. Needs `npm start` (CI boots one before this suite).
+const BASE = "http://127.0.0.1:3000";
+
+let live = 0;
+const liveCheck = async (label, fn) => {
+  checks += 1;
+  try {
+    await fn();
+    live += 1;
+    console.log(`  ok  ${label}`);
+  } catch (err) {
+    failures += 1;
+    console.log(`  FAIL  ${label}\n        ${err.message}`);
+  }
+};
+
+const get = async (path) => {
+  const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { res, buf, type: String(res.headers.get("content-type") || "") };
+};
+
+await liveCheck("the built app serves the root ICO as an icon, bytes intact", async () => {
+  const { res, buf, type } = await get("/favicon.ico");
+  assert.equal(res.status, 200, `GET /favicon.ico said ${res.status}`);
+  assert.match(type, /^image\/(x-icon|vnd\.microsoft\.icon)/, `content type is ${type}`);
+  assert.equal(buf.readUInt16LE(0), 0, "served bytes are not an ICONDIR");
+  assert.equal(buf.readUInt16LE(2), 1, "served ICONDIR type must be 1");
+  const [w, h] = pngSize(buf.subarray(22));
+  assert.ok(w >= 48 && h >= 48, `served ICO image is ${w}x${h}`);
+  assert.ok(buf.equals(read("public/favicon.ico")), "served ICO differs from the file on disk");
+});
+
+await liveCheck("every linked PNG is served as image/png, byte-identical", async () => {
+  for (const path of ["/icons/icon-96.png", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-180.png"]) {
+    const { res, buf, type } = await get(path);
+    assert.equal(res.status, 200, `GET ${path} said ${res.status}`);
+    assert.match(type, /^image\/png/, `${path} content type is ${type}`);
+    assert.ok(buf.equals(read(`public${path}`)), `${path} served bytes differ from disk`);
+  }
+});
+
+await liveCheck("the served head offers the icons, the apple icon and the manifest", async () => {
+  const { res, buf } = await get("/");
+  assert.equal(res.status, 200, `GET / said ${res.status}`);
+  const html = buf.toString("utf8");
+  for (const needle of [
+    '<link rel="icon" href="/favicon.ico"',
+    '/icons/icon-96.png" sizes="96x96"',
+    '/icons/icon-512.png" sizes="512x512"',
+    'rel="apple-touch-icon" href="/icons/apple-180.png"',
+    'rel="manifest" href="/manifest.json"',
+  ]) {
+    assert.ok(html.includes(needle), `served head is missing ${needle}`);
+  }
+  assert.ok(!/href="\/icon\.png\?/.test(html), "served head offers a hashed icon URL");
+});
+
+await liveCheck("the served robots.txt leaves the icons crawlable", async () => {
+  const { res, buf } = await get("/robots.txt");
+  assert.equal(res.status, 200, `GET /robots.txt said ${res.status}`);
+  const text = buf.toString("utf8");
+  assert.ok(!/disallow:[^\n]*\/icons/i.test(text), "served robots disallows /icons");
+  assert.ok(!/disallow:[^\n]*favicon/i.test(text), "served robots disallows the favicon");
+});
+
+await liveCheck("the served home page states its logo to machines", async () => {
+  const { buf } = await get("/");
+  const html = buf.toString("utf8");
+  assert.ok(html.includes('type="application/ld+json"'), "no JSON-LD in the served head");
+  assert.ok(
+    html.includes('"logo":"https://elsku.com/icons/icon-512.png"'),
+    "the Organization block must state the logo URL — it feeds knowledge panels"
+  );
+});
+
+console.log(`\n${checks - failures}/${checks} favicon-contract checks passed (${live} against the served app)`);
 if (failures > 0) process.exit(1);

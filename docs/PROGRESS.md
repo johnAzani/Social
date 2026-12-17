@@ -1957,3 +1957,44 @@ migrations. 1/20 against the pre-fix code, the single pass being a vacuous
 regression guard. Full battery green on a production `next start`, with
 `test:fcm`, `test:payment`, `test:withdraw`, `test:settle` and `test:money`
 re-run against a free port.
+
+## The globe beside the result (December 2026)
+
+A phone screenshot of a Google search for `elsku.com`: the title right, the
+description right, "You visit often", even an AI Overview quoting the site —
+and beside all of it, Google's generic globe where the heart-bubble should be.
+"The logo is still not set."
+
+It was set. That was the uncomfortable finding. The logo art exists (a white
+heart-bubble on Elsku green), the files are valid square PNGs at 96/192/512
+plus an apple touch icon, `public/favicon.ico` is a real ICONDIR wrapping a
+96px PNG, the metadata links all of them at stable hash-free URLs, robots
+leaves every icon path crawlable, and the home page ships Organization
+JSON-LD naming the logo. The catch is *when*: that whole contract reached
+production in the deploy of the blur-up round — the same morning as the
+screenshot. Google updates the favicon beside a result only when it re-crawls
+the home page and the favicon URL, a cycle of days to weeks on a site this
+size. The globe was not a defect; it was a cache older than the fix.
+
+What was genuinely missing was proof of the last mile. The favicon suite read
+the repository — source, files on disk — but Googlebot never sees the
+repository. A metadata export can stop rendering its links, an edge can
+rewrite a content type, a deploy can drop `public/`, and every file on disk
+could stay perfect while the served contract rotted into the globe. So the
+suite gained five checks that talk to a running server over HTTP: the root ICO
+answers 200 as `image/x-icon` with ICONDIR magic and byte-identical to disk;
+every linked PNG answers 200 as `image/png`, byte for byte the file on disk;
+the served head actually contains the icon links, the apple-touch-icon and the
+manifest link; the served robots.txt still allows the icons; and the served
+page still states its logo in JSON-LD. 11/11, five of them against the served
+app. There was no red behaviour to fix this round, and pretending otherwise
+would have shipped theatre: the checks are guards on a contract whose failure
+mode is silent and owned by a crawler.
+
+The operational half went into `docs/SEO-STATUS.md`: the offer is ours, the
+clock is Google's. Request indexing in Search Console is the only nudge that
+exists; a Cloudflare challenge on verified bots is the one edge setting that
+can make the globe permanent, and it is a dashboard check because the sandbox
+cannot probe the edge; and the rule that matters most — never "fix" a lingering
+globe by changing the icon URL, because a new URL joins the back of the same
+crawl queue and throws away the old one's progress.

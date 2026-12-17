@@ -62,3 +62,34 @@ until verifiably closed.
 - Google discovered `https://elsku.com/` partly via a referring page on
   `whatif-youknew.com` (owner-related site). Backlinks like this raise the
   rank ceiling — keep that link alive and add more where honest.
+
+## The favicon in search results: the offer is ours, the clock is Google's
+
+The full favicon contract (root `.ico`, stable `link rel="icon"` URLs at
+96/192/512, apple-touch-icon, manifest, crawlable robots, Organization JSON-LD
+with the logo) went live with the deploy of 2026-12-17. Before that, root
+probes 404'd and Google had nothing to show but its generic globe.
+
+What the globe in a screenshot does **not** mean, after that date: it does not
+mean the offer is broken. Google refreshes the favicon beside a result only
+when Googlebot re-crawls *both* the home page and the favicon URL, and for a
+site of this size that cycle is days to weeks. There is no favicon-refresh
+API, and the owner's own visits ("You visit often") do not hurry the crawler.
+
+Operational checklist when someone reports "the logo is not set":
+
+1. `npm start`, then `npm run test:favicon` — 11 checks, five of them against
+   the served app over HTTP (status, content type, byte-identity with disk,
+   the links actually present in the served head, robots, JSON-LD logo). If
+   those pass, the offer is correct and the remaining wait is Google's.
+2. Search Console → URL Inspection → `https://elsku.com/` → **Request
+   indexing**. That triggers a home-page re-crawl; the favicon refresh rides
+   along with it. This is the only legitimate nudge.
+3. Cloudflare dashboard → Security → Bots: confirm verified bots are not being
+   challenged. Googlebot-Image is the agent that fetches favicons; if the edge
+   challenges it, the crawl never succeeds and the globe is permanent. The
+   sandbox cannot probe the edge (egress allowlist), so this one is a
+   dashboard check, not a code check.
+4. **Never** "fix" a lingering globe by changing the icon URL. A new URL joins
+   the back of the same crawl queue and discards whatever progress the old one
+   had made. Stable URLs are the entire point of the contract.
