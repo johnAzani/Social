@@ -103,6 +103,8 @@ export interface Post {
   media_height?: number;
   /** The photo's dominant colour, measured at upload: the placeholder palette. */
   media_bg_color?: string;
+  /** A ~1 KB blurred thumbnail of the photo, shown until it decodes. */
+  media_lqip?: string;
   created_at: number;
   like_count: number;
   comment_count: number;
@@ -161,6 +163,8 @@ export interface Story {
   /** Reserved viewer geometry, inherited from the asset at upload. */
   media_width?: number;
   media_height?: number;
+  /** A ~1 KB blurred thumbnail, so the viewer previews the status on open. */
+  media_lqip?: string;
   view_count: number;
   expires_at: number;
   created_at: number;
@@ -230,6 +234,8 @@ export interface Message {
   media_width?: number;
   media_height?: number;
   media_bg_color?: string;
+  /** A ~1 KB blurred thumbnail, shown in the bubble until the photo decodes. */
+  media_lqip?: string;
   reply_to_id?: string | null;
   reply_to_content?: string | null;
   reply_to_sender?: string | null;

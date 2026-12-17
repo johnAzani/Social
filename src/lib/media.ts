@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeLqip } from "./lqip";
 import { normalizeHexColor } from "./dominant-color";
 import { getCloudflareBindings, getDb, newId } from "./db";
 import { durationBreach, durationUnreadableMessage } from "./ad-policy";
@@ -93,7 +94,7 @@ export async function saveUploadedMedia(
   uploaderId: string,
   file: File,
   purpose: string = "",
-  dims: { w: number; h: number; bg?: string } = { w: 0, h: 0, bg: "" }
+  dims: { w: number; h: number; bg?: string; lqip?: string } = { w: 0, h: 0, bg: "", lqip: "" }
 ) {
   const spec = ALLOWED_TYPES[file.type];
   if (!spec) {
@@ -153,8 +154,8 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, lqip, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
@@ -173,6 +174,10 @@ export async function saveUploadedMedia(
     // attribute on somebody else's screen: anything that is not a hex colour is
     // dropped, and the neutral skeleton takes over.
     normalizeHexColor(dims.bg),
+    // Validated at the door and again here: a thumbnail is a data URL headed
+    // for an <img src>, so anything that is not a small raster image is stored
+    // as empty and the wash / skeleton takes over.
+    normalizeLqip(dims.lqip),
     Date.now()
   );
 
@@ -188,5 +193,7 @@ export async function saveUploadedMedia(
     height: Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
     /** The dominant colour, or "" when it was not measured or not a hex. */
     bgColor: normalizeHexColor(dims.bg),
+    /** The blur-up thumbnail, or "" when it was not made or not accepted. */
+    lqip: normalizeLqip(dims.lqip),
   };
 }

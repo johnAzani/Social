@@ -18,6 +18,7 @@
 
 import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
+import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
 
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
@@ -89,33 +90,60 @@ export function readMediaDimensions(url: string, mime: string): Promise<{ w: num
 export async function readMediaGeometry(
   url: string,
   mime: string
-): Promise<{ w: number; h: number; bg: string }> {
+): Promise<{ w: number; h: number; bg: string; lqip: string }> {
   const { w, h } = await readMediaDimensions(url, mime);
-  if (!mime.startsWith("image/") || !w || !h) return { w, h, bg: "" };
+  if (!mime.startsWith("image/") || !w || !h) return { w, h, bg: "", lqip: "" };
   try {
-    if (typeof document === "undefined") return { w, h, bg: "" };
-    // 24px on the long edge is plenty to name a photo's colour and cheap enough
-    // to draw on a phone mid-scroll.
-    const SAMPLE = 24;
-    const scale = Math.min(SAMPLE / w, SAMPLE / h, 1);
-    const cw = Math.max(1, Math.round(w * scale));
-    const ch = Math.max(1, Math.round(h * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = cw;
-    canvas.height = ch;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return { w, h, bg: "" };
+    if (typeof document === "undefined") return { w, h, bg: "", lqip: "" };
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
       img.onerror = () => reject(new Error("image did not load"));
       img.src = url;
     });
-    ctx.drawImage(img, 0, 0, cw, ch);
-    const shot = ctx.getImageData(0, 0, cw, ch);
-    return { w, h, bg: normalizeHexColor(dominantColorHex(shot.data, cw, ch)) };
+
+    // One draw serves both measurements: the pixels name the photo's colour,
+    // and the same canvas exports the blur-up thumbnail. 24px on the long edge
+    // is plenty for either and cheap enough to draw on a phone mid-scroll.
+    const attempt = (edge: number, quality: number) => {
+      const scale = Math.min(edge / w, edge / h, 1);
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return { bg: "", lqip: "" };
+      ctx.drawImage(img, 0, 0, cw, ch);
+      let bg = "";
+      let lqip = "";
+      try {
+        // A cross-origin photo gives up its pixels to nobody (tainted canvas):
+        // no colour, and no thumbnail either — the skeleton takes over.
+        const shot = ctx.getImageData(0, 0, cw, ch);
+        bg = normalizeHexColor(dominantColorHex(shot.data, cw, ch));
+      } catch {
+        /* no pixels, no wash */
+      }
+      try {
+        lqip = normalizeLqip(canvas.toDataURL("image/jpeg", quality));
+      } catch {
+        /* no encoder — jsdom, or a WebView without canvas export */
+      }
+      return { bg, lqip };
+    };
+
+    let { bg, lqip } = attempt(LQIP_EDGE, 0.4);
+    if (!lqip) {
+      // A busy photo can overshoot the byte budget at 24px. One smaller retry
+      // is cheaper than shipping no placeholder at all.
+      const retry = attempt(16, 0.3);
+      lqip = retry.lqip;
+      bg = bg || retry.bg;
+    }
+    return { w, h, bg, lqip };
   } catch {
-    return { w, h, bg: "" };
+    return { w, h, bg: "", lqip: "" };
   }
 }
 
@@ -129,6 +157,7 @@ export function PostMedia({
   height,
   dataSaver = false,
   bgColor = "",
+  lqip = "",
   fit = "cover",
   fallbackRatio,
   stageClassName,
@@ -149,6 +178,14 @@ export function PostMedia({
    * lands in a style attribute, so anything that is not a hex is dropped.
    */
   bgColor?: string;
+  /**
+   * A tiny blurred thumbnail of this very photo, measured at pick time and
+   * stored on the asset. Shown inside the reserved box until the real image
+   * decodes, so the placeholder is a preview OF the photo rather than a
+   * description of it. Validated here as well as at the door: it ends up in an
+   * `<img src>` on somebody else's screen.
+   */
+  lqip?: string;
   /** "cover" fills the reserved box (feed, chat); "contain" never crops (viewer). */
   fit?: "cover" | "contain";
   /** Reserve this ratio when the ledger has no dimensions (9:16 for statuses). */
@@ -163,6 +200,9 @@ export function PostMedia({
   audioFrame?: React.ReactNode;
 }) {
   const [loaded, setLoaded] = useState(false);
+  // A thumbnail that cannot decode must step down quietly, not sit there
+  // broken: the skeleton takes back over and nothing else changes.
+  const [lqipFailed, setLqipFailed] = useState(false);
   const isImage = mime.startsWith("image/");
   const isVideo = mime.startsWith("video/");
   const isAudio = mime.startsWith("audio/");
@@ -172,6 +212,7 @@ export function PostMedia({
   }
 
   const wash = normalizeHexColor(bgColor);
+  const blur = lqipFailed ? "" : normalizeLqip(lqip);
   const contained = fit === "contain";
   const ratio = mediaAspectRatio(
     width,
@@ -195,28 +236,43 @@ export function PostMedia({
         data-post-media
         data-media-loaded={loaded ? "true" : "false"}
         data-media-wash={wash ? "true" : "false"}
+        data-media-lqip={blur ? "true" : "false"}
         style={{ aspectRatio: String(ratio), ...(wash ? { backgroundColor: wash } : null) }}
         className={stageClassName ?? "relative w-full overflow-hidden bg-zinc-900/70"}
       >
-        {!loaded && (
-          // The promise that this post is not text-only: a box in the exact
-          // shape the media will fill, so nothing moves when it lands. When we
-          // measured the photo's colour it wears that instead of slate — the
-          // placeholder is the palette of what is coming, not a generic grey.
-          <div
-            data-media-skeleton
-            aria-hidden="true"
-            className={`absolute inset-0 animate-pulse flex items-center justify-center ${
-              wash ? "bg-black/10" : "bg-zinc-800/70"
-            }`}
-          >
-            {!wash && (
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                {isVideo ? "video" : "image"}
-              </span>
-            )}
-          </div>
-        )}
+        {!loaded &&
+          (blur ? (
+            // The photo itself, at 24 pixels and blurred past its own detail:
+            // the shape, the palette AND the subject, arriving in the first
+            // paint instead of after a hundred-kilobyte download. Scaled up a
+            // touch so the blur has no transparent edge to show.
+            <img
+              data-lqip-layer
+              src={blur}
+              alt=""
+              aria-hidden="true"
+              onError={() => setLqipFailed(true)}
+              className={`absolute inset-0 h-full w-full ${fitClass}`}
+              style={{ filter: "blur(12px)", transform: "scale(1.08)" }}
+            />
+          ) : (
+            // The promise that this post is not text-only: a box in the exact
+            // shape the media will fill, so nothing moves when it lands. When
+            // we measured the photo's colour it wears that instead of slate.
+            <div
+              data-media-skeleton
+              aria-hidden="true"
+              className={`absolute inset-0 animate-pulse flex items-center justify-center ${
+                wash ? "bg-black/10" : "bg-zinc-800/70"
+              }`}
+            >
+              {!wash && (
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {isVideo ? "video" : "image"}
+                </span>
+              )}
+            </div>
+          ))}
         {isImage ? (
           <img
             src={url}

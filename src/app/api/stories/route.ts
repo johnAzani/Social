@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { normalizeLqip } from "@/lib/lqip";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
@@ -51,19 +52,21 @@ export async function POST(req: Request) {
   // every other surface: 0×0 means the viewer falls back to 9:16.
   let mediaWidth = 0;
   let mediaHeight = 0;
+  let mediaLqip = "";
   const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
   if (assetId) {
-    const dims = await db.get<{ width?: number; height?: number }>(
-      "SELECT width, height FROM media_assets WHERE id = ?",
+    const dims = await db.get<{ width?: number; height?: number; lqip?: string }>(
+      "SELECT width, height, lqip FROM media_assets WHERE id = ?",
       assetId
     );
     mediaWidth = Number(dims?.width || 0);
     mediaHeight = Number(dims?.height || 0);
+    mediaLqip = normalizeLqip(dims?.lqip);
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -72,6 +75,7 @@ export async function POST(req: Request) {
     bgColor,
     mediaWidth,
     mediaHeight,
+    mediaLqip,
     expiresAt,
     now
   );

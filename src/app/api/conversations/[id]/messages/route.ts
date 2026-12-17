@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { normalizeLqip } from "@/lib/lqip";
 import { normalizeHexColor } from "@/lib/dominant-color";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
@@ -235,22 +236,24 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   let mediaWidth = 0;
   let mediaHeight = 0;
   let mediaBgColor = "";
+  let mediaLqip = "";
   const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
   if (assetId) {
-    const dims = await db.get<{ width?: number; height?: number; bg_color?: string }>(
-      "SELECT width, height, bg_color FROM media_assets WHERE id = ?",
+    const dims = await db.get<{ width?: number; height?: number; bg_color?: string; lqip?: string }>(
+      "SELECT width, height, bg_color, lqip FROM media_assets WHERE id = ?",
       assetId
     );
     mediaWidth = Number(dims?.width || 0);
     mediaHeight = Number(dims?.height || 0);
     mediaBgColor = normalizeHexColor(dims?.bg_color);
+    mediaLqip = normalizeLqip(dims?.lqip);
   }
 
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, media_width, media_height, media_bg_color, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, media_width, media_height, media_bg_color, media_lqip, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
     mid,
     id,
     user.id,
@@ -260,6 +263,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mediaWidth,
     mediaHeight,
     mediaBgColor,
+    mediaLqip,
     replyToId,
     isForwarded,
     viewOnce,

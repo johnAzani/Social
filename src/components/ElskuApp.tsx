@@ -928,6 +928,8 @@ export default function ElskuApp() {
     h: number;
     /** The photo's dominant colour, measured from the staged bytes. */
     bg: string;
+    /** A ~1 KB blurred thumbnail of the same bytes: the blur-up placeholder. */
+    lqip: string;
   } | null>(null);
   /** An upload refused at Post time (admin gate, size cap). Said inside the
    *  sheet, in red, keeping text and preview — never a silent close. */
@@ -4212,11 +4214,12 @@ export default function ElskuApp() {
     if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
     setComposerUploadError("");
     const stagedUrl = URL.createObjectURL(file);
-    // Dimensions AND the dominant colour, from bytes the phone already holds,
-    // so the upload carries them into the ledger: every future feed reserves
-    // the exact box and paints the placeholder in the photo's own palette.
+    // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
+    // phone already holds, so the upload carries all three into the ledger:
+    // every future feed reserves the exact box, wears the photo's palette, and
+    // previews the photo itself while it is still downloading.
     void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
-      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h, bg: d.bg } : m));
+      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : m));
     });
     setComposerMedia({
       url: stagedUrl,
@@ -4229,6 +4232,7 @@ export default function ElskuApp() {
       w: 0,
       h: 0,
       bg: "",
+      lqip: "",
     });
   };
 
@@ -4340,7 +4344,7 @@ export default function ElskuApp() {
     const blobSize = voicePreview?.blob.size || 0;
     const asset = await uploadVoicePreview();
     if (asset) {
-      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "" });
+      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "", lqip: "" });
       showToast("Voice note attached 🎤");
     }
   };
@@ -4405,6 +4409,7 @@ export default function ElskuApp() {
         fd.append("w", String(composerMedia.w || 0));
         fd.append("h", String(composerMedia.h || 0));
         fd.append("bg", composerMedia.bg || "");
+        fd.append("lqip", composerMedia.lqip || "");
         try {
           const up = await fetch("/api/media/upload", { method: "POST", body: fd });
           const ud = await up.json().catch(() => ({}));
@@ -4990,6 +4995,7 @@ export default function ElskuApp() {
             width={post.media_width}
             height={post.media_height}
             bgColor={post.media_bg_color}
+            lqip={post.media_lqip}
             dataSaver={dataSaver}
             imageAddon={post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
             videoFrame={(vp) => <VideoAdFrame postId={post.id} videoProps={vp} />}
@@ -9392,6 +9398,7 @@ export default function ElskuApp() {
                       width={activeStory.media_width}
                       height={activeStory.media_height}
                       bgColor={activeStory.bg_color}
+                      lqip={activeStory.media_lqip}
                       fit="contain"
                       fallbackRatio={STORY_RATIO_FALLBACK}
                       stageClassName="relative w-full max-h-full overflow-hidden rounded-2xl"
