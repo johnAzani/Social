@@ -2305,3 +2305,67 @@ suffix drifts out of that pattern (its GLOB requires a trailing digit) and
 becomes permanent litter. And those three media suites should get the same
 membership-not-rank treatment in their own round, before the fixture database
 shortens their fuse too.
+
+## A moderation power was wearing a member's clothes (December 2026)
+
+A handset screenshot of the post menu on somebody else's post — Copy link, View
+@…, **Delete post**, Tip creator, See less like this, Report — with the question
+that matters: *"Why am I seeing delete post for a post that is not my own?"*
+
+The permission gate was never wrong. `canDo` is default-deny (`me.role ===
+"admin"` or an explicit entry in the server-resolved grant list, and the grant
+list starts `null`), and `DELETE /api/posts/[id]` 403s the same way server-side:
+`if (post.author_id !== user.id && !can(await effectivePermissions(user),
+"reports.act"))`. So the row was authorised — the signed-in account holds
+`reports.act`, the Trust & Safety capability that resolves reports and removes
+content. What was wrong is that the client never said so.
+
+One row served both acts:
+
+```
+me?.id === post.author_id || canDo("reports.act")  →  label: "Delete post"
+```
+
+The author's housekeeping and a moderator's removal of another person's speech —
+the same label, the same trash icon, the same destructive tone, sitting between
+"View @…" and "Tip creator ($)" as if they were siblings. Two consequences: a
+moderator can remove somebody's content without the screen ever telling them
+that is what they are doing; and a member who holds a staff grant they forgot
+about (or never knew they had) sees what reads exactly like a bug, and loses
+trust in the menu either way. The confirmation dialogue added in the safety
+round made it *slightly* better and no clearer: "Delete this post? It disappears
+for everyone…" is true of both acts and distinguishes neither.
+
+So the two acts are now two rows, in two places, asking two questions:
+
+- **your own post** keeps the ordinary row, plain "Delete post", in the same
+  place it always was — it is post management and belongs with your actions;
+- **somebody else's post, and only with `reports.act`**, renders under a new
+  **Moderation** fence — a small headed group at the *bottom* of the sheet,
+  below the member rows — labelled **"Remove post as moderator"** with a shield
+  icon instead of a trash can;
+- and the confirmation now asks the question that is actually being answered.
+  Own post: *"Delete this post?"* Other people's: *"Remove @x's post?"* with the
+  body saying you are removing it **as a moderator, not as its author**, and
+  that the removal is recorded against your account in the audit log — which it
+  is, and has been, since the route started calling `logAudit`.
+
+`ActionSheet` grew one optional field, `group`, to carry the fence: consecutive
+items sharing a group render under one header inside a `role="group"` labelled
+by it, ungrouped items render headless exactly as before, and rows stay
+`role="menuitem"` either way. It is additive by design — the three menus that do
+not use groups are byte-identical in behaviour, which the 15/15 action-sheet
+contract and the 5/5 overlay sweep confirm.
+
+Verified: four new checks in `tests/confirm-safety.mjs` (41/41, from 37) pin the
+fence in a real DOM — the header renders, rows stay menu items, and the header
+follows the member rows rather than preceding them — plus source pins that the
+moderation row is grouped and says "moderator", that the own-post row keeps the
+plain label and carries **no** group, and that `handleDeletePost`'s dialogue
+branches on whose post it is and names the moderation act. Full battery green on
+a production `next start` — 43 suites — and the five money suites against a free
+port.
+
+If the row should not appear for a particular account at all, that is a grant
+decision rather than a code one: Admin → People can revoke `reports.act` from
+anyone, including the owner's own secondary accounts.

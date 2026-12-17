@@ -592,5 +592,89 @@ await check("11  the sheet rises, and reduced-motion gets no ride", async () => 
   assert.ok(/prefers-reduced-motion/.test(css), "globals.css must still carry the reduced-motion kill switch");
 });
 
+// ── 12. A moderation power never wears a member's clothes ───────────────────
+//
+// "Why am I seeing delete post for a post that is not my own?" — because the
+// signed-in account holds `reports.act`, the Trust & Safety capability, and the
+// post menu rendered that power as an ORDINARY row labelled exactly like the
+// author's own delete, sitting between "View profile" and "Tip creator". The
+// permission gate was never wrong (the server 403s without reports.act, and
+// canDo is default-deny); what was wrong is that nothing on screen said the row
+// was a moderation act on someone else's content rather than management of your
+// own. A member-shaped label on a moderator-shaped action is how content gets
+// removed by someone who did not know they were moderating.
+const sheetForGroups = async (items) => {
+  await closeView();
+  currentView = await dom.mount(
+    React.createElement(
+      (await import("../src/components/ActionSheet.tsx")).ActionSheet,
+      { open: true, onClose: () => {}, label: "Post options", title: "Post options", items }
+    )
+  );
+  await dom.flush();
+};
+
+await check("12  ActionSheet renders group headers, and grouped rows stay menu items", async () => {
+  await sheetForGroups([
+    { id: "copy", label: "Copy link", onSelect: () => {} },
+    { id: "delete", label: "Remove post as moderator", tone: "destructive", group: "Moderation", onSelect: () => {} },
+  ]);
+  const header = doc().querySelector("[data-sheet-group]");
+  assert.ok(header, "no [data-sheet-group] header rendered for a grouped item");
+  assert.match(header.textContent || "", /Moderation/, "the header must name the group");
+  const rows = [...doc().querySelectorAll("[data-sheet-item]")];
+  assert.equal(rows.length, 2, "grouping must not drop rows");
+  for (const row of rows) assert.equal(row.getAttribute("role"), "menuitem", "grouped rows are still menu items");
+  // The member rows come first; the moderator rows are fenced off below them.
+  const memberRow = rows.find((r) => /Copy link/.test(r.textContent || ""));
+  const modRow = rows.find((r) => /moderator/i.test(r.textContent || ""));
+  assert.ok(
+    memberRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING,
+    "the Moderation header must come AFTER the member rows, not before them"
+  );
+  assert.ok(modRow, "the grouped row must render");
+  await closeView();
+});
+
+await check("12b on somebody else's post the delete row is fenced off and says who is acting", async () => {
+  const at = appSrc.indexOf('id: "delete"');
+  assert.ok(at >= 0, "the post menu's delete row is gone");
+  const window_ = appSrc.slice(at - 400, at + 700);
+  assert.match(window_, /me\?\.id !== post\.author_id|reports\.act/, "it must live in the not-your-post / staff branch");
+  assert.match(
+    appSrc,
+    /group: "Moderation"/,
+    "the moderation delete must be fenced under its own group, not mixed into the member rows"
+  );
+  assert.match(
+    appSrc,
+    /as moderator/i,
+    "its label must say a moderator is acting — 'Delete post' on someone else's post reads as a bug"
+  );
+});
+
+await check("12c your own delete stays an ordinary row with the plain label", async () => {
+  // The author's own delete is not a moderation act and must not be dressed as
+  // one: same label, same place, no group header between them and Copy link.
+  const own = /me\?\.id === post\.author_id[^)]{0,400}?label: "Delete post"/s.exec(appSrc);
+  assert.ok(own, "the author's own row must keep the plain 'Delete post' label");
+  assert.ok(
+    !/label: "Delete post"[^}]{0,200}group:/.test(appSrc),
+    "the own-post row must not carry a Moderation group — it is not moderation"
+  );
+});
+
+await check("12d the confirmation says you are removing somebody else's post, as staff", async () => {
+  const body = fnBody(appSrc, "handleDeletePost");
+  assert.ok(body, "handleDeletePost not found");
+  assert.match(body, /confirm\(\s*\{/, "it must still ask first");
+  assert.match(
+    body,
+    /moderat/i,
+    "removing somebody else's post must say so in the dialogue — a moderator who does not know they are moderating removes the wrong post"
+  );
+  assert.match(body, /author_id|mine|isMine|post\.author/, "and the dialogue must branch on whose post it is");
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

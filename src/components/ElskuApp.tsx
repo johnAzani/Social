@@ -53,6 +53,7 @@ import {
   Landmark,
   History,
   Zap,
+  ShieldAlert,
   ShieldCheck,
   PiggyBank,
   Pencil,
@@ -4638,24 +4639,34 @@ function ElskuAppInner() {
     }
   };
 
-  const handleDeletePost = async (postId: string) => {
+  const handleDeletePost = async (post: Post) => {
     // Irreversible — the post goes, and its comments and media with it — so it
     // asks in the app's own sheet. It used to fire on the first tap of the menu.
+    //
+    // And the question is not the same question in the two cases, so it is not
+    // asked in the same words. Deleting your own post is housekeeping; removing
+    // somebody else's is an exercise of staff power over another person's
+    // speech, it is attributed to you in the audit log, and a dialogue that
+    // does not say so is a dialogue that lets a moderator act without knowing
+    // they are moderating.
+    const mine = Boolean(me && me.id === post.author_id);
     const ok = await confirm({
-      title: "Delete this post?",
-      body: "It disappears for everyone who can see it, along with its comments and media. This cannot be undone.",
-      confirmLabel: "Delete",
-      cancelLabel: "Keep it",
+      title: mine ? "Delete this post?" : `Remove @${post.author_username}'s post?`,
+      body: mine
+        ? "It disappears for everyone who can see it, along with its comments and media. This cannot be undone."
+        : "You are removing this as a moderator, not as its author. The removal is recorded against your account in the audit log. This cannot be undone.",
+      confirmLabel: mine ? "Delete" : "Remove post",
+      cancelLabel: mine ? "Keep it" : "Leave it up",
       tone: "danger",
-      icon: <Trash2 className="w-5 h-5" />,
+      icon: mine ? <Trash2 className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />,
     });
     if (!ok) return;
     try {
-      const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
+      const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
       if (res.ok) {
-        showToast("Post deleted");
-        setPosts((prev) => prev.filter((p) => p.id !== postId));
-        setProfilePosts((prev) => prev.filter((p) => p.id !== postId));
+        showToast(mine ? "Post deleted" : `Removed @${post.author_username}'s post`);
+        setPosts((prev) => prev.filter((p) => p.id !== post.id));
+        setProfilePosts((prev) => prev.filter((p) => p.id !== post.id));
       } else {
         showToast("Could not delete the post");
       }
@@ -4915,14 +4926,37 @@ function ElskuAppInner() {
                 icon: <UserIcon className="w-5 h-5" />,
                 onSelect: () => openProfile(post.author_username),
               },
-              ...(me?.id === post.author_id || canDo("reports.act")
+              // Your own post: an ordinary author control, plain label, no
+              // fence — it sits with your other actions because it IS one.
+              ...(me?.id === post.author_id
                 ? [
                     {
                       id: "delete",
                       label: "Delete post",
                       tone: "destructive" as const,
                       icon: <Trash2 className="w-5 h-5" />,
-                      onSelect: () => handleDeletePost(post.id),
+                      onSelect: () => handleDeletePost(post),
+                    },
+                  ]
+                : []),
+              // Somebody else's post, and ONLY with reports.act: this is a
+              // MODERATION act, not post management, so it is fenced under its
+              // own header and labelled with who is doing it. It used to be one
+              // row shared with the author's own delete — same label, same
+              // tone, sitting between "View @…" and "Tip creator" — which is
+              // exactly how a moderator removes somebody's content without
+              // realising that is what they are doing. The server enforces the
+              // same capability (403 without reports.act); this makes the
+              // client stop pretending the two acts are the same shape.
+              ...(me?.id !== post.author_id && canDo("reports.act")
+                ? [
+                    {
+                      id: "delete",
+                      label: "Remove post as moderator",
+                      tone: "destructive" as const,
+                      group: "Moderation",
+                      icon: <ShieldAlert className="w-5 h-5" />,
+                      onSelect: () => handleDeletePost(post),
                     },
                   ]
                 : []),
