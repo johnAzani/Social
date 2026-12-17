@@ -1713,11 +1713,17 @@ Three moves, in the order a thumb experiences them:
   whole job is showing posts. From home the view-change effect will not
   re-fire, so the publish loads the feed explicitly; from anywhere else the
   view change owns the load. Exactly one load either way.
-- **The landing is the GLOBAL home.** Any community or hashtag scope is
-  cleared on the way, because the person who just published asked to see the
-  post in their home feed, not in the room it went into. The unscoped feed
-  carries community posts too, so nothing is hidden by the move — pinned by a
-  live check that posts a community post and finds it in `?tab=foryou`.
+- **The landing is where the post LIVES — the international standard.** The
+  question went back and forth (stay in the community? jump to global home?)
+  until it was asked what the world's apps actually do, and they preserve
+  context: Facebook and Discord keep you in the group or channel you posted
+  to, Reddit carries you to the post itself, X keeps you in context with a
+  View link. So a post into a community lands in that community's feed —
+  chronological, which makes the new post its first row — and a global post
+  lands on the global home, seeded to the top. A hashtag scope survives only
+  when the post actually carries that tag, because a scope the post does not
+  match would filter it out of its own landing. Pinned twice: the wiring, and
+  a live check that a community post is row one of its community feed.
 - **The published post is what the eye lands on.** The client fetches the new
   post as a feed-shaped card (`GET /api/posts/:id` — the same shape the feed
   returns, privacy included, so the landing can never leak) and hands it to
