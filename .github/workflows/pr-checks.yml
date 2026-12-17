@@ -341,6 +341,14 @@ jobs:
       - name: Feed discovery suite
         run: npm run test:feed-discovery
 
+      # A post's declared type must match its media and the server decides: a
+      # photo filed as a Short would render in the Shorts tab as a player with
+      # nothing to play. Refusal matrix, server-read MIME, the poll carve-out,
+      # and source pins for the composer's per-intent pickers and visible
+      # refusal.
+      - name: Post media integrity suite
+        run: npm run test:post-media-integrity
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

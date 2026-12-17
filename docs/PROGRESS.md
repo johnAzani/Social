@@ -2945,3 +2945,73 @@ out of the tables. And a JS LCG written as `seed * 1103515245 + 12345` exceeds
 sweep's ten-minute throttle meant two benchmark runs measured a feed whose
 snapshot tables were empty — the bench now prints the row counts so the output
 says whether the numbers were produced with live reach data.
+
+## The Short that was never a Short (December 2026)
+
+This one arrived as a sentence from a phone, not as a failing test: *"I clicked
+video to upload video, I found out that I can select images, and when I click to
+select images as well."* Traced through the execution path it was two defects
+stacked on each other, and neither was visible in a code review of either half
+alone.
+
+The composer's photo and film buttons opened **one** file input accepting
+`image/*,video/mp4,video/webm,audio/*`. So the button whose tooltip said "Upload
+short video" happily handed back a photograph. The attachment then re-derived its
+kind from the MIME — which kept the data honest and hid the lie: the photo
+published as a **photo**. Absent from Shorts, present in the home feed, and
+nowhere on the screen did a single word say the Short had never been a Short. The
+author's only feedback was silence, and silence reads as "the platform lost my
+video".
+
+Underneath that, `POST /api/posts` took `post_type` from the request body with no
+cross-check against the media at all. The same route already resolved the upload's
+asset row server-side for width, height, palette and thumbnail, with the comment
+*"a client cannot lie its way into somebody else's layout"* — and stopped exactly
+one column short of asking what the media actually **is**. So a photograph filed
+as `post_type: "short"` was creatable without the UI, and the Shorts tab
+(`post_type IN ('short','video')`) would serve it as a video player with nothing
+to play.
+
+Both halves fixed on the principle that a button's promise must match its
+outcome, and that the server is the only witness that cannot be confused. The
+composer now has one input per intent with a matching `accept`, re-checks the
+picked file's MIME against the intent that asked for it — share sheets and "All
+files" bypass `accept`, so the check cannot live only in the picker — and refuses
+the mismatch with a sentence ("That's a photo, not a clip…") instead of silently
+re-kinding. A video attachment states its destination out loud: *Will publish to
+your Shorts & Video feed*. The posts route reads `mime_type` from the same asset
+row it already trusted for geometry, stores that instead of the body's claim, and
+refuses a post whose declared type contradicts its bytes.
+
+What is deliberately **not** policed is as important as what is: a poll or a text
+post carrying any attachment. Polls have shipped with video attached for a long
+time, and the type is decided server-side (`pollOptions.length >= 2 ? "poll" :
+postType`), so refusing that combination would punish authors who did nothing
+wrong. Only the three media types are refused, and only where the result would
+render broken on the surface it claims. Backward compatibility is a constraint,
+not an afterthought.
+
+While reading the same screen, two smaller truths got fixed because they were in
+the frame of the report: the Shorts empty state told people to upload "from the
+Home composer" while the composer is a global bottom-nav button reachable from
+every tab — the screenshot that reported the bug shows it open over Shorts — and
+the rejection alert was gated on an attachment existing, so a *rejected* pick,
+which attaches nothing, would have failed in complete silence. The very silence
+that produced the report was itself a bug one line wide.
+
+`tests/post-media-integrity.mjs` is new: fourteen checks. The refusal matrix
+(photo-as-Short, video-as-photo, audio-as-Short, video-as-voice all 400 with an
+actionable message), the matching pairs publishing at 201, the poll carve-out,
+text untouched, a body claiming `video/mp4` for a JPEG asset coming back out of
+the ledger as `image/jpeg`, the Shorts surface serving only short/video rows, and
+source pins for the per-intent inputs, the visible refusal and the destination
+chip. It earned its keep in RED before the fix existed: the un-guarded build
+failed exactly the five server-side checks and passed the other nine, which is
+what distinguishes a guard from a gesture. The RED run also caught two bugs of the
+suite's own — the posts route answers **201**, not 200, and an end-of-line anchor
+without the multiline flag matches nothing — which is the case for writing tests
+before trusting them.
+
+Full battery green on a production `next start`: 48 live suites including the new
+one, then the five port-free suites against a stopped port. CI gains a `Post
+media integrity suite` step.

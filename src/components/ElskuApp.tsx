@@ -969,7 +969,16 @@ function ElskuAppInner() {
   const [voicePreview, setVoicePreview] = useState<{ url: string; blob: Blob; mime: string; durationSec: number } | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const audioChunksRef = useRef<Blob[]>([]);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // One input per media INTENT, not one input for everything. A single shared
+  // picker accepting image/* AND video/* meant the film icon — "Upload short
+  // video" — happily handed back a photograph, which then published as a photo:
+  // absent from Shorts, present in the feed, with nothing anywhere telling the
+  // author their Short was never a Short. Separate inputs make the platform's
+  // file picker enforce the promise before the user can break it, and the
+  // intent is re-checked against the MIME on arrival, because "All files" and
+  // share-sheet picks bypass `accept` entirely.
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Admin state
   /** Admin console tabs: the aggregated overview, or the full operational console. */
@@ -4281,12 +4290,43 @@ function ElskuAppInner() {
    *  old handler uploaded right here: the person saw a text line instead of
    *  their own photo, and a draft abandoned mid-sheet left an orphaned asset
    *  on the account (the "Not in use" rows the profile Media tab badges). */
-  const handlePickComposerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePickComposerFile = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    intent: "image" | "video"
+  ) => {
     const rawFile = e.target.files?.[0];
     e.target.value = ""; // re-picking the same file after Remove must fire change again
     if (!rawFile) return;
     if (!me) {
       setAuthModal("login");
+      return;
+    }
+    // The button's promise must match the outcome. Without this, tapping the
+    // film icon and picking a photo published a photo that would never enter the
+    // Shorts feed — the author's only feedback being silence. Say what happened
+    // and what to do instead, and leave the composer otherwise untouched.
+    const pickedMime = rawFile.type || "";
+    const family = pickedMime.startsWith("image/")
+      ? "image"
+      : pickedMime.startsWith("video/")
+        ? "video"
+        : pickedMime.startsWith("audio/")
+          ? "audio"
+          : "";
+    if (intent === "video" && family !== "video") {
+      setComposerUploadError(
+        family === "image"
+          ? "That's a photo, not a clip. Shorts need an MP4 or WebM video — the photo icon will post it to your feed instead."
+          : "Shorts need an MP4 or WebM video clip. Pick a video file, or use the photo icon for images."
+      );
+      return;
+    }
+    if (intent === "image" && family !== "image") {
+      setComposerUploadError(
+        family === "video"
+          ? "That's a video, not a photo. Use the film icon to post it as a Short."
+          : "The photo icon takes images. Use the film icon for video, or the mic for a voice note."
+      );
       return;
     }
     const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
@@ -5938,7 +5978,7 @@ function ElskuAppInner() {
                 <LoadFailed reason={feedFailure} onRetry={loadFeed} retrying={feedRefreshing} title="Shorts didn't load" />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
-                  No videos uploaded yet. Upload an MP4 or WebM clip from the Home composer to launch the Shorts feed!
+                  No videos uploaded yet. Tap the film icon in Create Post and upload an MP4 or WebM clip to launch the Shorts feed!
                 </div>
               ) : (
                 posts.map(renderPostCard)
@@ -9399,12 +9439,15 @@ function ElskuAppInner() {
               </div>
             )}
 
-            {composerUploadError && composerMedia && (
+            {/* A rejected pick leaves no attachment behind, so gating the alert on
+                composerMedia would hide exactly the error that matters most. */}
+            {composerUploadError && (
               <div
                 role="alert"
                 className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-400"
               >
-                {composerUploadError} Your text and preview are right where you left them.
+                {composerUploadError}
+                {composerMedia ? " Your text and preview are right where you left them." : ""}
               </div>
             )}
 
@@ -9418,6 +9461,18 @@ function ElskuAppInner() {
                 onRemove={clearComposerMedia}
               />
             )}
+
+            {/* The surface a post lands on is decided by its media kind, and until
+                now nothing said so out loud — which is how "I uploaded a video,
+                where is my Short?" became a support question. The chip states the
+                routing the server will apply: video posts are served by the Shorts
+                & Video tab, everything else lives in the home feed. */}
+            {composerMedia?.kind === "video" && !showPollBuilder ? (
+              <div className="flex items-center gap-1.5 text-[11px] text-sky-400">
+                <Film className="w-3.5 h-3.5 shrink-0" />
+                Will publish to your Shorts &amp; Video feed
+              </div>
+            ) : null}
 
             {showPollBuilder && (
               <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
@@ -9450,24 +9505,33 @@ function ElskuAppInner() {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-1.5">
                 <input
-                  ref={fileInputRef}
+                  ref={imageInputRef}
                   type="file"
-                  accept="image/*,video/mp4,video/webm,audio/*"
-                  onChange={handlePickComposerFile}
+                  accept="image/*"
+                  onChange={(e) => handlePickComposerFile(e, "image")}
+                  className="hidden"
+                />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm"
+                  onChange={(e) => handlePickComposerFile(e, "video")}
                   className="hidden"
                 />
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Upload image, video, or voice"
+                  onClick={() => imageInputRef.current?.click()}
+                  title="Upload a photo"
+                  aria-label="Upload a photo"
                   className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
                 >
                   <ImageIcon className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Upload short video"
+                  onClick={() => videoInputRef.current?.click()}
+                  title="Upload a Short (MP4 or WebM video)"
+                  aria-label="Upload a Short (MP4 or WebM video)"
                   className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
                 >
                   <Film className="w-5 h-5" />
