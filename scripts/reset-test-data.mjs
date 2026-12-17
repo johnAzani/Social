@@ -42,6 +42,8 @@ const PREFIXES = [
   // tests/feed-discovery.mjs — the reserved discovery budget and its gates.
   "fda", "fdb", "fdc", "fdd", "fde", "fdf", "fdg", "fdh", "fdi", "fdj",
   "fdk", "fdl", "fdm", "fdn", "fdo", "fdp", "fdq", "fdr", "fds", "fdsl", "fdt",
+  // tests/post-media-integrity.mjs — declared type versus actual bytes.
+  "pmi",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,

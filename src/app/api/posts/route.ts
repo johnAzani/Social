@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   }
   const postType = String(body.post_type || "text");
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
-  const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
+  let mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const mediaAlt = String(body.media_alt || "").trim().slice(0, 200);
   const communityId = body.community_id ? String(body.community_id) : null;
   const pollOptions: string[] = Array.isArray(body.poll_options)
@@ -60,14 +60,57 @@ export async function POST(req: Request) {
   let mediaLqip = "";
   const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
   if (assetId) {
-    const dims = await db.get<{ width?: number; height?: number; bg_color?: string; lqip?: string }>(
-      "SELECT width, height, bg_color, lqip FROM media_assets WHERE id = ?",
-      assetId
-    );
+    // …and the same row settles WHAT the media is, for the same reason. `post_type`
+    // decides which surface serves a post — the Shorts tab filters on
+    // ('short','video') — and until now it arrived from the request body with no
+    // cross-check, so a client could file a photograph as a Short and the Shorts
+    // feed would serve a video player with nothing to play. The asset's MIME was
+    // computed from the bytes at upload time; it is the only trustworthy witness
+    // here, so it is read alongside the geometry and it wins.
+    const dims = await db.get<{
+      width?: number;
+      height?: number;
+      bg_color?: string;
+      lqip?: string;
+      mime_type?: string;
+    }>("SELECT width, height, bg_color, lqip, mime_type FROM media_assets WHERE id = ?", assetId);
     mediaWidth = Number(dims?.width || 0);
     mediaHeight = Number(dims?.height || 0);
     mediaBgColor = normalizeHexColor(dims?.bg_color);
     mediaLqip = normalizeLqip(dims?.lqip);
+    const assetMime = String(dims?.mime_type || "").toLowerCase();
+    if (assetMime) {
+      // The stored MIME is the truth; whatever the body claimed is discarded.
+      mediaMime = assetMime.slice(0, 80);
+      const assetFamily = assetMime.startsWith("image/")
+        ? "image"
+        : assetMime.startsWith("video/")
+          ? "video"
+          : assetMime.startsWith("audio/")
+            ? "audio"
+            : "";
+      // Only the three media types are policed. A poll or a text post carrying an
+      // attachment is long-standing publishing behaviour — polls have shipped
+      // with video attached — and rejecting that would break authors who did
+      // nothing wrong. The cases refused here are the ones where the post would
+      // render BROKEN on the surface it claims: a photo filed as a Short, a video
+      // filed as a photo post, audio filed as either.
+      const wantedFamily =
+        finalType === "image" ? "image" : finalType === "short" || finalType === "video" ? "video" : finalType === "voice" ? "audio" : "";
+      if (wantedFamily && assetFamily && wantedFamily !== assetFamily) {
+        return NextResponse.json(
+          {
+            error:
+              wantedFamily === "video"
+                ? "A Short needs a video file, but this upload is not a video. Re-upload it as MP4 or WebM."
+                : wantedFamily === "image"
+                  ? "An image post needs an image file, but this upload is not an image."
+                  : "A voice post needs an audio file, but this upload is not audio.",
+          },
+          { status: 400 }
+        );
+      }
+    }
   }
 
   await db.run(
