@@ -2369,3 +2369,92 @@ port.
 If the row should not appear for a particular account at all, that is a grant
 decision rather than a code one: Admin → People can revoke `reports.act` from
 anyone, including the owner's own secondary accounts.
+
+---
+
+## All admin activity happens in the admin panel (December 2026)
+
+> *"All admin activity happens in the admin panel not when I am using it as a
+> normal user."*
+
+That is a correction to the last round, not a refinement of it. The fence was
+the wrong answer to a right complaint. "Why am I seeing delete post for a post
+that is not my own?" was never asking for the row to be *labelled* better — it
+was saying that a moderation power has no business in the surface a person uses
+as an ordinary member. Fencing it under a **Moderation** header, renaming it
+"Remove post as moderator" and giving it a shield icon still left an act of
+staff power one tap from the thumb that opens a post menu while scrolling the
+feed. Better dressed, same room. So the row is gone: the member post menu's only
+destructive row is now gated on `me?.id === post.author_id` and nothing else,
+with no capability widening it.
+
+Deleting the row was not the whole job, and doing only that would have been
+worse than leaving it. Reading the console from the other end showed why it
+existed:
+
+```
+POST /api/admin → resolve_report | toggle_suspend | toggle_media_uploads |
+                  toggle_upload_category | toggle_user_* | trigger_backup
+```
+
+`resolve_report` closes the report. The content stays up. There was **no** way
+to take a reported post, comment or message down from the admin panel at all —
+while `reports.act`'s own capability hint reads *"Action reports & remove
+content"*. The menu row was load-bearing: it was the only working removal path a
+moderator had. So removal moved to the panel first, and the menu row was
+retired after.
+
+**The lever.** `POST /api/admin` with `action: "remove_content"` takes the
+report's `target_type` and `target_id`, maps the kind onto a table (`post` →
+`posts`, `comment`, `message`, `conversation`, `media` → `media_assets`),
+verifies the row exists, and deletes it. Its permission is declared in
+`ACTION_PERMISSIONS` — `remove_content: "reports.act"` — which the route enforces
+once before dispatch, so there is no per-branch gate to forget. Children go with
+the parent because `PRAGMA foreign_keys = ON` is set on every connection: a
+post's comments and likes, a conversation's members and messages. There is no
+soft-delete column in this schema, so this is a genuine takedown, not a hide —
+which is exactly what the console says before it happens. Removing an id that
+does not exist returns **404** rather than `ok`: reporting success for content
+that was already gone would let a moderator believe they had acted when they had
+not. Every removal is attributed with `logAudit(user.id, "admin.remove_content",
+target_type, target_id)`.
+
+**The queue.** Each open report row now carries a **Remove** button ahead of
+Resolve, gated on the same `canDo("reports.act")`, wired to
+`handleRemoveReported`. It asks first, in the app's own sheet: *"Remove this
+post?"* / *"You are taking the reported post down for everyone, as a moderator.
+It cannot be undone from here, and the removal is recorded against your account
+in the audit log."* — confirm **"Remove post"**, cancel **"Leave it up"**, danger
+tone, shield icon. It then reloads the console, and turns a 404 into *"Already
+gone — you can resolve the report"* instead of a false success. Removal sits
+before Resolve on purpose: the half-action this console used to be limited to was
+resolving without removing.
+
+`ActionSheet`'s `group` field, `sectionsOf()` and its `[data-sheet-group]` header
+went with the single row that needed them — an API kept for zero callers is a
+trap, and the sheet is a flat `role="menu"` of `role="menuitem"` rows again.
+`handleDeletePost` is the author's housekeeping once more: one question, one
+label, no moderation branch and no moderation vocabulary anywhere in it.
+
+Verified. `tests/confirm-safety.mjs` section 12 was **inverted** — it used to pin
+the fence's existence and now pins its absence: no `canDo(` at all inside the
+post menu region (whole-line comments stripped, so the prose explaining the
+decision can name the capability without tripping the pin), no `reports.act`, the
+delete row gated to the author and not widened by any grant, no
+"Remove post as moderator" or `group: "Moderation"` anywhere in the app, and the
+`group` API gone from the sheet. New pins hold the panel side up: the queue has a
+`data-admin-remove` button under the capability, exactly one call site for
+`handleRemoveReported` in the console and **zero** above it, the handler confirms
+before it acts and names the audit log, and the route declares the permission,
+reaches all five tables, checks the row exists, 404s honestly and audits
+(42/42, from 41). `tests/authz.mjs` asks the adversarial questions against the
+live API: a moderator removes reported content and the row is **really gone**
+from the database; a member without `reports.act` gets **403** and their target
+survives; an anonymous caller gets **401**; a bogus id gets **404**.
+
+Full battery green on a production `next start`: 45 live suites — and note the
+corrected split, `test:wallet` is a *live* suite, not one of the port-free ones,
+while `test:fcm` is; the five port-free suites (payment, withdraw, settle, money,
+fcm) pass against a stopped server. `test:backnav:legacy` still fails 4 of 26 on
+purpose: it is the negative control that runs the same suite against the retired
+back-guard to prove the suite can still catch the old bug.

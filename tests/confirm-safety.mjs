@@ -592,88 +592,125 @@ await check("11  the sheet rises, and reduced-motion gets no ride", async () => 
   assert.ok(/prefers-reduced-motion/.test(css), "globals.css must still carry the reduced-motion kill switch");
 });
 
-// ── 12. A moderation power never wears a member's clothes ───────────────────
+// ── 12. Moderation lives in the admin panel, not in the member's menu ────────
 //
-// "Why am I seeing delete post for a post that is not my own?" — because the
-// signed-in account holds `reports.act`, the Trust & Safety capability, and the
-// post menu rendered that power as an ORDINARY row labelled exactly like the
-// author's own delete, sitting between "View profile" and "Tip creator". The
-// permission gate was never wrong (the server 403s without reports.act, and
-// canDo is default-deny); what was wrong is that nothing on screen said the row
-// was a moderation act on someone else's content rather than management of your
-// own. A member-shaped label on a moderator-shaped action is how content gets
-// removed by someone who did not know they were moderating.
-const sheetForGroups = async (items) => {
-  await closeView();
-  currentView = await dom.mount(
-    React.createElement(
-      (await import("../src/components/ActionSheet.tsx")).ActionSheet,
-      { open: true, onClose: () => {}, label: "Post options", title: "Post options", items }
-    )
-  );
-  await dom.flush();
+// The fence added the last time this was touched was the wrong answer to a real
+// complaint. "Why am I seeing delete post for a post that is not my own?" was
+// not asking for the row to be labelled better — it was saying a moderation
+// power does not belong in the surface a person uses as an ordinary member.
+// Fencing it under a "Moderation" header still left an act of staff power one
+// tap away from the thumb that opens a post menu while scrolling the feed.
+// The instruction that settles it: **all admin activity happens in the admin
+// panel, not when I am using it as a normal user.**
+//
+// So the member menu loses the row entirely. And the admin panel — which could
+// resolve a report but had NO way to remove the reported content, despite
+// reports.act promising exactly that in its own capability hint — gains the
+// removal where moderation belongs: on the report, in the queue, behind its own
+// confirmation. Removing the menu row without building that first would have
+// left moderators able to close reports while the offending post stayed up.
+const postMenuRegion = () => {
+  const at = appSrc.indexOf('title="Post options"');
+  assert.ok(at >= 0, "the post options sheet is gone — this pin is blind");
+  const end = appSrc.indexOf("data-post-why", at);
+  assert.ok(end > at, "could not find the end of the post menu region");
+  // Whole-line comments go: the block explaining *why* a staff row is not here
+  // has to be able to name the capability without tripping the pin. What is
+  // left is code, which is what the pin is about.
+  return appSrc
+    .slice(at, end)
+    .split("\n")
+    .filter((line) => !/^\s*\/\//.test(line))
+    .join("\n");
 };
 
-await check("12  ActionSheet renders group headers, and grouped rows stay menu items", async () => {
-  await sheetForGroups([
-    { id: "copy", label: "Copy link", onSelect: () => {} },
-    { id: "delete", label: "Remove post as moderator", tone: "destructive", group: "Moderation", onSelect: () => {} },
-  ]);
-  const header = doc().querySelector("[data-sheet-group]");
-  assert.ok(header, "no [data-sheet-group] header rendered for a grouped item");
-  assert.match(header.textContent || "", /Moderation/, "the header must name the group");
-  const rows = [...doc().querySelectorAll("[data-sheet-item]")];
-  assert.equal(rows.length, 2, "grouping must not drop rows");
-  for (const row of rows) assert.equal(row.getAttribute("role"), "menuitem", "grouped rows are still menu items");
-  // The member rows come first; the moderator rows are fenced off below them.
-  const memberRow = rows.find((r) => /Copy link/.test(r.textContent || ""));
-  const modRow = rows.find((r) => /moderator/i.test(r.textContent || ""));
+await check("12  the member post menu carries no staff power at all", async () => {
+  const menu = postMenuRegion();
+  assert.ok(menu.length > 300, "the post menu region looks empty — the pin is blind");
   assert.ok(
-    memberRow.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING,
-    "the Moderation header must come AFTER the member rows, not before them"
+    !/canDo\(/.test(menu),
+    "no staff capability may gate a row in the menu a member uses as a member"
   );
-  assert.ok(modRow, "the grouped row must render");
-  await closeView();
-});
-
-await check("12b on somebody else's post the delete row is fenced off and says who is acting", async () => {
-  const at = appSrc.indexOf('id: "delete"');
-  assert.ok(at >= 0, "the post menu's delete row is gone");
-  const window_ = appSrc.slice(at - 400, at + 700);
-  assert.match(window_, /me\?\.id !== post\.author_id|reports\.act/, "it must live in the not-your-post / staff branch");
+  assert.ok(!/reports\.act/.test(menu), "reports.act must not reach the member post menu");
   assert.match(
-    appSrc,
-    /group: "Moderation"/,
-    "the moderation delete must be fenced under its own group, not mixed into the member rows"
+    menu,
+    /me\?\.id === post\.author_id/,
+    "the delete row must be gated to your own post, full stop"
   );
-  assert.match(
-    appSrc,
-    /as moderator/i,
-    "its label must say a moderator is acting — 'Delete post' on someone else's post reads as a bug"
-  );
+  assert.ok(!/\|\|\s*canDo/.test(menu), "and not widened by any grant");
 });
 
-await check("12c your own delete stays an ordinary row with the plain label", async () => {
-  // The author's own delete is not a moderation act and must not be dressed as
-  // one: same label, same place, no group header between them and Copy link.
-  const own = /me\?\.id === post\.author_id[^)]{0,400}?label: "Delete post"/s.exec(appSrc);
-  assert.ok(own, "the author's own row must keep the plain 'Delete post' label");
-  assert.ok(
-    !/label: "Delete post"[^}]{0,200}group:/.test(appSrc),
-    "the own-post row must not carry a Moderation group — it is not moderation"
-  );
+await check("12b the member UI offers no content removal anywhere", async () => {
+  assert.ok(!/Remove post as moderator/i.test(appSrc), "the fenced moderation row must be gone");
+  assert.ok(!/group: "Moderation"/.test(appSrc), "and the fence it needed with it");
 });
 
-await check("12d the confirmation says you are removing somebody else's post, as staff", async () => {
+await check("12c your own delete keeps its plain label and still asks first", async () => {
+  const menu = postMenuRegion();
+  assert.match(menu, /label: "Delete post"/, "the author's own row keeps the plain label");
   const body = fnBody(appSrc, "handleDeletePost");
   assert.ok(body, "handleDeletePost not found");
-  assert.match(body, /confirm\(\s*\{/, "it must still ask first");
-  assert.match(
-    body,
-    /moderat/i,
-    "removing somebody else's post must say so in the dialogue — a moderator who does not know they are moderating removes the wrong post"
+  assert.match(body, /confirm\(\s*\{/, "it must still ask before deleting");
+  assert.match(body, /Delete this post\?/, "with the author's own question");
+  assert.ok(
+    !/moderat/i.test(body),
+    "handleDeletePost is the author's housekeeping now — no moderation branch, no moderation words"
   );
-  assert.match(body, /author_id|mine|isMine|post\.author/, "and the dialogue must branch on whose post it is");
+});
+
+await check("12d the admin panel owns removal: the queue can remove the reported content", async () => {
+  // The console, not the feed. Everything from the admin view marker down is
+  // the panel; the removal must live in there and nowhere above it.
+  const adminAt = appSrc.indexOf('view === "admin"');
+  assert.ok(adminAt >= 0, "could not find the admin console region");
+  const adminRegion = appSrc.slice(adminAt);
+  const at = adminRegion.indexOf('data-admin-remove');
+  assert.ok(at >= 0, "the admin queue has no way to remove reported content");
+  const button = adminRegion.slice(Math.max(0, at - 420), at + 300);
+  assert.match(
+    button,
+    /canDo\("reports\.act"\)/,
+    "the removal button must be gated to the capability that owns it"
+  );
+  assert.match(button, /handleRemoveReported/, "and must go through the console's own removal handler");
+
+  const handler = fnBody(appSrc, "handleRemoveReported");
+  assert.ok(handler, "handleRemoveReported not found");
+  assert.match(handler, /confirm\(\s*\{/, "removal is irreversible, so the console must ask first");
+  assert.match(handler, /action: "remove_content"/, "and call the admin lever, not a member endpoint");
+  assert.match(handler, /audit log/i, "the dialogue must say the act is attributed");
+  // The one call site is the queue's button. If a member surface ever grows
+  // another, this is the tripwire.
+  const calls = adminRegion.split("handleRemoveReported(").length - 1;
+  const callsBefore = appSrc.slice(0, adminAt).split("handleRemoveReported(").length - 1;
+  assert.equal(calls, 1, "the console should have exactly one removal call site");
+  assert.equal(callsBefore, 0, "no member surface may call the removal handler");
+
+  const route = readIf("../src/app/api/admin/route.ts");
+  assert.match(
+    route,
+    /remove_content:\s*"reports\.act"/,
+    "the route must gate the action in its one permission table, not per-branch"
+  );
+  // The lever maps a report's kind onto a table and deletes the row, letting
+  // foreign keys take the children (a post's comments and likes, a
+  // conversation's members and messages).
+  assert.match(route, /DELETE FROM \$\{table\}/, "it must delete the row it identified");
+  for (const kind of ["posts", "comments", "messages", "conversations", "media_assets"]) {
+    assert.match(route, new RegExp(`"${kind}"`), `a reported ${kind} row must be reachable by the lever`);
+  }
+  assert.match(route, /SELECT id FROM \$\{table\}/, "and it must check the row exists first");
+  assert.match(route, /status: 404/, "claiming success for content that was already gone would be a lie");
+  assert.match(route, /logAudit\(user\.id, "admin\.remove_content"/, "every removal attributed in the audit log");
+});
+
+await check("12e the fence is gone with the row that needed it — no dead API", async () => {
+  const sheetSrc2 = readIf("../src/components/ActionSheet.tsx");
+  assert.ok(
+    !/group\?:/.test(sheetSrc2),
+    "ActionSheet's group field existed for exactly one row; with the row gone the API must go too"
+  );
+  assert.ok(!/data-sheet-group/.test(sheetSrc2), "and its markup with it");
 });
 
 console.log(`\n  ${passed} passed, ${failed} failed\n`);

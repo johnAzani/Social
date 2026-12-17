@@ -174,6 +174,7 @@ const ACTION_PERMISSIONS: Record<string, Permission> = {
   toggle_user_media_uploads: "users.manage",
   toggle_suspend: "users.manage",
   resolve_report: "reports.act",
+  remove_content: "reports.act",
   trigger_backup: "system.backup",
 };
 
@@ -268,6 +269,53 @@ export async function POST(req: Request) {
     await db.run("UPDATE reports SET status = ? WHERE id = ?", status, reportId);
     await logAudit(user.id, `admin.report_${status}`, "report", reportId);
     return NextResponse.json({ ok: true });
+  }
+
+  // ── Removal: the act reports.act actually promises ────────────────────────
+  // "Action reports & remove content" used to have a gap in it. The console
+  // could resolve a report, and that was all: closing the report left the
+  // reported post, comment or message standing, so the only place a moderator
+  // could take content down was the member-facing post menu — a staff power
+  // wearing a member's clothes. Removal belongs here, on the report, behind the
+  // capability and in the audit log.
+  //
+  // The rows go, and foreign keys (PRAGMA foreign_keys = ON) take the children
+  // with them: a post's comments, likes and reports, a conversation's members
+  // and messages. There is no soft-delete column in this schema, so this is a
+  // real takedown rather than a hide — which is what the console's dialogue
+  // says before it happens.
+  if (action === "remove_content") {
+    const targetType = String(body.target_type || "");
+    const targetId = String(body.target_id || "");
+    if (!targetId) {
+      return NextResponse.json({ error: "target_id is required" }, { status: 400 });
+    }
+    // The kinds the console's own content viewer knows how to open. Anything
+    // else is a report shape this lever has no opinion about.
+    const table =
+      targetType === "comment"
+        ? "comments"
+        : targetType === "message"
+          ? "messages"
+          : targetType === "conversation"
+            ? "conversations"
+            : targetType === "media"
+              ? "media_assets"
+              : targetType === "post"
+                ? "posts"
+                : "";
+    if (!table) {
+      return NextResponse.json({ error: `Unsupported target_type: ${targetType}` }, { status: 400 });
+    }
+    const existing = await db.get<{ id: string }>(`SELECT id FROM ${table} WHERE id = ?`, targetId);
+    if (!existing) {
+      // Say so plainly: "removed" for something already gone would let a
+      // moderator believe they had acted when they had not.
+      return NextResponse.json({ error: `${targetType} not found` }, { status: 404 });
+    }
+    const res = await db.run(`DELETE FROM ${table} WHERE id = ?`, targetId);
+    await logAudit(user.id, "admin.remove_content", targetType, targetId, `table=${table}`);
+    return NextResponse.json({ ok: true, removed: Number(res?.changes ?? 0), target_type: targetType });
   }
 
   if (action === "trigger_backup") {
