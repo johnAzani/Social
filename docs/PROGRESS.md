@@ -1730,3 +1730,41 @@ landing card would be a leak), plus pins for the close-and-carry wiring and for
 every seed rule above. Against the pre-fix code the wiring checks are red.
 `tsc --noEmit` clean, `npm run build`, full battery green on a production
 `next start` over an empty `.wrangler`.
+
+## As much as you can get — without a surveillance device (December 2026)
+
+Admin analytics answered "where are my users?" with one column: country,
+backfilled from the Cloudflare `cf-ipcountry` header. The ask was for more —
+"up to the users community or precise location, devices they are using etc, as
+much as you can get." As much as you can get has a line, and the line is
+consent:
+
+- **Geography** goes one level deeper: region and city from the edge headers
+  Workers already sets (`cf-region`, `cf-city`). IP-level, never GPS.
+- **Devices**: platform, OS version, browser family, phone/tablet/desktop —
+  parsed by `src/lib/device.ts` from the User-Agent every request carries
+  anyway — plus screen, pixel ratio, language, timezone, connection class and
+  how the app runs (web / installed PWA / APK WebView), which only the client
+  knows. Capped scalars into one row per user (`user_telemetry`), rewritten at
+  most once per five minutes. No fingerprinting: nothing entropy-harvesting,
+  no canvas, no font lists.
+- **Communities**: which rooms the user base is actually in, as a top-membership
+  list beside the device mix.
+- **Precise location** is the one thing that needs permission *twice*: an
+  opt-in box in Settings (off by default, in the same family as the ad-consent
+  columns) and the browser's own geolocation prompt. The server re-checks the
+  column where the row is written — a UI toggle alone would be a promise the
+  server could break — rounds coordinates to about 11 metres, and opting out
+  **deletes** stored positions rather than hiding them.
+
+The admin panel gained Regions, Cities, Devices, Browsers, Form factor, App
+mode, Communities and a one-line consent summary ("N devices reported · M
+precise-location opt-ins") next to Top countries.
+
+Verified: `tests/admin-telemetry.mjs`, 17/17 — the UA parser as units (Android
+phone, iPhone, iPad, three desktops, an in-app WebView, nonsense), the live
+endpoint (anonymous 401, geography + hints recorded, coordinates dropped
+without consent, stored rounded with it, deleted on opt-out, rate window
+skips), the admin aggregates, and pins for the boot send, the settings toggle,
+the server-side gate and the additive migrations. 0/17 against the pre-fix
+code. Full battery green on a production `next start`.

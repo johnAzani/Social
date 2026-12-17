@@ -236,6 +236,46 @@ export async function GET(req: Request) {
     `SELECT COALESCE(NULLIF(country_code, ''), '—') as code, COUNT(*) as users
      FROM users GROUP BY code ORDER BY users DESC LIMIT 8`
   );
+  // ── telemetry mix (user_telemetry: one row per user) ───────────────────
+  // Geography goes one level deeper than the country list above (region and
+  // city from the edge headers), and the device mix answers "what are people
+  // holding". Communities join the same panel because "where are my users"
+  // is also "which rooms are they in".
+  const regions = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(region, ''), '—') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 8`
+  );
+  const cities = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(city, ''), '—') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 8`
+  );
+  const devices = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(platform, ''), 'unknown') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 8`
+  );
+  const browsers = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(browser, ''), 'unknown') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 8`
+  );
+  const deviceKinds = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(device_kind, ''), 'unknown') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 4`
+  );
+  const appModes = await db.all<Row>(
+    `SELECT COALESCE(NULLIF(app_mode, ''), 'web') as label, COUNT(*) as users
+     FROM user_telemetry GROUP BY label ORDER BY users DESC LIMIT 4`
+  );
+  const communities = await db.all<Row>(
+    `SELECT c.name as label, COUNT(cm.user_id) as users
+     FROM communities c LEFT JOIN community_members cm ON cm.community_id = c.id
+     GROUP BY c.id ORDER BY users DESC LIMIT 8`
+  );
+  const telemetry = await db.get<Row>(
+    `SELECT COUNT(*) as users,
+            COALESCE(SUM(CASE WHEN lat IS NOT NULL THEN 1 ELSE 0 END), 0) as precise,
+            COALESCE(MAX(updated_at), 0) as freshest
+     FROM user_telemetry`
+  );
   const audit = await db.all<Row>(
     `SELECT a.id, a.action, a.target_type, a.target_id, a.details, a.created_at,
             COALESCE(u.username, 'system') as actor
@@ -422,7 +462,7 @@ export async function GET(req: Request) {
         queues,
         sla: { warn_hours: SLA_WARN_HOURS, critical_hours: SLA_CRITICAL_HOURS },
       },
-      top: { errors: topErrors, creators: topCreators, campaigns: topCampaigns, countries },
+      top: { errors: topErrors, creators: topCreators, campaigns: topCampaigns, countries, regions, cities, devices, browsers, deviceKinds, appModes, communities, telemetry },
       audit,
       config: {
         freq_cap_per_day: FREQ_CAP_PER_DAY,

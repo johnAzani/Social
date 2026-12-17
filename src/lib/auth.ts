@@ -25,6 +25,8 @@ export interface AuthUser {
   birth_date: string;
   /** Ad-targeting consent + personalisation switch (private). */
   personalized_ads: number;
+  /** Precise-location consent: 0 off (default), 1 on. Re-checked server-side. */
+  share_precise_location: number;
   ad_consent_at: number;
   ad_consent_version: string;
   avatar_url: string;

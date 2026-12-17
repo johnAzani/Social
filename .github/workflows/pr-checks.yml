@@ -185,6 +185,11 @@ jobs:
       - name: Post landing suite
         run: npm run test:post-landing
 
+      # Needs the running server: the device/geography ledger, the server-side
+      # precise-location consent gate, and the admin telemetry aggregates.
+      - name: Admin telemetry suite
+        run: npm run test:admin-telemetry
+
       # Runs above the push suite on purpose: that step currently fails on main,
       # and a failed step skips every step after it.
       - name: Media duration probe suite

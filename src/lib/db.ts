@@ -1086,6 +1086,36 @@ async function initSchema(db: DbClient) {
     // (every user's uploads) to find one person's rows, and the totals row walks
     // it again.
     "CREATE INDEX IF NOT EXISTS idx_media_assets_uploader ON media_assets(uploader_id, created_at DESC)",
+    // ── Admin telemetry ledger ──────────────────────────────────────────────
+    // One row per user: the latest device + geography snapshot, plus precise
+    // coordinates ONLY when the user opted in (users.share_precise_location).
+    // Geography is edge-header level (country/region/city); everything else is
+    // parsed from the User-Agent the server already receives plus hints the
+    // client already knows. No fingerprinting, no free-form columns.
+    `CREATE TABLE IF NOT EXISTS user_telemetry (
+      user_id TEXT PRIMARY KEY,
+      country TEXT NOT NULL DEFAULT '',
+      region TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '',
+      os_version TEXT NOT NULL DEFAULT '',
+      browser TEXT NOT NULL DEFAULT '',
+      device_kind TEXT NOT NULL DEFAULT '',
+      app_mode TEXT NOT NULL DEFAULT '',
+      screen TEXT NOT NULL DEFAULT '',
+      dpr REAL NOT NULL DEFAULT 0,
+      lang TEXT NOT NULL DEFAULT '',
+      tz TEXT NOT NULL DEFAULT '',
+      conn TEXT NOT NULL DEFAULT '',
+      lat REAL,
+      lng REAL,
+      loc_accuracy REAL,
+      loc_at INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0
+    )`,
+    // Opt-in, checked SERVER-SIDE before a coordinate is stored. Off by
+    // default; switching it off deletes stored coordinates, not hides them.
+    "ALTER TABLE users ADD COLUMN share_precise_location INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

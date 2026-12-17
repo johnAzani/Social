@@ -23,7 +23,7 @@ export async function GET() {
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
-            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
+            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(share_precise_location, 0) as share_precise_location, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
             COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
             COALESCE(ads_on_my_content, 1) as ads_on_my_content, COALESCE(ad_blocked_categories, '') as ad_blocked_categories,
@@ -81,6 +81,15 @@ export async function PATCH(req: Request) {
       adConsentVersion = "";
     }
   }
+  // Precise-location consent, same shape as the ad-consent columns: a boolean
+  // in, a 0/1 column out. The telemetry endpoint re-checks it server-side
+  // before storing a coordinate, and switching off deletes stored ones below.
+  const sharePrecise =
+    body.share_precise_location !== undefined
+      ? body.share_precise_location
+        ? 1
+        : 0
+      : Number((user as { share_precise_location?: number }).share_precise_location ?? 0);
   const billingCurrencyRaw = body.billing_currency !== undefined ? String(body.billing_currency).trim().toUpperCase() : String((user as { billing_currency?: string }).billing_currency || "USD");
   const billingCurrency = isSupportedFundCurrency(billingCurrencyRaw) ? billingCurrencyRaw : "USD";
   const businessName = body.business_name !== undefined ? String(body.business_name).trim().slice(0, 150) : String((user as { business_name?: string }).business_name || "");
@@ -217,7 +226,7 @@ export async function PATCH(req: Request) {
        SET username = ?, username_updated_at = ?, display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
            ads_on_my_content = ?, ad_blocked_categories = ?,
-           is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
+           is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, share_precise_location = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       newUsername,
       newUsernameUpdatedAt,
@@ -247,6 +256,7 @@ export async function PATCH(req: Request) {
       requireGroupApproval,
       tipsEnabled,
       dataSaver,
+      sharePrecise,
       Date.now(),
       ...notifyParams,
       user.id
@@ -257,7 +267,7 @@ export async function PATCH(req: Request) {
        SET display_name = ?, bio = ?, location = ?, website = ?, avatar_url = ?, cover_url = ?, social_links = ?, gender = ?, birth_date = ?, personalized_ads = ?, ad_consent_at = ?, ad_consent_version = ?,
            billing_currency = ?, business_name = ?, tax_id = ?, billing_country = ?, kyb_status = ?, kyb_business = ?, kyb_registration = ?, kyb_submitted_at = ?,
            ads_on_my_content = ?, ad_blocked_categories = ?,
-           is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, updated_at = ?${notifySql}
+           is_private = ?, require_group_approval = ?, tips_enabled = ?, data_saver = ?, share_precise_location = ?, updated_at = ?${notifySql}
        WHERE id = ?`,
       displayName || user.username,
       bio,
@@ -285,8 +295,18 @@ export async function PATCH(req: Request) {
       requireGroupApproval,
       tipsEnabled,
       dataSaver,
+      sharePrecise,
       Date.now(),
       ...notifyParams,
+      user.id
+    );
+  }
+
+  if (sharePrecise === 0) {
+    // Opting out DELETES what was stored, it does not hide it. A row that
+    // still holds coordinates after a refusal would be a lie with indexes.
+    await db.run(
+      "UPDATE user_telemetry SET lat = NULL, lng = NULL, loc_accuracy = NULL, loc_at = 0 WHERE user_id = ?",
       user.id
     );
   }
@@ -295,7 +315,7 @@ export async function PATCH(req: Request) {
     `SELECT id, username, email, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
             COALESCE(gender, '') as gender, COALESCE(birth_date, '') as birth_date,
-            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
+            COALESCE(personalized_ads, 1) as personalized_ads, COALESCE(share_precise_location, 0) as share_precise_location, COALESCE(ad_consent_at, 0) as ad_consent_at, COALESCE(ad_consent_version, '') as ad_consent_version,
             COALESCE(billing_currency, 'USD') as billing_currency, COALESCE(business_name, '') as business_name, COALESCE(tax_id, '') as tax_id, COALESCE(billing_country, '') as billing_country,
             COALESCE(kyb_status, '') as kyb_status, COALESCE(kyb_business, '') as kyb_business, COALESCE(kyb_registration, '') as kyb_registration, COALESCE(kyb_submitted_at, 0) as kyb_submitted_at,
             COALESCE(ads_on_my_content, 1) as ads_on_my_content, COALESCE(ad_blocked_categories, '') as ad_blocked_categories,

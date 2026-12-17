@@ -3740,6 +3740,51 @@ export default function ElskuApp() {
     }).catch(() => {});
   }, []);
 
+  /** One device snapshot per tab session for the admin mix: what people are
+   *  holding, how the app is running, network-level geography (edge headers).
+   *  No precise position here — that one needs the Settings opt-in and its
+   *  own send, because consent must be a decision, not a side effect. */
+  const sendTelemetry = useCallback(async () => {
+    if (typeof window === "undefined") return;
+    try {
+      const nav = navigator as Navigator & { connection?: { effectiveType?: string; saveData?: boolean } };
+      const standalone =
+        (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      const mode = standalone ? "pwa" : /; wv\)/.test(navigator.userAgent) ? "apk" : "web";
+      await fetch("/api/telemetry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          w: window.screen?.width || 0,
+          h: window.screen?.height || 0,
+          dpr: window.devicePixelRatio || 0,
+          lang: navigator.language || "",
+          tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+          conn: nav.connection?.effectiveType || "",
+          save: Boolean(nav.connection?.saveData),
+          mode,
+        }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // telemetry must never break the app
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!me) return;
+    let sent = false;
+    try {
+      sent = sessionStorage.getItem("elsku_telemetry_sent") === "1";
+      if (!sent) sessionStorage.setItem("elsku_telemetry_sent", "1");
+    } catch {
+      sent = false;
+    }
+    if (sent) return;
+    void sendTelemetry();
+  }, [me, sendTelemetry]);
+
   /**
    * First-run suggestions. Only fetched for a signed-in account that has
    * followed nobody, so an established user pays nothing for this.
@@ -11136,6 +11181,41 @@ export function EditProfileModal({
   const [gender, setGender] = useState(user.gender || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [personalizedAds, setPersonalizedAds] = useState(Number(user.personalized_ads ?? 1) === 1);
+  /** Precise-location consent: off by default, asked for TWICE (here and by
+   *  the browser's own prompt), and opting out deletes stored coordinates. */
+  const [preciseLocation, setPreciseLocation] = useState(Number(user.share_precise_location ?? 0) === 1);
+  const [preciseNote, setPreciseNote] = useState("");
+
+  /** Consent is asked for twice: this box, then the browser's own permission
+   *  prompt. A denial keeps network-level geography and says so out loud —
+   *  silence here would read as "it is tracking me anyway". */
+  const togglePreciseLocation = (on: boolean) => {
+    setPreciseLocation(on);
+    if (!on) {
+      setPreciseNote("Any stored position will be deleted when you save.");
+      return;
+    }
+    setPreciseNote("");
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setPreciseNote("This device has no geolocation — Elsku will keep network-level location only.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        void fetch("/api/telemetry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            precise: { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy },
+          }),
+          keepalive: true,
+        }).catch(() => {});
+        setPreciseNote("Position shared — it saves with your settings.");
+      },
+      () => setPreciseNote("Location permission denied — Elsku will keep network-level location only."),
+      { timeout: 10000, maximumAge: 300000 }
+    );
+  };
   const [billingCurrency, setBillingCurrency] = useState(user.billing_currency || "USD");
   const [businessName, setBusinessName] = useState(user.business_name || "");
   const [taxId, setTaxId] = useState(user.tax_id || "");
@@ -11283,6 +11363,7 @@ export function EditProfileModal({
           gender,
           birth_date: birthDate,
           personalized_ads: personalizedAds,
+          share_precise_location: preciseLocation,
           ad_consent: adConsent,
           billing_currency: billingCurrency,
           business_name: businessName,
@@ -11492,6 +11573,21 @@ export function EditProfileModal({
             />
             <span>Personalised ads — without this you only see untargeted campaigns.</span>
           </label>
+          <label className="flex items-start gap-2 text-xs px-1">
+            <input
+              type="checkbox"
+              checked={preciseLocation}
+              onChange={(e) => void togglePreciseLocation(e.target.checked)}
+              className="mt-0.5 accent-emerald-500"
+            />
+            <span>
+              Precise location — off by default. With this on, Elsku stores your GPS position (rounded to about
+              11 metres) so platform analytics can see where members really are; switching it off deletes any
+              stored position. Country, region and city from your network connection are always counted in
+              aggregate, with or without this.
+            </span>
+          </label>
+          {preciseNote && <p className="text-[11px] text-amber-500 px-1">{preciseNote}</p>}
         </div>
         <div className="space-y-2">
           <div className="text-xs font-bold text-emerald-400">Billing & tax (for ad invoices)</div>
