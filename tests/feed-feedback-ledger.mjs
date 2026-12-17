@@ -99,8 +99,14 @@ const db = () => openTestDb();
 function makeUser(prefix) {
   const handle = db();
   try {
+    // Fixture usernames follow the documented "<prefix>_<6 digits>" shape that
+    // scripts/reset-test-data.mjs looks for. A random alphanumeric suffix drifts
+    // out of that pattern (its GLOB requires a trailing digit) and quietly
+    // becomes permanent litter in the dev database — which is how the local
+    // fixture DB reached 309 posts and started outranking these suites' own
+    // assertions.
     const id = `usr_${prefix}_${Math.random().toString(36).slice(2, 8)}`;
-    const username = `${prefix}_${Math.random().toString(36).slice(2, 6)}`;
+    const username = `${prefix}_${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`;
     handle.exec(
       `INSERT INTO users (id, username, display_name, email, password_hash, role, created_at, updated_at)
        VALUES ('${id}', '${username}', '${prefix} Tester', '${username}@example.com', 'x', 'user', ${Date.now()}, ${Date.now()})`
@@ -146,8 +152,8 @@ if (!live) {
 
   // One author, two posts, and a second member to prove scoping.
   const reader = makeUser("ledr");
-  const author = makeUser("auth");
-  const other = makeUser("othr");
+  const author = makeUser("leda");
+  const other = makeUser("ledo");
 
   const post = async (authorUser, content) => {
     const created = await api("/api/posts", { method: "POST", body: JSON.stringify({ content }) }, authorUser.cookie);

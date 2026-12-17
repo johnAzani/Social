@@ -2253,3 +2253,55 @@ Full battery green on a production `next start` — 43 suites, including
 You tab's ±15% score jitter and passed cleanly here — and `test:fcm`,
 `test:payment`, `test:withdraw`, `test:settle`, `test:money` re-run against a
 free port.
+
+## A red suite that is wrong one time in six (December 2026)
+
+`test:post-landing` failed this round's CI on *"a community post still belongs
+to the global home feed"* — the same check that flaked in #301 and twice locally
+in #302. It was blamed on the For You tab's ±15% score jitter both times, and
+that blame was **wrong**, or at least incomplete. Retrying the fetch five times
+at the widest page the API allows still failed one run in twelve, which a
+±15% jitter on a single request cannot explain.
+
+So it got measured instead of theorised about. A brand-new community post, in the
+local fixture database, ranks **position 32–35 of 112** — absent from a 25-post
+page, present in a 50-post one. The check fetched page 1 at the default limit and
+asserted the post was in it, which conflates two claims:
+
+- the one it means — *the unscoped home feed does not filter community posts
+  out*; and
+- the one it actually makes — *this post outranks 25 others*.
+
+The second is false by design. A post from a brand-new member has no follows, no
+engagement and no hashtag affinity behind it, so the score puts it wherever the
+score puts it. The check passed for as long as it did only because the fixture
+database was smaller than the page; **every post any suite ever created pushed it
+further down**, and the jitter merely decided on the day whether page 1 still
+reached it. That is not a flaky test, it is a test with a fuse that gets shorter
+every time anything runs.
+
+The fix asserts membership rather than rank: walk the app's own cursor until the
+post turns up. If community posts really were excluded, no page would ever carry
+it, so the pin keeps its teeth — and to prove that rather than assume it, a
+**negative control** was added beside it. It excludes a post on purpose using a
+real mechanism (the reader's own "see less like this" mark, which the feed
+filters with `p.id NOT IN (SELECT post_id FROM feed_feedback …)`), asserts the
+walk can no longer reach it on *any* page, then undoes the mark and asserts the
+post is reachable again. A walk that found posts regardless of whether the feed
+carries them would be worthless; that control is what says it is not. 25
+consecutive runs green, from roughly one failure in six.
+
+The same measurement caught collateral damage worth recording. Running the suite
+25 times to characterise the flake grew the local fixture database from 112
+posts to **309**, and three media suites — `test:feed-media`, `test:media-polish`,
+`test:lqip` — then failed on *their* version of the same assertion ("the new post
+must be in the feed"). They have the identical latent fuse and were not touched
+here; clearing `.wrangler/state` back to CI's empty-database condition made all
+43 live suites green again. Two consequences: the new ledger suite now generates
+fixture usernames in the documented `<prefix>_<6 digits>` shape and registers
+`ledr`/`leda`/`ledo` in `scripts/reset-test-data.mjs`, whose own header asks that
+its prefix list be kept in sync with the test files — a random alphanumeric
+suffix drifts out of that pattern (its GLOB requires a trailing digit) and
+becomes permanent litter. And those three media suites should get the same
+membership-not-rank treatment in their own round, before the fixture database
+shortens their fuse too.
