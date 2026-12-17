@@ -332,6 +332,15 @@ jobs:
       - name: Feed pin suite
         run: npm run test:feed-pin
 
+      # The reserved discovery budget: a zero-follower creator's first post is
+      # served and labelled, the budget stays inside its cap and off the top two
+      # slots, and private / flagged / suspended / blocked / "see less" content
+      # cannot arrive through the second retrieval. Also pins that a paid boost
+      # and a house ad cannot buy an organic slot, and that a boost which DOES
+      # buy placement is disclosed to the reader.
+      - name: Feed discovery suite
+        run: npm run test:feed-discovery
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

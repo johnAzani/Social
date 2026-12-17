@@ -818,8 +818,12 @@ async function initSchema(db: DbClient) {
     "CREATE INDEX IF NOT EXISTS idx_feed_feedback_user ON feed_feedback(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_feed_feedback_post ON feed_feedback(post_id)",
     // Post reach: one row per (post, viewer) the first time a signed-in feed
-    // shows it. Creator insights (views, follows-won, best hour) aggregate
-    // this; nothing else reads it, and it never blocks a request.
+    // shows it. Creator insights (views, follows-won, best hour) aggregate this,
+    // and the feed ranks with it: impressions are the denominator of engagement
+    // rate (the only signal that separates a post 40 people loved from a post
+    // 40 people were shown) and a durable "you have already seen this" that
+    // survives a cleared browser cache and works on a second device.
+    // It never blocks a request.
     `CREATE TABLE IF NOT EXISTS post_views (
       post_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
@@ -829,6 +833,54 @@ async function initSchema(db: DbClient) {
     )`,
     "CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id)",
     "CREATE INDEX IF NOT EXISTS idx_post_views_user ON post_views(user_id)",
+    // The feed's "what have I already seen" read is always THIS viewer's rows,
+    // newest first, bounded. Without last_seen_at in the index SQLite satisfies
+    // the filter and then builds a temp B-tree to sort it — measured in
+    // `scripts/feed-bench.mjs --plan` as `USE TEMP B-TREE FOR ORDER BY`.
+    "CREATE INDEX IF NOT EXISTS idx_post_views_user_seen ON post_views(user_id, last_seen_at DESC)",
+    // Reach over a window is a scan of recent impressions grouped by the post's
+    // author; this is the access path for the underexposed-creator budget.
+    "CREATE INDEX IF NOT EXISTS idx_post_views_seen ON post_views(last_seen_at DESC)",
+    // ── Reach snapshots: the ranking's denominator, precomputed ──────────────
+    // `post_views` is one row per (post, viewer) and grows with every scroll, so
+    // asking it "how many impressions has this post had" inside a ranking query
+    // means counting a viral post's whole audience once per candidate row. Both
+    // tables here are the answer to that, written by an hourly sweep
+    // (src/lib/feed-reach.ts) and read by the feed with a primary-key seek.
+    //
+    // `hour_bucket` is what makes them safe to rank with. A keyset cursor
+    // compares the score it was cut at against the score the row has NOW, so any
+    // signal that moves while the reader scrolls can serve a post twice or skip
+    // it — the same trap the hour-bucketed velocity and decay terms were built
+    // to avoid. The sweep writes at most one snapshot per row per hour (the
+    // ON CONFLICT guard refuses to overwrite the current hour), so the number
+    // the feed reads cannot change mid-walk.
+    `CREATE TABLE IF NOT EXISTS post_reach (
+      post_id TEXT PRIMARY KEY,
+      impressions INTEGER NOT NULL DEFAULT 0,
+      hour_bucket INTEGER NOT NULL DEFAULT 0
+    )`,
+    // Per-creator reach over the last fortnight: the "underexposed" test for the
+    // discovery budget. Reach, not follower count — a creator with 50,000
+    // followers whose last ten posts nobody was shown is underexposed, and a
+    // newcomer whose first post is being served to everybody is not.
+    `CREATE TABLE IF NOT EXISTS creator_reach (
+      author_id TEXT PRIMARY KEY,
+      impressions INTEGER NOT NULL DEFAULT 0,
+      hour_bucket INTEGER NOT NULL DEFAULT 0
+    )`,
+    // The feed's own baseline engagement rate, so "this post is doing well" is
+    // measured against Elsku today rather than against a constant somebody
+    // picked once. One row, key 'feed_baseline'.
+    "CREATE INDEX IF NOT EXISTS idx_post_views_post_seen ON post_views(post_id, first_seen_at)",
+    // comments.author_id had NO index at all, only (id) and (post_id,
+    // created_at). The ranked feed asks "how many times has this viewer
+    // commented on this author's posts" as a score component, which made every
+    // candidate row pay a full scan of the comments table: EXPLAIN QUERY PLAN
+    // read `SCAN c6`, and at 4,912 candidates over 9,000 comments that is ~44M
+    // row visits for one component of one page — 1.4 s of median latency in the
+    // benchmark above. This index is the single cheapest line in the repo.
+    "CREATE INDEX IF NOT EXISTS idx_comments_author ON comments(author_id, post_id)",
     "ALTER TABLE conversations ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN created_by TEXT DEFAULT ''",
     "ALTER TABLE conversations ADD COLUMN only_admins_send INTEGER NOT NULL DEFAULT 0",

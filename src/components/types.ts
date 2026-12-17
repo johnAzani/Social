@@ -128,9 +128,26 @@ export interface Post {
   /**
    * Why the For You feed ranked this post up here — plain words, always derived
    * from real signals (follow, past interaction, tag affinity, community,
-   * velocity). Only present on the ranked feed.
+   * velocity, measured engagement rate, or a reserved discovery slot). Only
+   * present on the ranked feed.
    */
   why?: string;
+  /**
+   * Set when this row occupies one of the feed's reserved discovery slots: a
+   * creator under the reach floor, somebody the reader does not follow and has
+   * never been shown. It is a separate retrieval with guaranteed slots rather
+   * than a score bonus, so the flag is the only way to tell the two sources
+   * apart — and the row carries no numeric `score`, because a low-scoring row in
+   * the keyset cursor's page would drag the walk backwards.
+   */
+  discovery?: number;
+  /**
+   * Set when the author paid to boost this post and the boost is live for THIS
+   * viewer (unexpired, and matching its own targeting). Paid placement is
+   * disclosed placement: without the label a boosted post outranking organic
+   * ones in Trending is an ad presenting itself as a recommendation.
+   */
+  promoted?: number;
   repost_by_username?: string | null;
   repost_at?: number | null;
   /** When the viewer saved this post (bookmarks tab only). */
