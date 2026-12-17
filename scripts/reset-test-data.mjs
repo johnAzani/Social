@@ -31,6 +31,8 @@ const APPLY = process.argv.includes("--apply");
 const PREFIXES = [
   "pro", "adm", "adm2", "adm3", "usr", "usr3", "an", "del", "legal", "med",
   "sel", "str", "page", "blk", "new", "rl", "thr", "dbg", "dbg2", "dbg3", "fun", "buyer",
+  // tests/feed-feedback-ledger.mjs — the "less like this" ledger suite.
+  "ledr", "leda", "ledo",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,

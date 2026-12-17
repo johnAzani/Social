@@ -170,6 +170,15 @@ jobs:
       - name: Intelligence surface suite
         run: npm run test:intelligence-surface
 
+      # The "less like this" ledger: GET /api/feed/feedback against the live app
+      # (auth, scoping to the caller's own rows, newest-first, the delete round
+      # trip, and a mark that outlives its deleted post flagged rather than
+      # hidden), then the real Settings page in a real DOM — "Show again" fires
+      # the DELETE and drops only that row, a refused undo keeps it, and
+      # loading / offline / empty each say something different.
+      - name: Feed feedback ledger suite
+        run: npm run test:feed-ledger
+
       # The full-screen photo viewer and the 96px Google avatar behind it: the
       # URL normaliser as a unit, the stored-row migration end to end, and the
       # viewer's markup (explicit phone-filling width, bounded stage).

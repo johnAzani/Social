@@ -129,9 +129,93 @@ await check("a community post still belongs to the global home feed", async () =
     me.cookie
   );
   assert.equal(created.status, 201);
-  const feed = await api("/api/feed?tab=foryou", {}, me.cookie);
-  const ids = (feed.data?.posts || []).map((post) => post.id);
-  assert.ok(ids.includes(created.data.id), "the unscoped home feed must carry community posts, or landing there would hide them");
+  // MEMBERSHIP, not rank.
+  //
+  // This check used to fetch page 1 at the default limit and assert the new post
+  // was in it — which conflates two different claims. The one it means to make is
+  // "the unscoped home feed does not filter community posts out". The one it
+  // actually made is "this post outranks 25 others", and that second claim is
+  // false by design: a brand-new post from a brand-new member has no follows, no
+  // engagement and no hashtag affinity behind it, so the score puts it wherever
+  // the score puts it. Measured against the local fixture DB (112 posts, all
+  // inside the ranking's 30-day candidate window) it lands at position ~32-35 —
+  // absent from a 25-post page, present in a 50-post one. It passed for as long
+  // as it did only because the fixture DB was smaller than the page; every post
+  // any suite ever created pushed it further down, and the ±15% score jitter
+  // decided on the day whether page 1 reached it.
+  //
+  // So walk the app's own cursor. If community posts really were excluded from
+  // the unscoped feed, no page would ever carry this post and the assertion
+  // still fails — the walk removes the false alarms without weakening the pin.
+  let found = false;
+  let cursor = null;
+  for (let page = 0; page < 8 && !found; page++) {
+    const qs = new URLSearchParams({ tab: "foryou", limit: "50" });
+    if (cursor) qs.set("cursor", cursor);
+    const feed = await api(`/api/feed?${qs}`, {}, me.cookie);
+    found = (feed.data?.posts || []).some((post) => post.id === created.data.id);
+    cursor = feed.data?.cursor;
+    if (!cursor || !feed.data?.has_more) break;
+  }
+  assert.ok(found, "the unscoped home feed must carry community posts, or landing there would hide them");
+});
+
+await check("the cursor walk is sensitive: a post the feed excludes never appears on any page", async () => {
+  // The negative control for the check above. Walking every page instead of
+  // asserting page 1 would be worthless if the walk found posts regardless of
+  // whether the feed actually carries them — so exclude one on purpose, using a
+  // real mechanism (the reader's own "see less like this" ledger, which the feed
+  // filters with `p.id NOT IN (SELECT post_id FROM feed_feedback ...)`), and
+  // prove the walk no longer reaches it.
+  const me = makeUser("sens");
+  const comId = `com_${Math.random().toString(36).slice(2, 8)}`;
+  const h = db();
+  try {
+    h.exec(
+      `INSERT INTO communities (id, slug, name, owner_id, created_at)
+       VALUES ('${comId}', 'sens-${comId}', 'Sensitivity Test', '${me.id}', ${Date.now()})`
+    );
+  } finally {
+    h.close();
+  }
+  const created = await api(
+    "/api/posts",
+    { method: "POST", body: JSON.stringify({ content: "sensitivity walk check", community_id: comId }) },
+    me.cookie
+  );
+  assert.equal(created.status, 201);
+
+  const walk = async () => {
+    let cursor = null;
+    for (let page = 0; page < 8; page++) {
+      const qs = new URLSearchParams({ tab: "foryou", limit: "50" });
+      if (cursor) qs.set("cursor", cursor);
+      const feed = await api(`/api/feed?${qs}`, {}, me.cookie);
+      if ((feed.data?.posts || []).some((post) => post.id === created.data.id)) return true;
+      cursor = feed.data?.cursor;
+      if (!cursor || !feed.data?.has_more) return false;
+    }
+    return false;
+  };
+
+  assert.ok(await walk(), "sanity: before the exclusion the walk must reach the post, or this control proves nothing");
+
+  const marked = await api(
+    "/api/feed/feedback",
+    { method: "POST", body: JSON.stringify({ post_id: created.data.id }) },
+    me.cookie
+  );
+  assert.equal(marked.status, 201);
+  assert.equal(await walk(), false, "an excluded post must not turn up on ANY page — the walk has to be able to fail");
+
+  // And undoing the mark brings it back: the same round trip the Settings
+  // ledger offers, exercised from the feed side.
+  await api(
+    "/api/feed/feedback",
+    { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ post_id: created.data.id }) },
+    me.cookie
+  );
+  assert.ok(await walk(), "once the mark is undone the post is reachable again");
 });
 
 // ── Layer 2: the wiring the thumb actually meets ────────────────────────────

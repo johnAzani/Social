@@ -2176,3 +2176,132 @@ round. The assertion is the weak part, not the ranking.
 Full battery green on a production `next start` — 41 suites, including the
 overlay sweep and both new pins — and `test:fcm`, `test:payment`,
 `test:withdraw`, `test:settle`, `test:money` re-run against a free port.
+
+## The ledger you can read: "Less like this" in Settings (December 2026)
+
+The previous round made "see less like this" reversible — for six seconds. Undo
+lived in the toast, so if you were driving, or the phone was in your pocket, or
+you simply read the sentence before reaching the button, the mark was permanent
+again: one row in `feed_feedback` costing that author `-5.0` in your For You
+score (the largest single term there) and `-2.0` on every hashtag the post
+carried. And there was **no read path at all** — no way to answer "what have I
+told the feed to hide?", which is the first question anyone asks when their feed
+starts feeling strangely thin.
+
+`blocked_users` had exactly this gap and exactly this fix, and its route says so
+in its own doc comment: *the app could block someone and then had no way to ever
+show — let alone undo — it*. A surface that can mark must be able to show its
+marks, or the marking is not honest. So the ledger is now readable from
+**Settings → Your feed**, with a way back on every row.
+
+`GET /api/feed/feedback` returns your own marks, newest first, capped at 200 —
+each with the author, enough of the post text to recognise it, and when you
+marked it. Content is truncated server-side: this is a recognition list, not a
+reader, and 200 full posts is a lot of bytes to scroll past to reach one button.
+
+**What the read path exposed.** `feed_feedback` has no foreign key, so a mark
+*outlives the post it was made on* — and both ranking penalties `JOIN posts`, so
+an orphan row silently stops shaping the feed while sitting in the table forever
+with no way to see or clear it. Nobody could have found that before, because
+nothing read the table. The list therefore uses a `LEFT JOIN` and flags those
+rows `post_gone` rather than `INNER JOIN`-ing them out of sight: they are shown,
+dimmed, explained ("Deleted after you marked it · not shaping your feed any
+more"), and still clearable. An inner join would have hidden them permanently.
+
+**A second honesty detail, caught while writing the toast.** Undoing one post by
+an author does not necessarily bring the author back — the penalty is
+`EXISTS (any mark by this author)`, so it lifts only when the *last* mark on them
+goes. Promising "Showing @ada in your feed again" while three other marks on Ada
+still stand would be a lie the member can disprove on the next scroll. The toast
+now says which of the two happened, and the page footer counts the marks still
+in force.
+
+The page follows the settings house pattern (`Section`/`Row`/`EmptyState` from
+`settings/ui.tsx`, the same row shape as Blocked and Muted), and keeps the
+standard the insights sheet set: **loading, offline and empty each say something
+different** — a spinner, a "your marks need a connection" state with a retry,
+and an empty state that names the action which creates a mark. "Nothing marked
+yet" and "could not load your marks" are not the same sentence, and only one of
+them is true when the fetch fails. A refused undo leaves the row exactly where
+it was, because the mark is still on the server and hiding it would show a feed
+preference that is still in force.
+
+Verified: `tests/feed-feedback-ledger.mjs`, 21/21 (0/13 pre-fix on the layers
+that could run without a server), in three layers because each can be right
+while the others are wrong —
+
+- **live API**: anonymous reader gets 401 rather than an empty list; a mark
+  appears with enough to recognise it; another member's ledger never carries it;
+  newest first; a mark on a post that was then deleted is still listed and
+  flagged `post_gone` (proved against a real deleted post, not a fixture); undo
+  clears exactly that row; undoing somebody else's mark reports `removed: 0` and
+  changes nothing; and an unscoped `DELETE` still 400s rather than wiping the
+  ledger;
+- **real DOM**: the page fetches on open, both marks render legibly, the orphan
+  row is distinguished, "Show again" fires the `DELETE` naming that post and
+  drops *only* that row, a refused undo keeps both rows and says so, the empty
+  state names the action, an unresolved fetch never flashes "nothing marked",
+  and the index row really leads here;
+- **source pins**: the read is scoped by `user_id` and contains no write, the
+  `LEFT JOIN` and the cap are load-bearing, the two ranking penalties still
+  resolve through `posts` (which is *why* the `post_gone` copy is true — if that
+  ever changes, the sentence becomes a lie and this pin fails), and `"feed"` is
+  a real destination rather than an orphan page.
+
+Full battery green on a production `next start` — 43 suites, including
+`test:post-landing` at 9/9, which flaked twice in the previous round on the For
+You tab's ±15% score jitter and passed cleanly here — and `test:fcm`,
+`test:payment`, `test:withdraw`, `test:settle`, `test:money` re-run against a
+free port.
+
+## A red suite that is wrong one time in six (December 2026)
+
+`test:post-landing` failed this round's CI on *"a community post still belongs
+to the global home feed"* — the same check that flaked in #301 and twice locally
+in #302. It was blamed on the For You tab's ±15% score jitter both times, and
+that blame was **wrong**, or at least incomplete. Retrying the fetch five times
+at the widest page the API allows still failed one run in twelve, which a
+±15% jitter on a single request cannot explain.
+
+So it got measured instead of theorised about. A brand-new community post, in the
+local fixture database, ranks **position 32–35 of 112** — absent from a 25-post
+page, present in a 50-post one. The check fetched page 1 at the default limit and
+asserted the post was in it, which conflates two claims:
+
+- the one it means — *the unscoped home feed does not filter community posts
+  out*; and
+- the one it actually makes — *this post outranks 25 others*.
+
+The second is false by design. A post from a brand-new member has no follows, no
+engagement and no hashtag affinity behind it, so the score puts it wherever the
+score puts it. The check passed for as long as it did only because the fixture
+database was smaller than the page; **every post any suite ever created pushed it
+further down**, and the jitter merely decided on the day whether page 1 still
+reached it. That is not a flaky test, it is a test with a fuse that gets shorter
+every time anything runs.
+
+The fix asserts membership rather than rank: walk the app's own cursor until the
+post turns up. If community posts really were excluded, no page would ever carry
+it, so the pin keeps its teeth — and to prove that rather than assume it, a
+**negative control** was added beside it. It excludes a post on purpose using a
+real mechanism (the reader's own "see less like this" mark, which the feed
+filters with `p.id NOT IN (SELECT post_id FROM feed_feedback …)`), asserts the
+walk can no longer reach it on *any* page, then undoes the mark and asserts the
+post is reachable again. A walk that found posts regardless of whether the feed
+carries them would be worthless; that control is what says it is not. 25
+consecutive runs green, from roughly one failure in six.
+
+The same measurement caught collateral damage worth recording. Running the suite
+25 times to characterise the flake grew the local fixture database from 112
+posts to **309**, and three media suites — `test:feed-media`, `test:media-polish`,
+`test:lqip` — then failed on *their* version of the same assertion ("the new post
+must be in the feed"). They have the identical latent fuse and were not touched
+here; clearing `.wrangler/state` back to CI's empty-database condition made all
+43 live suites green again. Two consequences: the new ledger suite now generates
+fixture usernames in the documented `<prefix>_<6 digits>` shape and registers
+`ledr`/`leda`/`ledo` in `scripts/reset-test-data.mjs`, whose own header asks that
+its prefix list be kept in sync with the test files — a random alphanumeric
+suffix drifts out of that pattern (its GLOB requires a trailing digit) and
+becomes permanent litter. And those three media suites should get the same
+membership-not-rank treatment in their own round, before the fixture database
+shortens their fuse too.

@@ -47,6 +47,7 @@ import {
   Palette,
   PiggyBank,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   Trash2,
@@ -74,6 +75,7 @@ export type SettingsPage =
   | "wallet"
   | "account"
   | "privacy"
+  | "feed"
   | "notifications"
   | "appearance"
   | "data"
@@ -176,17 +178,19 @@ export default function SettingsHub(props: SettingsProps) {
   const title =
     page === "account"
       ? "Account"
-      : page === "privacy"
-        ? "Privacy & safety"
-        : page === "notifications"
-          ? "Notifications"
-          : page === "appearance"
-            ? "Appearance"
-            : page === "data"
-              ? "Data & storage"
-              : page === "devices"
-                ? "Your devices"
-                : "Settings";
+      : page === "feed"
+        ? "Your feed"
+        : page === "privacy"
+          ? "Privacy & safety"
+          : page === "notifications"
+            ? "Notifications"
+            : page === "appearance"
+              ? "Appearance"
+              : page === "data"
+                ? "Data & storage"
+                : page === "devices"
+                  ? "Your devices"
+                  : "Settings";
 
   return (
     <div className="space-y-4">
@@ -228,6 +232,7 @@ export default function SettingsHub(props: SettingsProps) {
       {page === "index" && <SettingsIndex {...props} onNavigate={setPage} />}
       {page === "account" && <AccountPage {...props} />}
       {page === "privacy" && <PrivacyPage {...props} />}
+      {page === "feed" && <FeedPage {...props} />}
       {page === "notifications" && <NotificationsPage {...props} />}
       {page === "appearance" && <AppearancePage {...props} />}
       {page === "data" && <DataPage {...props} />}
@@ -302,6 +307,13 @@ function SettingsIndex(props: SettingsProps & { onNavigate: (p: SettingsPage) =>
             title="Privacy & safety"
             description="Private account, blocked and muted people"
             onClick={() => props.onNavigate("privacy")}
+          />
+          <Row
+            dark={dark}
+            icon={<SlidersHorizontal className="w-4 h-4" />}
+            title="Your feed"
+            description="Posts you asked to see less of — and how to undo them"
+            onClick={() => props.onNavigate("feed")}
           />
           <Row
             dark={dark}
@@ -559,6 +571,212 @@ function AccountPage(props: SettingsProps) {
           onClick={props.onDeleteAccount}
           destructive
         />
+      </Section>
+    </div>
+  );
+}
+
+/* ── your feed ────────────────────────────────────────────────────────────── */
+
+interface LessMark {
+  post_id: string;
+  created_at: number;
+  content: string;
+  author_username: string;
+  author_name: string;
+  author_avatar: string;
+  author_verified: number;
+  /** The post was deleted after it was marked — see the note on FeedPage. */
+  post_gone: number;
+}
+
+/**
+ * The "less like this" ledger: every post this member asked the feed to hide,
+ * and a way back for each one.
+ *
+ * Undo already existed in the toast — for six seconds. Miss it and the mark was
+ * permanent *and invisible*, because `feed_feedback` had no read path at all: a
+ * single row costs that author -5.0 in the For You score (the largest single
+ * term there) and -2.0 on every hashtag the post carried, and there was nowhere
+ * to see that you had done it. This page is what makes the marking honest.
+ *
+ * Two honesty details that are easy to get wrong:
+ *
+ *  - A mark OUTLIVES its post (the table has no foreign key), but both ranking
+ *    penalties JOIN posts, so an orphan silently stops shaping the feed while
+ *    sitting in the table forever. Those rows are shown, flagged, and explained
+ *    rather than hidden — and they can still be cleared.
+ *  - Undoing one post by an author does not necessarily bring the author back:
+ *    the penalty is `EXISTS (any mark by this author)`, so it lifts only when
+ *    the LAST mark on them goes. The toast says which of the two happened
+ *    instead of promising a restoration that did not occur.
+ *
+ * Loading, offline and empty each say something different, because "nothing
+ * marked yet" and "could not load your marks" are not the same sentence.
+ */
+function FeedPage(props: SettingsProps) {
+  const { dark, appearance } = props;
+  const s = surfaces(dark);
+  const [marks, setMarks] = useState<LessMark[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      const res = await fetch("/api/feed/feedback", { credentials: "same-origin" });
+      if (!res.ok) {
+        setFailed(true);
+        return;
+      }
+      const d = await res.json().catch(() => ({}));
+      setMarks(Array.isArray(d.marks) ? d.marks : []);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const showAgain = async (m: LessMark) => {
+    setPending(m.post_id);
+    try {
+      const res = await fetch("/api/feed/feedback", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ post_id: m.post_id }),
+      });
+      if (!res.ok) {
+        // The row stays: the mark is still on the server, so removing it here
+        // would show a feed preference that is still in force.
+        props.onToast("Could not undo that — the mark is still there");
+        return;
+      }
+      const rest = (marks || []).filter((x) => x.post_id !== m.post_id);
+      setMarks(rest);
+      // The author penalty is EXISTS(any mark by them), so it only lifts when
+      // the last one goes. Say which happened.
+      const stillMarked = rest.filter(
+        (x) => !Number(x.post_gone) && x.author_username && x.author_username === m.author_username
+      ).length;
+      props.onToast(
+        Number(m.post_gone)
+          ? "Mark cleared"
+          : stillMarked > 0
+            ? `Post back in your feed — ${stillMarked} more from @${m.author_username} still marked`
+            : `Showing @${m.author_username} in your feed again`
+      );
+    } catch {
+      props.onToast("Check your connection — the mark is still there");
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const markRow = (m: LessMark) => {
+    const gone = Number(m.post_gone) === 1;
+    const who = m.author_name || m.author_username;
+    return (
+      <div
+        key={m.post_id}
+        data-less-row
+        data-gone={gone ? 1 : 0}
+        className={`flex items-start gap-3 px-4 py-3 ${gone ? "opacity-70" : ""}`}
+      >
+        <div
+          className={`w-8 h-8 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-[11px] font-bold text-white ${
+            gone ? "bg-zinc-600" : "bg-zinc-700"
+          }`}
+        >
+          {gone ? (
+            <X className="w-3.5 h-3.5" aria-hidden />
+          ) : m.author_avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={m.author_avatar} alt="" className="w-full h-full object-cover" />
+          ) : (
+            (who || "?").slice(0, 2).toUpperCase()
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-semibold truncate flex items-center gap-1">
+            {gone ? "Post no longer exists" : who}
+            {!gone && m.author_verified ? <Check className="w-3 h-3 text-emerald-400" /> : null}
+          </div>
+          <div className={`text-[11px] truncate ${s.subtle}`}>
+            {gone ? "Deleted after you marked it" : `@${m.author_username}`}
+          </div>
+          {!gone && m.content ? (
+            <p className={`mt-1 text-[11px] leading-snug break-words ${s.subtle}`}>“{m.content}”</p>
+          ) : null}
+          <div className={`mt-1 text-[10px] ${s.faint}`}>
+            {relativeDay(m.created_at, dateLocale(appearance.dateStyle, undefined))}
+            {gone ? " · not shaping your feed any more" : ""}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-less-undo
+          onClick={() => void showAgain(m)}
+          disabled={pending === m.post_id}
+          aria-label={gone ? `Clear the mark on this deleted post` : `Show @${m.author_username} in your feed again`}
+          className={`shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl text-[11px] font-bold disabled:opacity-50 ${s.focus} ${
+            dark ? "bg-white/10 hover:bg-white/15" : "bg-zinc-100 hover:bg-zinc-200"
+          }`}
+        >
+          {pending === m.post_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : gone ? "Clear" : "Show again"}
+        </button>
+      </div>
+    );
+  };
+
+  const liveMarks = (marks || []).filter((m) => !Number(m.post_gone)).length;
+
+  return (
+    <div className="space-y-4">
+      <Section
+        dark={dark}
+        title="Less like this"
+        description="Posts you tapped “See less like this” on. Each one hides itself, shows you fewer posts from its author, and thins out the topics it used — in For You only. Undo any of them here."
+      >
+        {failed ? (
+          <div className="py-8 px-4 text-center space-y-3">
+            <p className={`text-[13px] font-semibold ${s.text}`}>Your marks need a connection</p>
+            <p className={`text-[11px] leading-snug ${s.subtle} mx-auto max-w-xs`}>
+              Nothing has changed — this page could not reach the ledger to read it.
+            </p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className={`px-4 py-2 rounded-xl text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white ${s.focus}`}
+            >
+              Try again
+            </button>
+          </div>
+        ) : marks === null ? (
+          <div className="py-8 flex items-center justify-center">
+            <Loader2 className="w-4 h-4 animate-spin text-zinc-500" />
+          </div>
+        ) : marks.length === 0 ? (
+          <EmptyState
+            dark={dark}
+            icon={<EyeOff className="w-4 h-4" />}
+            title="Nothing marked yet"
+            body="Tap “See less like this” in a post’s ⋯ menu and it lands here — where you can undo it long after the toast has gone."
+          />
+        ) : (
+          <>
+            <div className={`divide-y ${s.hairline}`}>{marks.map(markRow)}</div>
+            <p className={`px-4 py-2.5 text-[10px] leading-snug ${s.faint}`}>
+              {liveMarks} {liveMarks === 1 ? "mark" : "marks"} still shaping For You. Undoing the last mark on an
+              author brings their posts back; undoing one of several does not.
+            </p>
+          </>
+        )}
       </Section>
     </div>
   );
