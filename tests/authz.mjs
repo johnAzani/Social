@@ -243,6 +243,55 @@ try {
   const adminDelete = await api(`/api/posts/${adminPost}`, { method: "DELETE" }, admin.cookie);
   check("an admin can remove any post", () => assert.equal(adminDelete.status, 200));
 
+  // ── moderation lives in the admin panel ────────────────────────────────────
+  // The member-facing menu no longer offers removal of somebody else's post;
+  // the admin queue does, through POST /api/admin remove_content. These are the
+  // adversarial questions for that lever: who can pull it, and is the content
+  // really gone afterwards.
+  const postExists = (id) => {
+    const d = db();
+    try {
+      return Boolean(d.prepare("SELECT 1 AS x FROM posts WHERE id = ?").get(id));
+    } finally {
+      d.close();
+    }
+  };
+
+  const reported = makePost(bob.id, "Bob's reported post, removed from the queue");
+  const removed = await api(
+    "/api/admin",
+    { method: "POST", body: { action: "remove_content", target_type: "post", target_id: reported } },
+    admin.cookie
+  );
+  check("a moderator can remove reported content from the admin panel", () =>
+    assert.equal(removed.status, 200));
+  check("and the content is really gone, not merely hidden", () =>
+    assert.equal(postExists(reported), false));
+
+  const stillUp = makePost(bob.id, "Bob's post a member must not be able to remove");
+  const asMember = await api(
+    "/api/admin",
+    { method: "POST", body: { action: "remove_content", target_type: "post", target_id: stillUp } },
+    bob.cookie
+  );
+  check("a member without reports.act cannot pull the admin removal lever", () =>
+    assert.equal(asMember.status, 403));
+  check("and their target survives the attempt", () => assert.equal(postExists(stillUp), true));
+
+  const asNobody = await api("/api/admin", {
+    method: "POST",
+    body: { action: "remove_content", target_type: "post", target_id: stillUp },
+  });
+  check("nor can an anonymous caller", () => assert.equal(asNobody.status, 401));
+
+  const bogus = await api(
+    "/api/admin",
+    { method: "POST", body: { action: "remove_content", target_type: "post", target_id: "pst_nope" } },
+    admin.cookie
+  );
+  check("removing something that does not exist says so rather than claiming success", () =>
+    assert.equal(bogus.status, 404));
+
   console.log("\nThe public spend lever: /api/ads/impression");
 
   // Suite isolation: CI runs the ad-duration suite immediately before this one

@@ -33,16 +33,6 @@ export type ActionSheetItem = {
   onSelect: () => void;
   /** Rendered as a bare data attribute, so suites can pin a specific row. */
   testMarker?: string;
-  /**
-   * Fences the row under a small header of its own, separating it from the
-   * rows above. Exists for one reason: a row that is a *different kind of
-   * act* — a moderator removing somebody else's content, say — must not sit
-   * in the same undifferentiated list as the member's own actions, because
-   * an unlabelled power in a member's menu gets used by someone who did not
-   * know they were exercising it. Consecutive items sharing a group render
-   * under one header; ungrouped items render as before, above any group.
-   */
-  group?: string;
 };
 
 const TONE_CLASS: Record<ActionSheetTone, string> = {
@@ -137,32 +127,9 @@ export function ActionSheet({
           </div>
         )}
 
-        <div role="menu" aria-label={label} className="px-2.5 pb-1.5 pt-1">
-          {/* Ungrouped rows first, then one headed block per group, in the
-              order the groups first appear — a member's own actions lead,
-              anything fenced off follows. */}
-          {sectionsOf(items).map((section) => (
-            <div
-              key={section.name || "__rows"}
-              role={section.name ? "group" : undefined}
-              aria-label={section.name || undefined}
-              className={section.name ? "pt-2" : ""}
-            >
-              {section.name ? (
-                <div
-                  data-sheet-group
-                  aria-hidden="true"
-                  className="px-3.5 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500 dark:text-zinc-400"
-                >
-                  {section.name}
-                </div>
-              ) : null}
-              <div className="space-y-1">
-                {section.items.map((item) => (
-                  <SheetRow key={item.id} item={item} onClose={onClose} />
-                ))}
-              </div>
-            </div>
+        <div role="menu" aria-label={label} className="px-2.5 pb-1.5 pt-1 space-y-1">
+          {items.map((item) => (
+            <SheetRow key={item.id} item={item} onClose={onClose} />
           ))}
         </div>
 
@@ -182,18 +149,6 @@ export function ActionSheet({
     </div>,
     document.body
   );
-}
-
-/** Consecutive items sharing a `group`, with the ungrouped rows as one headless section. */
-function sectionsOf(items: ActionSheetItem[]): Array<{ name: string | null; items: ActionSheetItem[] }> {
-  const sections: Array<{ name: string | null; items: ActionSheetItem[] }> = [];
-  for (const item of items) {
-    const name = item.group || null;
-    const last = sections[sections.length - 1];
-    if (last && last.name === name) last.items.push(item);
-    else sections.push({ name, items: [item] });
-  }
-  return sections;
 }
 
 function SheetRow({ item, onClose }: { item: ActionSheetItem; onClose: () => void }) {

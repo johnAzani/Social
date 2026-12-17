@@ -4642,34 +4642,77 @@ function ElskuAppInner() {
   const handleDeletePost = async (post: Post) => {
     // Irreversible — the post goes, and its comments and media with it — so it
     // asks in the app's own sheet. It used to fire on the first tap of the menu.
-    //
-    // And the question is not the same question in the two cases, so it is not
-    // asked in the same words. Deleting your own post is housekeeping; removing
-    // somebody else's is an exercise of staff power over another person's
-    // speech, it is attributed to you in the audit log, and a dialogue that
-    // does not say so is a dialogue that lets a moderator act without knowing
-    // they are moderating.
-    const mine = Boolean(me && me.id === post.author_id);
+    // This is only ever the author deleting their own post: the one thing in
+    // this menu that a member does to a member is a member's own doing.
     const ok = await confirm({
-      title: mine ? "Delete this post?" : `Remove @${post.author_username}'s post?`,
-      body: mine
-        ? "It disappears for everyone who can see it, along with its comments and media. This cannot be undone."
-        : "You are removing this as a moderator, not as its author. The removal is recorded against your account in the audit log. This cannot be undone.",
-      confirmLabel: mine ? "Delete" : "Remove post",
-      cancelLabel: mine ? "Keep it" : "Leave it up",
+      title: "Delete this post?",
+      body: "It disappears for everyone who can see it, along with its comments and media. This cannot be undone.",
+      confirmLabel: "Delete",
+      cancelLabel: "Keep it",
       tone: "danger",
-      icon: mine ? <Trash2 className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />,
+      icon: <Trash2 className="w-5 h-5" />,
     });
     if (!ok) return;
     try {
       const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
       if (res.ok) {
-        showToast(mine ? "Post deleted" : `Removed @${post.author_username}'s post`);
+        showToast("Post deleted");
         setPosts((prev) => prev.filter((p) => p.id !== post.id));
         setProfilePosts((prev) => prev.filter((p) => p.id !== post.id));
       } else {
         showToast("Could not delete the post");
       }
+    } catch {
+      showToast("Check your connection and try again");
+    }
+  };
+
+  // ── Moderation, where moderation belongs ──────────────────────────────────
+  // Taking somebody's content down is a staff act, so it is offered only in the
+  // admin console, on the report that asked for it — never in the member menu
+  // that a person opens while scrolling as themselves. Before this existed the
+  // console could only *resolve* a report: the queue closed, the post stayed up,
+  // and the capability that reports.act promises ("Action reports & remove
+  // content") had no way to be honoured except from a member surface.
+  const handleRemoveReported = async (r: Record<string, unknown>) => {
+    // The console's report rows arrive as untyped records straight from the
+    // API, so the two fields that decide anything are coerced here and the
+    // route re-checks them server-side — the client's guess is never the guard.
+    const targetType = String(r.target_type || "post");
+    const targetId = String(r.target_id || "");
+    const kind =
+      targetType === "comment"
+        ? "comment"
+        : targetType === "message"
+          ? "message"
+          : targetType === "media"
+            ? "media"
+            : targetType === "conversation"
+              ? "conversation"
+              : "post";
+    const ok = await confirm({
+      title: `Remove this ${kind}?`,
+      body: `You are taking the reported ${kind} down for everyone, as a moderator. It cannot be undone from here, and the removal is recorded against your account in the audit log.`,
+      confirmLabel: `Remove ${kind}`,
+      cancelLabel: "Leave it up",
+      tone: "danger",
+      icon: <ShieldAlert className="w-5 h-5" />,
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "remove_content", target_type: targetType, target_id: targetId }),
+      });
+      if (res.status === 404) {
+        showToast("Already gone — you can resolve the report");
+      } else if (res.ok) {
+        showToast(`${kind.charAt(0).toUpperCase()}${kind.slice(1)} removed`);
+      } else {
+        showToast("Could not remove it");
+      }
+      void loadAdmin();
     } catch {
       showToast("Check your connection and try again");
     }
@@ -4926,8 +4969,17 @@ function ElskuAppInner() {
                 icon: <UserIcon className="w-5 h-5" />,
                 onSelect: () => openProfile(post.author_username),
               },
-              // Your own post: an ordinary author control, plain label, no
-              // fence — it sits with your other actions because it IS one.
+              // Delete is the author's own housekeeping, so the gate is the
+              // author and nothing else. There used to be a second row here
+              // for someone holding reports.act — first as the author's
+              // identical twin, then fenced under a "Moderation" header — and
+              // both were wrong: a menu a person reaches by scrolling the feed
+              // and tapping three dots is not where staff power belongs.
+              // Moderation acts live in the admin panel (see
+              // handleRemoveReported), where the person using them knows which
+              // hat they are wearing. The server still enforces the capability
+              // on DELETE /api/posts/[id]; the client simply stops offering it
+              // from a member surface.
               ...(me?.id === post.author_id
                 ? [
                     {
@@ -4935,27 +4987,6 @@ function ElskuAppInner() {
                       label: "Delete post",
                       tone: "destructive" as const,
                       icon: <Trash2 className="w-5 h-5" />,
-                      onSelect: () => handleDeletePost(post),
-                    },
-                  ]
-                : []),
-              // Somebody else's post, and ONLY with reports.act: this is a
-              // MODERATION act, not post management, so it is fenced under its
-              // own header and labelled with who is doing it. It used to be one
-              // row shared with the author's own delete — same label, same
-              // tone, sitting between "View @…" and "Tip creator" — which is
-              // exactly how a moderator removes somebody's content without
-              // realising that is what they are doing. The server enforces the
-              // same capability (403 without reports.act); this makes the
-              // client stop pretending the two acts are the same shape.
-              ...(me?.id !== post.author_id && canDo("reports.act")
-                ? [
-                    {
-                      id: "delete",
-                      label: "Remove post as moderator",
-                      tone: "destructive" as const,
-                      group: "Moderation",
-                      icon: <ShieldAlert className="w-5 h-5" />,
                       onSelect: () => handleDeletePost(post),
                     },
                   ]
@@ -8862,6 +8893,18 @@ function ElskuAppInner() {
                           </div>
                         )}
                       </div>
+                      {r.status === "open" && canDo("reports.act") && (
+                        // Removal first: resolving a report without taking the
+                        // reported content down is the half-action this console
+                        // used to be limited to.
+                        <button
+                          data-admin-remove={r.id}
+                          onClick={() => void handleRemoveReported(r)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600/90 text-white hover:bg-rose-600 transition-colors"
+                        >
+                          Remove
+                        </button>
+                      )}
                       {r.status === "open" && canDo("reports.act") && (
                         <button
                           onClick={async () => {
