@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Brain, Plus, Trash2, Loader2, Zap, Hourglass, Trophy, XCircle, ChevronDown, ChevronUp, Link2 } from "lucide-react";
+import { useConfirm } from "./ConfirmSheet";
 
 type GameRow = {
   id: string;
@@ -72,6 +73,9 @@ export default function GroupQuizManager({
   showToast: (msg: string) => void;
   onPlayGame?: (game: QuizPlayInfo) => void;
 }) {
+  // Destructive actions in this sheet ask first (ConfirmSheet.tsx).
+  const confirm = useConfirm();
+
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -184,6 +188,18 @@ export default function GroupQuizManager({
   };
 
   const act = async (gameId: string, action: "cancel" | "end") => {
+    // Ending announces results; cancelling throws the game away. Only the
+    // irreversible one asks.
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: "Cancel this quiz?",
+        body: "Scores are discarded and members are told it is off. This cannot be undone.",
+        confirmLabel: "Cancel quiz",
+        cancelLabel: "Keep it",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     const res = await fetch(`/api/group-games/${gameId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

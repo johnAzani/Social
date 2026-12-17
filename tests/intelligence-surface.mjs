@@ -72,7 +72,9 @@ check("'see less like this' is a real button, and never offered on your own post
 });
 
 check("the tap is never silent: the row goes, the server is told, the reader is answered", () => {
-  const body = around(appSource, "const seeLessLikeThis", 0, 1000);
+  // Window widened from 1000: the callback now also carries the Undo path, so
+  // the POST sits further in. The behaviour this pins is unchanged.
+  const body = around(appSource, "const seeLessLikeThis", 0, 3000);
   assert.match(
     body,
     /setPosts\(\(prev\) => prev\.filter\(\(p\) => p\.id !== postId\)\)/,
@@ -82,6 +84,20 @@ check("the tap is never silent: the row goes, the server is told, the reader is 
   assert.match(body, /authorName/, "and told whose posts will thin out");
   assert.match(body, /\/api\/feed\/feedback/, "the preference must reach the server, or it is not a preference");
   assert.match(body, /method: "POST"/);
+});
+
+check("and the tap can be taken back: a ranking signal must not be a trap door", () => {
+  const body = around(appSource, "const seeLessLikeThis", 0, 3000);
+  // One row costs -5.0 against its author, the largest single term in the score,
+  // so a mistap used to quietly re-rank the whole feed with no way back.
+  assert.match(body, /label: "Undo"/, "the reader must be offered a way back in the toast");
+  assert.match(body, /method: "DELETE"/, "Undo must clear the ledger row, not just repaint the feed");
+  assert.match(body, /\/api\/feed\/feedback/, "against the same endpoint that recorded it");
+  assert.match(
+    body,
+    /next\.splice\(/,
+    "Undo must put the post back where it was, not jump it to the top of the feed"
+  );
 });
 
 check("creator insights live on your own profile, and opening them fetches", () => {

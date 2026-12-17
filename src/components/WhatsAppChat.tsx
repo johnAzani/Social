@@ -59,6 +59,8 @@ import EventModal from "./EventModal";
 import type { EventPlayInfo } from "./GroupEventManager";
 import QuizGameModal from "./QuizGameModal";
 import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
+import { useConfirm } from "./ConfirmSheet";
+import type { ShowToast } from "./ToastLayer";
 
 interface ListedGame {
   id: string;
@@ -213,7 +215,8 @@ export default function WhatsAppChat({
   onOpenStore?: (storeHandle?: string) => void;
   deepLink?: { kind: "poll" | "quiz" | "event"; id: string } | null;
   onDeepLinkConsumed?: () => void;
-  showToast: (msg: string) => void;
+  // Widened so this pane can offer Undo on a toast, not just report a message.
+  showToast: ShowToast;
 }) {
   const [filter, setFilter] = useState("");
   const [chatFilter, setChatFilter] = useState<"all" | "unread">("all");
@@ -472,9 +475,49 @@ export default function WhatsAppChat({
     []
   );
 
+  const confirm = useConfirm();
+
+  /**
+   * Undo lifts the block by calling the same toggle endpoint again. It cannot
+   * restore the follow — blocking deletes it in both directions server-side and
+   * nothing puts it back — which is exactly what the confirmation says before
+   * the member commits. Undo covers the mistake it can actually reach.
+   */
+  const undoBlock = useCallback(
+    async (username: string) => {
+      setSafetyBusy(true);
+      try {
+        const res = await fetch(`/api/users/${encodeURIComponent(username)}/block`, { method: "POST" });
+        const d = await res.json().catch(() => ({}));
+        setSafetyNotice(
+          res.ok && !d.blocked
+            ? `Undone — @${username} can message you again. Following them again is up to you.`
+            : "Network error — nothing changed."
+        );
+      } catch {
+        setSafetyNotice("Network error — nothing changed.");
+      } finally {
+        setSafetyBusy(false);
+      }
+    },
+    []
+  );
+
   const blockPeer = useCallback(async () => {
     const username = activeConv?.peer_username;
     if (!username) return;
+    // Blocking is only PARTLY reversible, so it asks first and says exactly what
+    // is lost: the block can be lifted, the follow cannot. It used to fire on
+    // the first tap of a rose button.
+    const ok = await confirm({
+      title: `Block @${username}?`,
+      body: "They won't be able to message you and you won't see their messages. Blocking also removes the follow between you, and unblocking does not put it back.",
+      confirmLabel: "Block",
+      cancelLabel: "Not now",
+      tone: "danger",
+      icon: <Ban className="w-4 h-4" />,
+    });
+    if (!ok) return;
     setSafetyBusy(true);
     setSafetyNotice("");
     try {
@@ -489,12 +532,17 @@ export default function WhatsAppChat({
           ? `@${username} is blocked — they can't message you and you won't see their messages.`
           : `@${username} is unblocked.`
       );
+      if (d.blocked) {
+        showToast(`@${username} blocked`, {
+          action: { label: "Undo", onClick: () => void undoBlock(username) },
+        });
+      }
     } catch {
       setSafetyNotice("Network error — nothing changed.");
     } finally {
       setSafetyBusy(false);
     }
-  }, [activeConv]);
+  }, [activeConv, confirm, showToast, undoBlock]);
   // Strict numeric coercion: i_am_admin is 0/1 from the API — never treat a stray
   // "0" (string) as truthy, or non-admins would see pin/unpin controls.
   const isGroupAdmin = Boolean(activeConv?.is_group) && Number(activeConv?.i_am_admin || 0) === 1;

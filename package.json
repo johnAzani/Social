@@ -26,6 +26,7 @@
     "test:media-polish": "node tests/media-polish.mjs",
     "test:lqip": "node tests/lqip-blurup.mjs",
     "test:action-sheet": "node tests/action-sheet.mjs",
+    "test:confirm-safety": "node tests/confirm-safety.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",

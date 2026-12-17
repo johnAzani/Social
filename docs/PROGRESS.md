@@ -2058,3 +2058,121 @@ reduced-motion opt-out. 0/15 against the pre-fix code. Full battery green on a
 production `next start` — including the overlay sweep at 5/5 with the new root
 counted — and `test:fcm`, `test:payment`, `test:withdraw`, `test:settle`,
 `test:money` re-run against a free port.
+
+## Nothing destructive happens by accident (December 2026)
+
+It started as a question about one row in the post menu — "What is see less
+like this" — and the honest answer exposed the flaw: the tap filtered the post
+out, wrote a row into `feed_feedback`, and **that row was permanent**. One row
+costs an author `-5.0` in the For You score, the largest single term there, and
+it generalises to a `-2.0` hashtag penalty too. So a single mistap quietly
+re-ranked the whole feed, with no way back short of a database edit. The
+follow-up ask named the general case: *"it should be reversible, things like
+this eg delete, block etc and other place where it is need should have a
+dialogue so it is not done by mistake."*
+
+Auditing every destructive action in the app found three different answers to
+"are you sure?", and two of them were wrong on a phone:
+
+- **six sites called `window.confirm`** — end a campaign, delete the account,
+  refund a ticket, cancel an event (twice), delete a group for everyone. The
+  browser's grey box blocks the main thread, cannot be styled, ignores dark
+  mode, and iOS Safari presents it with a *"Prevent this page from creating
+  additional dialogs"* checkbox. Tick that once and every confirmation in the
+  app answers **false** forever, silently. A delete-account guard the browser
+  can switch off is not a guard. Two more sites collected a reason with
+  `window.prompt`, and the admin ad-rejection one had a live bug: it wrote
+  `?? ""` *before* its own null check, so cancelling the prompt rejected the
+  campaign anyway with an empty reason.
+- **four sites had in-app dialogues already** — delete comment, delete status,
+  remove group member, delete message (with its scope choice). Bespoke, but
+  they asked. Left alone.
+- **five asked nothing at all** — delete post, block a person, pull a product
+  from a store, cancel a poll, cancel a quiz. All fired on the first tap.
+
+Two mechanisms replace all of it, and they are deliberately **not** the same
+one, because picking wrongly is the whole design decision:
+
+**Reversible → act, then offer Undo.** If the app can put things back, a
+dialogue is friction dressed as safety. `src/components/ToastLayer.tsx` makes
+the toast able to carry an action, so "see less like this" acts immediately and
+offers **Undo** — which restores the post *at the position it was removed from*
+rather than jumping it to the top, and calls the new
+`DELETE /api/feed/feedback` to clear the ledger row. That route is idempotent
+on purpose: undoing an undo reports `removed: 0` as a success, because the
+member tapped Undo and the ledger now says what they want. Blocking gets Undo
+too, with an honest limit — the block endpoint also deletes the follow in both
+directions, and unblocking does not put it back, so the confirmation says
+exactly that *before* the member commits and Undo covers the part Undo can
+reach.
+
+**Irreversible → ask first, in the app's own idiom.**
+`src/components/ConfirmSheet.tsx` is a real dialogue in the sheet language the
+rest of the app already speaks: bottom sheet on a handset, centred card from
+`sm` up, scrim behind, three ways out. What makes it a guard rather than a
+speed bump is the shape of the ask —
+
+- the question **and its consequence** are both on screen ("Delete this post?"
+  *and* "It disappears for everyone… This cannot be undone"), never a bare
+  "Are you sure?";
+- **focus starts on the safe answer**, so a thumb that was mid-scroll cannot
+  confirm a deletion just by landing on it;
+- the destructive button is **dressed as destructive** — rose, amber or emerald
+  by tone — never as a primary action;
+- the point of no return can demand **typed intent**: deleting the account
+  stays disabled until `DELETE` is typed exactly, case-sensitive, so a prefix
+  or a lowercase word will not take an account with it;
+- a written reason is collected in the same sheet with a `minLength`, so an
+  empty report cannot be filed by an accidental tap.
+
+The API is a promise, which made adoption a near drop-in for the native call it
+replaced: `if (!window.confirm(x)) return;` became
+`if (!(await confirm({ title: x }))) return;`. `useConfirm()` answers yes/no,
+`usePrompt()` collects text and answers `null` on any way out. Both come from
+one `<ConfirmProvider>` mounted at the app root beside `<ToastProvider>` — and
+outside a provider they **fail closed**, resolving false and saying so on the
+console, because a guard that silently lets the action through is worse than
+one that does nothing. Walking away mid-question settles the promise too; a
+caller left awaiting a dialogue that no longer exists would hang forever
+mid-delete.
+
+One bug fixed on the way, invisible until Undo made it matter: the toast
+dismissed itself by comparing **message text** (`t === msg`), so showing the
+same message twice in a row let the first timer clear the second toast. Every
+toast now carries a monotonically increasing id and only its own timer can
+dismiss it. An undoable toast also stays up longer — 6s against 3.2s — because
+a window you cannot read, find and reach with a thumb is a taunt, not an undo.
+
+Verified: `tests/confirm-safety.mjs`, 37/37 — no `window.confirm|alert|prompt`
+anywhere in `src/` (swept file by file, not grep'd once); the sheet as a dialog
+in a real DOM (role, aria-modal, title, body, scrim, safe-area, scroll lock
+given back); both answers ≥48px with the tone on the destructive one; focus on
+the safe answer; Confirm answers true while Cancel, the scrim and Escape all
+answer false; a tap *inside* the sheet does not dismiss it; walking away
+resolves false rather than hanging; `requireText` exact-match gating;
+`usePrompt` with `minLength` and `null` on Escape; the toast's Undo firing
+exactly once and clearing; the undo window outlasting the plain one; the DELETE
+route authenticating and scoping to the caller's own row; and **eleven
+destructive handlers each pinned by the code that runs** — brace-matched
+function bodies, so a new unguarded delete fails the suite rather than hiding
+in a 12,000-line file. 0/37 against the pre-fix code.
+
+The overlay sweep counted the new root on its first run and passed it at 5/5
+(51 components, 41 full-screen roots): the confirm sheet's portal root stops
+propagation, so a confirm tap can never reach the action sheet that raised it.
+
+Two notes on the battery. `tests/intelligence-surface.mjs` pinned the see-less
+callback through a 1000-character window; the callback now also carries the
+Undo path, so the POST sits further in and the window widened to 3000 — the
+behaviour it pins is unchanged, and a new check now pins the reversibility
+beside it. `tests/post-landing.mjs`'s "a community post still belongs to the
+global home feed" is **flaky at the source, not here**: the For You tab applies
+a ±15% random jitter to every score (`src/app/api/feed/route.ts`) and pages at
+25, so a brand-new zero-engagement post can land either side of the page
+boundary run to run — it passed 2 of 3 consecutive runs in isolation on this
+branch. Neither the feed route nor the post-create route was touched in this
+round. The assertion is the weak part, not the ranking.
+
+Full battery green on a production `next start` — 41 suites, including the
+overlay sweep and both new pins — and `test:fcm`, `test:payment`,
+`test:withdraw`, `test:settle`, `test:money` re-run against a free port.

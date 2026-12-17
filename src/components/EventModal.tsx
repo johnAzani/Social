@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { X, CalendarDays, MapPin, Ticket, Minus, Plus, Users2, Link2 } from "lucide-react";
+import { useConfirm } from "./ConfirmSheet";
 
 type EventDetail = {
   id: string;
@@ -65,6 +66,9 @@ export default function EventModal({
   onClose: () => void;
   showToast: (msg: string) => void;
 }) {
+  // Destructive actions in this sheet ask first (ConfirmSheet.tsx).
+  const confirm = useConfirm();
+
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [now, setNow] = useState<number>(() => Date.now());
@@ -140,7 +144,14 @@ export default function EventModal({
 
   const refundMine = async () => {
     if (!g) return;
-    if (!window.confirm("Refund your ticket?")) return;
+    const ok = await confirm({
+      title: "Refund your ticket?",
+      body: "Your place is released to anyone waiting and the money goes back to your wallet.",
+      confirmLabel: "Refund",
+      cancelLabel: "Keep my ticket",
+      tone: "warn",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/group-events/${g.id}/tickets`, { method: "DELETE" });
@@ -160,7 +171,16 @@ export default function EventModal({
 
   const adminAct = async (action: "close_sales" | "cancel") => {
     if (!g) return;
-    if (action === "cancel" && !window.confirm("Cancel this event and refund every ticket?")) return;
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: "Cancel this event?",
+        body: "Every ticket is refunded and every attendee is told the event is off. This cannot be undone.",
+        confirmLabel: "Cancel event",
+        cancelLabel: "Keep it",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/group-events/${g.id}`, {

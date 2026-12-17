@@ -6,6 +6,8 @@ import { kindOfMime, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
 import { ActionSheet } from "./ActionSheet";
+import { ConfirmProvider, useConfirm, usePrompt } from "./ConfirmSheet";
+import { ToastProvider, useToast } from "./ToastLayer";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
@@ -322,7 +324,27 @@ type InsightData = {
   }[];
 };
 
+/**
+ * Two providers wrap the whole app, and both exist so that no destructive
+ * action can happen by accident (see ConfirmSheet.tsx and ToastLayer.tsx).
+ * They sit HERE rather than in the page so that every sheet, pane and portal
+ * below — including the ones portalled to document.body, which still inherit
+ * context through the React tree — can ask a question or offer an Undo.
+ *
+ * Toast is the outer one: a confirmation that fails should still be able to
+ * say so in a toast.
+ */
 export default function ElskuApp() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <ElskuAppInner />
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}
+
+function ElskuAppInner() {
   // Appearance is a *device* preference, so it is read from storage rather than the
   // database (see lib/settings-prefs.ts). It starts at the documented default and
   // adopts what this device saved in the effect below — reading localStorage during
@@ -343,7 +365,6 @@ export default function ElskuApp() {
   const [policyVersion, setPolicyVersion] = useState("");
   const [policyAccepting, setPolicyAccepting] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
   const [view, setView] = useState<NavView>("home");
   // Where Settings should land when closed, if it was opened from a screen the
@@ -1213,19 +1234,58 @@ export default function ElskuApp() {
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((t) => (t === msg ? null : t)), 3200);
-  }, []);
+  const showToast = useToast();
+  // Irreversible actions ask first; a written reason is collected in the same
+  // sheet. Both come from the provider at the app root (see the wrapper above).
+  const confirm = useConfirm();
+  const promptText = usePrompt();
 
   // ── Intelligence engine: client state ─────────────────────────────────────
-  // "See less like this": the post leaves the feed immediately (optimistic —
-  // the ranking must feel responsive), the server records it, and the next
-  // For You load applies author- and hashtag-level penalties.
+  // "See less like this" is REVERSIBLE, so it gets Undo rather than a dialogue:
+  // the post leaves the feed immediately (optimistic — the ranking must feel
+  // responsive), the server records it, and the next For You load applies
+  // author- and hashtag-level penalties. Undo clears the ledger row and puts
+  // the post back where it was.
+  //
+  // Asking first would be friction for a signal this cheap to retract. Until
+  // DELETE /api/feed/feedback existed the POST was permanent, so one mistap
+  // quietly re-ranked this reader's whole feed — the author penalty is -5.0,
+  // the largest single term in the score — with no way back short of a
+  // database edit. Reversibility is what makes a one-tap signal safe.
   const seeLessLikeThis = useCallback(
     async (postId: string, authorName: string) => {
+      // Where it was, so Undo restores the position rather than jumping the
+      // post to the top of the feed.
+      const index = posts.findIndex((p) => p.id === postId);
+      const removed = index >= 0 ? posts[index] : null;
       setPosts((prev) => prev.filter((p) => p.id !== postId));
-      showToast(`Showing you less like this from ${authorName}`);
+      showToast(`Showing you less like this from ${authorName}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            // Restore first: the member should see the undo land before the
+            // network agrees to it.
+            if (removed) {
+              setPosts((prev) => {
+                if (prev.some((p) => p.id === postId)) return prev;
+                const next = prev.slice();
+                next.splice(Math.min(index, next.length), 0, removed);
+                return next;
+              });
+            }
+            showToast("Undone — showing this again");
+            void fetch("/api/feed/feedback", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              credentials: "same-origin",
+              body: JSON.stringify({ post_id: postId }),
+            }).catch(() => {
+              // Offline: the server keeps the row until a later load, but the
+              // feed in front of this member is already right again.
+            });
+          },
+        },
+      });
       try {
         await fetch("/api/feed/feedback", {
           method: "POST",
@@ -1237,7 +1297,7 @@ export default function ElskuApp() {
         // offline: the row is gone locally; the tap simply isn't remembered yet
       }
     },
-    [showToast]
+    [posts, showToast]
   );
 
   // Creator insights: reach, engagement and follows-won on my own posts.
@@ -3372,7 +3432,14 @@ export default function ElskuApp() {
 
   const endMyAd = useCallback(
     async (id: string) => {
-      if (!window.confirm("End this campaign? The unspent budget goes back to your wallet.")) return;
+      const ok = await confirm({
+        title: "End this campaign?",
+        body: "It stops serving immediately and the unspent budget goes back to your wallet.",
+        confirmLabel: "End campaign",
+        cancelLabel: "Keep running",
+        tone: "warn",
+      });
+      if (!ok) return;
       const res = await fetch(`/api/ads/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -4022,9 +4089,17 @@ export default function ElskuApp() {
    * confirm text did not mention the balance that is forfeited.
    */
   const confirmDeleteAccount = useCallback(async () => {
-    const ok = window.confirm(
-      "Permanently delete your Elsku account? Your posts, messages and wallet history are removed and any remaining balance is forfeited. This cannot be undone."
-    );
+    // The point of no return in the whole app, so it is the one ask that
+    // demands typed intent: the button stays disabled until DELETE is typed
+    // exactly. A thumb that was mid-scroll cannot take an account with it.
+    const ok = await confirm({
+      title: "Delete your Elsku account?",
+      body: "Your posts, messages and wallet history are removed and any remaining balance is forfeited. This cannot be undone.",
+      confirmLabel: "Delete forever",
+      cancelLabel: "Keep my account",
+      tone: "danger",
+      requireText: "DELETE",
+    });
     if (!ok) return;
     try {
       const res = await fetch("/api/users/me", { method: "DELETE" });
@@ -4564,6 +4639,17 @@ export default function ElskuApp() {
   };
 
   const handleDeletePost = async (postId: string) => {
+    // Irreversible — the post goes, and its comments and media with it — so it
+    // asks in the app's own sheet. It used to fire on the first tap of the menu.
+    const ok = await confirm({
+      title: "Delete this post?",
+      body: "It disappears for everyone who can see it, along with its comments and media. This cannot be undone.",
+      confirmLabel: "Delete",
+      cancelLabel: "Keep it",
+      tone: "danger",
+      icon: <Trash2 className="w-5 h-5" />,
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
       if (res.ok) {
@@ -4583,7 +4669,16 @@ export default function ElskuApp() {
       setAuthModal("login");
       return;
     }
-    const reason = window.prompt("Why are you reporting this? (spam, harassment, scam, harmful)");
+    // The reason is collected in the app's own sheet, not a browser prompt —
+    // and minLength means an empty report cannot be filed by an accidental tap.
+    const reason = await promptText({
+      title: "Report this to moderators?",
+      body: "Tell us what is wrong. Reports are private — the person you are reporting is never told.",
+      confirmLabel: "Send report",
+      cancelLabel: "Not now",
+      tone: "warn",
+      field: { label: "Reason", placeholder: "spam, harassment, scam, harmful", minLength: 3 },
+    });
     if (!reason) return;
     try {
       const res = await fetch("/api/reports", {
@@ -8262,8 +8357,23 @@ export default function ElskuApp() {
                                   Approve
                                 </button>
                                 <button
-                                  onClick={() => {
-                                    const reason = window.prompt("Rejection reason (shown to the advertiser)", "") ?? "";
+                                  onClick={async () => {
+                                    const reason = await promptText({
+                                      title: "Reject this campaign?",
+                                      body: "The advertiser sees the reason you give.",
+                                      confirmLabel: "Reject",
+                                      cancelLabel: "Keep pending",
+                                      tone: "danger",
+                                      field: {
+                                        label: "Rejection reason",
+                                        placeholder: "Why this cannot run",
+                                        minLength: 3,
+                                      },
+                                    });
+                                    // Cancelling must NOT reject. The old prompt
+                                    // wrote `?? ""` before the null check, so a
+                                    // cancelled reject rejected anyway with an
+                                    // empty reason.
                                     if (reason === null) return;
                                     void flipAdStatus(c.id, "rejected", reason.trim());
                                   }}
@@ -10809,12 +10919,8 @@ export default function ElskuApp() {
         </div>
       )}
 
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-lg">
-          {toast}
-        </div>
-      )}
+      {/* The toast is rendered by <ToastProvider> at the app root, so it can
+          carry an Undo and outlive whichever sheet raised it. */}
     </div>
   );
 }

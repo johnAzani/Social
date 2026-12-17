@@ -186,9 +186,31 @@
 .animate-scrim-in {
   animation: elsku-scrim-in 0.16s ease-out;
 }
+
+/* ── The toast's arrival ───────────────────────────────────────────────────
+   A toast that now carries Undo is not decoration, it is the only way back
+   from an action — so it has to be *seen* arriving rather than blinking into
+   the corner of the eye. A small rise, shorter and gentler than the sheet's
+   because a toast is a footnote, not a surface. Reduced motion gets the toast
+   without the ride, same rule as the sheet. */
+@keyframes elsku-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-toast-in {
+  animation: elsku-toast-in 0.18s cubic-bezier(0.32, 0.72, 0.35, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
-  .animate-scrim-in {
+  .animate-scrim-in,
+  .animate-toast-in {
     animation: none;
   }
 }
