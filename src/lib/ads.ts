@@ -218,7 +218,8 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   if (postId) {
     const author = await db.get<{ author_id: string; ads_on_my_content: number; ad_blocked_categories: string }>(
       `SELECT p.author_id, COALESCE(u.ads_on_my_content, 1) as ads_on_my_content, COALESCE(u.ad_blocked_categories, '') as ad_blocked_categories
-       FROM posts p JOIN users u ON u.id = p.author_id WHERE p.id = ?`,
+       FROM posts p JOIN users u ON u.id = p.author_id
+       WHERE p.id = ? AND COALESCE(p.flagged_at, 0) = 0`,
       postId
     );
     if (author) {

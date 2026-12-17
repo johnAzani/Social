@@ -41,6 +41,9 @@ async function publicPostEntries(): Promise<MetadataRoute.Sitemap> {
        WHERE p.community_id IS NULL
          AND u.is_private = 0
          AND u.is_suspended = 0
+         -- A flagged post 404s for every crawler and every visitor, so listing
+         -- it here would hand search engines a dead URL for up to a week.
+         AND COALESCE(p.flagged_at, 0) = 0
        ORDER BY p.created_at DESC
        LIMIT 5000`
     );

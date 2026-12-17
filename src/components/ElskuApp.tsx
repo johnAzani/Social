@@ -6,6 +6,7 @@ import { kindOfMime, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
 import { ActionSheet } from "./ActionSheet";
+import { FlaggedNotice } from "./FlaggedNotice";
 import { ConfirmProvider, useConfirm, usePrompt } from "./ConfirmSheet";
 import { ToastProvider, useToast } from "./ToastLayer";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
@@ -4674,6 +4675,67 @@ function ElskuAppInner() {
   // console could only *resolve* a report: the queue closed, the post stayed up,
   // and the capability that reports.act promises ("Action reports & remove
   // content") had no way to be honoured except from a member surface.
+  // ── Flagging: what replaced deletion for posts ────────────────────────────
+  // A moderator no longer deletes a post from the console. They flag it: the
+  // post leaves every audience surface at once, stays visible to its author on
+  // their own profile, and the author gets a week to delete it themselves before
+  // the clock does. The report's own reason becomes the reason the author is
+  // shown, so the complaint that reached the panel is the complaint the author
+  // answers — nothing is lost in the handover.
+  //
+  // Reversible, so it follows the app's own rule for reversible acts: no
+  // dialogue, act, then Undo in the toast. Unflagging puts the post back exactly
+  // where it was, for everyone, immediately.
+  const handleFlagReported = async (r: Record<string, unknown>) => {
+    const targetId = String(r.target_id || "");
+    const reason = String(r.reason || "").trim().slice(0, 200);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "flag_content", target_type: "post", target_id: targetId, reason }),
+      });
+      if (!res.ok) {
+        showToast(res.status === 404 ? "That post is already gone" : "Could not flag the post");
+        void loadAdmin();
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { deadline?: number };
+      const deadline = Number(data.deadline || 0);
+      const when = deadline
+        ? new Date(deadline).toLocaleDateString(undefined, { day: "numeric", month: "short" })
+        : "a week";
+      showToast(
+        data.deadline && !reason
+          ? `Post flagged — the author has until ${when} to delete it`
+          : `Post flagged — hidden from everyone but its author until ${when}`,
+        {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void (async () => {
+                try {
+                  const back = await fetch("/api/admin", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "unflag_content", target_type: "post", target_id: targetId }),
+                  });
+                  showToast(back.ok ? "Undone — the post is back for everyone" : "Could not undo the flag");
+                } catch {
+                  showToast("Check your connection and try again");
+                }
+                void loadAdmin();
+              })();
+            },
+          },
+        }
+      );
+      void loadAdmin();
+    } catch {
+      showToast("Check your connection and try again");
+    }
+  };
+
   const handleRemoveReported = async (r: Record<string, unknown>) => {
     // The console's report rows arrive as untyped records straight from the
     // API, so the two fields that decide anything are coerced here and the
@@ -4904,6 +4966,18 @@ function ElskuAppInner() {
 
   const renderPostCard = (post: Post) => (
     <article key={post.id} className={`post-card-opt rounded-2xl border p-4 transition ${cardBg}`}>
+      {/* A flagged post reaches this card for exactly one person: its author, on
+          their own profile — the server serves it to nobody else and nowhere
+          else. The notice is the whole ask, so it leads the card rather than
+          sitting at the bottom of it: the reason, who can still see it, the
+          date it becomes final, and the delete one tap away. */}
+      {me?.id === post.author_id && Number(post.flagged_at || 0) > 0 ? (
+        <FlaggedNotice
+          flaggedAt={Number(post.flagged_at)}
+          reason={post.flag_reason || ""}
+          onDelete={() => void handleDeletePost(post)}
+        />
+      ) : null}
       {post.repost_by_name ? (
         <button
           onClick={() => post.repost_by_username && openProfile(post.repost_by_username)}
@@ -6300,6 +6374,10 @@ function ElskuAppInner() {
                         ? { bg: "bg-emerald-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
                         : n.type === "group_invite"
                         ? { bg: "bg-indigo-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "post_flagged"
+                        ? // The one social badge that is not good news: a
+                          // moderator acted on your post and a clock started.
+                          { bg: "bg-rose-600", icon: <ShieldAlert className="w-2.5 h-2.5 text-white" /> }
                         : { bg: "bg-amber-500", icon: <Sparkles className="w-2.5 h-2.5 text-white" /> };
 
                     // Only a *pending* request offers buttons. The server sets
@@ -8893,18 +8971,31 @@ function ElskuAppInner() {
                           </div>
                         )}
                       </div>
-                      {r.status === "open" && canDo("reports.act") && (
-                        // Removal first: resolving a report without taking the
-                        // reported content down is the half-action this console
-                        // used to be limited to.
+                      {/* A POST is flagged, not deleted: there is an author who
+                          can be asked, so they get the week. Everything else a
+                          report can point at — a message, a conversation, a
+                          media row — has no author standing in the app able to
+                          act on it, so removal stays the act for those. */}
+                      {r.status === "open" && canDo("reports.act") && (r.target_type ?? "post") === "post" && (
                         <button
-                          data-admin-remove={r.id}
-                          onClick={() => void handleRemoveReported(r)}
-                          className="px-2.5 py-1 rounded-lg bg-rose-600/90 text-white hover:bg-rose-600 transition-colors"
+                          data-admin-flag={r.id}
+                          onClick={() => void handleFlagReported(r)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-600/90 text-white hover:bg-amber-600 transition-colors"
                         >
-                          Remove
+                          Flag
                         </button>
                       )}
+                      {r.status === "open" &&
+                        canDo("reports.act") &&
+                        (r.target_type ?? "post") !== "post" && (
+                          <button
+                            data-admin-remove={r.id}
+                            onClick={() => void handleRemoveReported(r)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600/90 text-white hover:bg-rose-600 transition-colors"
+                          >
+                            Remove
+                          </button>
+                        )}
                       {r.status === "open" && canDo("reports.act") && (
                         <button
                           onClick={async () => {

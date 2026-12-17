@@ -33,6 +33,8 @@ const PREFIXES = [
   "sel", "str", "page", "blk", "new", "rl", "thr", "dbg", "dbg2", "dbg3", "fun", "buyer",
   // tests/feed-feedback-ledger.mjs — the "less like this" ledger suite.
   "ledr", "leda", "ledo",
+  // tests/moderation-flag.mjs — the flagged-post quarantine suite.
+  "flga", "flgv", "flgm",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,

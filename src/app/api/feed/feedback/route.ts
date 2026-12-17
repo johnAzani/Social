@@ -46,7 +46,12 @@ export async function GET() {
             COALESCE(u.is_verified, 0) AS author_verified,
             CASE WHEN p.id IS NULL THEN 1 ELSE 0 END AS post_gone
      FROM feed_feedback ff
-     LEFT JOIN posts p ON p.id = ff.post_id
+     -- A post under a moderator's flag reads as gone here, through the same
+     -- LEFT JOIN that already handles a deleted one: this ledger quotes 140
+     -- characters of the post back to the person who marked it, and that person
+     -- is an audience. The mark survives (it is theirs, and it still shapes
+     -- their ranking); the content does not.
+     LEFT JOIN posts p ON p.id = ff.post_id AND COALESCE(p.flagged_at, 0) = 0
      LEFT JOIN users u ON u.id = p.author_id
      WHERE ff.user_id = ?
      ORDER BY ff.created_at DESC

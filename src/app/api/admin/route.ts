@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { logAudit } from "@/lib/auth";
+import { createNotification, logAudit } from "@/lib/auth";
+import { FLAG_GRACE_MS, flagDeadline, purgeExpiredFlags } from "@/lib/moderation-flags";
 import { can, requireStaff, type Permission } from "@/lib/staff";
 import { isTelegramConfigured, sendTelegramArchive } from "@/lib/telegram";
 import { UPLOAD_CATEGORY_KEYS } from "@/lib/upload-categories";
@@ -175,6 +176,9 @@ const ACTION_PERMISSIONS: Record<string, Permission> = {
   toggle_suspend: "users.manage",
   resolve_report: "reports.act",
   remove_content: "reports.act",
+  flag_content: "reports.act",
+  unflag_content: "reports.act",
+  purge_expired_flags: "reports.act",
   trigger_backup: "system.backup",
 };
 
@@ -316,6 +320,117 @@ export async function POST(req: Request) {
     const res = await db.run(`DELETE FROM ${table} WHERE id = ?`, targetId);
     await logAudit(user.id, "admin.remove_content", targetType, targetId, `table=${table}`);
     return NextResponse.json({ ok: true, removed: Number(res?.changes ?? 0), target_type: targetType });
+  }
+
+  // ── Flagging: quarantine with a deadline, instead of deletion ──────────────
+  // `remove_content` above takes content down outright, and for a message or a
+  // comment that is still the right act — there is no author standing there able
+  // to answer. For a POST the platform can do something less absolute: hide it
+  // from every audience at once, leave it visible to the one person who can act
+  // on it, tell them the reason and the date, and let the clock finish the job
+  // if they do not. The author keeps seven days of agency over their own words;
+  // nobody else sees the post for a single second of it.
+  if (action === "flag_content") {
+    const targetType = String(body.target_type || "post");
+    const targetId = String(body.target_id || "");
+    // The grace period only means something for a post: it is the author being
+    // asked to delete their own words. A flagged message with nobody able to
+    // act on it would be quarantine without the ask, so this lever refuses.
+    if (targetType !== "post") {
+      return NextResponse.json(
+        { error: `flag_content applies to posts only, not "${targetType}"`, supported: ["post"] },
+        { status: 400 }
+      );
+    }
+    const post = await db.get<{ id: string; author_id: string; flagged_at: number; content: string }>(
+      "SELECT id, author_id, flagged_at, content FROM posts WHERE id = ?",
+      targetId
+    );
+    if (!post) return NextResponse.json({ error: "post not found" }, { status: 404 });
+
+    const reason = String(body.reason || "").trim().slice(0, 200);
+    const now = Date.now();
+    if (Number(post.flagged_at || 0) > 0) {
+      // Already flagged: refresh the reason if one was given, but do NOT restart
+      // the clock. Restarting it would let a second moderator hand the author a
+      // fresh week, and "one week from the day it was flagged" would stop
+      // meaning anything.
+      if (reason) {
+        await db.run("UPDATE posts SET flag_reason = ? WHERE id = ?", reason, post.id);
+      }
+      await logAudit(user.id, "admin.flag_content", "post", post.id, `already_flagged reason=${reason}`);
+      return NextResponse.json({
+        ok: true,
+        already_flagged: true,
+        flagged_at: Number(post.flagged_at),
+        deadline: flagDeadline(Number(post.flagged_at)),
+      });
+    }
+
+    await db.run(
+      "UPDATE posts SET flagged_at = ?, flag_reason = ?, flagged_by = ? WHERE id = ?",
+      now,
+      reason,
+      user.id,
+      post.id
+    );
+    await logAudit(user.id, "admin.flag_content", "post", post.id, `reason=${reason} deadline=${flagDeadline(now)}`);
+
+    // The ask, delivered. The notice on the card covers the author reading
+    // their own profile; this reaches them when they are not.
+    const deadlineText = new Date(flagDeadline(now)).toUTCString().slice(0, 16);
+    await createNotification({
+      userId: post.author_id,
+      actorId: user.id,
+      type: "post_flagged",
+      entityId: post.id,
+      message: `A moderator flagged your post${reason ? ` ("${reason}")` : ""}. It is hidden from everyone else — delete it from your profile by ${deadlineText} UTC or it will be removed automatically.`,
+      pushTitle: "Action needed on your post",
+      pushBody: `Flagged by a moderator${reason ? `: ${reason}` : ""}. Delete it within 7 days or it is removed automatically.`,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      flagged: true,
+      flagged_at: now,
+      deadline: flagDeadline(now),
+      grace_ms: FLAG_GRACE_MS,
+      notified_author: post.author_id !== user.id,
+    });
+  }
+
+  // A flag is not a verdict, so it can be taken back — and taking it back puts
+  // the post exactly where it was, with no residue left on the row.
+  if (action === "unflag_content") {
+    const targetType = String(body.target_type || "post");
+    const targetId = String(body.target_id || "");
+    if (targetType !== "post") {
+      return NextResponse.json({ error: `unflag_content applies to posts only, not "${targetType}"` }, { status: 400 });
+    }
+    const post = await db.get<{ id: string; flagged_at: number }>(
+      "SELECT id, flagged_at FROM posts WHERE id = ?",
+      targetId
+    );
+    if (!post) return NextResponse.json({ error: "post not found" }, { status: 404 });
+    await db.run("UPDATE posts SET flagged_at = 0, flag_reason = '', flagged_by = '' WHERE id = ?", post.id);
+    await logAudit(
+      user.id,
+      "admin.unflag_content",
+      "post",
+      post.id,
+      `was_flagged_at=${Number(post.flagged_at || 0)}`
+    );
+    return NextResponse.json({ ok: true, unflagged: true, restored: Number(post.flagged_at || 0) > 0 });
+  }
+
+  // The week is up. This runs by itself — on ordinary traffic (throttled) and
+  // from the unattended cron — so the console button is not the mechanism, it
+  // is the window onto it: a moderator can see the rule being enforced and how
+  // many posts it caught, rather than trusting that it happens.
+  if (action === "purge_expired_flags") {
+    const result = await purgeExpiredFlags({ force: true });
+    await logAudit(user.id, "admin.purge_expired_flags", "system", "posts", `removed=${result.removed}`);
+    return NextResponse.json({ ok: true, removed: result.removed, ids: result.ids, grace_ms: FLAG_GRACE_MS });
   }
 
   if (action === "trigger_backup") {

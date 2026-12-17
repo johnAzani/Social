@@ -31,9 +31,15 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
          COALESCE(u.is_private, 0) = 0
          OR p.author_id = ?
          OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
-       )`,
+       )
+       AND (COALESCE(p.flagged_at, 0) = 0 OR p.author_id = ?)`,
     id,
     user.id,
+    user.id,
+    // A flagged post answers only to its author, who is the one person being
+    // asked to do something about it. Everybody else gets the same 404 as a
+    // post that never existed — which is the honest answer, since for them it
+    // has stopped being part of the app.
     user.id
   );
   if (!row) return NextResponse.json({ error: "Post not found" }, { status: 404 });

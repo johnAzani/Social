@@ -22,7 +22,7 @@ export async function GET(req: Request) {
                 WHERE f.following_id = u.id
                   AND f.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)) as shared_follows,
               (SELECT COUNT(DISTINCT ph.hashtag_id) FROM post_hashtags ph
-                WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = u.id)
+                WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = u.id AND COALESCE(flagged_at, 0) = 0)
                   AND ph.hashtag_id IN
                     (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
                       JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)) as tag_affinity
@@ -58,7 +58,7 @@ export async function GET(req: Request) {
     } else {
       const tag = await db.get<{ tag: string }>(
         `SELECT h.tag FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id
-          WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = ?)
+          WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = ? AND COALESCE(flagged_at, 0) = 0)
             AND ph.hashtag_id IN
               (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
                 JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)

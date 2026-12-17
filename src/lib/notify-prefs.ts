@@ -43,6 +43,11 @@ const TYPE_CATEGORY: Record<string, NotifyCategory> = {
   repost: "social",
   comment: "social",
   follow: "social",
+  // A moderator flagged your post and you have a week to delete it. Social
+  // rather than money: it is about your content, not your balance — but it is
+  // the one social notification that asks for action, so the client renders it
+  // with a shield and a deadline instead of a heart.
+  post_flagged: "social",
   message: "messages",
   group_game_start: "messages",
   group_game_reminder: "messages",

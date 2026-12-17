@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sweepPendingPayments } from "@/lib/payments/sweep";
 import { settleWithdrawals } from "@/lib/withdrawals";
 import { sweepReversals } from "@/lib/payments/reversals";
+import { purgeExpiredFlags } from "@/lib/moderation-flags";
 
 /**
  * Unattended settlement, for when nobody opens the app.
@@ -33,13 +34,18 @@ export async function POST(req: NextRequest) {
   }
 
   const force = true;
-  const [payments, withdrawals, reversals] = await Promise.all([
+  const [payments, withdrawals, reversals, flags] = await Promise.all([
     sweepPendingPayments({ force }).catch((err) => ({ error: String(err) })),
     settleWithdrawals({ force }).catch((err) => ({ error: String(err) })),
     sweepReversals({ force }).catch((err) => ({ error: String(err) })),
+    // A flagged post whose week ran out during a quiet stretch still has to go.
+    // The feed sweeps on ordinary traffic, but "someone is always using Elsku"
+    // is not a guarantee — and this is the same function, so there is no second
+    // implementation of the deadline to drift.
+    purgeExpiredFlags({ force }).catch((err) => ({ error: String(err) })),
   ]);
 
-  return NextResponse.json({ ok: true, payments, withdrawals, reversals, at: Date.now() });
+  return NextResponse.json({ ok: true, payments, withdrawals, reversals, flags, at: Date.now() });
 }
 
 /** Constant-time string compare without importing crypto into the route. */

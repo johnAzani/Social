@@ -8,7 +8,7 @@ export async function GET() {
   const rows = await db.all<Record<string, unknown>>(
     `SELECT c.*,
             (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
-            (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id) as post_count
+            (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id AND COALESCE(p.flagged_at, 0) = 0) as post_count
      FROM communities c
      ORDER BY member_count DESC, c.created_at DESC`
   );

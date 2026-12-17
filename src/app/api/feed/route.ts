@@ -4,6 +4,7 @@ import { interestMatch, tagsForText } from "@/lib/ad-taxonomy";
 import { getDb, SqlParam } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
+import { kickFlagPurge } from "@/lib/moderation-flags";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -41,6 +42,13 @@ export async function GET(req: Request) {
   const me = await getCurrentUser();
   const db = await getDb();
 
+  // A flagged post whose week has run out is deleted before this request
+  // selects anything, so a read path can never serve content the deadline has
+  // already claimed. Throttled to one indexed pass per isolate per minute, and
+  // awaited on purpose: a kick that races the query could still return the row.
+  // The unattended cron endpoint runs the same function for the quiet hours.
+  await kickFlagPurge();
+
   let where = "u.is_suspended = 0";
   const params: SqlParam[] = [];
 
@@ -70,6 +78,23 @@ export async function GET(req: Request) {
     OR p.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
   )`;
   params.push(me?.id || "", me?.id || "");
+
+  // ── Flagged posts: quarantine with one exception ───────────────────────────
+  // A moderator's flag takes a post off every audience surface at once. The one
+  // place it survives is the author's OWN profile — not the home feed, not
+  // Following, not For You, not anybody else's view of that profile — because
+  // that is the surface where the author is asked to delete it, and a post the
+  // author cannot see is a post the author cannot act on. Reposts and bookmarks
+  // are somebody else's list even on your own profile, so they get no exception.
+  const ownProfile =
+    !!me &&
+    !!authorUsername &&
+    authorUsername.toLowerCase() === me.username.toLowerCase() &&
+    tab !== "reposts" &&
+    tab !== "bookmarks";
+  if (!ownProfile) {
+    where += " AND COALESCE(p.flagged_at, 0) = 0";
+  }
 
   // Not applied on the "reposts" and "bookmarks" tabs: there the username
   // selects WHOSE list to show (resolved below), not who wrote the posts — a
