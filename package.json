@@ -20,6 +20,7 @@
     "test:overlays": "node tests/overlay-composition.mjs",
     "test:profile-media": "node tests/profile-media.mjs",
     "test:composer-preview": "node tests/composer-preview.mjs",
+    "test:post-landing": "node tests/post-landing.mjs",
     "test:media": "node tests/media-cache.mjs",
     "test:duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/media-duration.mjs",
     "test:ad-duration": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/ad-duration.mjs",

@@ -1692,3 +1692,41 @@ Verified: `tests/composer-preview.mjs`, 17/17 — the component in a real DOM
 with real `File` bytes, and source pins for every wiring invariant above.
 Against the pre-fix code the same suite is 0/17. `tsc --noEmit` clean,
 `npm run build`, full battery green on a production `next start`.
+
+## Take me to the post I just published (December 2026)
+
+"After successfully uploading the post it is supposed to take me to home page
+to see the successfully upload post." It didn't, and the reason was worse than
+a missing navigation: on a successful publish the Create Post sheet emptied
+and **stayed open** over whatever view the person had posted from. The feed
+reloaded in the background, wherever that was. Nothing carried the eye to the
+post — and on a ranked For You feed a brand-new own post scores around 102
+while a hot post can score near 120, so even a home reload could bury it below
+the fold of a phone.
+
+Three moves, in the order a thumb experiences them:
+
+- **The sheet closes on success**, through the same `closeComposer` door as
+  cancel — one door out, refund and all. An emptied sheet sitting over the old
+  view was the report.
+- **Publishing carries the person home** — `setView("home")`, the view whose
+  whole job is showing posts. From home the view-change effect will not
+  re-fire, so the publish loads the feed explicitly; from anywhere else the
+  view change owns the load. Exactly one load either way.
+- **The published post is what the eye lands on.** The client fetches the new
+  post as a feed-shaped card (`GET /api/posts/:id` — the same shape the feed
+  returns, privacy included, so the landing can never leak) and hands it to
+  `loadFeed` as a *seed*. `loadFeed` is the only writer of the feed list, so
+  the seed cannot race a reload: it prepends the card when the ranked page did
+  not include it, scrolls to the top, and is consumed once. Server ranking is
+  untouched — a ranked page that already holds the post renders exactly as
+  ranked — and the seed expires after a minute, so a stranded one can never
+  pin an old post to somebody's top later. A hashtag-scoped feed is never
+  seeded, and a community post seeds only its own community's page.
+
+Verified: `tests/post-landing.mjs`, 6/6 — the publish/card contract against the
+live server (including that a private author's card 404s for strangers, or the
+landing card would be a leak), plus pins for the close-and-carry wiring and for
+every seed rule above. Against the pre-fix code the wiring checks are red.
+`tsc --noEmit` clean, `npm run build`, full battery green on a production
+`next start` over an empty `.wrangler`.
