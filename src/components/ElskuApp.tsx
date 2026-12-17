@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from "react"
 import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
+import { PostMedia, readMediaDimensions } from "./PostMedia";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
@@ -923,6 +924,8 @@ export default function ElskuApp() {
     size: number;
     file: File | null;
     savedKb: number;
+    w: number;
+    h: number;
   } | null>(null);
   /** An upload refused at Post time (admin gate, size cap). Said inside the
    *  sheet, in red, keeping text and preview — never a silent close. */
@@ -4206,14 +4209,22 @@ export default function ElskuApp() {
     const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
     if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
     setComposerUploadError("");
+    const stagedUrl = URL.createObjectURL(file);
+    // Dimensions from bytes the phone already holds, so the upload carries
+    // them into the ledger and every future feed reserves the exact box.
+    void readMediaDimensions(stagedUrl, file.type || rawFile.type).then((d) => {
+      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h } : m));
+    });
     setComposerMedia({
-      url: URL.createObjectURL(file),
+      url: stagedUrl,
       mime: file.type || rawFile.type,
       kind: kindOfMime(file.type || rawFile.type),
       name: rawFile.name || "attachment",
       size: file.size,
       file,
       savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
+      w: 0,
+      h: 0,
     });
   };
 
@@ -4325,7 +4336,7 @@ export default function ElskuApp() {
     const blobSize = voicePreview?.blob.size || 0;
     const asset = await uploadVoicePreview();
     if (asset) {
-      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0 });
+      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0 });
       showToast("Voice note attached 🎤");
     }
   };
@@ -4387,6 +4398,8 @@ export default function ElskuApp() {
         const fd = new FormData();
         fd.append("file", composerMedia.file);
         fd.append("purpose", "post");
+        fd.append("w", String(composerMedia.w || 0));
+        fd.append("h", String(composerMedia.h || 0));
         try {
           const up = await fetch("/api/media/upload", { method: "POST", body: fd });
           const ud = await up.json().catch(() => ({}));
@@ -4960,31 +4973,22 @@ export default function ElskuApp() {
         </>
       ) : null}
 
-      {/* Media rendering (Data-Saver aware) */}
+      {/* Media rendering (Data-Saver aware) — in a RESERVED box: the stage
+          holds the exact aspect ratio from the ledger so the card never
+          renders as text-only and then grows under the thumb. */}
       {post.media_url && (
         <div className="mt-3 rounded-xl overflow-hidden border border-zinc-800/60">
-          {post.media_mime.startsWith("image/") && (
-            <img
-              src={post.media_url}
-              alt={post.media_alt || "Post media"}
-              loading="lazy"
-              className={`w-full object-cover ${dataSaver ? "max-h-56" : "max-h-[480px]"}`}
-            />
-          )}
-          {post.media_mime.startsWith("image/") && <ImageBannerAd postId={post.id} />}
-          {post.media_mime.startsWith("video/") && (
-            <VideoAdFrame
-              postId={post.id}
-              videoProps={{
-                src: post.media_url,
-                controls: true,
-                playsInline: true,
-                preload: dataSaver ? "none" : "metadata",
-                className: "w-full max-h-[480px] bg-black",
-              }}
-            />
-          )}
-          {post.media_mime.startsWith("audio/") && <AudioAdFrame postId={post.id} url={post.media_url} />}
+          <PostMedia
+            url={post.media_url}
+            mime={post.media_mime}
+            alt={post.media_alt}
+            width={post.media_width}
+            height={post.media_height}
+            dataSaver={dataSaver}
+            imageAddon={post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
+            videoFrame={(vp) => <VideoAdFrame postId={post.id} videoProps={vp} />}
+            audioFrame={<AudioAdFrame postId={post.id} url={post.media_url} />}
+          />
         </div>
       )}
 
@@ -7527,10 +7531,14 @@ export default function ElskuApp() {
                                   🚫 deleted for everyone — content retained for moderation
                                 </span>
                                 {m.media_url && m.media_mime?.startsWith("image/") && (
-                                  <img src={m.media_url} alt="deleted attachment" className="rounded-lg max-h-52 mb-1.5 object-cover opacity-70" />
+                                  <div className="rounded-lg overflow-hidden mb-1.5 opacity-70">
+                                    <PostMedia url={m.media_url} mime={m.media_mime} alt="deleted attachment" dataSaver={dataSaver} />
+                                  </div>
                                 )}
                                 {m.media_url && m.media_mime?.startsWith("video/") && (
-                                  <video src={m.media_url} controls playsInline className="rounded-lg max-h-52 mb-1.5 opacity-70" />
+                                  <div className="rounded-lg overflow-hidden mb-1.5 opacity-70">
+                                    <PostMedia url={m.media_url} mime={m.media_mime} dataSaver={dataSaver} />
+                                  </div>
                                 )}
                                 {m.media_url && m.media_mime?.startsWith("audio/") && (
                                   <audio src={m.media_url} controls className="w-56 h-8 mb-1 opacity-70" />
@@ -7544,10 +7552,14 @@ export default function ElskuApp() {
                             ) : (
                               <>
                                 {m.media_url && m.media_mime?.startsWith("image/") && (
-                                  <img src={m.media_url} alt="attachment" className="rounded-lg max-h-52 mb-1.5 object-cover" />
+                                  <div className="rounded-lg overflow-hidden mb-1.5">
+                                    <PostMedia url={m.media_url} mime={m.media_mime} alt="attachment" dataSaver={dataSaver} />
+                                  </div>
                                 )}
                                 {m.media_url && m.media_mime?.startsWith("video/") && (
-                                  <video src={m.media_url} controls playsInline className="rounded-lg max-h-52 mb-1.5" />
+                                  <div className="rounded-lg overflow-hidden mb-1.5">
+                                    <PostMedia url={m.media_url} mime={m.media_mime} dataSaver={dataSaver} />
+                                  </div>
                                 )}
                                 {m.media_url && m.media_mime?.startsWith("audio/") && (
                                   <audio src={m.media_url} controls className="w-56 h-8 mb-1" />

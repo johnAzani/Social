@@ -1116,6 +1116,15 @@ async function initSchema(db: DbClient) {
     // Opt-in, checked SERVER-SIDE before a coordinate is stored. Off by
     // default; switching it off deletes stored coordinates, not hides them.
     "ALTER TABLE users ADD COLUMN share_precise_location INTEGER NOT NULL DEFAULT 0",
+    // ── Reserved media geometry ────────────────────────────────────────────
+    // Pixel dimensions stored at upload so every feed can reserve the media's
+    // box BEFORE a byte arrives. Without them an <img> is zero pixels tall
+    // until it decodes: the card renders as text-only, then grows under the
+    // reader's thumb. Layout shift, landing exactly where the finger was.
+    "ALTER TABLE media_assets ADD COLUMN width INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE media_assets ADD COLUMN height INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN media_width INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN media_height INTEGER NOT NULL DEFAULT 0",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

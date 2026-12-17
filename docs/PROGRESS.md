@@ -1779,3 +1779,62 @@ without consent, stored rounded with it, deleted on opt-out, rate window
 skips), the admin aggregates, and pins for the boot send, the settings toggle,
 the server-side gate and the additive migrations. 0/17 against the pre-fix
 code. Full battery green on a production `next start`.
+
+## The card that grows under your thumb (December 2026)
+
+Two screenshots of the same post, seconds apart: first paint is the caption
+over a collapsed empty strip, then the image arrives and the whole column
+**grows** — every card below it shoved down mid-scroll. "I may think it just
+text only and when image loads there is a way it feels to the user maybe it
+can distort the viewer seeing it." That is cumulative layout shift, and the
+cause was one attribute of trust: the feed rendered
+
+```tsx
+<img src={post.media_url} loading="lazy" className="w-full object-cover max-h-[480px]" />
+```
+
+`max-h-*` caps a box; it does not create one. Until the bytes decode, the
+element is zero pixels tall, so the browser lays the page out twice — once for
+the text, once for the text *plus* the photo. The same bare `<img>` sat in the
+chat bubbles and in the admin invisible-mode viewer.
+
+The fix is the one Facebook, Instagram and X all use: **reserve the geometry
+before the bytes exist.** New `src/components/PostMedia.tsx` renders a stage
+whose `aspect-ratio` is known at parse time, a skeleton pulse inside it, and
+the real media absolutely positioned over the box, fading in on load. The
+stage never changes height, so nothing below it moves — and nothing looks like
+a text-only post that later turns out to have a photo.
+
+- **Exact ratio when we know the dimensions**, clamped to the 4:5 … 1.91:1
+  window the big feeds use, so a 20:1 panorama cannot reserve a screen-height
+  hole and a 1:20 strip cannot reserve a sliver.
+- **4:5 when we don't** — legacy rows and chat messages carry no dimensions,
+  and a wrong-but-stable box beats a zero-height one. The image is
+  `object-cover`d into it; the tap-to-open viewer still shows every pixel
+  uncropped, so the reservation is a *layout hint*, never a crop.
+- **Audio gets no stage**: the player row is already a fixed height, and
+  reserving a picture box for a voice note would be a lie.
+
+Dimensions travel with the upload, not with the post body. The composer reads
+width and height off bytes the phone already holds (`readMediaDimensions` on
+the staged object URL), sends `w`/`h` on the multipart form, and the server
+stores them on `media_assets` — clamped to 0…20000, because this is a hint and
+a hostile client should not be able to reserve a 20 000-pixel hole. When a post
+is published, `/api/posts` looks the asset up by its URL and copies the
+dimensions onto `posts.media_width/media_height` **server-side**: the client
+never dictates the geometry of someone else's feed row, and `/api/feed`'s
+`SELECT p.*` carries them out with no query change.
+
+Four additive migrations (`media_assets.width/height`,
+`posts.media_width/media_height`), all `ALTER TABLE … ADD COLUMN`, so an
+existing ledger keeps every row it has.
+
+Verified: `tests/feed-media-reserve.mjs`, 10/10 — PostMedia in a real DOM
+(exact ratio from ledger dimensions before any byte arrives, both clamps, the
+4:5 fallback, skeleton stepping down to loaded **without resizing**, video
+reserving its box, audio refusing one), the live round trip (upload with `w/h`
+→ `media_assets`, publish with *no* dimensions in the body → the feed row still
+carries 1200×1500 read from the asset), and pins for the feed card, the chat
+bubbles and the migrations. 0/10 against the pre-fix code. Full battery green
+on a production `next start`, with `test:fcm`, `test:payment`, `test:withdraw`,
+`test:settle` and `test:money` re-run against a free port.

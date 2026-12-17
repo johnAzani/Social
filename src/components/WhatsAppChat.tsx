@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { PostMedia, readMediaDimensions } from "./PostMedia";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
@@ -229,7 +230,7 @@ export default function WhatsAppChat({
    *  the strip previews real bytes and cancelling costs nothing. Send uploads
    *  each file first, then sends what the upload returned. */
   const [pendingMedia, setPendingMedia] = useState<
-    { url: string; mime: string; name: string; size: number; file: File | null }[]
+    { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[]
   >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
   useEffect(() => {
@@ -901,8 +902,8 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
-      const remaining: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
-      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
+      const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
+      const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
       // The commit point: anything still local uploads now, in order, and only
       // then sends. A refused upload keeps its item staged — the bytes never
       // left, nothing is lost — and says why out loud.
@@ -917,6 +918,8 @@ export default function WhatsAppChat({
           const fd = new FormData();
           fd.append("file", item.file);
           fd.append("purpose", "chat");
+          fd.append("w", String(item.w || 0));
+          fd.append("h", String(item.h || 0));
           const res = await fetch("/api/media/upload", { method: "POST", body: fd });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
@@ -999,7 +1002,7 @@ export default function WhatsAppChat({
     if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
     // Stage locally: compress + object URL, no upload. The strip shows the real
     // bytes; Send is the commit that uploads. Cancelling now costs nothing.
-    const staged: { url: string; mime: string; name: string; size: number; file: File | null }[] = [];
+    const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number }[] = [];
     for (const raw of batch) {
       try {
         const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
@@ -1009,10 +1012,17 @@ export default function WhatsAppChat({
           name: raw.name || "attachment",
           size: file.size,
           file,
+          w: 0,
+          h: 0,
         });
       } catch {
         showToast(`Could not read ${raw.name || "a file"}`);
       }
+    }
+    for (const item of staged) {
+      void readMediaDimensions(item.url, item.mime).then((d) => {
+        setPendingMedia((prev) => prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h } : p)));
+      });
     }
     if (staged.length) {
       // Stage them: the preview strip (caption + view-once + cancel) decides the send.
@@ -2066,13 +2076,21 @@ export default function WhatsAppChat({
                         ) : (
                           <>
                             {m.media_url && m.media_mime?.startsWith("image/") && (
-                              <img src={m.media_url} alt="attachment" className="rounded-xl max-h-56 mb-1.5 object-cover" />
+                              <div className="rounded-xl overflow-hidden mb-1.5">
+                                <PostMedia url={m.media_url} mime={m.media_mime} alt="attachment" dataSaver={dataSaver} />
+                              </div>
                             )}
                             {m.media_url && m.media_mime?.startsWith("video/") && (
-                              <video src={m.media_url} controls playsInline className="rounded-xl max-h-56 mb-1.5" />
+                              <div className="rounded-xl overflow-hidden mb-1.5">
+                                <PostMedia url={m.media_url} mime={m.media_mime} dataSaver={dataSaver} />
+                              </div>
                             )}
                             {m.media_url && m.media_mime?.startsWith("audio/") && (
-                              <audio src={m.media_url} controls className="w-52 h-8 mb-1" />
+                              <PostMedia
+                                url={m.media_url}
+                                mime={m.media_mime}
+                                audioFrame={<audio src={m.media_url} controls className="w-52 h-8 mb-1" />}
+                              />
                             )}
                             {m.content && (
                               <SeeMoreText className="whitespace-pre-wrap break-words" lines={6} buttonClassName="mt-1 text-[11px] font-bold text-emerald-400 hover:text-emerald-300">
