@@ -2655,3 +2655,108 @@ fuse, green again on a fresh one, untouched as agreed rounds ago.) Server logs
 through the run read like the feature working: `media cascade: freed 1
 unreferenced upload(s)` after every delete, `media sweep: freed 1 detached
 upload(s) past the grace day` when the clock, not a person, did it.
+
+## Your new post is first in your own feed (December 2026)
+
+> *"The new post immediately appears at position #1 in that user's feed. Other
+> posts follow according to the normal recommendation algorithm. Refreshing the
+> feed should not make the new post disappear or move down immediately. … Your
+> own feed: Your newly published post always appears first. Your followers'
+> feeds: Your post competes for ranking based on relevance, freshness and their
+> interests. Public profile: Your newest post appears first. I recommend
+> implementing this as a guaranteed feed rule, not merely giving your post a
+> higher algorithm score."*
+
+Publishing is the one moment the app must not make you look for what you just
+did. A brand-new post enters the ranked feed with nothing to recommend it — no
+likes, no comments, no velocity history, no affinity — and an honest score for a
+post nobody has reacted to yet can put your own minutes-old post on page two of
+your own feed. Then the refresh moves it again, because the page-local re-rank
+carries a jitter. The last clause of the request is the design constraint: a
+*rule*, not a score.
+
+**A bonus is a rumour; a slot is a promise.** Every reachable signal in the
+ranked feed adds up to a band that tops out near 120 — 100 of base, a few points
+of follow, interaction, tag, community, velocity, decay, minus penalties. Any
+bonus you can name inside that band can be outbid: a burst of likes on somebody
+else's post, an hour of decay, a "less like this" penalty lifting a rival. So
+the guarantee is `CASE WHEN q1.id = ? THEN 1000.0 ELSE 0.0 END` inside the score
+expression itself. No combination of the real terms reaches it, and no tie is
+possible, so "#1" is arithmetic rather than luck — and the rest of the page keeps
+its algorithmic order untouched, which is the other half of the sentence.
+
+**Three places decide the order, so the rule is written three times.** The ranked
+SQL for For You, above. The chronological SQL for Following, where a score term
+would be inert because the order is a timestamp: there the pin is a leading
+`CASE WHEN p.id = ? THEN 1 ELSE 0 END DESC` ahead of the sort key. And — the one
+that mattered — the page-local re-rank in JS, which runs *after* SQL and re-sorts
+the page with a ±15% jitter and an author-diversity divide by 1.7^n. The first
+cut passed every SQL check and still lost the Following tab, because that pass
+threw the SQL order away. The pinned row is now lifted out before the pass runs,
+its author counted as already picked so the diversity intent still holds for
+their other posts, and put back on top. A rule that only survives until the next
+line of code re-sorts the array is not a rule.
+
+**The cursor caught what the first page could not.** `test:intelligence` walks
+the ranked feed five rows at a time and asserts every eligible post arrives
+exactly once. Pinning on the first page only broke it: the keyset cursor compares
+the score it was cut at against the score the row has *now*, so on page two the
+pinned row fell back to its natural score — below the cut — and was served again.
+The fix is why `cursor` is deliberately *not* one of the gates: the term rides
+every page, so the row stays permanently above the cursor it was served under and
+the walk steps over it. Served once, then never again.
+
+**Four gates, each one a way the promise could leak.** `author_id = ?` — only your
+own post, so a follower's feed is untouched and your post competes there on
+relevance, freshness and their interests exactly as before; the guarantee is
+about the feeling of publishing, not about audiences you have not earned.
+`!scopedTimeline` — a profile, community or hashtag chronology is not "your
+feed". `COALESCE(flagged_at, 0) = 0` — the quarantine outranks the guarantee:
+a flagged post is invisible everywhere except its author's own profile, and
+pinning one to the top of the home feed would undo that round's work. And
+`OWN_FEED_PIN_MS`, one day — because "your post always appears first" cannot mean
+"your post, forever": a feed frozen on the last thing you said months ago stopped
+being yours. A day covers publish, refresh, see it, plus every refresh after, and
+then hands the post back to the algorithm to live or die on its merits.
+
+**Public profile: newest first, strictly.** A scoped chronology sorted by
+`COALESCE(ra.repost_at, p.created_at)` — the repost-lifted key. That is right for
+a feed, where a repost is when a post entered *this viewer's* world, and wrong for
+a grid of somebody's work: a friend's repost could lift a month-old post above
+yesterday's on the author's own profile, so "your newest post appears first" was a
+statement about who last shared you, not about what you wrote. Profiles,
+communities and hashtags now sort by `p.created_at`. Bookmarks keep their
+saved-order key and the Reposts tab keeps the lift, because there the lift *is*
+the content.
+
+Verified by `tests/feed-pin.mjs` (15 checks) against the live app and database:
+#1 on For You with the row the algorithm would have preferred — an hour old, five
+likes, a liker with history — sitting at #2, proving the rest of the page kept its
+order; a refresh carrying `seen=` still at #1; the Following tab; a friend's
+repost of a month-old post landing *after* the publish and still not outranking
+it; a six-page walk at three rows a page that serves the pinned post exactly once
+and repeats nothing; the follower's feed not crowned but still able to reach the
+post; both profiles leading with the newest *created* post, asserted against the
+database rather than the fixture that made it; a 25-hour-old post not pinned; a
+flagged post not pinned and not present at all; and source pins that the guarantee
+is a gated rule rather than a hopeful weight.
+
+Two fixtures moved, and both moves are the battery earning its keep. The
+intelligence suite found the page-two repeat above — a real bug, not a stale
+assertion. And the mute check in `tests/settings-surface.mjs` measured the muted
+post's rank against a control post written by the *caller*, which the guarantee
+now holds at #0 in both readings, so the rank could not move (1 → 1) even though
+the mute was working perfectly — its neighbouring score check still passed. The
+rival is now a third author, followed and unmuted, carrying the same single like,
+so the calibration is unchanged (six likes must outrank one unmuted, and must not
+outrank it at quarter weight) and the caller's own post keeps its other job as the
+proof that the request was authenticated. One of this round's own fixtures was
+wrong first, too: the repost-premise check asserted a post that was not the
+author's newest, because an earlier fixture had published a newer one — the pin
+correctly chose the other. The premise now publishes first, reposts a moment
+later, and asserts the repost really reached the feed, so the check proves
+something.
+
+Full battery green on a production `next start`: 46 live suites, then the five
+port-free ones against a stopped port. CI gains a `Feed pin suite` step beside the
+moderation-flag and media-cascade ones.

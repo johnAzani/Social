@@ -6,6 +6,17 @@ import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
 import { kickFlagPurge } from "@/lib/moderation-flags";
 
+/**
+ * How long your newest post is guaranteed the top of your own feed.
+ *
+ * "Your newly published post always appears first" cannot mean "your post,
+ * forever" — a feed frozen on the last thing you said months ago is a feed that
+ * stopped being yours. A day covers the feeling the rule exists for (publish,
+ * refresh, see it) plus every refresh in the day after, and then hands the post
+ * back to the algorithm to live or die on its merits.
+ */
+const OWN_FEED_PIN_MS = 24 * 60 * 60 * 1000;
+
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const tab = url.searchParams.get("tab") || "foryou";
@@ -230,10 +241,19 @@ export async function GET(req: Request) {
   // `cursorFor` all use it, so the (key, id) walk stays strictly monotonic even
   // when a repost lifts an old post back into the feed. It reads the joined
   // `ra` table, so it contains no placeholders of its own.
+  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag;
   const sortKey =
     tab === "bookmarks"
       ? "COALESCE(bk.bookmarked_at, p.created_at)"
-      : "COALESCE(ra.repost_at, p.created_at)";
+      : tab === "reposts" || !scopedTimeline
+        ? "COALESCE(ra.repost_at, p.created_at)"
+        : // A chronology the reader navigated to on purpose — a profile, a
+          // community, a hashtag — means "newest first", and newest is when the
+          // post was WRITTEN. The repost-lifted key is right for feeds (a repost
+          // is when a post entered THIS viewer's world) and wrong for a grid of
+          // somebody's work: a friend's repost must not lift a month-old post
+          // above yesterday's on the author's own profile.
+          "p.created_at";
   // The Bookmarks list reads in the order things were SAVED, newest bookmark
   // first — a saved-items shelf in post-creation order would put a post you
   // bookmarked today underneath one from months ago. Same shape as the repost
@@ -266,9 +286,49 @@ export async function GET(req: Request) {
   // a hashtag (`?hashtag=`). Those are chronologies the reader navigated to on
   // purpose; reordering someone's profile by the visitor's affinity would be
   // wrong, and a "why this post" chip on a profile grid would be noise.
-  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag;
   const ranked = tab === "foryou" && !!me && !scopedTimeline;
   const nowMs = Date.now();
+
+  // ── The guarantee: your newest post leads your own feed ───────────────────
+  // Publishing must feel like something. A brand-new post enters the ranked
+  // feed with zero signal — no likes, no comments, no velocity history — and an
+  // honest score for a post nobody has reacted to yet can put your own
+  // minutes-old post on page two of your own feed, or let a refresh shuffle it
+  // down. So the feed carries a RULE, not a rumour: on your own unscoped home
+  // feed, first page, your most recent post (under a day old, and not under a
+  // moderator's flag — the quarantine outranks the guarantee) is position #1.
+  //
+  // It is implemented as a score term nothing can outbid rather than a tweak to
+  // the algorithm's weights: the reachable score band tops out near 120, so
+  // +1000 is a slot, not a nudge, and it cannot decay, be outweighed, or lose a
+  // tie. Every other row keeps its algorithmic order, and the keyset cursor
+  // walks the same scores as before with the pinned row above the walk — so
+  // page two never repeats it. Followers' feeds are untouched: there your post
+  // competes on follow, affinity, velocity and decay like everybody else's,
+  // because the guarantee is about the feeling of publishing, not about
+  // audiences you have not earned.
+  // Note what is NOT a gate here: `cursor`. The term must ride along on every
+  // page of the walk, not just the first. A keyset cursor compares the score it
+  // was cut at against the score the row has NOW, so a pin applied only to page
+  // one would leave the row's natural score sitting below that cut — and page
+  // two would serve the same post again, the exact "walk must return every post
+  // exactly once" contract the ranked feed is built on. Pinned on every page,
+  // the row is always above the cursor it was served under, so it is served
+  // once and then stepped over. The chronological tabs are safe for the same
+  // reason from the other direction: their cursor is a timestamp, and the pinned
+  // row's timestamp is newer than any cut taken from a page that contained it.
+  const pinHome = !!me && !scopedTimeline && (tab === "foryou" || tab === "following");
+  const pinned = pinHome
+    ? await db.get<{ id: string }>(
+        `SELECT id FROM posts
+         WHERE author_id = ? AND COALESCE(flagged_at, 0) = 0 AND created_at >= ?
+         ORDER BY created_at DESC LIMIT 1`,
+        me.id,
+        nowMs - OWN_FEED_PIN_MS
+      )
+    : null;
+  const pinActive = pinHome && !!pinned;
+  const pinId = pinned?.id || "";
   const scoreComponents = ranked
     ? `,
        (SELECT COUNT(*) FROM follows f WHERE f.follower_id = ? AND f.following_id = p.author_id) AS c_follow,
@@ -426,19 +486,24 @@ export async function GET(req: Request) {
     // even under both penalties. Velocity and decay are hour-bucketed, so
     // within any hour the score is immutable and a keyset walk over
     // (score, id) returns every post exactly once.
-    const scored = `SELECT q1.*, 100.0 + 3.0 * q1.c_follow + 1.0 * MIN(5, q1.c_interact) + 1.0 * MIN(3, q1.c_tag) + 1.5 * q1.c_comm + 2.0 * q1.c_rep + 0.5 * MIN(10, q1.c_vel) + 2.0 * q1.c_dec - 5.0 * q1.c_penA - 2.0 * q1.c_penT AS score FROM (${selectBody}) q1`;
+    // The pin term sits in the SELECT list, so its placeholder binds FIRST —
+    // before every component parameter inside the FROM subquery.
+    const pinTerm = pinActive ? " + CASE WHEN q1.id = ? THEN 1000.0 ELSE 0.0 END" : "";
+    const scored = `SELECT q1.*, 100.0 + 3.0 * q1.c_follow + 1.0 * MIN(5, q1.c_interact) + 1.0 * MIN(3, q1.c_tag) + 1.5 * q1.c_comm + 2.0 * q1.c_rep + 0.5 * MIN(10, q1.c_vel) + 2.0 * q1.c_dec - 5.0 * q1.c_penA - 2.0 * q1.c_penT${pinTerm} AS score FROM (${selectBody}) q1`;
     const cursorWhere = cursor ? " WHERE (q2.score < ? OR (q2.score = ? AND q2.id < ?))" : "";
     const cursorParams: SqlParam[] = cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : [];
     rows = await db.all<Record<string, unknown>>(
       `SELECT * FROM (${scored}) q2${cursorWhere} ORDER BY q2.score DESC, q2.id DESC LIMIT ?`,
+      ...(pinActive ? [pinId] : []),
       ...baseParams,
       ...cursorParams,
       limit
     );
   } else {
     rows = await db.all<Record<string, unknown>>(
-      `${selectBody} ORDER BY ${sortKey} DESC, p.id DESC LIMIT ?`,
+      `${selectBody} ORDER BY ${pinActive ? "CASE WHEN p.id = ? THEN 1 ELSE 0 END DESC, " : ""}${sortKey} DESC, p.id DESC LIMIT ?`,
       ...baseParams,
+      ...(pinActive ? [pinId] : []),
       limit
     );
   }
@@ -582,6 +647,17 @@ export async function GET(req: Request) {
   if (rankTab) {
     type Enriched = (Record<string, unknown> & { _score: number; author_id?: unknown; id?: unknown });
     const items = enriched as unknown as Enriched[];
+    // The guarantee is a rule, not a weight — and this is the last place the
+    // order is decided. Left to itself this re-rank would undo the SQL pin: the
+    // jitter multiplies every score by 0.85..1.15 and the diversity pass divides
+    // each author's later picks by 1.7^n, so the post you published ten seconds
+    // ago could land anywhere on the page and land somewhere DIFFERENT on every
+    // refresh. That is precisely the "where did my post go?" the rule exists to
+    // prevent. So the pinned row is lifted out before the pass runs, its author
+    // is counted as already picked (the diversity intent still holds for their
+    // other posts), and it goes back on top.
+    const pinIdx = pinActive ? items.findIndex((it) => String(it.id) === pinId) : -1;
+    const pinnedItem = pinIdx >= 0 ? items.splice(pinIdx, 1)[0] : null;
     if (!ranked) {
       // A slight random jitter keeps consecutive visits from producing the
       // identical front page. For You skips it: a feed that explains itself
@@ -595,6 +671,7 @@ export async function GET(req: Request) {
     const remaining = [...items];
     const picked: Enriched[] = [];
     const authorPicks = new Map<string, number>();
+    if (pinnedItem) authorPicks.set(String(pinnedItem.author_id), 1);
     while (remaining.length) {
       let bestIdx = 0;
       let bestVal = -Infinity;
@@ -610,6 +687,7 @@ export async function GET(req: Request) {
       authorPicks.set(String(chosen.author_id), (authorPicks.get(String(chosen.author_id)) || 0) + 1);
       picked.push(chosen);
     }
+    if (pinnedItem) picked.unshift(pinnedItem);
     enriched.splice(0, enriched.length, ...(picked as unknown as typeof enriched));
   } else if (tab === "trending") {
     const COUNTRY_KEYWORDS: Record<string, string[]> = {

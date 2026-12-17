@@ -186,8 +186,18 @@ try {
     const tag = crypto.randomBytes(4).toString("hex");
     const mutedMarker = `muteprobe${tag}`;
     const controlMarker = `controlprobe${tag}`;
+    const rivalMarker = `rivalprobe${tag}`;
     const mutedPostId = makePost(bob.id, `mute ranking ${mutedMarker}`);
     const otherPostId = makePost(alice.id, `mute ranking ${controlMarker}`);
+    // The rival the muted post has to sink BELOW cannot be the caller's own post
+    // any more: a feed now guarantees your newest post the top slot of your own
+    // home feed, so the caller's post sits at #0 muted or not and nothing can
+    // move relative to it. A third author, followed and unmuted, with the same
+    // single like the control post used to carry, keeps the calibration intact
+    // (6 likes must outrank 1 unmuted, and must not outrank it at quarter
+    // weight) while leaving the own post to do its other job below.
+    const carol = makeUser("carol");
+    const rivalPostId = makePost(carol.id, `mute ranking ${rivalMarker}`);
     // Give bob's post far more engagement than alice's, so only the mute can move it.
     const d = db();
     try {
@@ -204,7 +214,7 @@ try {
         ).run(fan, fan, `${fan}@example.test`, fan, Date.now(), Date.now());
         d.prepare("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)").run(fan, mutedPostId, Date.now());
       }
-      d.prepare("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)").run(alice.id, otherPostId, Date.now());
+      d.prepare("INSERT INTO likes (user_id, post_id, created_at) VALUES (?, ?, ?)").run(alice.id, rivalPostId, Date.now());
     } finally {
       d.close();
     }
@@ -213,6 +223,7 @@ try {
       const res = await api(`/api/feed?tab=following&limit=50`, {}, alice.cookie);
       const feed = Array.isArray(res.data.posts) ? res.data.posts : Array.isArray(res.data.items) ? res.data.items : [];
       const rank = feed.findIndex((p) => String(p.content || "").includes(mutedMarker));
+      const rivalRank = feed.findIndex((p) => String(p.content || "").includes(rivalMarker));
       // A `following` feed always contains the caller's own posts, so a control post
       // written by the caller must be present. If it is not, the request was not
       // authenticated (a 401 body parses as `{ posts: [] }` too, and that produced a
@@ -223,13 +234,16 @@ try {
       );
 
       const score = feed[rank] ? Number(feed[rank]._score || 0) : 0;
-      return { rank, score, feed };
+      return { rank, rivalRank, score, feed };
     };
 
     // Bob must be followed for the "following" tab to include him at all, and
     // explicitly unmuted for the baseline — the earlier cases in this file left a mute
     // behind, which would make both readings "after".
     await api(`/api/users/${bob.username}/follow`, { method: "POST" }, alice.cookie);
+    // The rival has to be eligible for the following tab too, or there is
+    // nothing for the muted post to fall behind.
+    await api(`/api/users/${carol.username}/follow`, { method: "POST" }, alice.cookie);
     await api("/api/users/me/muted", { method: "POST", body: { username: bob.username, muted: false } }, alice.cookie);
 
     const unmuted = await findIn();
@@ -249,7 +263,17 @@ try {
         `score did not drop with the mute (${unmuted.score.toFixed(3)} → ${muted.score.toFixed(3)})`
       );
     });
-    check("…and the muted post ends up below the control post", () => {
+    check("…and the muted post ends up below the rival it outranked", () => {
+      assert.ok(unmuted.rank >= 0 && unmuted.rivalRank >= 0, "both probe posts must reach the feed unmuted");
+      assert.ok(muted.rank >= 0 && muted.rivalRank >= 0, "both probe posts must reach the feed muted");
+      assert.ok(
+        unmuted.rank < unmuted.rivalRank,
+        `unmuted, the six-like post must outrank the one-like rival (${unmuted.rank} vs ${unmuted.rivalRank})`
+      );
+      assert.ok(
+        muted.rank > muted.rivalRank,
+        `muted, it must sink below that same rival (${muted.rank} vs ${muted.rivalRank})`
+      );
       assert.ok(
         muted.rank > unmuted.rank,
         `rank did not drop with the mute (${unmuted.rank} → ${muted.rank})`
