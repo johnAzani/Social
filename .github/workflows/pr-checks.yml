@@ -329,6 +329,9 @@ jobs:
       - name: Media cascade suite
         run: npm run test:media-cascade
 
+      - name: Feed pin suite
+        run: npm run test:feed-pin
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

@@ -37,6 +37,8 @@ const PREFIXES = [
   "flga", "flgv", "flgm",
   // tests/media-cascade.mjs — deleting a post deletes its media.
   "mca", "mcm",
+  // tests/feed-pin.mjs — your new post is #1 in your own feed.
+  "fpa", "fpb", "fpc", "fpd", "fpe", "fpm", "fpl",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,
