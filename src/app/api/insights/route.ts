@@ -31,7 +31,7 @@ export async function GET(req: Request) {
                                AND v.first_seen_at <= f.created_at
                                AND f.created_at - v.first_seen_at <= 86400000)) as follows_won
      FROM posts p
-     WHERE p.author_id = ? AND p.created_at >= ?
+     WHERE p.author_id = ? AND p.created_at >= ? AND COALESCE(p.flagged_at, 0) = 0
      ORDER BY views DESC, p.created_at DESC
      LIMIT 25`,
     user.id,
@@ -66,7 +66,7 @@ export async function GET(req: Request) {
   const hourRow = await db.get<{ h: number | null; n: number }>(
     `SELECT CAST(strftime('%H', first_seen_at / 1000, 'unixepoch') AS INTEGER) as h, COUNT(*) as n
      FROM post_views
-     WHERE post_id IN (SELECT id FROM posts WHERE author_id = ? AND created_at >= ?)
+     WHERE post_id IN (SELECT id FROM posts WHERE author_id = ? AND created_at >= ? AND COALESCE(flagged_at, 0) = 0)
      GROUP BY h ORDER BY n DESC LIMIT 1`,
     user.id,
     since

@@ -72,8 +72,12 @@ const IN_MESSAGE = `EXISTS (SELECT 1 FROM messages msg WHERE msg.media_url = '/a
 const PRIVATE_EXPR = `(lower(COALESCE(m.purpose, '')) IN ('chat', 'store') OR ${IN_MESSAGE})`;
 /** Public right now: a live post, an unexpired story, or the current profile image.
  * One placeholder — the story expiry cutoff. */
+// A post under a moderator's flag is not public right now, whatever its author
+// can still see on their own profile — so its photo is not reachable through
+// the media route either. Quarantine that leaks the image and hides the caption
+// is not quarantine.
 const PUBLIC_NOW = `(
-  EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id)
+  EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id AND COALESCE(p.flagged_at, 0) = 0)
   OR EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?)
   OR EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id
              AND (u.avatar_url = '/api/media/' || m.id OR u.cover_url = '/api/media/' || m.id))

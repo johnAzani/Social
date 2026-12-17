@@ -226,6 +226,23 @@ async function deepLinkFor(type: string, entityId: string, actorId?: string): Pr
   if (type === "like" || type === "repost" || type === "comment") {
     return entityId ? `/?post=${entityId}` : "/";
   }
+  if (type === "post_flagged") {
+    // Not `/?post=`: a flagged post is the author's to deal with on their own
+    // profile, where the notice names the reason and the deadline and the
+    // delete is one tap away. Tapping the notification should land them in the
+    // place they were asked to go, not on the post by itself.
+    if (!entityId) return "/";
+    try {
+      const db = await getDb();
+      const row = await db.get<{ username: string }>(
+        `SELECT u.username FROM posts p JOIN users u ON u.id = p.author_id WHERE p.id = ?`,
+        entityId
+      );
+      return row?.username ? `/?u=${row.username}` : "/";
+    } catch {
+      return "/";
+    }
+  }
   if (type.startsWith("event_")) {
     return entityId ? `/?event=${entityId}` : "/";
   }

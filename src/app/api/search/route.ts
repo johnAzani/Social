@@ -18,13 +18,18 @@ export async function GET(req: Request) {
   const cleanQ = rawQ.replace(/^[#@]+/, "").trim();
   const db = await getDb();
 
+  // A flagged post is out of the app for every audience, and search is an
+  // audience: results, the "recent posts" shelf, and the trending-tag counts
+  // that are derived from them all exclude it. There is deliberately no author
+  // exception on this route — the one place the author sees a flagged post is
+  // their own profile, which is where they are asked to act on it.
   const trendingTags = await db.all<{ tag: string; post_count: number }>(
     `SELECT h.tag, COUNT(DISTINCT ph.post_id) as post_count
      FROM hashtags h
      JOIN post_hashtags ph ON ph.hashtag_id = h.id
      JOIN posts p ON p.id = ph.post_id
      JOIN users u ON u.id = p.author_id
-     WHERE u.is_suspended = 0
+     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0
      GROUP BY h.id, h.tag
      ORDER BY post_count DESC
      LIMIT 12`
@@ -38,7 +43,7 @@ export async function GET(req: Request) {
     const recentPosts = await db.all(
       `SELECT p.id, p.content, p.post_type, p.created_at, u.username as author_username, u.display_name as author_name
        FROM posts p JOIN users u ON u.id = p.author_id
-       WHERE u.is_suspended = 0
+       WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0
        ORDER BY p.created_at DESC LIMIT 10`
     );
     return NextResponse.json({
@@ -93,7 +98,7 @@ export async function GET(req: Request) {
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count
      FROM posts p
      JOIN users u ON u.id = p.author_id
-     WHERE u.is_suspended = 0 AND ${postConds.join(" AND ")}
+     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0 AND ${postConds.join(" AND ")}
      ORDER BY like_count DESC, p.created_at DESC
      LIMIT 30`,
     ...postParams

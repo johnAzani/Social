@@ -8,6 +8,18 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   const db = await getDb();
   const me = await getCurrentUser();
 
+  // A flagged post is gone from the app for everyone but its author, and its
+  // conversation goes with it: leaving the comments readable would leave a
+  // window onto the very content the flag removed. The author keeps theirs —
+  // they are still deciding what to do with the post.
+  const flagged = await db.get<{ flagged_at: number; author_id: string }>(
+    "SELECT COALESCE(flagged_at, 0) as flagged_at, author_id FROM posts WHERE id = ?",
+    id
+  );
+  if (flagged && Number(flagged.flagged_at) > 0 && flagged.author_id !== me?.id) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+
   const comments = await db.all(
     `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
             COALESCE(c.edited_at, 0) as edited_at,
@@ -36,11 +48,16 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   if (!content) return NextResponse.json({ error: "Comment cannot be empty" }, { status: 400 });
 
   const db = await getDb();
-  const post = await db.get<{ id: string; author_id: string; comments_disabled: number }>(
-    "SELECT id, author_id, comments_disabled FROM posts WHERE id = ?",
+  const post = await db.get<{ id: string; author_id: string; comments_disabled: number; flagged_at: number }>(
+    "SELECT id, author_id, comments_disabled, COALESCE(flagged_at, 0) as flagged_at FROM posts WHERE id = ?",
     id
   );
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  // Nobody can join a conversation the audience can no longer see — not even
+  // the author, whose post is now theirs to delete rather than to grow.
+  if (Number(post.flagged_at) > 0) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
   if (post.comments_disabled) return NextResponse.json({ error: "Comments are disabled on this post" }, { status: 403 });
 
   // Only allow replying to a comment that belongs to this post

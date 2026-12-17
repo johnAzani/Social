@@ -314,6 +314,14 @@ jobs:
       - name: Authorization suite
         run: npm run test:authz
 
+      # A moderator's flag quarantines a post for a week instead of deleting it:
+      # gone from every audience surface, visible only to its author on their own
+      # profile, deleted by the clock if they do not. Live API (with a negative
+      # control — the same assertions are made before the flag), the notice in a
+      # real DOM, and source pins for every surface that has to filter.
+      - name: Moderation flag suite
+        run: npm run test:moderation-flag
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

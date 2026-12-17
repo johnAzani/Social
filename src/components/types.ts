@@ -106,6 +106,14 @@ export interface Post {
   /** A ~1 KB blurred thumbnail of the photo, shown until it decodes. */
   media_lqip?: string;
   created_at: number;
+  /**
+   * When a moderator flagged this post, or 0/absent when nobody has. The server
+   * only ever sends a flagged post to its author, and only on their own
+   * profile, so a truthy value here means "this is yours and you have a week".
+   */
+  flagged_at?: number;
+  /** The moderator's reason, quoted back to the author in the notice. */
+  flag_reason?: string;
   like_count: number;
   comment_count: number;
   latest_comment?: string | null;

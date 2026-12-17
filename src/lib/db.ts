@@ -1145,6 +1145,18 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE posts ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE messages ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
+    // ── Moderation by quarantine, not by deletion ───────────────────────────
+    // A moderator flags a post instead of removing it: the post leaves every
+    // audience surface at once but stays visible to its author on their own
+    // profile, where they are asked to delete it. flagged_at is the start of
+    // that week — 0 means "not flagged", and src/lib/moderation-flags.ts owns
+    // the deadline and the sweep that enforces it.
+    "ALTER TABLE posts ADD COLUMN flagged_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN flag_reason TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN flagged_by TEXT NOT NULL DEFAULT ''",
+    // The sweep's whole job is "which flags are past their week", on the
+    // hottest read path in the app, so it gets an index rather than a scan.
+    "CREATE INDEX IF NOT EXISTS idx_posts_flagged_at ON posts(flagged_at)",
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

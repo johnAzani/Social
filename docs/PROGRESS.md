@@ -2458,3 +2458,124 @@ while `test:fcm` is; the five port-free suites (payment, withdraw, settle, money
 fcm) pass against a stopped server. `test:backnav:legacy` still fails 4 of 26 on
 purpose: it is the negative control that runs the same suite against the retired
 back-guard to prove the suite can still catch the old bug.
+
+---
+
+## Quarantine with a deadline: the moderator flags, the author deletes (December 2026)
+
+> *"Instead of admin in the admin console deleting the post the post is flagged
+> and then the user is asked to delete the post in their profile. Flagged post
+> will not show up any where in the app only the logged in user can see it in
+> their profile even users who visit their profile will not see the flagged
+> post. If the logged in user does not delete it in one week from the day it was
+> flagged it will be deleted automatically."*
+
+This reshapes what moderation *does*, and it is a better answer than either of
+the two this app had. Removing a post from a console is the largest power the
+platform has, exercised silently: the author's words are gone and the only
+record is an audit row nobody outside staff will ever read. Doing nothing is
+worse. A flag with a week attached sits between them — the audience is protected
+immediately, the author keeps agency over their own words for seven days, and
+the platform's decision becomes final on a date it states out loud, to the
+person it concerns.
+
+The mechanism has four parts, and each is pinned by `tests/moderation-flag.mjs`
+(54 checks).
+
+**1. Quarantine.** `posts` grows three columns — `flagged_at`, `flag_reason`,
+`flagged_by` — plus an index on `flagged_at`, because the sweep asks "which
+flags are past their week" on the hottest read path in the app. A flagged post
+then leaves every audience surface: the home feed, Following, For You, trending,
+community and hashtag timelines, a visitor's view of the author's profile, the
+profile's post count, search results *and* the "recent posts" shelf *and* the
+trending-tag counts derived from them, Discover's affinity maths, community post
+counts, Insights, the media grid's public-reachability test, ad serving against
+the post, the Settings ledger that quotes 140 characters back to whoever marked
+it, the public sitemap, the SSR share page, a direct `GET /api/posts/[id]`, its
+comments, and any attempt to like, repost, bookmark or vote on it. Two of those
+deserve a word: the sitemap, because listing a URL the app will 404 for a week
+hands search engines dead links; and the media route, because quarantine that
+leaks the photograph and hides the caption is not quarantine.
+
+**2. One exception, and it is the author's own profile.** Not their home feed,
+not Following, not For You — the *profile*, because that is the surface where
+they are asked to act, and a post the author cannot see is a post the author
+cannot delete. The feed route names the exception (`ownProfile`) rather than
+implying it: viewer signed in, `?username=` resolving to them, and not the
+reposts or bookmarks tabs, which are somebody else's list even on your own
+profile. The profile's post count carries the same exception, because a header
+that disagrees with the list under it is its own small lie — the author's count
+includes the flagged post, a visitor's does not. `GET /api/posts/[id]` answers
+only to the author; everyone else receives the same 404 as a post that never
+existed, which for them is the honest answer. The admin console is deliberately
+**not** filtered: moderation has to be able to see what it flagged.
+
+**3. The ask.** Twice, because a notice only works if you happen to look. A
+`post_flagged` notification — categorised `social`, so it respects that switch,
+badged with a rose shield rather than the amber sparkles of ordinary social
+news, and deep-linked to `/?u=<their own username>` so the tap lands them on the
+profile they were asked to go to, not on the post by itself. Its body names the
+reason and the date. And on the card itself, a new `FlaggedNotice` leads the
+content: what happened in the moderator's own word, the reason quoted verbatim
+rather than paraphrased, who can still see it ("hidden from everyone else — the
+feed, your followers, search and anyone who visits your profile. Only you can
+still see it, here"), when it becomes final as both a date and a day count, and
+the delete one tap away. Once the week is up the notice stops offering a delete
+and says the post is being removed — an expired notice that still reads as
+though the author has time is worse than none. The report's own reason becomes
+the flag's reason, so the complaint that reached the panel is the complaint the
+author answers.
+
+**4. The clock.** `src/lib/moderation-flags.ts` owns `FLAG_GRACE_MS` (seven
+days), `flagDeadline()`, `flagExpired()` and `purgeExpiredFlags()` — one
+definition of the deadline, so the client's countdown and the server's delete
+cannot drift. The purge runs on ordinary traffic through `kickFlagPurge()`,
+awaited inside the feed request (a kick that races the query could still serve
+the row) and throttled to one indexed pass per isolate per minute; and from the
+unattended cron endpoint next to the payment sweeps, because "someone is always
+using Elsku" is a habit, not a guarantee, and a quiet week must still end. The
+delete is a plain `DELETE FROM posts` and foreign keys take the comments, likes,
+reposts and bookmarks with it — exactly what an author's own delete does. Each
+removal is audited as `post.flag_purge` with a **null** actor and the details
+spelled out (`flagged_at=… deadline=… author=…`): the platform did this because
+a clock ran out, and naming the moderator who flagged it a week earlier would
+misattribute the decision. The flag itself is attributed separately, at the
+moment it is raised.
+
+Refusing to re-flag restarts nothing: a second moderator on an already-flagged
+post may refresh the reason but does **not** reset `flagged_at`, because a
+renewable week would make "one week from the day it was flagged" mean nothing.
+
+**Reversible, so no dialogue.** By the app's own standing rule, a flag is
+Undo-able rather than confirmed: the console's **Flag** button acts immediately
+and offers Undo in the toast, which calls `unflag_content` and puts the post
+back exactly where it was — `flagged_at = 0`, reason cleared, visible to
+everyone again. A flag is not a verdict.
+
+**Removal stays, for the kinds that have no author to ask.** `remove_content`
+from the last round is unchanged and still gated in `ACTION_PERMISSIONS`, but the
+queue now offers **Flag** for a post and **Remove** only for the other kinds a
+report can point at — a message, a conversation, a media row. `flag_content`
+itself refuses a non-post target with a 400: quarantine without an author who
+can act on it is quarantine without the ask, which is just deletion with extra
+steps and a week's delay.
+
+Verified live, with a negative control: the same assertions are made *before* the
+flag, so "absent afterwards" can never pass because the fixture was unreachable
+in the first place — a follower sees the post in their Following feed, a visitor
+sees it on the profile, search finds it, a direct GET returns it, the sitemap
+lists it, and it counts towards the profile total; then the moderator flags it
+and every one of those reverses while the author's own profile keeps it, with
+`flagged_at` and `flag_reason` in the payload. The clock is tested at both ends:
+a post flagged eight days ago is deleted by the purge and a post flagged six
+days ago survives the same call with its flag intact. Permission checks: a
+member gets 403, an anonymous caller 401, a missing post 404, a non-post target
+400 — and unflagging is gated the same way. The automatic path was also proven
+by hand end to end: backdate a flag nine days, make **one** ordinary feed
+request as the author with no admin action anywhere, and the row is gone with
+`post.flag_purge` in the audit log naming the deadline.
+
+Full battery green on a production `next start` — 44 live suites including the
+new one, and the five port-free suites (payment, withdraw, settle, money, fcm)
+against a stopped port. `test:backnav:legacy` still fails 4 of 26 by design; it
+is the negative control against the retired back-guard.

@@ -43,7 +43,12 @@ async function getPostById(id: string): Promise<PostRow | null> {
               u.is_private as author_is_private, u.is_suspended as author_is_suspended
        FROM posts p
        JOIN users u ON u.id = p.author_id
-       WHERE p.id = ?`,
+       WHERE p.id = ?
+         -- This page is the public share/crawler surface: there is no signed-in
+         -- author here to make an exception for, so a flagged post does not
+         -- exist on it at all. The author reads theirs in the app, on their own
+         -- profile, where the notice and the deadline live.
+         AND COALESCE(p.flagged_at, 0) = 0`,
       id
     );
     if (!row) return null;

@@ -36,7 +36,19 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
 
   const followers = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM follows WHERE following_id = ?", profile.id))?.c || 0);
   const following = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM follows WHERE follower_id = ?", profile.id))?.c || 0);
-  const postCount = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM posts WHERE author_id = ?", profile.id))?.c || 0);
+  // The header count must agree with the list under it, so it carries the same
+  // single exception the feed route does: on your OWN profile a flagged post is
+  // still yours to see and delete, so it still counts. To a visitor it is gone,
+  // and a count that included it would advertise a post nobody could open.
+  const ownProfileView = Boolean(me && me.id === profile.id);
+  const postCount = Number(
+    (
+      await db.get<{ c: number }>(
+        `SELECT COUNT(*) as c FROM posts WHERE author_id = ?${ownProfileView ? "" : " AND COALESCE(flagged_at, 0) = 0"}`,
+        profile.id
+      )
+    )?.c || 0
+  );
 
   let isFollowing = false;
   let isBlocked = false;
