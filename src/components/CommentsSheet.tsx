@@ -1,5 +1,6 @@
 "use client";
 
+import { ActionSheet } from "./ActionSheet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BRAND_NAME } from "@/lib/brand";
 import SeeMoreText from "./SeeMoreText";
@@ -233,35 +234,34 @@ export default function CommentsSheet({
                 >
                   ⋯
                 </button>
-                {openMenuId === c.id && (
-                  <div
-                    className={`absolute right-0 top-6 z-20 w-36 rounded-xl border overflow-hidden shadow-xl ${cardBg}`}
-                  >
-                    {isMine && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(c.id);
-                          setEditDraft(c.content);
-                          setOpenMenuId(null);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-left hover:bg-white/10"
-                      >
-                        <Pencil className="w-3.5 h-3.5" /> Edit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteId(c.id);
-                        setOpenMenuId(null);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-[11px] font-bold text-left text-rose-400 hover:bg-rose-500/10 border-t border-white/10"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
-                  </div>
-                )}
+                <ActionSheet
+                  open={openMenuId === c.id}
+                  onClose={() => setOpenMenuId(null)}
+                  label="Comment options"
+                  items={[
+                    ...(isMine
+                      ? [
+                          {
+                            id: "edit",
+                            label: "Edit comment",
+                            tone: "accent" as const,
+                            icon: <Pencil className="w-5 h-5" />,
+                            onSelect: () => {
+                              setEditingId(c.id);
+                              setEditDraft(c.content);
+                            },
+                          },
+                        ]
+                      : []),
+                    {
+                      id: "delete",
+                      label: "Delete comment",
+                      tone: "destructive" as const,
+                      icon: <Trash2 className="w-5 h-5" />,
+                      onSelect: () => setConfirmDeleteId(c.id),
+                    },
+                  ]}
+                />
               </div>
             )}
           </div>

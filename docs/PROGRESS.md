@@ -1998,3 +1998,63 @@ can make the globe permanent, and it is a dashboard check because the sandbox
 cannot probe the edge; and the rule that matters most — never "fix" a lingering
 globe by changing the icon URL, because a new URL joins the back of the same
 crawl queue and throws away the old one's progress.
+
+## Options that feel like a phone (December 2026)
+
+A screenshot of the post menu, open over a flyery: "The options is not good on
+mobile devices at all — both in design, it does not feel like I am in a mobile
+device." It was right, and the reason was specific. The menu was a **desktop
+context menu squeezed into a handset**: a 176-pixel popover floating over the
+photo it belonged to, rows 28 pixels tall set in 12-pixel type, `hover:` as the
+only pressed feedback, no scrim, and no way out for the thumb that opened it —
+tap the ⋯ again, or tap blindly at the card behind. The story menu and the
+comment menu were the same shape in smaller sizes.
+
+On a phone, "what can I do with this thing" has a native answer: a sheet that
+rises from the bottom edge — iOS's action sheet, Android's modal bottom sheet.
+New `src/components/ActionSheet.tsx` is that idiom, and all three menus now
+speak it:
+
+- **full width, bottom-anchored, rounded top, a grabber** — the sheet's
+  signature, in the same visual language the app's other sheets already use;
+- **rows that are tap targets**: ≥52px, 15px type, pressed feedback from
+  `active:` (a finger, not a cursor), icons at a consistent gutter;
+- **tones that say what the action costs** — delete red, report amber,
+  generous actions emerald, ordinary actions ordinary;
+- **three ways out a thumb or a key already knows**: the scrim, Cancel, and
+  Escape — and choosing an action dismisses too, because the thumb is done;
+- **a header naming what the options belong to** ("Post options ·
+  @pastorbmcharles"), so context survives the scrim;
+- **the page scroll locks** while the sheet is up and returns after;
+- **`env(safe-area-inset-bottom)`** keeps rows off the gesture bar;
+- **a 220ms rise** with an iOS-ish deceleration curve, and
+  `prefers-reduced-motion` gets the sheet without the ride.
+
+It is portalled to `document.body` on purpose: a `fixed` sheet inside a card
+that carries a transform or a filter anchors to the card, not the viewport.
+The portal makes the stacking context ours everywhere. The portal root also
+stops propagation, because the app has an overlay contract — every full-screen
+root contains its own clicks — and `tests/overlay-composition.mjs` swept the
+new root the moment it existed and said so. That suite catching a
+brand-new component on its first run is the contract working, not a failure of
+the component.
+
+One pin moved with its subject: `tests/intelligence-surface.mjs` asserted that
+"see less like this" is a real button by looking for `<button` near the row in
+ElskuApp. The row is now *declared* in ElskuApp (still gated to other people's
+posts — that gate is the point and stays pinned there) and *rendered* as a
+button by the sheet, so the button-ness assertion moved to where rows render.
+Re-pointed deliberately, intent intact, both halves still covered.
+
+Verified: `tests/action-sheet.mjs`, 15/15 — the sheet as a dialog in a real DOM
+(role, aria-modal, scrim, grabber, cancel; closed means closed and no scroll
+lock; rows are ≥50px `role="menuitem"` buttons with `active:` feedback; tones
+map to their colours; choosing runs once and dismisses; scrim, Cancel and
+Escape all dismiss; the lock returns; the safe-area inset is there; the header
+carries title and handle), plus pins that the three popovers are gone from
+source, that ElskuApp drives the sheet from the same `openPostMenuId` state,
+that see-less keeps its gate, and that the rise exists in CSS with a
+reduced-motion opt-out. 0/15 against the pre-fix code. Full battery green on a
+production `next start` — including the overlay sweep at 5/5 with the new root
+counted — and `test:fcm`, `test:payment`, `test:withdraw`, `test:settle`,
+`test:money` re-run against a free port.

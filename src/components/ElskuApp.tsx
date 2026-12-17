@@ -5,6 +5,7 @@ import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
+import { ActionSheet } from "./ActionSheet";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
@@ -68,6 +69,7 @@ import {
   Sparkles,
   Database,
   HardDrive,
+  Banknote,
 } from "lucide-react";
 import type {
   User,
@@ -4793,95 +4795,88 @@ export default function ElskuApp() {
           >
             <MoreHorizontal className="w-4 h-4" />
           </button>
-          {openPostMenuId === post.id && (
-            <div
-              className={`absolute right-0 mt-1 w-44 rounded-xl border shadow-xl z-20 py-1 text-xs ${
-                "bg-white border-zinc-200 text-zinc-800 dark:bg-[#202c33] dark:border-[#2a3942] dark:text-zinc-100"
-              }`}
-            >
-              <button
-                onClick={() => {
-                  setOpenPostMenuId(null);
+          {/* The options for this post. On a phone this is a sheet rising from
+              the bottom edge — full width, 52px rows, a scrim and three ways
+              out — not a desktop popover floating over the photo. */}
+          <ActionSheet
+            open={openPostMenuId === post.id}
+            onClose={() => setOpenPostMenuId(null)}
+            label="Post options"
+            title="Post options"
+            subtitle={`@${post.author_username}`}
+            items={[
+              {
+                id: "copy",
+                label: "Copy link",
+                icon: <Share2 className="w-5 h-5" />,
+                onSelect: () => {
                   navigator.clipboard?.writeText(`${window.location.origin}/?post=${post.id}`);
                   showToast("Post link copied!");
-                }}
-                className="w-full px-3 py-2 text-left hover:bg-emerald-500/15 flex items-center gap-2"
-              >
-                <Share2 className="w-3.5 h-3.5" /> Copy link
-              </button>
-              <button
-                onClick={() => {
-                  setOpenPostMenuId(null);
-                  openProfile(post.author_username);
-                }}
-                className="w-full px-3 py-2 text-left hover:bg-emerald-500/15 flex items-center gap-2"
-              >
-                <UserIcon className="w-3.5 h-3.5" /> View @{post.author_username}
-              </button>
-              {(me?.id === post.author_id || canDo("reports.act")) && (
-                <button
-                  onClick={() => {
-                    setOpenPostMenuId(null);
-                    handleDeletePost(post.id);
-                  }}
-                  className="w-full px-3 py-2 text-left text-rose-400 hover:bg-rose-500/15 flex items-center gap-2"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete post
-                </button>
-              )}
-              {me?.id === post.author_id && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPostMenuId(null);
-                    setEditingPost({ id: post.id, content: post.content });
-                  }}
-                  className="w-full px-3 py-2 text-left text-emerald-400 hover:bg-emerald-500/15 flex items-center gap-2"
-                >
-                  ✏️ Edit post
-                </button>
-              )}
-              {me?.id !== post.author_id && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPostMenuId(null);
-                    if (me) {
-                      setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
-                    } else {
-                      setAuthModal("login");
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-left text-emerald-400 hover:bg-emerald-500/15 flex items-center gap-2"
-                >
-                  💸 Tip creator ($)
-                </button>
-              )}
-              {me?.id !== post.author_id && (
-                <>
-                  <button
-                    data-see-less
-                    onClick={() => {
-                      setOpenPostMenuId(null);
-                      void seeLessLikeThis(post.id, post.author_name);
-                    }}
-                    className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2"
-                  >
-                    <EyeOff className="w-3.5 h-3.5" /> See less like this
-                  </button>
-                  <button
-                    onClick={() => {
-                      setOpenPostMenuId(null);
-                      handleReport("post", post.id);
-                    }}
-                    className="w-full px-3 py-2 text-left text-amber-400 hover:bg-amber-500/15 flex items-center gap-2"
-                  >
-                    <Flag className="w-3.5 h-3.5" /> Report post
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+                },
+              },
+              {
+                id: "view",
+                label: `View @${post.author_username}`,
+                icon: <UserIcon className="w-5 h-5" />,
+                onSelect: () => openProfile(post.author_username),
+              },
+              ...(me?.id === post.author_id || canDo("reports.act")
+                ? [
+                    {
+                      id: "delete",
+                      label: "Delete post",
+                      tone: "destructive" as const,
+                      icon: <Trash2 className="w-5 h-5" />,
+                      onSelect: () => handleDeletePost(post.id),
+                    },
+                  ]
+                : []),
+              ...(me?.id === post.author_id
+                ? [
+                    {
+                      id: "edit",
+                      label: "Edit post",
+                      tone: "accent" as const,
+                      icon: <Pencil className="w-5 h-5" />,
+                      onSelect: () => setEditingPost({ id: post.id, content: post.content }),
+                    },
+                  ]
+                : []),
+              // Everything below only exists on somebody ELSE's post — the
+              // gate is the point, and tests/intelligence-surface.mjs pins it.
+              ...(me?.id !== post.author_id
+                ? [
+                    {
+                      id: "tip",
+                      label: "Tip creator ($)",
+                      tone: "accent" as const,
+                      icon: <Banknote className="w-5 h-5" />,
+                      onSelect: () => {
+                        if (me) {
+                          setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
+                        } else {
+                          setAuthModal("login");
+                        }
+                      },
+                    },
+                    {
+                      id: "see-less",
+                      label: "See less like this",
+                      icon: <EyeOff className="w-5 h-5" />,
+                      testMarker: "data-see-less",
+                      onSelect: () => void seeLessLikeThis(post.id, post.author_name),
+                    },
+                    {
+                      id: "report",
+                      label: "Report post",
+                      tone: "warn" as const,
+                      icon: <Flag className="w-5 h-5" />,
+                      onSelect: () => handleReport("post", post.id),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </div>
       </div>
 
@@ -9310,44 +9305,44 @@ export default function ElskuApp() {
                 </div>
               </div>
 
-              {/* Manage my status: edit / delete / viewers */}
-              {isMine && storyMenuOpen && (
-                <div className="absolute right-3 top-14 z-30 w-52 rounded-2xl bg-[#1f2c34] text-[#e9edef] shadow-2xl border border-white/10 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryMenuOpen(false);
+              {/* Manage my status: a sheet, like every other options menu —
+                  the old floating popover covered the status it was about to
+                  delete. */}
+              <ActionSheet
+                open={isMine && storyMenuOpen}
+                onClose={() => setStoryMenuOpen(false)}
+                label="Status options"
+                title="Your status"
+                items={[
+                  {
+                    id: "edit",
+                    label: "Edit status",
+                    tone: "accent" as const,
+                    icon: <Pencil className="w-5 h-5" />,
+                    onSelect: () => {
                       setEditingStory(activeStory);
                       setStoryModalOpen(true);
                       closeStoryFeed();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-semibold text-left hover:bg-white/10"
-                  >
-                    <Pencil className="w-4 h-4 text-emerald-400" /> Edit status
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryMenuOpen(false);
+                    },
+                  },
+                  {
+                    id: "viewers",
+                    label: "See who viewed",
+                    icon: <Eye className="w-5 h-5" />,
+                    onSelect: () => {
                       setStoryViewersOpen(true);
                       void loadStoryViewers(activeStory.id);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-semibold text-left hover:bg-white/10 border-t border-white/10"
-                  >
-                    👁 See who viewed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryMenuOpen(false);
-                      setDeleteStoryTarget(activeStory);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-4 py-3 text-xs font-bold text-left text-rose-400 hover:bg-rose-500/10 border-t border-white/10"
-                  >
-                    <Trash2 className="w-4 h-4" /> Delete status
-                  </button>
-                </div>
-              )}
+                    },
+                  },
+                  {
+                    id: "delete",
+                    label: "Delete status",
+                    tone: "destructive" as const,
+                    icon: <Trash2 className="w-5 h-5" />,
+                    onSelect: () => setDeleteStoryTarget(activeStory),
+                  },
+                ]}
+              />
 
               {/* Explicit previous / next controls (same as tapping the sides) */}
               {storyIndex > 0 && (

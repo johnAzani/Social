@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const appSource = await readFile(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+const sheetSource = await readFile(new URL("../src/components/ActionSheet.tsx", import.meta.url), "utf8");
 const feedSource = await readFile(new URL("../src/app/api/feed/route.ts", import.meta.url), "utf8");
 const adminSource = await readFile(new URL("../src/app/api/admin/route.ts", import.meta.url), "utf8");
 const discoverSource = await readFile(new URL("../src/app/api/discover/route.ts", import.meta.url), "utf8");
@@ -59,9 +60,15 @@ check("a ranked post explains itself in the card, in the server's own words", ()
 check("'see less like this' is a real button, and never offered on your own post", () => {
   const block = around(appSource, "data-see-less", 1200, 700);
   assert.match(block, /me\?\.id !== post\.author_id/, "see-less must stay inside the not-your-post branch");
-  assert.match(block, /<button/, "see-less must be a button, not a div wearing a click handler");
   assert.match(block, /See less like this/, "the control must say what it does");
   assert.match(block, /EyeOff/, "and show it");
+  // 2026-12: the options menus became bottom sheets, so the row is declared in
+  // ElskuApp as an ActionSheet item and RENDERED as a button by the sheet. The
+  // button-ness is asserted where the rows render — the gate stays here, where
+  // the branch lives.
+  const rows = around(sheetSource, "data-sheet-item", 400, 200);
+  assert.match(rows, /<button/, "sheet rows must be buttons, not divs wearing click handlers");
+  assert.match(rows, /role="menuitem"/, "and menu items, so assistive tech can walk them");
 });
 
 check("the tap is never silent: the row goes, the server is told, the reader is answered", () => {
