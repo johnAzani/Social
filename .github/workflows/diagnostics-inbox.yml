@@ -135,13 +135,19 @@ jobs:
           # what fits.
           head -c 60000 /tmp/inbox.md > /tmp/inbox.cut && mv /tmp/inbox.cut /tmp/inbox.md
           stage="issue"
-          num=$(gh issue list --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' | head -1 || true)
-          note "issue-list num=${num:-none}"
+          num=$(gh issue list --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' 2>/tmp/ghlist.err | head -1 || true)
+          note "issue-list num=${num:-none} err=$(head -c 200 /tmp/ghlist.err 2>/dev/null | tr '\n' ' ')"
           if [ -z "$num" ]; then
-            num=$(gh issue create --title "Device diagnostics inbox" --body "Automated inbox for device video autopsies lifted from production by the diagnostics-inbox workflow. Read only; the courier comments below." --json number --jq .number || true)
-            note "issue-create num=${num:-failed}"
+            num=$(gh issue create --title "Device diagnostics inbox" --body "Automated inbox for device video autopsies lifted from production by the diagnostics-inbox workflow. Read only; the courier comments below." --json number --jq .number 2>/tmp/ghcreate.err || true)
+            note "issue-create num=${num:-failed} err=$(head -c 300 /tmp/ghcreate.err 2>/dev/null | tr '\n' ' ')"
           fi
           if [ -z "$num" ]; then
+            # The testimony must never be hostage to the issue API: publish
+            # the whole lifted body as a multi-line annotation, the channel
+            # that has never failed.
+            echo "::notice title=lifted-reports<<EOB"
+            cat /tmp/inbox.md
+            echo "EOB"
             echo "::error::courier could neither find nor create the inbox issue"
             exit 1
           fi
