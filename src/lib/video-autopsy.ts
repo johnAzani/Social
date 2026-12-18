@@ -50,14 +50,24 @@ export interface AutopsyOpts {
   url: string;
   dataSaver: boolean;
   stage: HTMLElement | null;
+  /**
+   * The refusal the stage already witnessed (an autoplay play() the WebView
+   * rejected, a tap that named its own error). When the element itself said
+   * no, its words are the truth — the probe must not overwrite them with a
+   * second attempt that might, by luck, succeed.
+   */
+  refusal?: string;
 }
 
 /**
  * Perform and post one autopsy. Never throws: a witness that stumbled must not
  * take the feed with it.
  */
-export async function maybeAutopsy(trigger: "stall" | "error" | "tapped-no-play", opts: AutopsyOpts) {
-  const { url, dataSaver, stage } = opts;
+export async function maybeAutopsy(
+  trigger: "stall" | "error" | "tapped-no-play" | "autoplay-refused" | "playing-no-frame",
+  opts: AutopsyOpts
+) {
+  const { url, dataSaver, stage, refusal } = opts;
   const key = `elsku.autopsy:${trigger}:${url}`;
   if (fired.has(key)) return;
   if (sessionStore && sessionStore.getItem(key)) return;
@@ -70,6 +80,7 @@ export async function maybeAutopsy(trigger: "stall" | "error" | "tapped-no-play"
 
   const confession: Record<string, unknown> = {};
   let playProbe = "no-element";
+  if (refusal) playProbe = refusal;
   try {
     const video = stage ? stage.querySelector("video") : null;
     if (video) {
@@ -94,8 +105,9 @@ export async function maybeAutopsy(trigger: "stall" | "error" | "tapped-no-play"
           confession.tapAudit = "unknown";
         }
       }
-      try {
-        const p = video.play() as unknown as Promise<void> | undefined;
+      if (!refusal)
+        try {
+          const p = video.play() as unknown as Promise<void> | undefined;
         if (p && typeof p.catch === "function") {
           playProbe = "pending";
           p.then(() => {

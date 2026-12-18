@@ -241,7 +241,9 @@ function readVideoGeometry(
   });
 }
 
-export type VideoStageProps = React.VideoHTMLAttributes<HTMLVideoElement>;
+export type VideoStageProps = React.VideoHTMLAttributes<HTMLVideoElement> & {
+  ref?: React.Ref<HTMLVideoElement>;
+};
 
 export function PostMedia({
   url,
@@ -262,6 +264,7 @@ export function PostMedia({
   heal = false,
   stallMs = VIDEO_STALL_MS,
   playWindowMs = 15000,
+  frameGraceMs = 5000,
 }: {
   url: string;
   mime: string;
@@ -327,6 +330,12 @@ export function PostMedia({
    * shorten it.
    */
   playWindowMs?: number;
+  /**
+   * How long "playing" may run without a single painted frame before the
+   * stage reports the black box (sound maybe, picture never). Tests shorten
+   * it.
+   */
+  frameGraceMs?: number;
 }) {
   const [loaded, setLoaded] = useState(false);
   // A thumbnail that cannot decode must step down quietly, not sit there
@@ -338,8 +347,14 @@ export function PostMedia({
   const [videoFailed, setVideoFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [stalled, setStalled] = useState(false);
+  // The feed starts silent, like every big feed: muted playback is the one
+  // flavour no WebView may refuse, so the clip moves without waiting for a
+  // finger. The speaker glyph — and a tap on a paused stage — lift the mute.
+  const [muted, setMuted] = useState(true);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const playingRef = React.useRef(false);
+  const frameSeenRef = React.useRef(false);
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
@@ -367,6 +382,52 @@ export function PostMedia({
     }, stallMs);
     return () => clearTimeout(t);
   }, [isVideo, loaded, videoFailed, stallMs, url, dataSaver]);
+
+  // The feed plays like the big apps: a video that enters the view starts
+  // muted, by itself, no tap asked — muted playback needs no permission
+  // anywhere Chrome runs, which is exactly the gate a gestured play() kept
+  // hitting in the shell's WebView. Scrolling past pauses it, so the radio is
+  // never spent behind the person's back. Data saver keeps its own promise:
+  // its setting literally says "Manual Play", so there the tap gate stands.
+  React.useEffect(() => {
+    if (!isVideo || dataSaver || videoFailed) return;
+    if (typeof window === "undefined" || typeof window.IntersectionObserver === "undefined") return;
+    const el = stageRef.current;
+    if (!el) return;
+    const io = new window.IntersectionObserver(
+      (entries) => {
+        const v = videoRef.current;
+        if (!v) return;
+        for (const en of entries) {
+          if (en.isIntersecting && en.intersectionRatio >= 0.6) {
+            if (!v.paused) continue;
+            v.muted = true;
+            autopsyNote(url, "in view: muted autoplay attempt");
+            const p = v.play() as unknown as Promise<void> | undefined;
+            if (p && typeof p.catch === "function") {
+              p.catch((err: unknown) => {
+                const e = err as { name?: string; message?: string };
+                const name = e?.name || "unknown";
+                autopsyNote(url, `autoplay REFUSED ${name}: ${e?.message || ""}`);
+                void maybeAutopsy("autoplay-refused", {
+                  url,
+                  dataSaver,
+                  stage: el,
+                  refusal: `autoplay REFUSED ${name}: ${e?.message || ""}`,
+                });
+              });
+            }
+          } else if (!en.isIntersecting && !v.paused) {
+            autopsyNote(url, "left view: paused");
+            v.pause();
+          }
+        }
+      },
+      { threshold: [0, 0.6] }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [isVideo, dataSaver, videoFailed, url]);
 
   if (isAudio) {
     return <>{audioFrame ?? <audio src={url} controls className="w-full h-9" />}</>;
@@ -405,21 +466,51 @@ export function PostMedia({
       // A heal that cannot land today is not a loss: the next view retries.
     });
   };
-  // A finger that never turns into playback is exactly the silence worth
-  // reporting: arm the window on the tap, and let onPlaying disarm it.
-  const armTap = () => {
-    if (playingRef.current) return;
-    autopsyNote(url, "tap");
-    setTimeout(() => {
-      if (!playingRef.current) {
-        void maybeAutopsy("tapped-no-play", { url, dataSaver, stage: stageRef.current });
+  // A finger on a paused stage is a request for sound: play unmuted, because
+  // a person who taps wants to hear what they tapped. A finger on a playing
+  // stage is a request for quiet: pause. Either way, a play() the WebView
+  // refuses now names itself in the ledger instead of sitting black.
+  const onTapVideo = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.muted = false;
+      setMuted(false);
+      autopsyNote(url, "tap: play with sound");
+      const p = v.play() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === "function") {
+        p.catch((err: unknown) => {
+          const e = err as { name?: string; message?: string };
+          const name = e?.name || "unknown";
+          autopsyNote(url, `tap play REFUSED ${name}: ${e?.message || ""}`);
+          void maybeAutopsy("tapped-no-play", {
+            url,
+            dataSaver,
+            stage: stageRef.current,
+            refusal: `play() REFUSED ${name}: ${e?.message || ""}`,
+          });
+        });
       }
-    }, playWindowMs);
+      // The backstop: even a play() that "succeeds" but never fires playing
+      // is the old silence, and it still reports.
+      setTimeout(() => {
+        if (!playingRef.current) {
+          void maybeAutopsy("tapped-no-play", { url, dataSaver, stage: stageRef.current });
+        }
+      }, playWindowMs);
+    } else {
+      autopsyNote(url, "tap: pause");
+      v.pause();
+    }
   };
   const videoProps: VideoStageProps = {
     src: url,
     controls: true,
     playsInline: true,
+    muted,
+    ref: (el) => {
+      videoRef.current = el;
+    },
     // Always metadata, even in data saver. The metadata is a few kilobytes
     // that buy the frame, the duration, the loaded flag and — decisively —
     // VISIBLE controls; the megabytes still wait for the person's tap, which
@@ -452,10 +543,30 @@ export function PostMedia({
       autopsyNote(url, `loadeddata rs=${e.currentTarget.readyState}`);
       healOnFirstFrame(e);
     },
-    onPlaying: () => {
+    onPlaying: (e) => {
       playingRef.current = true;
       autopsyNote(url, "playing");
+      // "Playing" with no painted frame is the black box six screenshots
+      // carried: the decoder accepts, the radio delivers, the picture never
+      // comes. Where the platform can promise a frame callback, its silence
+      // for the grace window is a confession.
+      const v = e.currentTarget;
+      const rvfc = (
+        v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }
+      ).requestVideoFrameCallback;
+      if (typeof rvfc === "function" && !frameSeenRef.current) {
+        rvfc.call(v, () => {
+          frameSeenRef.current = true;
+          autopsyNote(url, "frame painted");
+        });
+        setTimeout(() => {
+          if (!frameSeenRef.current && playingRef.current && !v.paused) {
+            void maybeAutopsy("playing-no-frame", { url, dataSaver, stage: stageRef.current });
+          }
+        }, frameGraceMs);
+      }
     },
+    onVolumeChange: (e) => setMuted(e.currentTarget.muted),
     onWaiting: () => autopsyNote(url, "waiting"),
     onError: () => {
       setVideoFailed(true);
@@ -491,7 +602,7 @@ export function PostMedia({
               },
             }
           : isVideo
-            ? { onClick: armTap }
+            ? { onClick: onTapVideo }
             : null)}
       >
         {!loaded &&
@@ -575,6 +686,26 @@ export function PostMedia({
           videoFrame(videoProps)
         ) : videoFailed ? null : (
           <video key={retryKey} {...videoProps} />
+        )}
+        {isVideo && !videoFailed && (
+          // The speaker: a muted feed is every big feed's default, but silence
+          // you cannot lift is the old disease wearing a new shirt. One tap,
+          // no pause, no menu.
+          <button
+            type="button"
+            data-media-sound
+            aria-label={muted ? "Unmute the video" : "Mute the video"}
+            onClick={(e) => {
+              e.stopPropagation();
+              const v = videoRef.current;
+              if (!v) return;
+              v.muted = !v.muted;
+              setMuted(v.muted);
+            }}
+            className="absolute bottom-2 right-2 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-sm text-white"
+          >
+            {muted ? "🔇" : "🔊"}
+          </button>
         )}
       </div>
       {isImage ? imageAddon : null}

@@ -42,6 +42,7 @@ const check = async (label, fn) => {
 
 const dom = await createDom();
 globalThis.sessionStorage = dom.window.sessionStorage;
+globalThis.window = dom.window;
 const React = (await import("react")).default;
 const { PostMedia } = await import("../src/components/PostMedia.tsx");
 
@@ -173,6 +174,110 @@ await check("the stage is wired to the autopsy, not merely near it", async () =>
   const src = readFileSync(new URL("../src/components/PostMedia.tsx", import.meta.url), "utf8");
   assert.match(src, /maybeAutopsy/, "the stage calls the autopsy");
   assert.match(src, /playWindowMs/, "and the tap-window is a prop, so a suite can shorten it");
+});
+
+// ── The feed plays like the big apps: muted, in view, no tap asked ─────────
+// Every big feed starts its videos muted the moment they are seen — muted
+// playback needs no permission anywhere Chrome runs. Ours sat behind a tap
+// gate, so a WebView that quietly refuses a gestured play() showed a black
+// box and said nothing. Now the stage tries muted autoplay when it enters
+// view, and a refusal of THAT is a confession too.
+const installIO = () => {
+  const cbs = [];
+  class IO {
+    constructor(cb) {
+      cbs.push(cb);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  dom.window.IntersectionObserver = IO;
+  return cbs;
+};
+const fireIO = (cbs, target, ratio) => {
+  for (const cb of cbs) cb([{ isIntersecting: ratio > 0, intersectionRatio: ratio, target }]);
+};
+
+await check("a WebView that refuses even muted autoplay names the refusal, not sits black", async () => {
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    this.__mutedAtPlay = this.muted;
+    const err = new dom.window.Error("autoplay blocked");
+    err.name = "NotAllowedError";
+    return Promise.reject(err);
+  };
+  // a real browser leaves the element paused when play() refuses; jsdom needs
+  // no help staying honest here
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, { url: "/api/media/auto8", mime: "video/mp4", width: 1280, height: 720 })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.act(async () => {
+      fireIO(cbs, stage, 1);
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto8");
+    assert.equal(mine.length, 1, "a visible stage must try muted playback by itself, and a refusal must report itself");
+    const body = JSON.parse(mine[0].init.body);
+    assert.equal(body.trigger, "autoplay-refused", "the report names the new disease");
+    assert.match(String(body.playProbe), /REFUSED NotAllowedError/, "carrying the WebView's own error name");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("playback that paints no frame is the black box, and it reports itself", async () => {
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/auto9",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        frameGraceMs: 40,
+      })
+    );
+    const v = view.container.querySelector("video");
+    // A decoder that accepts the play and never yields a frame: sound maybe,
+    // picture never — the exact black box six screenshots carried.
+    v.requestVideoFrameCallback = () => 7;
+    Object.defineProperty(v, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 140));
+    });
+    const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto9");
+    assert.equal(mine.length, 1, "playing with no painted frame must confess, not sit black");
+    assert.equal(JSON.parse(mine[0].init.body).trigger, "playing-no-frame");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+await check("the courier's token survives its own generation", async () => {
+  const src = readFileSync(new URL("../.github/workflows/diagnostics-inbox.yml", import.meta.url), "utf8");
+  assert.ok(
+    src.includes("${{ github.token }}"),
+    "the f-string that birthed the courier ate one brace pair, the schedule never queued, and the inbox stayed empty; pin the intact expression"
+  );
+  assert.ok(!src.includes("${ github.token }"), "and never the eaten form");
+  assert.match(
+    src,
+    /branches:\s*\n\s*-\s*main/,
+    "and the courier must run on the merged main: a PR-head run proves nothing, the inbox lives on main"
+  );
 });
 
 console.log(
