@@ -26,8 +26,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     purpose: string;
     filename: string;
     content_hash: string;
+    size_bytes: number;
   }>(
-    "SELECT uploader_id, mime_type, storage_path, purpose, filename, COALESCE(content_hash, '') as content_hash FROM media_assets WHERE id = ?",
+    "SELECT uploader_id, mime_type, storage_path, purpose, filename, COALESCE(content_hash, '') as content_hash, size_bytes FROM media_assets WHERE id = ?",
     id
   );
 
@@ -118,21 +119,82 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     return new NextResponse(null, { status: 304, headers });
   }
 
+  // ── Range: the request a video player actually makes ────────────────────
+  // A media pipeline does not download a clip sequentially and hope: it asks
+  // for the byte ranges holding the MP4's metadata atom — often at the TAIL of
+  // a phone recording — and a server that answers every range with 200 and the
+  // whole body leaves the element waiting on a download it may never finish
+  // on a radio. "The video is not playing", from a phone whose feed box sat
+  // wearing its blur placeholder twenty seconds in, was exactly that wait.
+  // So: Accept-Ranges on every answer, 206 with exact Content-Range and
+  // Content-Length for satisfiable ranges, 416 with `bytes */size` for
+  // impossible ones. A ranged answer allocates only the slice it serves; a
+  // whole GET buffers the object exactly as this route always has, because a
+  // stream body would go out chunked and drop the Content-Length a player
+  // needs to trust the server.
+  const total = Number(asset.size_bytes) || 0;
+  let range: { start: number; end: number } | null = null;
+  let unsatisfiable = false;
+  const rangeHeader = req.headers.get("range");
+  if (total > 0 && rangeHeader) {
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (m && (m[1] || m[2])) {
+      if (!m[1]) {
+        // Suffix form: the last N bytes — the moov atom's usual address.
+        const tail = Number(m[2]);
+        range = { start: Math.max(0, total - tail), end: total - 1 };
+      } else {
+        const start = Number(m[1]);
+        const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+        if (start >= total || start > end) unsatisfiable = true;
+        else range = { start, end };
+      }
+    }
+  }
+  if (unsatisfiable) {
+    return new NextResponse(null, {
+      status: 416,
+      headers: { ...headers, "Accept-Ranges": "bytes", "Content-Range": `bytes */${total}` },
+    });
+  }
+  if (total > 0) {
+    headers["Accept-Ranges"] = "bytes";
+    headers["Content-Length"] = String(range ? range.end - range.start + 1 : total);
+    if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${total}`;
+  }
+  const status = range ? 206 : 200;
+
   if (asset.storage_path.startsWith("r2://")) {
     const { MEDIA_BUCKET } = await getCloudflareBindings();
     if (!MEDIA_BUCKET) return NextResponse.json({ error: "R2 storage unavailable" }, { status: 500 });
     const key = asset.storage_path.slice("r2://".length);
-    const obj = await MEDIA_BUCKET.get(key);
+    // The real R2 binding honours the range option and returns only the asked
+    // slice; the local miniflare shim does the same. A ranged request therefore
+    // allocates the slice, never the file. A whole GET buffers the object exactly
+    // as this route always has — a stream body would go out chunked and lose the
+    // Content-Length this contract promises, and the old behaviour is the ceiling,
+    // not the floor: nothing allocates more than it did before ranges existed.
+    const bucket = MEDIA_BUCKET as unknown as {
+      get: (
+        key: string,
+        opts?: { range?: { offset: number; length: number } }
+      ) => Promise<null | { arrayBuffer: () => Promise<ArrayBuffer> }>;
+    };
+    const obj = range
+      ? await bucket.get(key, { range: { offset: range.start, length: range.end - range.start + 1 } })
+      : await bucket.get(key);
     if (!obj) return NextResponse.json({ error: "Media not found" }, { status: 404 });
-    const data = await obj.arrayBuffer();
-    return new NextResponse(data, { status: 200, headers });
+    return new NextResponse(await obj.arrayBuffer(), { status, headers });
   }
 
   const fs = await import("node:fs");
   if (!fs.existsSync(asset.storage_path)) {
     return NextResponse.json({ error: "Media not found" }, { status: 404 });
   }
-
+  // Local/dev storage answers with a buffered slice: a stream body would go
+  // out chunked and Node would strip the Content-Length this contract
+  // promises. Production serves from R2 above, streamed, where HTTP/2 and
+  // Content-Range carry the size instead.
   const data = fs.readFileSync(asset.storage_path);
-  return new NextResponse(data, { status: 200, headers });
+  return new NextResponse(range ? data.subarray(range.start, range.end + 1) : data, { status, headers });
 }

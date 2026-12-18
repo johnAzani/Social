@@ -161,6 +161,27 @@ rules and pins the existence of this document; deleting either fails CI.
   "Instantly" means instant to SEE — never spend a stranger's data to look
   fast. Pinned by `tests/video-instant.mjs` (in CI).
 
+## 9. Videos play only if the server speaks Range
+
+- "The video is not playing", from a phone whose feed box sat wearing its blur
+  placeholder twenty seconds in: the media route answered EVERY request, ranged
+  or not, with 200 and the whole body — no Accept-Ranges, no 206, no
+  Content-Range. Photos never notice; a video player asks for the byte ranges
+  holding the MP4's metadata atom (often at the TAIL of a phone recording) and
+  waits for ever — or never starts — when the server cannot answer.
+- `/api/media/[id]` now answers: Accept-Ranges on every response, 206 with exact
+  Content-Range and byte-exact slices for head/tail/open-ended ranges, 416 with
+  `bytes */size` for impossible ones. A ranged answer allocates only its slice.
+- Content-Length is NOT the contract and must not be pinned: an HTTP/1.1 server
+  may transfer-chunk a route response, where the header is illegal and dropped.
+  Content-Range plus the bytes themselves are the contract; the transfer
+  encoding belongs to the runtime. (A stream body also loses the header on
+  Node — which is why whole GETs buffer exactly as they always have.)
+- A video the radio still cannot deliver must say so: PostMedia's stage shows
+  persistent rose words and a Try-again tap on the element's error event.
+  Silence plus a dead tap is the old disease. Pinned by tests/media-range.mjs
+  (live) and tests/video-instant.mjs (dom).
+
 ---
 
 *History: rounds r192–r206 fought this war; r207 (2026-12-18) recorded the

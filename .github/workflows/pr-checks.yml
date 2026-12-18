@@ -209,6 +209,13 @@ jobs:
       - name: Video instant suite
         run: npm run test:video-instant
 
+      # "The video is not playing." The media route answered every request,
+      # ranged or not, with 200 and the whole body - no Accept-Ranges, no 206.
+      # Photos never notice; video players ask for the bytes holding the MP4's
+      # metadata atom and wait for ever when the server cannot speak Range.
+      - name: Media range suite
+        run: npm run test:media-range
+
       # The report that ended four rounds of browser-side theory: "I am trying
       # from the Android apk." A WebView shell ferries file picks through
       # onShowFileChooser, and its multi-select paths are where silence lives -

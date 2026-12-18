@@ -304,6 +304,11 @@ export function PostMedia({
   // A thumbnail that cannot decode must step down quietly, not sit there
   // broken: the skeleton takes back over and nothing else changes.
   const [lqipFailed, setLqipFailed] = useState(false);
+  // A video the radio cannot deliver must not sit a blur for ever: the stage
+  // says so in words and offers a tap that tries again. Silence plus a dead
+  // tap is the exact disease this app has spent six rounds curing.
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
@@ -378,6 +383,7 @@ export function PostMedia({
       if (e.currentTarget.currentTime > 0) e.currentTarget.currentTime = 0;
     },
     onLoadedData: healOnFirstFrame,
+    onError: () => setVideoFailed(true),
     className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
   };
 
@@ -408,6 +414,7 @@ export function PostMedia({
           : null)}
       >
         {!loaded &&
+          !videoFailed &&
           (blur ? (
             // The photo itself, at 24 pixels and blurred past its own detail:
             // the shape, the palette AND the subject, arriving in the first
@@ -440,6 +447,27 @@ export function PostMedia({
               )}
             </div>
           ))}
+        {videoFailed && (
+          <div
+            data-media-error
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-900/90 px-4 text-center"
+          >
+            <span className="text-xs font-semibold text-rose-300">
+              This video could not load. Check your connection and try again.
+            </span>
+            <button
+              type="button"
+              data-media-retry
+              onClick={() => {
+                setVideoFailed(false);
+                setRetryKey((k) => k + 1);
+              }}
+              className="rounded-full border border-rose-400/50 px-3 py-1 text-[11px] font-semibold text-rose-200"
+            >
+              Try again
+            </button>
+          </div>
+        )}
         {isImage ? (
           <img
             src={url}
@@ -453,8 +481,8 @@ export function PostMedia({
           />
         ) : videoFrame ? (
           videoFrame(videoProps)
-        ) : (
-          <video {...videoProps} />
+        ) : videoFailed ? null : (
+          <video key={retryKey} {...videoProps} />
         )}
       </div>
       {isImage ? imageAddon : null}
