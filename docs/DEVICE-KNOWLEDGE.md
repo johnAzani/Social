@@ -239,3 +239,35 @@ reported. Laws born of it:
 - the sandbox cannot reach elsuku.com or the workers.dev host at all
   (outbound allowlist); GitHub is the ONLY channel — never design evidence
   that needs a direct curl to production.
+## 12. The first zero-tap testimony, and how to read it
+
+Issue #341 "Device diagnostics inbox" holds the first reports the phones sent
+with no tap and no screenshot (2026-12-18, two different devices, same clip).
+How they read:
+
+- `ranges` all 206 with exact Content-Range ⇒ server, edge and radio acquitted
+  again; never suspect the bytes first.
+- `opacity: 1, visibility: visible` + `tapAudit` naming the stage div ⇒ no
+  overlay stole the finger; a tapAudit of "nothing" means the stage centre was
+  simply off-screen when the report fired.
+- `readyState 4` + `paused: true` + `currentTime` at the parked middle ⇒ the
+  element held a frame and sat still: nothing had asked it to play.
+- The event ring is the story: `tap, tap, tap` with NO playing after them,
+  then `playProbe accepted, playing` ⇒ the clip plays the instant anything
+  calls play(); the old build's stage tap armed only the autopsy, playback
+  lived on the thin native control bar. That is the exact gap muted autoplay
+  (r215) closes — the big apps play on sight, and so do we now.
+- `build:` stamps which shell the phone ran. A report can arrive from an OLD
+  shell (service-worker lag): check the stamp against the deploy sha before
+  believing a report describes the current build.
+- Two devices in one inbox means a behaviour disease, not a phone disease.
+
+Courier birth defects, fixed and pinned: an f-string ate `${{ github.token }}`
+(schedule never queued); `gh issue create` has no `--json` flag (parse the URL
+tail); without a checkout gh needs `--repo "$GITHUB_REPOSITORY"` on every
+issue call; a 30 s curl cap turned a slow D1 wake into a silent zero (now two
+60 s attempts at elsku.com only — the workers.dev subdomain times out from
+runners, kora.social is dead in DNS, both kept only in the probe table).
+Multiline ::notice never registered; percent-encode (%0A) into one line.
+Run logs are UNREADABLE from the sandbox (results-receiver host outside the
+allowlist): annotations and the inbox issue are the only diaries.

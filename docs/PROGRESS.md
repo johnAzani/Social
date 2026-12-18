@@ -3961,3 +3961,28 @@ new: muted autoplay in view, pause out of view, data-saver manual play,
 speaker glyph). Battery 65/65: 51 live against a seeded production next start
 (test:api re-verified solo after a parallel-load flake), 14 on a stopped port
 and wiped DB. tsc clean. docs/DEVICE-KNOWLEDGE.md §§10–11.
+## r215 coda — the testimony lands, and names the gap autoplay fills
+
+The courier needed six births: eaten brace pair (schedule never queued), no
+push-to-main proof trigger, unreadable run logs (the receiver host is outside
+the sandbox allowlist) cured by ::notice/::error annotations, a 30 s curl cap
+cured by two 60 s attempts at the one living host, `gh issue create` taught
+its real grammar (no --json; --repo everywhere without a checkout), and the
+lifted body percent-encoded into a single-line notice so the testimony can
+never be hostage to the issue API. It landed: issue #341, two reports, two
+different phones, zero taps, zero screenshots.
+
+What the phones said: bytes perfect (206s with exact ranges), stage visible
+(opacity 1, tapAudit on the stage div), readyState 4 parked at the middle
+frame, paused — and the event ring tells the whole story: tap, tap, tap with
+no playing after them, then playProbe accepted and playing when the autopsy
+itself called play(). The clip was always fine; the old shell simply never
+called play() for a finger on the stage, playback lived on the thin native
+control bar, and the phone at screenshot time still ran the pre-autoplay
+shell (build stamp 13ad92d). That is precisely the gap the muted autoplay
+shipped earlier in this round closes: the feed now plays on sight, like every
+big feed, and a second device in the same inbox (SM-N960U1, Android 10) says
+the disease was behavioural, not personal to one phone.
+
+docs/DEVICE-KNOWLEDGE.md §12 records how to read a confession and every
+courier birth defect, pinned by tests/apk-bridge.mjs.
