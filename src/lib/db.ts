@@ -719,6 +719,15 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE store_products ADD COLUMN file_locked INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN media_uploads_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE messages ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0",
+    // Idempotency for the offline outbox: a retry whose response died in
+    // transit must not become a second message. The key is client-generated;
+    // the partial index scopes it to (conversation, sender) and skips legacy
+    // rows written before keys existed.
+    "ALTER TABLE messages ADD COLUMN client_id TEXT NOT NULL DEFAULT ''",
+    // AFTER the column, never before: initSchema runs SCHEMA_STATEMENTS
+    // fail-fast, and an index on a column the ALTER has not added yet would
+    // abort boot on every database, old and new alike.
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, sender_id, client_id) WHERE client_id <> ''",
     "ALTER TABLE messages ADD COLUMN pinned_by TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN upload_images_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN upload_videos_enabled INTEGER NOT NULL DEFAULT 1",

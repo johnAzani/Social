@@ -3059,3 +3059,65 @@ while the fourteen older checks stayed green.
 
 Full battery green on a production `next start`: 48 live suites then the five
 port-free ones against a stopped port.
+
+## The outbox grows a spine (December 2026)
+
+Offline-first stopped being a feature this round and became the rule the whole
+product is measured by: immediate local reflection, persistent outgoing queues,
+distinguishable pending/sent/failed states, intelligent retry, deduplication,
+crash recovery, and the one sentence that governs all of them — *a user must
+never unknowingly lose locally created content*. The existing outbox
+(`src/lib/offlineCache.ts`: queue text while offline, replay on the `online`
+event) was measured against that rule and failed in the dangerous places, so it
+was rebuilt on the infrastructure it already had instead of a competing system.
+
+**Idempotency, end to end.** Every queued message now carries a client-generated
+key; `messages.client_id` landed with a partial unique index scoped to
+(conversation, sender), and the messages route answers a replay with the row it
+already wrote (`deduped: true`, same id, 200). A retry whose response died in
+transit — the commonest failure on a flaky link — is now an acknowledgement, not
+a second message in your friend's chat. Legacy clients without a key are never
+deduped, and somebody else reusing your key collides with nothing.
+
+**A state machine instead of a list.** Pending → sent on ack; pending →
+scheduled on 5xx/429/network with exponential backoff plus jitter, capped at
+eight attempts and five minutes, honouring the server's `Retry-After`; pending →
+**failed, kept and explained** on any other 4xx — because the old flush deleted
+your message on a 401 (session expired while you were offline: the normal case
+after a day abroad) or a 403 (blocked, group went admin-only) without a word
+anywhere. A 401 mid-flush now stops the drain entirely and says the queue is
+waiting for a sign-in, which no retry timer can ever fix. A cross-tab lock with
+a stale timeout keeps two open tabs from flushing at once.
+
+**Immediate reflection.** Queued messages render in the thread from the moment of
+the tap as your own bubble wearing a clock; a failed one wears its reason and
+two buttons — Retry and Delete, the only deletion the outbox allows, and only
+yours. The list re-reads itself through a shared event in every open tab.
+
+**Honesty where the old code lied.** A full phone made the outbox write throw,
+the catch swallowed it, and the toast still said "Saved offline"; the write now
+reports and the composer keeps your draft with a sentence about storage. Media
+offline used to fall through every branch and vanish in silence — it is now
+refused out loud ("photos and voice notes can't queue yet") with the draft kept,
+and a connection that dies mid-photo says nothing was sent. That media bytes
+have no local blob store yet is stated, not hidden: it is the next increment,
+not a silent gap.
+
+**Foreground recovery is the mechanism**, because no browser we ship to promises
+Background Sync and a service worker can be terminated at any moment: the queue
+drains on `online`, on returning to the tab, and on a thirty-second heartbeat
+while anything is due.
+
+`tests/offline-outbox.mjs` (fifteen checks): the live dedup contract including
+per-sender scoping and the legacy no-key path; the backoff maths unit-tested as
+a pure function; source pins for the state machine, the bubbles, the double-tap
+guard and the drain triggers. It earned its keep twice: RED on exactly the
+new checks against the merged build, and then a **boot-order bug** — an index on
+`client_id` placed in the fail-fast statement list before the additive ALTER
+that creates the column, which would have aborted startup on every database,
+old and new — surfaced as `health=500` before a single user could meet it.
+Migration order is now pinned by comment and proved by restarting against a
+database created before the column existed.
+
+Full battery green on a production `next start`: 49 live suites then the five
+port-free ones against a stopped port. CI gains an `Offline outbox suite` step.

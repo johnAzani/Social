@@ -44,6 +44,8 @@ const PREFIXES = [
   "fdk", "fdl", "fdm", "fdn", "fdo", "fdp", "fdq", "fdr", "fds", "fdsl", "fdt",
   // tests/post-media-integrity.mjs — declared type versus actual bytes.
   "pmi",
+  // tests/offline-outbox.mjs — idempotent replay of the offline outbox.
+  "poq",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,
