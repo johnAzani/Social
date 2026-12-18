@@ -90,7 +90,7 @@ import type {
   NotificationItem,
   StaffAccess,
 } from "./types";
-import { compressImageFile } from "@/lib/compress";
+import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
@@ -988,6 +988,12 @@ function ElskuAppInner() {
   // Undo can hand back the very same bytes and preview; clearComposerMedia —
   // every exit path — revokes it for good.
   const setAsideMediaRef = useRef<ComposerMediaItem[] | null>(null);
+  /** Compression of already-staged picks, keyed by preview URL. The preview is
+   *  staged from the original bytes and flushed at once, so it never waits on a
+   *  decoder; the smaller bytes are awaited at the commit instead. */
+  const compressTrackerRef = useRef<CompressTracker | null>(null);
+  if (!compressTrackerRef.current) compressTrackerRef.current = makeCompressTracker();
+  const compressTracker = compressTrackerRef.current;
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
   /**
@@ -4463,36 +4469,23 @@ function ElskuAppInner() {
         },
       });
     }
+    // Stage the ORIGINAL bytes and flush them to state before anything is
+    // decoded, drawn or encoded. This is the whole fix for "video previews but
+    // photos don't": compressImageFile returns at once for a video, so a clip was
+    // never gated, while every photo was awaited through an <img>, a canvas and a
+    // toBlob inside this loop — and if any of them failed to answer, the setState
+    // below never ran and the sheet showed nothing at all.
     const staged: ComposerMediaItem[] = [];
     for (const rawFile of files) {
-      const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
-      const stagedUrl = URL.createObjectURL(file);
-      // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
-      // phone already holds, so the upload carries all three into the ledger:
-      // every future feed reserves the exact box, wears the photo's palette, and
-      // previews the photo itself while it is still downloading.
-      void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
-        setComposerMediaList((m) =>
-          m.map((it) => (it.file === file ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
-        );
-        // An image that measures zero by zero is an image this browser could
-        // not decode — HEIC off a camera, a cloud-only file that streamed in
-        // empty, a truncated download. The preview now says so itself; the sheet
-        // says why and what to do, because a dark tile on its own reads as
-        // "nothing happened". The pick stays staged: it is the person's to
-        // remove, and an unopenable file today is not unopenable for ever.
-        if (kindOfMime(file.type || rawFile.type) === "image" && (!d.w || !d.h)) {
-          setComposerUploadError(undecodableMessage(file.type || rawFile.type));
-        }
-      });
+      const stagedUrl = URL.createObjectURL(rawFile);
       staged.push({
         url: stagedUrl,
-        mime: file.type || rawFile.type,
-        kind: kindOfMime(file.type || rawFile.type),
+        mime: rawFile.type,
+        kind: kindOfMime(rawFile.type),
         name: rawFile.name || "attachment",
-        size: file.size,
-        file,
-        savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
+        size: rawFile.size,
+        file: rawFile,
+        savedKb: 0,
         w: 0,
         h: 0,
         bg: "",
@@ -4508,6 +4501,52 @@ function ElskuAppInner() {
       showToast("Poll builder closed — any options you typed are kept.");
     }
     setComposerMediaList((cur) => [...cur, ...staged]);
+    // The picture is on screen now. Measure it and shrink it afterwards: neither
+    // is allowed to decide whether the preview exists.
+    for (const item of staged) {
+      // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
+      // phone already holds, so the upload carries all three into the ledger:
+      // every future feed reserves the exact box, wears the photo's palette, and
+      // previews the photo itself while it is still downloading.
+      void readMediaGeometry(item.url, item.mime).then((d) => {
+        setComposerMediaList((m) =>
+          m.map((it) => (it.url === item.url ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
+        );
+        // An image that measures zero by zero is an image this browser could
+        // not decode — HEIC off a camera, a cloud-only file that streamed in
+        // empty, a truncated download. The preview now says so itself; the sheet
+        // says why and what to do, because a dark tile on its own reads as
+        // "nothing happened". The pick stays staged: it is the person's to
+        // remove, and an unopenable file today is not unopenable for ever.
+        if (kindOfMime(item.mime) === "image" && (!d.w || !d.h)) {
+          setComposerUploadError(undecodableMessage(item.mime));
+        }
+      });
+      if (kindOfMime(item.mime) !== "image" || !item.file) continue;
+      const original = item.file;
+      // Keyed by preview URL, not by File identity: identity is exactly what
+      // changes when the smaller bytes land.
+      compressTracker.start(
+        item.url,
+        compressImageFile(original, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82).then((ready) => {
+          if (!ready || ready === original) return null;
+          setComposerMediaList((m) =>
+            m.map((it) =>
+              it.url === item.url
+                ? {
+                    ...it,
+                    file: ready,
+                    mime: ready.type || it.mime,
+                    size: ready.size,
+                    savedKb: Math.max(0, Math.round((original.size - ready.size) / 1024)),
+                  }
+                : it
+            )
+          );
+          return ready;
+        })
+      );
+    }
   };
 
 
@@ -4752,6 +4791,13 @@ function ElskuAppInner() {
       return;
     }
     setPosting(true);
+    // The preview is staged before compression so it is instant; the commit is
+    // where the smaller bytes are actually needed, so this is where it waits.
+    // settle() cannot reject, and compressImageFile is bounded, so this cannot
+    // hang a publish — and a compression that failed is simply absent from the
+    // map, which leaves the original staged bytes going up.
+    const compressed = await compressTracker.settle();
+    const bytesFor = (item: ComposerMediaItem): File | null => compressed.get(item.url) || item.file;
     try {
       // Offline, the commit point is the phone's storage instead of the
       // network: bytes go to IndexedDB, the post goes to the queue with its own
@@ -4772,7 +4818,8 @@ function ElskuAppInner() {
         }[] = [];
         for (let i = 0; i < composerMediaList.length; i++) {
           const item = composerMediaList[i];
-          if (!item.file) {
+          const bytes = bytesFor(item);
+          if (!bytes) {
             slides.push({
               blobId: "",
               url: item.url,
@@ -4787,8 +4834,8 @@ function ElskuAppInner() {
             continue;
           }
           const stored = await storeMediaBlob({
-            blob: item.file,
-            mime: item.mime,
+            blob: bytes,
+            mime: bytes.type || item.mime,
             name: item.name || "",
             purpose: "post",
             w: item.w || 0,
@@ -4867,14 +4914,18 @@ function ElskuAppInner() {
       let savedKb = 0;
       for (let i = 0; i < composerMediaList.length; i++) {
         const item = composerMediaList[i];
-        savedKb += item.savedKb || 0;
-        if (!item.file) {
+        const bytes = bytesFor(item);
+        // Already counted when the swap landed before this render; when it lands
+        // only now, count it from the bytes actually going up.
+        savedKb +=
+          (item.savedKb || 0) + Math.max(0, Math.round((item.size - (bytes ? bytes.size : item.size)) / 1024));
+        if (!bytes) {
           mediaUrls.push(item.url);
           mediaMimes.push(item.mime);
           continue;
         }
         const fd = new FormData();
-        fd.append("file", item.file);
+        fd.append("file", bytes);
         fd.append("purpose", "post");
         fd.append("w", String(item.w || 0));
         fd.append("h", String(item.h || 0));

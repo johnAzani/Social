@@ -3356,3 +3356,72 @@ never build a diff.
 
 56 suites green on a production `next start`: 51 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## Why video previews on a phone and photos do not (December 2026)
+
+*"On mobile devices when I select the images I am not getting the preview, why
+will video preview work and images preview will not work."*
+
+The asymmetry is the diagnosis, and it is exact. `compressImageFile` returns
+immediately for anything that is not `image/*`, so a video never meets an `<img>`,
+a canvas or a decoder — it is staged the instant it is picked. Every photo was
+`await`ed through all three **inside the staging loop**, before anything was
+staged at all:
+
+```ts
+for (const rawFile of files) {
+  const file = await compressImageFile(rawFile, …);   // ← the gate
+  const stagedUrl = URL.createObjectURL(file);
+  staged.push({ url: stagedUrl, … });
+}
+setComposerMediaList((cur) => [...cur, …staged]);      // ← never reached
+```
+
+That promise settles only from `img.onload`, `img.onerror`, or the `toBlob`
+callback. On a phone all three can fail to arrive. A decoder that answers neither
+load nor error — HEIC and AVIF on Android Chrome, a device under memory pressure —
+leaves it pending for ever. So does a **throw inside the onload handler**: iOS
+Safari hands back a canvas it cannot draw into for a 48 MP source, and an
+exception inside an event handler never rejects the promise waiting on it, because
+the browser reports it and carries on. Either way the loop stalls, the `setState`
+below it never runs, and the sheet shows nothing: no preview, no error, no words.
+The r199 honesty pass could not help, because there was no element left to fail.
+
+A third mode is quieter and needs no exception. When the source is larger than the
+canvas a phone can draw from, `drawImage` **no-ops instead of throwing** and
+`toBlob` hands back a perfectly valid JPEG of nothing — small enough to win the
+`blob.size < file.size` comparison, so it became the preview. Decodable, so no
+error event fires: an empty rectangle that looks exactly like a photo that failed
+to load.
+
+**Half the fix: `compressImageFile` always settles.** It is bounded by
+`COMPRESS_TIMEOUT_MS`, its whole onload body is wrapped so a throw resolves
+instead of stalling, it refuses to draw a source over `MAX_DRAWABLE_SIDE` (4096)
+or `MAX_DRAWABLE_AREA` (16 Mpx, under iOS's 16.7 Mpx ceiling), and it rejects an
+encode under 1 KB as the blank it is. It also stops revoking the object URL in
+`onload`: a mobile browser decodes an `<img>` lazily, and pulling the bytes out
+from under it can leave `drawImage` with nothing to read. One exit, always a real
+`File`.
+
+**The other half: the preview no longer waits for it.** The **original** bytes are
+staged and flushed to state first, so the photo appears the instant it is picked —
+every format, every size, no decoder involved. Compression then runs in the
+background and swaps in the smaller bytes. A `CompressTracker` holds those
+in-flight jobs by preview URL, and the **commit** — `handleCreatePost`,
+`submitDraft` — is where `settle()` awaits them, so a fast preview does not cost
+the person their mobile data. `settle()` cannot reject; a compression that failed
+is simply absent and the original goes up. Chat's strip got the same treatment,
+since it had the same gate.
+
+`tests/image-preview.mjs` — 16 checks, **3/16 RED** against the merged build. Two
+of those failures are worth keeping: the ordering `load → revoke → draw → encode`,
+printed verbatim; and a 12-byte "JPEG" accepted as the smaller file. The suite
+dispatches a *faithful* handler — one that swallows a throw the way a browser
+does — because a stub that let the exception escape crashed the suite instead of
+reproducing the phone.
+
+57 suites green on a production `next start`: 52 live, then the five port-free
+ones against a stopped port and a wiped database. `test:preview-decode` needed one
+anchor moved (`readMediaGeometry(stagedUrl` → `readMediaGeometry(item.url`): the
+measurement now keys off the staged url rather than the `File`, because identity
+is exactly what the compression swap changes.
