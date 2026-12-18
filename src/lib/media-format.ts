@@ -57,6 +57,40 @@ export function kindNoun(kind: MediaKind | string): string {
 }
 
 /** 512 → "512 B", 839680 → "820 KB", 431932416 → "412 MB". */
+/**
+ * Why the bytes a person just picked cannot be shown, and what to do about it.
+ *
+ * A picker can hand back a file this browser cannot open: HEIC or HEIF straight
+ * off a phone camera, AVIF from a downloader, a cloud-only photo that streamed
+ * in empty, a truncated download, a 0-byte share. The element fires `error`, and
+ * until now the preview showed the browser's torn-photo glyph on a dark card —
+ * which on a phone reads as "nothing happened". Naming the format is the half
+ * that is actionable: HEIC has a fix in camera settings, a cloud-only file has a
+ * fix in the gallery app, and "try another photo" is a fix for everything else.
+ *
+ * One sentence per failure, shared by the post composer and chat, so the same
+ * problem never has two vocabularies.
+ */
+export function undecodableMessage(mime: string): string {
+  const m = String(mime || "").toLowerCase();
+  if (m === "image/heic" || m === "image/heif") {
+    return "This phone saved the photo as HEIC, which this browser can't open. Pick a JPEG or PNG, or turn off HEIC (High Efficiency) in your camera settings.";
+  }
+  if (m === "image/avif") {
+    return "This browser can't open AVIF photos. Pick the same photo as a JPEG or PNG and it will preview.";
+  }
+  if (m.startsWith("image/")) {
+    return "That photo couldn't be opened on this device. It may still be in the cloud rather than downloaded, or the file is damaged — try another photo.";
+  }
+  if (m.startsWith("video/")) {
+    return "That video couldn't be opened on this device — this browser may not play the format. An MP4 clip usually works.";
+  }
+  if (m.startsWith("audio/")) {
+    return "That audio couldn't be played on this device — the format may not be supported here. Try recording it again.";
+  }
+  return "That file couldn't be opened on this device.";
+}
+
 export function formatBytes(bytes: number): string {
   const n = Number(bytes);
   if (!Number.isFinite(n) || n <= 0) return "0 B";

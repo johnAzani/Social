@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
-import { kindOfMime, type MediaKind } from "@/lib/media-format";
+import { kindOfMime, undecodableMessage, type MediaKind } from "@/lib/media-format";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
 import { ActionSheet } from "./ActionSheet";
@@ -4475,6 +4475,15 @@ function ElskuAppInner() {
         setComposerMediaList((m) =>
           m.map((it) => (it.file === file ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
         );
+        // An image that measures zero by zero is an image this browser could
+        // not decode — HEIC off a camera, a cloud-only file that streamed in
+        // empty, a truncated download. The preview now says so itself; the sheet
+        // says why and what to do, because a dark tile on its own reads as
+        // "nothing happened". The pick stays staged: it is the person's to
+        // remove, and an unopenable file today is not unopenable for ever.
+        if (kindOfMime(file.type || rawFile.type) === "image" && (!d.w || !d.h)) {
+          setComposerUploadError(undecodableMessage(file.type || rawFile.type));
+        }
       });
       staged.push({
         url: stagedUrl,

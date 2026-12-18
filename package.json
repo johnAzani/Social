@@ -20,6 +20,7 @@
     "test:overlays": "node tests/overlay-composition.mjs",
     "test:profile-media": "node tests/profile-media.mjs",
     "test:composer-preview": "node tests/composer-preview.mjs",
+    "test:preview-decode": "node tests/preview-decode.mjs",
     "test:post-landing": "node tests/post-landing.mjs",
     "test:admin-telemetry": "node tests/admin-telemetry.mjs",
     "test:feed-media": "node tests/feed-media-reserve.mjs",
