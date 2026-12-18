@@ -178,6 +178,55 @@ await check("the sentence lands where a screenshot will catch it", async () => {
   assert.ok(alertAt < inputsAt, "the alert renders inside the sheet, above the picker controls");
 });
 
+// ── the overlay picker: no change, no cancel, no visibility event ──────────
+await check("a picker that drops the result inside an overlay is caught by a watchdog", async () => {
+  // The screenshot pair that proved this: a video (single, concrete accept)
+  // staged perfectly while a photo (wildcard accept + multiple) left the sheet
+  // untouched on build 6e3a389 - no preview AND no rose alert. Some Android
+  // WebViews draw the gallery picker as an overlay in the same task: the page
+  // never goes hidden, so neither visibilitychange nor focus fires, and a
+  // picker that drops the result leaves NO event at all. Only a timer witnesses
+  // that world.
+  assert.ok(mod && mod.PICK_WATCHDOG_MS >= 10_000, `the watchdog must exist and be patient (>=10s), got ${mod?.PICK_WATCHDOG_MS}`);
+  const at = appSource.indexOf("const watchPick = ");
+  assert.ok(at !== -1, "watchPick must exist: the watchdog lives where the pick starts");
+  const block = appSource.slice(at, at + 1600);
+  const openAt = appSource.indexOf("const openPick = ");
+  assert.match(appSource.slice(openAt, openAt + 400), /watchPick\(intent\)/, "openPick must arm it");
+  assert.match(block, /setTimeout\(/, "openPick must start the watchdog");
+  assert.match(block, /silentPickMessage\(pick\.intent\)/, "and speak when it fires");
+  assert.match(block, /setPickFallback\(pick\.intent\)/, "and offer the way around it");
+  // A pick that answers must disarm it, or a slow gallery gets scolded mid-choose.
+  assert.match(pick, /answerPick\(\)/, "the handler disarms the watchdog the moment bytes arrive");
+});
+
+await check("the fallback photo input has the shape that works on the broken device", async () => {
+  // The video input - concrete accept, single - staged on the very device where
+  // the wildcard+multiple image input went silent. The fallback is deliberately
+  // that shape: one photo, named formats, no multi-select UI to drop.
+  const at = appSource.indexOf("ref={singleImageInputRef}");
+  assert.ok(at !== -1, "a single-photo input must exist");
+  const block = appSource.slice(at, at + 300);
+  assert.match(block, /accept="image\/jpeg,image\/png,image\/webp,image\/gif"/, "concrete formats, not a wildcard");
+  assert.ok(!/multiple/.test(block), "and single: the multi-select picker is the one that dropped the result");
+});
+
+await check("the alert offers the fallback as a button, not as an apology", async () => {
+  const at = appSource.indexOf("{composerUploadError && (");
+  const block = appSource.slice(at, at + 1600);
+  assert.match(block, /pickFallback === "image"/, "the offer rides the persistent alert");
+  assert.match(block, /Pick one photo instead/, "in words a thumb can act on");
+  assert.match(block, /pickFallback === "video"/, "and video gets its own way back");
+});
+
+await check("a late success clears the offer and the sentence", async () => {
+  const flushAt = pick.indexOf("setComposerMediaList((cur) => [...cur, ...staged])");
+  assert.ok(flushAt !== -1);
+  const block = pick.slice(flushAt, flushAt + 400);
+  assert.match(block, /setPickFallback\(null\)/, "staging a photo retires the fallback offer");
+  assert.match(block, /setComposerUploadError\(""/, "and the sentence that came with it");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} pick-speech checks passed\nPICK SPEECH BROKEN`

@@ -3521,3 +3521,48 @@ and `activate` purging every cache but the current one.
 
 59 suites green on a production `next start`: 54 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## The pair of screenshots that finally named it (December 2026)
+
+*"You see what I am saying video is working but photo is not working."* Two
+screenshots, twenty-two seconds apart, both stamped `build 6e3a389-…` — the build
+stamp doing exactly its job: the phone WAS on the newest code. One shows a video
+staged perfectly (player, `1000252636.mp4`, 5.7 MB, Remove). The other shows a
+photo attempt that left the sheet untouched — **no preview AND no rose alert**,
+on a build where every refusal path speaks.
+
+Read those together and only one story fits. The two inputs differ in exactly two
+ways: the video input is `accept="video/mp4,video/webm"`, single; the image input
+is `accept="image/*"` **plus `multiple`**. On some Android WebViews — the
+Tecno/Infinix class, which is what reported this — the wildcard-plus-multiple
+combination routes to the gallery picker, and that picker's result is dropped
+silently: no `change`, no `cancel`. And because the picker is drawn as an overlay
+inside the same task, the page never goes hidden, so neither `visibilitychange`
+nor `focus` fires — which is why r201's foreground witness saw nothing and the
+sheet stayed silent even with every sentence wired.
+
+Two additions close that world:
+
+- **A watchdog.** `openPick` arms a 25-second timer (`PICK_WATCHDOG_MS`); if
+  neither `change` nor `cancel` arrives, the sheet speaks and offers the way
+  around it. A timer is the only witness that exists when no event fires at all.
+  It is disarmed the moment bytes arrive or the person backs out, so a slow
+  gallery is never scolded mid-choose.
+- **A fallback input with the shape that works.** One photo, concrete formats
+  (`image/jpeg,image/png,image/webp,image/gif`), no `multiple` — deliberately the
+  same shape as the video input that staged on the very device where the
+  multi-select input went silent. The rose alert carries it as a button: *"Pick
+  one photo instead — some galleries only hand back one at a time."* A photo that
+  arrives in the end retires the offer and its sentence.
+
+Multi-select stays for the devices where it works; the fallback is offered only
+where it doesn't. That is the offline-first contract applied to a broken picker:
+nothing lost, refusal spoken, and a second door where the first one is a wall.
+
+`tests/pick-speech.mjs` grew four checks (16 total, the new ones **0/4 RED**
+first). Two pins needed re-aiming afterwards — both my own drift: the watchdog
+lives in `watchPick`, which sits above `openPick`, and the sheet had grown past
+the stale-shell suite's character window again.
+
+59 suites green on a production `next start`: 54 live, then the five port-free
+ones against a stopped port and a wiped database.
