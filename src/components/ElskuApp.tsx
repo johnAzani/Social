@@ -960,6 +960,10 @@ function ElskuAppInner() {
    *  sheet, in red, keeping text and preview — never a silent close. */
   const [composerUploadError, setComposerUploadError] = useState("");
   const [showPollBuilder, setShowPollBuilder] = useState(false);
+  // A pick released by a mode switch stays alive for the length of its toast so
+  // Undo can hand back the very same bytes and preview; clearComposerMedia —
+  // every exit path — revokes it for good.
+  const setAsideMediaRef = useRef<typeof composerMedia>(null);
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -4340,6 +4344,14 @@ function ElskuAppInner() {
     void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
       setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : m));
     });
+    // Two modes, one sheet: attaching media while the poll builder is open means
+    // you changed your mind again, so poll mode steps aside. It closes as a VIEW
+    // change only — the options stay in state, so tapping the poll icon brings
+    // them back exactly as typed.
+    if (showPollBuilder) {
+      setShowPollBuilder(false);
+      showToast("Poll builder closed — any options you typed are kept.");
+    }
     setComposerMedia({
       url: stagedUrl,
       mime: file.type || rawFile.type,
@@ -4463,8 +4475,14 @@ function ElskuAppInner() {
     const blobSize = voicePreview?.blob.size || 0;
     const asset = await uploadVoicePreview();
     if (asset) {
+      const closedPoll = showPollBuilder;
+      if (closedPoll) setShowPollBuilder(false);
       setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "", lqip: "" });
-      showToast("Voice note attached 🎤");
+      showToast(
+        closedPoll
+          ? "Voice note attached 🎤 Poll builder closed — any options you typed are kept."
+          : "Voice note attached 🎤"
+      );
     }
   };
 
@@ -4479,8 +4497,38 @@ function ElskuAppInner() {
    *  closeComposer, so an abandoned draft costs zero bytes and zero rows. */
   const clearComposerMedia = () => {
     if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
+    const aside = setAsideMediaRef.current;
+    if (aside?.url.startsWith("blob:")) URL.revokeObjectURL(aside.url);
+    setAsideMediaRef.current = null;
     setComposerMedia(null);
     setComposerUploadError("");
+  };
+
+  // A poll and an attachment are two different promises about what the post IS,
+  // and the sheet used to let both sit there at once: attach a photo, change
+  // your mind, tap the poll icon — and the photo stayed staged inside what you
+  // now think of as "my poll", between the text and the options, until you
+  // hunted down Remove yourself. Switching mode now clears the other mode out
+  // loud. Releasing a pick keeps its bytes alive behind an Undo, because the
+  // only thing worse than a mode switch that cleans up is one that eats work.
+  const togglePollBuilder = () => {
+    if (!showPollBuilder && composerMedia) {
+      const held = composerMedia;
+      const word = held.kind === "video" ? "clip" : held.kind === "audio" ? "voice note" : "photo";
+      setAsideMediaRef.current = held;
+      setComposerMedia(null);
+      setComposerUploadError("");
+      showToast(`The ${word} was set aside — a poll posts on its own.`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            setComposerMedia(setAsideMediaRef.current);
+            setAsideMediaRef.current = null;
+          },
+        },
+      });
+    }
+    setShowPollBuilder(!showPollBuilder);
   };
 
   const closeComposer = () => {
@@ -9548,7 +9596,7 @@ function ElskuAppInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowPollBuilder((s) => !s)}
+                  onClick={togglePollBuilder}
                   title="Create poll"
                   className={`p-2 rounded-xl ${showPollBuilder ? "bg-emerald-500/20 text-emerald-300" : "hover:bg-emerald-500/15 text-emerald-400"}`}
                 >
