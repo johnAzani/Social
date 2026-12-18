@@ -745,6 +745,13 @@ async function initSchema(db: DbClient) {
     // fail-fast, and an index on a column the ALTER has not added yet would
     // abort boot on every database, old and new alike.
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, sender_id, client_id) WHERE client_id <> ''",
+    // The same contract for posts, and for the same reason: a post queued
+    // offline is retried until it holds an ack, and on a bad link the commonest
+    // failure is a publish that SUCCEEDED while its response died. Without a key
+    // that retry is the same photo published twice into everybody's feed.
+    // Scoped to the author, after the column, never before it.
+    "ALTER TABLE posts ADD COLUMN client_id TEXT NOT NULL DEFAULT ''",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_client_id ON posts(author_id, client_id) WHERE client_id <> ''",
     "ALTER TABLE messages ADD COLUMN pinned_by TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN upload_images_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN upload_videos_enabled INTEGER NOT NULL DEFAULT 1",

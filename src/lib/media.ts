@@ -4,28 +4,42 @@ import { normalizeHexColor } from "./dominant-color";
 import { getCloudflareBindings, getDb, newId } from "./db";
 import { durationBreach, durationUnreadableMessage } from "./ad-policy";
 import { probeDurationMs } from "./media-duration";
+import { MEDIA_TYPES, mediaKindForMime, sizeRefusal, type MediaKind } from "./media-limits";
 
-const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: "image" | "video" | "audio" | "file" }> = {
-  "image/jpeg": { ext: ".jpg", maxBytes: 5 * 1024 * 1024, kind: "image" },
-  "image/png": { ext: ".png", maxBytes: 5 * 1024 * 1024, kind: "image" },
-  "image/webp": { ext: ".webp", maxBytes: 5 * 1024 * 1024, kind: "image" },
-  "image/gif": { ext: ".gif", maxBytes: 5 * 1024 * 1024, kind: "image" },
-  "video/mp4": { ext: ".mp4", maxBytes: 25 * 1024 * 1024, kind: "video" },
-  "video/webm": { ext: ".webm", maxBytes: 25 * 1024 * 1024, kind: "video" },
-  "audio/mpeg": { ext: ".mp3", maxBytes: 5 * 1024 * 1024, kind: "audio" },
-  "audio/webm": { ext: ".weba", maxBytes: 5 * 1024 * 1024, kind: "audio" },
-  "audio/ogg": { ext: ".ogg", maxBytes: 5 * 1024 * 1024, kind: "audio" },
-  "audio/wav": { ext: ".wav", maxBytes: 5 * 1024 * 1024, kind: "audio" },
+// Re-exported so the server-side callers keep importing the kind lookup from
+// here, while the definition lives beside the caps it must never contradict.
+export { mediaKindForMime };
+
+/**
+ * Kind and cap come from `media-limits`, the table the offline blob store reads
+ * before it will keep a byte on a phone: one policy, two enforcers. What the
+ * server owns alone is the extension, because only the server names the file it
+ * writes to R2. A type in the shared table with no extension here is left out of
+ * ALLOWED_TYPES and therefore refused — drift can only ever fail closed.
+ */
+const EXT_BY_MIME: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "audio/mpeg": ".mp3",
+  "audio/webm": ".weba",
+  "audio/ogg": ".ogg",
+  "audio/wav": ".wav",
   // Digital-store deliverables — only reachable via purpose=store uploads
-  "application/pdf": { ext: ".pdf", maxBytes: 25 * 1024 * 1024, kind: "file" },
-  "application/zip": { ext: ".zip", maxBytes: 25 * 1024 * 1024, kind: "file" },
-  "application/x-zip-compressed": { ext: ".zip", maxBytes: 25 * 1024 * 1024, kind: "file" },
-  "application/epub+zip": { ext: ".epub", maxBytes: 25 * 1024 * 1024, kind: "file" },
+  "application/pdf": ".pdf",
+  "application/zip": ".zip",
+  "application/x-zip-compressed": ".zip",
+  "application/epub+zip": ".epub",
 };
 
-export function mediaKindForMime(mime: string): "image" | "video" | "audio" | "file" | null {
-  return ALLOWED_TYPES[mime]?.kind ?? null;
-}
+const ALLOWED_TYPES: Record<string, { ext: string; maxBytes: number; kind: MediaKind }> = Object.fromEntries(
+  Object.entries(MEDIA_TYPES)
+    .filter(([mime]) => Boolean(EXT_BY_MIME[mime]))
+    .map(([mime, spec]) => [mime, { ext: EXT_BY_MIME[mime], maxBytes: spec.maxBytes, kind: spec.kind }])
+);
 
 function verifyMagicBytes(buf: Buffer, mime: string): boolean {
   if (buf.length < 4) return false;
@@ -100,9 +114,9 @@ export async function saveUploadedMedia(
   if (!spec) {
     throw new Error(`Unsupported file type: ${file.type || "unknown"}`);
   }
-  if (file.size <= 0 || file.size > spec.maxBytes) {
-    throw new Error(`File size must be between 1 byte and ${Math.round(spec.maxBytes / (1024 * 1024))}MB`);
-  }
+  // One sentence, shared with the phone that refused the same bytes offline.
+  const tooBig = sizeRefusal(file.type, file.size);
+  if (tooBig) throw new Error(tooBig);
 
   const arrayBuffer = await file.arrayBuffer();
   const buffer = Buffer.from(arrayBuffer);

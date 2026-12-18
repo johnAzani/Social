@@ -39,6 +39,25 @@ export async function POST(req: Request) {
   }
 
   const db = await getDb();
+
+  // Idempotency for the offline post queue: a retry whose response died in
+  // transit must not publish the same photo twice. With a key, the replay
+  // answers with the post already written — exactly-once publishing over an
+  // at-least-once transport. Scoped to the author by the partial unique index,
+  // so one member's key can never collide with, or swallow, another's; and a
+  // request with no key is never treated as a replay.
+  const clientId = String(body.client_id || "").trim().slice(0, 64);
+  if (clientId) {
+    const existing = await db.get<{ id: string; created_at: number }>(
+      "SELECT id, created_at FROM posts WHERE author_id = ? AND client_id = ?",
+      user.id,
+      clientId
+    );
+    if (existing) {
+      return NextResponse.json({ id: existing.id, created_at: existing.created_at, deduped: true }, { status: 200 });
+    }
+  }
+
   const id = newId("pst");
   const now = Date.now();
   const finalType = pollOptions.length >= 2 ? "poll" : postType;
@@ -173,8 +192,8 @@ export async function POST(req: Request) {
   }
 
     await db.run(
-    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     communityId,
@@ -188,6 +207,7 @@ export async function POST(req: Request) {
     mediaBgColor,
     mediaLqip,
     postCountry,
+    clientId,
     now,
     now
   );

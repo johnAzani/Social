@@ -297,9 +297,17 @@ await check("queued messages appear in the thread as pending bubbles", () => {
   assert.match(chatSrc, /Retry|retry/, "a failed bubble must offer the way forward");
 });
 
-await check("media offline is refused out loud, not dropped in silence", () => {
+// This check used to pin a refusal: media offline could not queue, and the
+// honest thing was to say so. The blob store made that refusal obsolete, so the
+// pin moved with the truth — media now queues, and what must never change is
+// that every outcome is still said out loud. See tests/offline-media.mjs for
+// the bytes themselves.
+await check("media offline queues now, and still never fails in silence", () => {
   assert.match(chatSrc, /payload\.media_url/, "the offline branch must look at media at all");
-  assert.match(chatSrc, /can't queue yet/, "refusing media offline must be said in so many words");
+  assert.ok(!/can't queue yet/.test(chatSrc), "the old refusal is gone, not softened into a synonym");
+  assert.match(chatSrc, /queueOfflineMessage\(\{[\s\S]{0,500}media:/, "media joins the same queue as text");
+  assert.match(chatSrc, /Saved offline|queued/i, "and the person is told in words");
+  assert.match(chatSrc, /storage is full|couldn't be saved|can't keep/i, "a phone that cannot keep the bytes still says so");
 });
 
 await check("send is guarded against the double tap", () => {

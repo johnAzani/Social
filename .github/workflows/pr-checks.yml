@@ -356,6 +356,16 @@ jobs:
       - name: Offline outbox suite
         run: npm run test:offline-outbox
 
+      # Offline media: an IndexedDB blob store against a real IndexedDB
+      # implementation (fake-indexeddb), so the bytes are actually written,
+      # reopened, evicted and corrupted rather than merely described. Covers
+      # survival across a reopen, refusals that name the server's own cap, a
+      # full phone, orphan eviction that never touches queued bytes, payloads
+      # the browser dropped, resume-after-crash upload accounting, the owner
+      # guard on a shared device, and the posts client_id replay contract.
+      - name: Offline media blob store suite
+        run: npm run test:offline-media
+
       # Carousel posts (up to seven slides) and the tap-to-open full photo
       # viewer: ordered slides in a second ledger table, the legacy media
       # column keeping the first slide, the bouncer rules (seven, photos-only,
