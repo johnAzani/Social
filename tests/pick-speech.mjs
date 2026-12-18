@@ -159,7 +159,9 @@ await check("a picker that answers neither change nor cancel is noticed on retur
   // comes back with no event at all is the renderer having died mid-choose.
   assert.match(appSource, /addEventListener\("cancel"/, "a deliberate cancel is recorded, and stays quiet");
   assert.match(appSource, /silentPickMessage\(/, "and the un-answered pick speaks on return");
-  const fg = slice(appSource, "silentPickMessage(", "\n  const handleCreatePost");
+  // Anchored on the foreground effect itself: the watchdog above also speaks
+  // silentPickMessage, and anchoring on the sentence landed in the wrong block.
+  const fg = slice(appSource, "const onReturn = () => {", "\n  const handleCreatePost");
   assert.match(fg.slice(0, 1200), /visibilitychange|"focus"/, "noticed on returning to the foreground");
 });
 

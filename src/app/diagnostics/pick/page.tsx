@@ -98,6 +98,18 @@ export default function PickProbePage() {
       <pre data-probe-ua className="mt-3 whitespace-pre-wrap rounded-lg bg-black/40 p-2 text-[10px] text-zinc-400">
         {typeof navigator !== "undefined" ? navigator.userAgent : ""}
       </pre>
+      <pre data-probe-bridge className="mt-1 whitespace-pre-wrap rounded-lg bg-black/40 p-2 text-[10px] text-zinc-400">
+        {(() => {
+          if (typeof window === "undefined") return "";
+          const b = (window as unknown as { ElskuBridge?: { filePickerVersion?: () => number } }).ElskuBridge;
+          if (!b) return "no ElskuBridge — this APK predates the fixed file ferry; photos use the single-select door";
+          try {
+            return `ElskuBridge present, filePickerVersion ${b.filePickerVersion?.()}`;
+          } catch {
+            return "ElskuBridge present but unreadable";
+          }
+        })()}
+      </pre>
 
       <div className="mt-4 space-y-3">
         {PROBES.map((p) => (

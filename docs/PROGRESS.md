@@ -3598,3 +3598,51 @@ stethoscope.
 
 60 suites green on a production `next start`: 55 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## The sentence that ended four rounds: "I am trying from the Android apk" (December 2026)
+
+Every screenshot so far had been read as a browser. It was a **WebView shell**:
+`android-apk/.../MainActivity.java` ferries file picks across
+`onShowFileChooser`, and its paths around a multi-select pick are exactly where
+silence lives —
+
+- the `catch` around `startActivityForResult` returned `false` **without answering
+  the callback**: no `change`, no `cancel`, ever;
+- a `RESULT_OK` whose data is empty — what a misbehaving OEM gallery returns for
+  an `EXTRA_ALLOW_MULTIPLE` pick — parsed to `null` and went straight back, and the
+  WebView turns a null callback into a silent cancel;
+- an activity recreated while the picker was up found `filePathCallback` null and
+  dropped the result on the floor.
+
+Single-select picks carry their URI in `Intent.getData()` and arrive fine. **That
+is the whole asymmetry, at last, in one place: the photo input is the multi-select
+one.** Four rounds of browser-side theory were looking at the wrong machine, and
+the build stamps were right every time — the web bundle was never the broken part.
+
+Two speeds, because the phone cannot wait for a release to take a photo:
+
+**Now, from the web.** The APK's WebView announces itself in the user agent
+(`ElskuApp/<version>`), and a fixed APK will announce a bridge
+(`window.ElskuBridge.filePickerVersion()`). Absent the bridge, `imagePickShape`
+routes photo picks through the **single-select input** — the same shape as the
+video input that provably works on the reporting device. Multi-select returns the
+moment a bridge-carrying APK is installed; browsers keep multi throughout.
+
+**Next APK.** The bridge answers every path: the `catch` answers the callback;
+`onActivityResult` reads `clipData` itself when `parseResult` comes back empty on
+`RESULT_OK`; a pick that died in transit is reported to the page through
+`window.__elskuPickEmpty`, which the composer turns into the persistent rose
+alert and the single-photo offer; and `ElskuBridge.filePickerVersion()` returns 2
+so the web half knows multi is safe again. The probe page prints whether the
+bridge is present, so the next screenshot closes the loop by itself.
+
+`tests/apk-bridge.mjs` — 11 checks, **0/11 RED**: four behavioural over
+`imagePickShape` (old APK single, bridge-2 APK multi, bridge-1 single, browser
+multi) and seven pins across the composer, the hook, the Java bridge and the
+probe. One pick-speech pin needed re-aiming afterwards — my watchdog had moved
+the first `silentPickMessage(` above the foreground effect it was anchoring on.
+
+61 suites green on a production `next start`: 56 live, then the five port-free
+ones against a stopped port and a wiped database. `test:apk-contract` holds: no
+version bump this round, because the gate keys off the bridge, not the version —
+the release process bumps versions when the APK actually ships.

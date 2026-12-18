@@ -94,6 +94,7 @@ import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/
 import {
   PICK_WATCHDOG_MS,
   emptyPickMessage,
+  imagePickShape,
   pickThrewMessage,
   silentPickMessage,
   sniffMime,
@@ -1077,7 +1078,19 @@ function ElskuAppInner() {
 
   const openPick = (intent: "image" | "video") => {
     watchPick(intent);
-    (intent === "image" ? imageInputRef : videoInputRef).current?.click();
+    if (intent === "image") {
+      // Inside a bridge-less APK the multi-select ferry is the silent one; the
+      // single-select door is the shape that provably works there. See
+      // imagePickShape and tests/apk-bridge.mjs.
+      const bridge =
+        typeof window !== "undefined"
+          ? (window as unknown as { ElskuBridge?: { filePickerVersion?: () => number } }).ElskuBridge
+          : undefined;
+      const shape = imagePickShape(typeof navigator !== "undefined" ? navigator.userAgent : "", bridge);
+      (shape === "single" ? singleImageInputRef : imageInputRef).current?.click();
+      return;
+    }
+    videoInputRef.current?.click();
   };
   /** One photo, named formats, no multi-select UI to drop: the shape that works
    *  on the devices where the gallery picker swallows the result. */
@@ -1085,6 +1098,22 @@ function ElskuAppInner() {
     watchPick("image");
     singleImageInputRef.current?.click();
   };
+
+  // The APK's bridge calls this when a pick died in transit: a RESULT_OK whose
+  // data is empty, or an activity recreated while the gallery was up. A null
+  // callback reaches the page as a silent cancel; the hook is the bridge's
+  // apology, and it lands in the persistent alert like every other refusal.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as { __elskuPickEmpty?: () => void };
+    w.__elskuPickEmpty = () => {
+      setPickFallback("image");
+      setComposerUploadError(emptyPickMessage("image"));
+    };
+    return () => {
+      delete w.__elskuPickEmpty;
+    };
+  }, []);
 
   // Back from the picker with no event at all. A slow hand gets 1.5 seconds:
   // focus can flicker while the system picker is still up, and scolding a person
