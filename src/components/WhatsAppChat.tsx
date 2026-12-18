@@ -52,7 +52,7 @@ import type { Conversation, Message, User } from "./types";
 // and on a browser the landing scroll happens between the DOM commit and the
 // paint, which is the only place it can be invisible.
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
-import { compressImageFile } from "@/lib/compress";
+import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
 import {
   drainableItems,
   queueOfflineMessage,
@@ -297,6 +297,12 @@ export default function WhatsAppChat({
     { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[]
   >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
+  /** Compression of already-staged attachments, keyed by preview URL: the strip
+   *  is staged from the original bytes at once, and the send waits for the
+   *  smaller ones. */
+  const compressTrackerRef = useRef<CompressTracker | null>(null);
+  if (!compressTrackerRef.current) compressTrackerRef.current = makeCompressTracker();
+  const compressTracker = compressTrackerRef.current;
   /** Attachments this browser could not decode, by object URL: the strip shows
    *  words where a thumbnail would have been. Bounded by the attachments in one
    *  send, and a stale url costs nothing because every pick gets a fresh one. */
@@ -1142,6 +1148,12 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
+      // The strip is staged before compression so it appears at once; the send is
+      // where the smaller bytes are needed, so this is where it waits. settle()
+      // cannot reject, and a compression that failed is absent from the map, which
+      // leaves the original staged bytes going up.
+      const compressed = await compressTracker.settle();
+      const bytesFor = (item: (typeof items)[number]): File | null => compressed.get(item.url) || item.file;
       // Offline, the commit point is the phone's storage rather than the
       // network. Every staged byte goes to IndexedDB and every message goes to
       // the queue, in the order they were attached, and the thread shows a
@@ -1156,10 +1168,11 @@ export default function WhatsAppChat({
           const item = items[i];
           const isCaption = i === 0 ? caption : "";
           const isViewOnce = viewOnceMode && i === 0;
-          const ok = item.file
+          const bytes = bytesFor(item);
+          const ok = bytes
             ? await queueMediaOffline({
-                blob: item.file,
-                mime: item.mime,
+                blob: bytes,
+                mime: bytes.type || item.mime,
                 name: item.name,
                 purpose: item.mime.startsWith("audio/") ? "voice" : "chat",
                 content: isCaption,
@@ -1211,14 +1224,15 @@ export default function WhatsAppChat({
       // left, nothing is lost — and says why out loud.
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        if (!item.file) {
+        const bytes = bytesFor(item);
+        if (!bytes) {
           uploaded.push(item);
           continue;
         }
         setUploadingAttach((n) => n + 1);
         try {
           const fd = new FormData();
-          fd.append("file", item.file);
+          fd.append("file", bytes);
           fd.append("purpose", "chat");
           fd.append("w", String(item.w || 0));
           fd.append("h", String(item.h || 0));
@@ -1309,25 +1323,33 @@ export default function WhatsAppChat({
     if (picked.length > room) showToast(`Only ${room} more fit — ${picked.length - room} skipped`);
     // Stage locally: compress + object URL, no upload. The strip shows the real
     // bytes; Send is the commit that uploads. Cancelling now costs nothing.
+    // Stage the ORIGINAL bytes and show the strip before anything is decoded,
+    // drawn or encoded. compressImageFile returns at once for a video or a voice
+    // note, so those were never gated — only photos were, and a decoder that
+    // failed to answer left this loop unfinished and the attachment invisible.
     const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
     for (const raw of batch) {
-      try {
-        const file = await compressImageFile(raw, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8);
-        staged.push({
-          url: URL.createObjectURL(file),
-          mime: file.type || raw.type,
-          name: raw.name || "attachment",
-          size: file.size,
-          file,
-          w: 0,
-          h: 0,
-          bg: "",
-          lqip: "",
-        });
-      } catch {
-        showToast(`Could not read ${raw.name || "a file"}`);
-      }
+      staged.push({
+        url: URL.createObjectURL(raw),
+        mime: raw.type,
+        name: raw.name || "attachment",
+        size: raw.size,
+        file: raw,
+        w: 0,
+        h: 0,
+        bg: "",
+        lqip: "",
+      });
     }
+    if (staged.length) {
+      // Stage them: the preview strip (caption + view-once + cancel) decides the send.
+      setPendingMedia((prev) => [...prev, ...staged]);
+      // View-once is a single-media concept (like WhatsApp) — multi-send drops it.
+      if (pendingMedia.length + staged.length > 1) setViewOnceMode(false);
+      setTimeout(scrollToBottom, 60);
+    }
+    // The strip is showing. Now measure it and shrink it, neither of which gets a
+    // vote on whether the attachment exists.
     for (const item of staged) {
       // Same measurement the post composer makes: the bubble reserves the exact
       // box, wears the photo's own colour, and previews the photo itself while
@@ -1344,13 +1366,20 @@ export default function WhatsAppChat({
           showToast(undecodableMessage(item.mime));
         }
       });
-    }
-    if (staged.length) {
-      // Stage them: the preview strip (caption + view-once + cancel) decides the send.
-      setPendingMedia((prev) => [...prev, ...staged]);
-      // View-once is a single-media concept (like WhatsApp) — multi-send drops it.
-      if (pendingMedia.length + staged.length > 1) setViewOnceMode(false);
-      setTimeout(scrollToBottom, 60);
+      if (!item.mime.startsWith("image/") || !item.file) continue;
+      const original = item.file;
+      compressTracker.start(
+        item.url,
+        compressImageFile(original, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.8).then((ready) => {
+          if (!ready || ready === original) return null;
+          setPendingMedia((prev) =>
+            prev.map((p) =>
+              p.url === item.url ? { ...p, file: ready, mime: ready.type || p.mime, size: ready.size } : p
+            )
+          );
+          return ready;
+        })
+      );
     }
   };
 

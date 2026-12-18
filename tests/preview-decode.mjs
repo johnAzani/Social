@@ -172,7 +172,11 @@ await check("the sentence names a way forward, for every kind of failure", async
 });
 
 await check("the composer speaks when the bytes will not open, and keeps the pick", () => {
-  const at = appSource.indexOf("void readMediaGeometry(stagedUrl");
+  // The measurement call in the composer. It keys off the staged url rather than
+  // the File: the preview is now staged from the ORIGINAL bytes and compression
+  // swaps in a smaller File afterwards, so identity is exactly what changes.
+  // See tests/image-preview.mjs.
+  const at = appSource.indexOf("void readMediaGeometry(item.url");
   assert.ok(at !== -1, "the composer measures every staged photo");
   const block = appSource.slice(at, at + 900);
   assert.match(block, /undecodableMessage/, "a photo that cannot be decoded is named, in so many words");

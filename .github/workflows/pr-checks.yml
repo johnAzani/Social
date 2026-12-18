@@ -156,6 +156,20 @@ jobs:
       - name: Preview decode failure suite
         run: npm run test:preview-decode
 
+      # Why video previews on a phone and photos do not: compressImageFile returns
+      # at once for anything that is not image/*, so a clip was never gated, while
+      # every photo was awaited through an <img>, a canvas and a toBlob INSIDE the
+      # staging loop. A decoder that answers neither load nor error, or a throw
+      # inside the onload handler - which a browser swallows instead of rejecting
+      # the promise waiting on it - left the loop unfinished and the setState below
+      # it never ran: no preview, no error, no words. This drives those failures
+      # for real and pins the fix: compression always settles with a usable File,
+      # the preview is staged from the original bytes first, and the commit still
+      # waits for the smaller ones so mobile data is not the price of a fast
+      # preview.
+      - name: Image preview suite
+        run: npm run test:image-preview
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 
