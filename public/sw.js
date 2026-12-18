@@ -1,5 +1,5 @@
 // Elsku Offline-First PWA Service Worker
-const CACHE_NAME = "elsku-offline-v13";
+const CACHE_NAME = "elsku-offline-v14";
 const SHELL_URLS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -50,7 +50,19 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((m) => m || caches.match("/")))
+      .catch(() =>
+        caches.match(event.request).then((m) => {
+          const fallback = m || caches.match("/");
+          // The network could not answer and a copy from an earlier visit did.
+          // Correct offline-first behaviour — and silent, which is how a phone
+          // runs last week's bundle while believing it is live. Tell every window
+          // so the page can say so out loud and offer a reload.
+          self.clients
+            .matchAll({ type: "window" })
+            .then((cs) => cs.forEach((c) => c.postMessage({ type: "elsku-served-from-cache" })));
+          return fallback;
+        })
+      )
   );
 });
 

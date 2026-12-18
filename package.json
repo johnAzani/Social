@@ -23,6 +23,7 @@
     "test:preview-decode": "node tests/preview-decode.mjs",
     "test:image-preview": "node tests/image-preview.mjs",
     "test:pick-speech": "node tests/pick-speech.mjs",
+    "test:stale-shell": "node tests/stale-shell.mjs",
     "test:post-landing": "node tests/post-landing.mjs",
     "test:admin-telemetry": "node tests/admin-telemetry.mjs",
     "test:feed-media": "node tests/feed-media-reserve.mjs",
