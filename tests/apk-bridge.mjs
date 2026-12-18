@@ -140,6 +140,37 @@ await check("the probe page reports the bridge, so the next screenshot closes th
   assert.match(probeSource, /data-probe-ua/, "and still shows the agent that named the APK in the first place");
 });
 
+// ── the locked-in rule: an APK change installs can hear about ───────────────
+const configSource = readFileSync(new URL("../src/lib/appConfig.ts", import.meta.url), "utf8");
+const gradleSource = readFileSync(new URL("../android-apk/app/build.gradle", import.meta.url), "utf8");
+const dialogSource = readFileSync(new URL("../src/components/ApkUpdateDialog.tsx", import.meta.url), "utf8");
+
+await check("the release carrying a bridge change is a version installs can hear about", async () => {
+  // THE rule, locked in after a fixed bridge shipped under an unchanged
+  // versionName and every installed copy stayed silent for it: the dialog gates
+  // on running < published, so an unchanged version is an inaudible release.
+  // Floor moves only forward, and only with an android-apk change.
+  const offered = Number(/versionCode:\s*(\d+)/.exec(configSource)?.[1] || 0);
+  const built = Number(/versionCode\s+(\d+)/.exec(gradleSource)?.[1] || 0);
+  assert.equal(offered, built, "appConfig and build.gradle must move together");
+  const bridgeVersion = Number(/public int filePickerVersion\(\)\s*\{\s*return (\d+);/.exec(javaSource)?.[1] || 0);
+  assert.ok(bridgeVersion >= 2, "the bridge in this tree carries the fix");
+  assert.ok(offered >= 7, `versionCode ${offered} would ship the v${bridgeVersion} bridge inaudibly — installs compare versions, and equal is silent`);
+});
+
+await check("the dialog gates on strictly-older, so equal can never mean up to date", async () => {
+  assert.match(dialogSource, /running < Number\(u\.versionCode/, "strictly older: an equal version is the silence this rule exists to prevent");
+  assert.ok(!/running <=/.test(dialogSource), "and never <=, which would hide an update from the build that needs it");
+});
+
+await check("Later is session-scoped: every new session brings the update back up", async () => {
+  // "Always bring up the update in that apk" — a permanent dismiss would bury a
+  // security fix under one impatient tap. sessionStorage dies with the session;
+  // localStorage would not.
+  assert.match(dialogSource, /sessionStorage\.setItem\("elsku\.apkUpdate\.later"/, "dismissal lasts a session, not for ever");
+  assert.ok(!/localStorage/.test(dialogSource), "and no localStorage: the update must come back next session");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} apk-bridge checks passed\nAPK BRIDGE BROKEN`
