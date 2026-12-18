@@ -91,6 +91,7 @@ import type {
   StaffAccess,
 } from "./types";
 import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
+import { emptyPickMessage, pickThrewMessage, silentPickMessage, sniffMime } from "@/lib/pick-speech";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
@@ -1030,6 +1031,48 @@ function ElskuAppInner() {
   // share-sheet picks bypass `accept` entirely.
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  /** The pick that is out with the system picker right now, if any. Chrome fires
+   *  `cancel` when the person backs out of it: that is a choice, and it stays
+   *  quiet. A return to the foreground with NEITHER change nor cancel is not a
+   *  choice — it is the renderer having died mid-choose — and the sheet says so. */
+  const pickIntentRef = useRef<{ intent: "image" | "video"; at: number; answered: boolean } | null>(null);
+  const openPick = (intent: "image" | "video") => {
+    pickIntentRef.current = { intent, at: Date.now(), answered: false };
+    (intent === "image" ? imageInputRef : videoInputRef).current?.click();
+  };
+
+  // Back from the picker with no event at all. A slow hand gets 1.5 seconds:
+  // focus can flicker while the system picker is still up, and scolding a person
+  // mid-choose would be a lie with a rose border.
+  useEffect(() => {
+    const onReturn = () => {
+      const pick = pickIntentRef.current;
+      if (!pick || pick.answered) return;
+      if (Date.now() - pick.at < 1_500) return;
+      pickIntentRef.current = null;
+      setComposerUploadError(silentPickMessage(pick.intent));
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, []);
+  // `cancel` is the person backing out of the picker: a choice, recorded so the
+  // foreground check stays quiet about it. Bound while the sheet — and therefore
+  // the hidden inputs — exists.
+  useEffect(() => {
+    if (!composerModalOpen) return;
+    const mark = () => {
+      if (pickIntentRef.current) pickIntentRef.current.answered = true;
+    };
+    const inputs = [imageInputRef.current, videoInputRef.current].filter((n): n is HTMLInputElement => !!n);
+    for (const input of inputs) input.addEventListener("cancel", mark);
+    return () => {
+      for (const input of inputs) input.removeEventListener("cancel", mark);
+    };
+  }, [composerModalOpen]);
 
   // Admin state
   /** Admin console tabs: the aggregated overview, or the full operational console. */
@@ -4413,139 +4456,161 @@ function ElskuAppInner() {
   ) => {
     const picked = Array.from(e.target.files || []);
     e.target.value = ""; // re-picking the same file after Remove must fire change again
-    if (!picked.length) return;
-    if (!me) {
-      setAuthModal("login");
+    if (pickIntentRef.current) pickIntentRef.current.answered = true;
+    if (!picked.length) {
+      // A picker that hands back nothing is not a nothing on a phone: a
+      // permission dismissed, a cloud-only file that never finished
+      // downloading, a content:// URI the WebView could not read. On screen a
+      // bare return here is indistinguishable from "the app ignored my tap",
+      // which is exactly the silence in the report that started this round. The
+      // rose alert persists; a toast would evaporate before the screenshot.
+      setComposerUploadError(emptyPickMessage(intent));
       return;
     }
-    // The button's promise must match the outcome. Without this, tapping the
-    // film icon and picking a photo published a photo that would never enter the
-    // Shorts feed — the author's only feedback being silence. Say what happened
-    // and what to do instead, and leave the composer otherwise untouched.
-    const familyOfMime = (m: string) =>
-      m.startsWith("image/") ? "image" : m.startsWith("video/") ? "video" : m.startsWith("audio/") ? "audio" : "";
-    const bad = picked.find((f) => familyOfMime(f.type || "") !== intent);
-    if (bad) {
-      const family = familyOfMime(bad.type || "");
-      setComposerUploadError(
-        intent === "video"
-          ? family === "image"
-            ? "That's a photo, not a clip. Shorts need an MP4 or WebM video — the photo icon will post it to your feed instead."
-            : "Shorts need an MP4 or WebM video clip. Pick a video file, or use the photo icon for images."
-          : family === "video"
-            ? "That's a video, not a photo. Use the film icon to post it as a Short."
-            : "The photo icon takes images. Use the film icon for video, or the mic for a voice note."
-      );
-      return;
-    }
-    // Seven slides is the whole carousel. Beyond it, keep the first seven of
-    // the pick and SAY so — a silent truncation is a lie with extra steps.
-    let files = picked;
-    if (intent === "image") {
-      const room = MAX_CAROUSEL_SLIDES - composerMediaList.length;
-      if (room <= 0) {
-        showToast("Up to seven photos per post — remove one to add another.");
+    try {
+      if (!me) {
+        setAuthModal("login");
         return;
       }
-      if (files.length > room) {
-        showToast(`Up to seven photos per post — the first ${room} of your pick were kept.`);
-        files = files.slice(0, room);
-      }
-    }
-    // A different kind already staged means you changed kind, not added: the
-    // staged list steps aside behind an Undo instead of being eaten.
-    const stagedKind = composerMedia?.kind || "";
-    if (stagedKind && stagedKind !== intent) {
-      const word = stagedKind === "video" ? "clip" : stagedKind === "audio" ? "voice note" : "photo";
-      setAsideMediaRef.current = composerMediaList;
-      setComposerMedia(null);
-      showToast(`The ${word} was set aside — a post is one kind of media at a time.`, {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            setComposerMediaList(setAsideMediaRef.current || []);
-            setAsideMediaRef.current = null;
-          },
-        },
-      });
-    }
-    // Stage the ORIGINAL bytes and flush them to state before anything is
-    // decoded, drawn or encoded. This is the whole fix for "video previews but
-    // photos don't": compressImageFile returns at once for a video, so a clip was
-    // never gated, while every photo was awaited through an <img>, a canvas and a
-    // toBlob inside this loop — and if any of them failed to answer, the setState
-    // below never ran and the sheet showed nothing at all.
-    const staged: ComposerMediaItem[] = [];
-    for (const rawFile of files) {
-      const stagedUrl = URL.createObjectURL(rawFile);
-      staged.push({
-        url: stagedUrl,
-        mime: rawFile.type,
-        kind: kindOfMime(rawFile.type),
-        name: rawFile.name || "attachment",
-        size: rawFile.size,
-        file: rawFile,
-        savedKb: 0,
-        w: 0,
-        h: 0,
-        bg: "",
-        lqip: "",
-      });
-    }
-    // Two modes, one sheet: attaching media while the poll builder is open means
-    // you changed your mind again, so poll mode steps aside. It closes as a VIEW
-    // change only — the options stay in state, so tapping the poll icon brings
-    // them back exactly as typed.
-    if (showPollBuilder) {
-      setShowPollBuilder(false);
-      showToast("Poll builder closed — any options you typed are kept.");
-    }
-    setComposerMediaList((cur) => [...cur, ...staged]);
-    // The picture is on screen now. Measure it and shrink it afterwards: neither
-    // is allowed to decide whether the preview exists.
-    for (const item of staged) {
-      // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
-      // phone already holds, so the upload carries all three into the ledger:
-      // every future feed reserves the exact box, wears the photo's palette, and
-      // previews the photo itself while it is still downloading.
-      void readMediaGeometry(item.url, item.mime).then((d) => {
-        setComposerMediaList((m) =>
-          m.map((it) => (it.url === item.url ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
+      // The button's promise must match the outcome. Without this, tapping the
+      // film icon and picking a photo published a photo that would never enter the
+      // Shorts feed — the author's only feedback being silence. Say what happened
+      // and what to do instead, and leave the composer otherwise untouched.
+      const familyOfMime = (m: string) =>
+        m.startsWith("image/") ? "image" : m.startsWith("video/") ? "video" : m.startsWith("audio/") ? "audio" : "";
+      const bad = picked.find((f) => familyOfMime(sniffMime(f)) !== intent);
+      if (bad) {
+        const family = familyOfMime(bad.type || "");
+        setComposerUploadError(
+          intent === "video"
+            ? family === "image"
+              ? "That's a photo, not a clip. Shorts need an MP4 or WebM video — the photo icon will post it to your feed instead."
+              : "Shorts need an MP4 or WebM video clip. Pick a video file, or use the photo icon for images."
+            : family === "video"
+              ? "That's a video, not a photo. Use the film icon to post it as a Short."
+              : "The photo icon takes images. Use the film icon for video, or the mic for a voice note."
         );
-        // An image that measures zero by zero is an image this browser could
-        // not decode — HEIC off a camera, a cloud-only file that streamed in
-        // empty, a truncated download. The preview now says so itself; the sheet
-        // says why and what to do, because a dark tile on its own reads as
-        // "nothing happened". The pick stays staged: it is the person's to
-        // remove, and an unopenable file today is not unopenable for ever.
-        if (kindOfMime(item.mime) === "image" && (!d.w || !d.h)) {
-          setComposerUploadError(undecodableMessage(item.mime));
+        return;
+      }
+      // Seven slides is the whole carousel. Beyond it, keep the first seven of
+      // the pick and SAY so — a silent truncation is a lie with extra steps.
+      let files = picked;
+      if (intent === "image") {
+        const room = MAX_CAROUSEL_SLIDES - composerMediaList.length;
+        if (room <= 0) {
+          showToast("Up to seven photos per post — remove one to add another.");
+          return;
         }
-      });
-      if (kindOfMime(item.mime) !== "image" || !item.file) continue;
-      const original = item.file;
-      // Keyed by preview URL, not by File identity: identity is exactly what
-      // changes when the smaller bytes land.
-      compressTracker.start(
-        item.url,
-        compressImageFile(original, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82).then((ready) => {
-          if (!ready || ready === original) return null;
+        if (files.length > room) {
+          showToast(`Up to seven photos per post — the first ${room} of your pick were kept.`);
+          files = files.slice(0, room);
+        }
+      }
+      // A different kind already staged means you changed kind, not added: the
+      // staged list steps aside behind an Undo instead of being eaten.
+      const stagedKind = composerMedia?.kind || "";
+      if (stagedKind && stagedKind !== intent) {
+        const word = stagedKind === "video" ? "clip" : stagedKind === "audio" ? "voice note" : "photo";
+        setAsideMediaRef.current = composerMediaList;
+        setComposerMedia(null);
+        showToast(`The ${word} was set aside — a post is one kind of media at a time.`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              setComposerMediaList(setAsideMediaRef.current || []);
+              setAsideMediaRef.current = null;
+            },
+          },
+        });
+      }
+      // Stage the ORIGINAL bytes and flush them to state before anything is
+      // decoded, drawn or encoded. This is the whole fix for "video previews but
+      // photos don't": compressImageFile returns at once for a video, so a clip was
+      // never gated, while every photo was awaited through an <img>, a canvas and a
+      // toBlob inside this loop — and if any of them failed to answer, the setState
+      // below never ran and the sheet showed nothing at all.
+      const staged: ComposerMediaItem[] = [];
+      for (const rawFile of files) {
+        // Several Android file providers hand back a File whose type is the empty
+        // string. Read the name for what the bytes are, and carry that MIME on a
+        // File of our own, so every later step — preview kind, geometry, the
+        // multipart part the server gates on — agrees with the first one.
+        const mime = sniffMime(rawFile);
+        const file = rawFile.type ? rawFile : new File([rawFile], rawFile.name || "attachment", { type: mime });
+        const stagedUrl = URL.createObjectURL(file);
+        staged.push({
+          url: stagedUrl,
+          mime,
+          kind: kindOfMime(mime),
+          name: rawFile.name || "attachment",
+          size: file.size,
+          file,
+          savedKb: 0,
+          w: 0,
+          h: 0,
+          bg: "",
+          lqip: "",
+        });
+      }
+      // Two modes, one sheet: attaching media while the poll builder is open means
+      // you changed your mind again, so poll mode steps aside. It closes as a VIEW
+      // change only — the options stay in state, so tapping the poll icon brings
+      // them back exactly as typed.
+      if (showPollBuilder) {
+        setShowPollBuilder(false);
+        showToast("Poll builder closed — any options you typed are kept.");
+      }
+      setComposerMediaList((cur) => [...cur, ...staged]);
+      // The picture is on screen now. Measure it and shrink it afterwards: neither
+      // is allowed to decide whether the preview exists.
+      for (const item of staged) {
+        // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
+        // phone already holds, so the upload carries all three into the ledger:
+        // every future feed reserves the exact box, wears the photo's palette, and
+        // previews the photo itself while it is still downloading.
+        void readMediaGeometry(item.url, item.mime).then((d) => {
           setComposerMediaList((m) =>
-            m.map((it) =>
-              it.url === item.url
-                ? {
-                    ...it,
-                    file: ready,
-                    mime: ready.type || it.mime,
-                    size: ready.size,
-                    savedKb: Math.max(0, Math.round((original.size - ready.size) / 1024)),
-                  }
-                : it
-            )
+            m.map((it) => (it.url === item.url ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
           );
-          return ready;
-        })
-      );
+          // An image that measures zero by zero is an image this browser could
+          // not decode — HEIC off a camera, a cloud-only file that streamed in
+          // empty, a truncated download. The preview now says so itself; the sheet
+          // says why and what to do, because a dark tile on its own reads as
+          // "nothing happened". The pick stays staged: it is the person's to
+          // remove, and an unopenable file today is not unopenable for ever.
+          if (kindOfMime(item.mime) === "image" && (!d.w || !d.h)) {
+            setComposerUploadError(undecodableMessage(item.mime));
+          }
+        });
+        if (kindOfMime(item.mime) !== "image" || !item.file) continue;
+        const original = item.file;
+        // Keyed by preview URL, not by File identity: identity is exactly what
+        // changes when the smaller bytes land.
+        compressTracker.start(
+          item.url,
+          compressImageFile(original, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82).then((ready) => {
+            if (!ready || ready === original) return null;
+            setComposerMediaList((m) =>
+              m.map((it) =>
+                it.url === item.url
+                  ? {
+                      ...it,
+                      file: ready,
+                      mime: ready.type || it.mime,
+                      size: ready.size,
+                      savedKb: Math.max(0, Math.round((original.size - ready.size) / 1024)),
+                    }
+                  : it
+              )
+            );
+            return ready;
+          })
+        );
+      }
+    } catch (err) {
+      // An async handler's throw is a rejected promise nobody reads: the same
+      // disease as the bare return, one frame deeper. The sheet takes it.
+      setComposerUploadError(pickThrewMessage(intent, err));
     }
   };
 
@@ -10047,7 +10112,7 @@ function ElskuAppInner() {
                 />
                 <button
                   type="button"
-                  onClick={() => imageInputRef.current?.click()}
+                  onClick={() => openPick("image")}
                   title="Upload photos — up to seven per post"
                   aria-label="Upload photos — up to seven per post"
                   className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
@@ -10056,7 +10121,7 @@ function ElskuAppInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => videoInputRef.current?.click()}
+                  onClick={() => openPick("video")}
                   title="Upload a Short (MP4 or WebM video)"
                   aria-label="Upload a Short (MP4 or WebM video)"
                   className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"

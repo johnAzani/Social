@@ -53,6 +53,7 @@ import type { Conversation, Message, User } from "./types";
 // paint, which is the only place it can be invisible.
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
+import { emptyPickMessage, sniffMime } from "@/lib/pick-speech";
 import {
   drainableItems,
   queueOfflineMessage,
@@ -1313,7 +1314,12 @@ export default function WhatsAppChat({
   const handleAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!picked.length || !activeConvId) return;
+    if (!activeConvId) return;
+    // The same silence as the post composer, the same remedy: say it out loud.
+    if (!picked.length) {
+      showToast(emptyPickMessage("file"));
+      return;
+    }
     const room = MAX_ATTACH_PER_SEND - pendingMedia.length;
     if (room <= 0) {
       showToast(`You can send up to ${MAX_ATTACH_PER_SEND} items at once`);
@@ -1329,12 +1335,16 @@ export default function WhatsAppChat({
     // failed to answer left this loop unfinished and the attachment invisible.
     const staged: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
     for (const raw of batch) {
+      // A typeless File off an Android provider is read by its name, so the
+      // strip, the geometry and the upload all agree on what the bytes are.
+      const mime = sniffMime(raw);
+      const file = raw.type ? raw : new File([raw], raw.name || "attachment", { type: mime });
       staged.push({
-        url: URL.createObjectURL(raw),
-        mime: raw.type,
+        url: URL.createObjectURL(file),
+        mime,
         name: raw.name || "attachment",
-        size: raw.size,
-        file: raw,
+        size: file.size,
+        file,
         w: 0,
         h: 0,
         bg: "",

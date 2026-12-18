@@ -170,6 +170,16 @@ jobs:
       - name: Image preview suite
         run: npm run test:image-preview
 
+      # The screenshot that arrived with the report showed the Create Post sheet
+      # open with no preview AND no error AND no toast: by elimination the system
+      # picker handed nothing back - a dismissed permission, a cloud file that
+      # never materialised, a renderer that died mid-choose - and the handler's
+      # answer was a bare `return`. A pick path in which every outcome has a
+      # sentence, landing in the sheet's persistent rose alert so the next
+      # screenshot carries the diagnosis in it.
+      - name: Pick speech suite
+        run: npm run test:pick-speech
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 
