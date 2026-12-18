@@ -1,0 +1,274 @@
+/**
+ * "This video is not loading instantly fast."
+ *
+ * A phone, a 4G bar, and a feed card showing a grey pulsing slab labelled
+ * VIDEO one minute after the post went up. The photo next to it never does
+ * that, and the reason is an old asymmetry: at pick time the composer measures
+ * a photo — dimensions, dominant colour, a 24px blur-up thumbnail — and the
+ * ledger carries all three, so the next feed paints a preview OF the photo
+ * before a byte of it arrives. A video was explicitly skipped by that
+ * measurement, so its reserved box had nothing to wear but the skeleton until
+ * the video's own bytes trickled in over the radio.
+ *
+ * The fix gives a video the same first paint as a photo, at both ends:
+ *
+ *   - at pick time, readMediaGeometry SEEKS the staged video (bytes the phone
+ *     already holds — no network) and measures the frame it lands on: colour
+ *     and blur-up, into the same ledger columns photos use;
+ *   - for posts that predate that (the drum line itself), the owner's device
+ *     heals the ledger: the first time a frame decodes on a stage with nothing
+ *     to wear, the frame is measured and posted to /api/media/placeholder,
+ *     which fills every empty copy of the placeholder (asset, post,
+ *     post_media, message, story) in one guarded write. Owner-only, empty-only,
+ *     once per stage — a heal is a kindness, not a rewrite.
+ *
+ * Playback itself stays tap-to-play with preload=metadata: instant to SEE is
+ * the promise; instant to stream somebody else's megabytes on a metered radio
+ * was never asked for and would cost the data-saver crowd dearly.
+ *
+ * Run: npm run test:video-instant   (no server needed)
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+
+register("./lib/tsx-loader.mjs", import.meta.url);
+
+const { createDom } = await import("./lib/dom.mjs");
+
+let passed = 0;
+let failed = 0;
+const check = async (label, fn) => {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${label}`);
+  } catch (err) {
+    failed++;
+    console.log(`  FAIL  ${label}`);
+    console.log(`        ${String(err && err.message).split("\n").slice(0, 6).join("\n        ")}`);
+  }
+};
+
+const dom = await createDom();
+const React = (await import("react")).default;
+
+// Canvas pixels for suites that check DECISIONS, not pixels: a flat mid-grey
+// frame. Installed per-suite because dom.mjs's dumb context returns no pixels
+// and a composition suite must never depend on a colour.
+const installPixelCanvas = (window, dataUrl) => {
+  const ctx = {
+    drawImage() {},
+    getImageData: (_x, _y, w, h) => ({
+      data: new Uint8ClampedArray(Math.max(1, w * h * 4)).fill(120),
+      width: w,
+      height: h,
+    }),
+  };
+  window.HTMLCanvasElement.prototype.getContext = () => ctx;
+  window.HTMLCanvasElement.prototype.toDataURL = () => dataUrl;
+};
+
+// Every <video> the app creates, so a suite can drive the events a real
+// browser would fire: jsdom's media elements load nothing and seek nowhere.
+const spyVideos = () => {
+  const created = [];
+  const d = globalThis.document;
+  const orig = d.createElement.bind(d);
+  d.createElement = (tag, ...rest) => {
+    const el = orig(tag, ...rest);
+    if (String(tag).toLowerCase() === "video") created.push(el);
+    return el;
+  };
+  return created;
+};
+
+const give = (el, props) => {
+  for (const [k, v] of Object.entries(props)) {
+    Object.defineProperty(el, k, { value: v, configurable: true });
+  }
+};
+
+let PostMedia = null;
+let readMediaGeometry = null;
+try {
+  ({ PostMedia, readMediaGeometry } = await import("../src/components/PostMedia.tsx"));
+} catch (err) {
+  console.log(`  import error: ${err && err.message}`);
+}
+
+await check("a video is measured like a photo: seek a frame, carry its shape", async () => {
+  const created = spyVideos();
+  const geoPromise = readMediaGeometry("/api/media/v1", "video/mp4", { timeoutMs: 4000 });
+  await new Promise((r) => setTimeout(r, 10));
+  const el = created[created.length - 1];
+  assert.ok(el, "measuring a video must create a video element off bytes the phone holds");
+  give(el, { duration: 8, videoWidth: 1280, videoHeight: 720 });
+  el.dispatchEvent(new dom.window.Event("loadedmetadata"));
+  assert.ok(
+    Number(el.currentTime) > 0,
+    `the measurement must SEEK into the clip (currentTime=${el.currentTime}) — frame zero of a drum line is a black fade`
+  );
+  el.dispatchEvent(new dom.window.Event("seeked"));
+  const geo = await geoPromise;
+  assert.equal(geo.w, 1280, "the frame's width is the ledger's width");
+  assert.equal(geo.h, 720, "and its height, so the feed reserves the exact box");
+});
+
+await check("a video that never seeks still resolves: the guard hands back what it has", async () => {
+  const created = spyVideos();
+  const started = Date.now();
+  const geo = await readMediaGeometry("/api/media/v2", "video/mp4", { timeoutMs: 80 });
+  assert.ok(Date.now() - started < 1500, "the guard must fire, not hang a publish");
+  assert.equal(geo.bg, "", "no frame, no colour: the skeleton stays honest");
+  assert.equal(geo.lqip, "", "and no blur: a placeholder must never invent a face");
+  assert.ok(created.length >= 1, "the attempt was still made");
+});
+
+await check("the stage wears the video's own frame the moment the ledger has one", async () => {
+  const withFrame = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/v1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      lqip: "data:image/jpeg;base64,AAAA",
+    })
+  );
+  assert.ok(
+    withFrame.container.querySelector("[data-lqip-layer]"),
+    "a video with a measured frame must paint it, blurred, in the first render — not a grey slab"
+  );
+  assert.equal(
+    withFrame.container.querySelector("[data-post-media]")?.getAttribute("data-media-lqip"),
+    "true",
+    "and say so on the stage, so a screenshot can prove which paint a phone wore"
+  );
+  await withFrame.unmount();
+
+  const bare = await dom.mount(
+    React.createElement(PostMedia, { url: "/api/media/v0", mime: "video/mp4", width: 1280, height: 720 })
+  );
+  assert.match(
+    bare.container.textContent || "",
+    /video/i,
+    "a video with no frame yet still promises in words, exactly as before"
+  );
+  await bare.unmount();
+});
+
+await check("an old video heals its placeholder on first decoded frame — once, and only when bare", async () => {
+  installPixelCanvas(dom.window, "data:image/jpeg;base64,HEALFRAME");
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { healed: true } }));
+
+  const bare = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/old1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      heal: true,
+    })
+  );
+  const video = bare.container.querySelector("video");
+  assert.ok(video, "the stage holds its video");
+  give(video, { videoWidth: 1280, videoHeight: 720 });
+  await dom.act(async () => {
+    video.dispatchEvent(new dom.window.Event("loadeddata", { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  const posts = dom.calls.filter((c) => String(c.url).includes("/api/media/placeholder"));
+  assert.equal(posts.length, 1, `first decoded frame on a bare stage must heal the ledger (saw ${posts.length})`);
+  const body = JSON.parse(posts[0].init?.body || "{}");
+  assert.equal(body.url, "/api/media/old1", "the heal names the asset it feeds");
+  assert.ok(String(body.lqip).includes("HEALFRAME"), "and carries the measured frame, not a rumour of it");
+
+  await dom.act(async () => {
+    video.dispatchEvent(new dom.window.Event("loadeddata", { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(
+    dom.calls.filter((c) => String(c.url).includes("/api/media/placeholder")).length,
+    1,
+    "a second frame on the same stage adds nothing: once is a heal, twice is a loop"
+  );
+  await bare.unmount();
+
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { healed: true } }));
+  const clothed = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/new1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      lqip: "data:image/jpeg;base64,AAAA",
+      heal: true,
+    })
+  );
+  const v2 = clothed.container.querySelector("video");
+  give(v2, { videoWidth: 1280, videoHeight: 720 });
+  await dom.act(async () => {
+    v2.dispatchEvent(new dom.window.Event("loadeddata", { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(
+    dom.calls.filter((c) => String(c.url).includes("/api/media/placeholder")).length,
+    0,
+    "a stage already wearing its frame has nothing to heal — viewers never write"
+  );
+  await clothed.unmount();
+});
+
+await check("the heal endpoint is owner-guarded and fills only empties", async () => {
+  const src = readFileSync(new URL("../src/app/api/media/placeholder/route.ts", import.meta.url), "utf8");
+  assert.match(src, /getCurrentUser/, "a heal is a write: it needs a session");
+  assert.match(src, /401/, "and refuses the anonymous");
+  assert.match(src, /uploader_id/, "the asset's uploader is fetched, not assumed");
+  assert.match(src, /403/, "and a stranger's heal is refused — kindness, not rewrite");
+  for (const table of ["media_assets", "posts", "post_media", "messages"]) {
+    assert.ok(
+      new RegExp(`UPDATE ${table}[\\s\\S]{0,220}?lqip = ''`).test(src),
+      `UPDATE ${table} must fill ONLY empty placeholders — overwriting a measured frame would rewrite history`
+    );
+  }
+  assert.match(src, /stories/, "and stories, the last copy of the placeholder");
+});
+
+await check("the upload chain carries a video's geometry: mime never gates it", async () => {
+  const upload = readFileSync(new URL("../src/app/api/media/upload/route.ts", import.meta.url), "utf8");
+  assert.match(
+    upload,
+    /saveUploadedMedia\(user\.id, file, purpose, \{ w, h, bg, lqip \}\)/,
+    "the door stores whatever the phone measured, for any mime"
+  );
+  const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  const at = app.indexOf("void readMediaGeometry(item.url");
+  assert.ok(at > 0, "the composer still measures every staged pick");
+  const slice = app.slice(at, at + 700);
+  assert.match(slice, /bg: d\.bg, lqip: d\.lqip/, "and patches colour+blur onto the staged item itself");
+  const patchLine = slice.slice(0, slice.indexOf("bg: d.bg, lqip: d.lqip"));
+  assert.ok(
+    !/kindOfMime\([^)]*\)\s*===\s*"image"/.test(patchLine),
+    "with no image gate ahead of the patch: a video's measurement must reach the ledger too"
+  );
+});
+
+await check("the feed card asks its own posts to heal", async () => {
+  const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  const at = app.indexOf("<PostMedia\n              url={post.media_url}");
+  assert.ok(at > 0, "the feed card is where the grey slab was reported");
+  const slice = app.slice(at, at + 500);
+  assert.match(
+    slice,
+    /heal=\{me\?\.id === post\.author_id\}/,
+    "only the author's own device heals their old posts — a viewer's radio is not a migration tool"
+  );
+});
+
+console.log(
+  failed
+    ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`
+    : `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT VERIFIED`
+);
+process.exit(failed ? 1 : 0);

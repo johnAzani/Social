@@ -199,6 +199,16 @@ jobs:
       - name: Pick probe suite
         run: npm run test:pick-probe
 
+      # "This video is not loading instantly fast." A photo's first paint is a
+      # preview OF the photo (24px blur-up measured at pick time); a video's was
+      # a grey slab until its bytes arrived over the radio. Videos are now
+      # measured the same way - the measurement SEEKS a frame - and posts that
+      # predate it heal their placeholder from the owner's device on first
+      # decoded frame. Playback stays tap-to-play: instant to see, not instant
+      # to spend somebody's data.
+      - name: Video instant suite
+        run: npm run test:video-instant
+
       # The report that ended four rounds of browser-side theory: "I am trying
       # from the Android apk." A WebView shell ferries file picks through
       # onShowFileChooser, and its multi-select paths are where silence lives -
