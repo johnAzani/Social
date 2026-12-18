@@ -3425,3 +3425,59 @@ ones against a stopped port and a wiped database. `test:preview-decode` needed o
 anchor moved (`readMediaGeometry(stagedUrl` → `readMediaGeometry(item.url`): the
 measurement now keys off the staged url rather than the `File`, because identity
 is exactly what the compression swap changes.
+
+## The pick that answered with silence (December 2026)
+
+*"It still did not work. I have clicked to select the photo but no preview."* The
+screenshot settled it: the Create Post sheet open, textarea empty, icon row
+intact — and **no preview row, no rose alert, no toast**. Every failure fixed in
+the two previous rounds leaves words on that sheet. A photo the browser cannot
+decode prints a sentence (r199). A wrong-kind or over-cap pick prints the rose
+alert. A full carousel prints a toast. A stall in compression can no longer hide
+the photo at all, because r200 stages the original bytes before any canvas. A
+stale tab reloads itself on returning to the foreground, so the phone was almost
+certainly running the fixed bundle.
+
+By elimination, the pick never reached staging, and the app's answer was nothing.
+Three ways that happens on a phone, all of which ended in a bare `return`:
+
+```ts
+const picked = Array.from(e.target.files || []);
+e.target.value = "";
+if (!picked.length) return;          // ← the picker handed back nothing
+```
+
+A system picker that hands back an **empty FileList** — a permission prompt
+dismissed, a cloud-only photo that never finished downloading, a `content://`
+URI the WebView could not read. A picker that fires **neither `change` nor
+`cancel`** — the renderer process dying mid-choose on a low-memory device, which
+is what 27% battery and 4G looks like from the inside. And a File whose `type` is
+the empty string, which several Android providers return and the family check
+read as "not an image". Plus the same disease one frame deeper: a **throw inside
+an async event handler is a rejected promise nobody reads**.
+
+So the pick path now speaks at every seam, in `src/lib/pick-speech.ts`:
+`sniffMime` reads a typeless File by its name (a declared MIME always wins; an
+unknown name stays unknown rather than becoming `image/*` one step quieter), and
+the empty, the un-answered and the thrown pick each get a sentence that names the
+next tap. The un-answered one is detected on return to the foreground — `focus`
+and `visibilitychange` — after a 1.5s grace, because scolding a person mid-choose
+would be a lie with a rose border; Chrome's `cancel` event marks a deliberate
+back-out, which stays quiet. A typeless File is wrapped once, at staging, in a
+`File` carrying the sniffed MIME, so the preview kind, the geometry and the
+multipart part the server gates on all agree with the first read. Chat's picker
+got the same voice.
+
+The sentences land in the sheet's **persistent rose alert**, not a toast: a toast
+evaporates in four seconds, and the diagnosis has to survive long enough to be
+photographed and sent back. That is the point of the whole round — the next
+screenshot carries the answer in it.
+
+`tests/pick-speech.mjs` — 12 checks, **0/12 RED**. Two pins of my own were wrong
+on first run (an index comparison that could never hold, and an alert-position
+check pointed at the wrong end of the file) and one edit of mine shipped a `try`
+with no `{`; `tsc` caught what the regexes could not, which is the argument for
+keeping both.
+
+58 suites green on a production `next start`: 53 live, then the five port-free
+ones against a stopped port and a wiped database.

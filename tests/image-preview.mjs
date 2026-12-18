@@ -333,8 +333,14 @@ const attach = slice(chatSource, "const handleAttach = async (", "\n  const clea
 const send = slice(chatSource, "const submitDraft = async (", "\n  const handleAttach");
 
 await check("the photo is staged from the bytes the phone already holds, before any canvas", async () => {
-  const createUrl = pick.indexOf("URL.createObjectURL(rawFile)");
-  assert.ok(createUrl >= 0, "the original bytes must be the ones staged");
+  // The staged bytes are the pick's own: either the File the picker returned, or
+  // a zero-copy wrapper of it carrying a MIME sniffed from the name. Never an
+  // encode — the canvas runs after the flush below.
+  const norm = pick.indexOf("const file = rawFile.type ? rawFile : new File([rawFile]");
+  assert.ok(norm >= 0, "staged bytes are the pick's own, at most re-labelled with a sniffed MIME");
+  const createUrl = pick.indexOf("URL.createObjectURL(file)");
+  assert.ok(createUrl >= 0, "the pick's bytes are the ones staged");
+  assert.ok(norm < createUrl, "labelled before staging, not after");
   const flush = pick.indexOf("setComposerMediaList((cur) => [...cur, ...staged])");
   assert.ok(flush >= 0, "the staged list must be flushed to state");
   const compress = pick.indexOf("compressImageFile(");
@@ -355,8 +361,11 @@ await check("nothing in the staging loop awaits a decoder any more", async () =>
 });
 
 await check("chat's strip shows the attachment before the canvas finishes", async () => {
-  const createUrl = attach.indexOf("URL.createObjectURL(raw)");
-  assert.ok(createUrl >= 0, "chat must stage the original bytes too");
+  const norm = attach.indexOf("const file = raw.type ? raw : new File([raw]");
+  assert.ok(norm >= 0, "chat stages the pick's own bytes too");
+  const createUrl = attach.indexOf("URL.createObjectURL(file)");
+  assert.ok(createUrl >= 0, "and stages them, not an encode");
+  assert.ok(norm < createUrl, "labelled before staging, not after");
   const flush = attach.indexOf("setPendingMedia((prev) => [...prev, ...staged])");
   assert.ok(flush >= 0, "and flush the strip");
   const compress = attach.indexOf("compressImageFile(");
