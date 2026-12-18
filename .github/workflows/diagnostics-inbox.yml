@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/diagnostics-inbox.yml"
 
 permissions:
   issues: write
@@ -24,7 +29,7 @@ jobs:
     steps:
       - name: Lift device autopsies into the inbox issue
         env:
-          GH_TOKEN: ${ github.token }
+          GH_TOKEN: ${{ github.token }}
           DIAG_KEY: cfb4286e7aa95b8aafe2152a86a874241e138c563ddbf2552138902ac1f43b5c
         run: |
           set -e

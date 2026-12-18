@@ -58,6 +58,7 @@ const check = async (label, fn) => {
 };
 
 const dom = await createDom();
+globalThis.window = dom.window;
 const React = (await import("react")).default;
 
 // Canvas pixels for suites that check DECISIONS, not pixels: a flat mid-grey
@@ -468,6 +469,135 @@ await check("the video probe exists: the instrument that ends the guessing", asy
   assert.match(src, /elementFromPoint/, "and a tap audit: whatever receives the finger at the stage's centre has nowhere to hide");
   const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
   assert.match(app, /data-probe-door/, "the composer foot carries a permanent door: the shell has no address bar");
+});
+
+// ── The feed plays like the big apps ───────────────────────────────────────
+// "Why is this the way other big social media app do it" — because they never
+// ask for a tap: a video that enters the view starts muted (muted playback
+// needs no permission anywhere Chrome runs), scrolls away pauses, and the
+// sound is one tap on a speaker. Data saver keeps its own promise: Manual
+// Play means manual.
+const installIO = () => {
+  const cbs = [];
+  class IO {
+    constructor(cb) {
+      cbs.push(cb);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  dom.window.IntersectionObserver = IO;
+  return cbs;
+};
+const fireIO = (cbs, target, ratio) => {
+  for (const cb of cbs) cb([{ isIntersecting: ratio > 0, intersectionRatio: ratio, target }]);
+};
+
+await check("a video that enters the view starts muted, no tap asked", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const plays = [];
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays.push({ muted: this.muted });
+    Object.defineProperty(this, "paused", { configurable: true, value: false });
+    return Promise.resolve();
+  };
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, { url: "/api/media/av1", mime: "video/mp4", width: 1280, height: 720 })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.act(async () => {
+      fireIO(cbs, stage, 1);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    assert.equal(plays.length, 1, `entering the view must start playback by itself (saw ${plays.length})`);
+    assert.equal(plays[0].muted, true, "muted: the one flavour of playback no WebView may refuse");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("scrolling past pauses it: the feed never spends radio behind your back", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origPause = dom.window.HTMLMediaElement.prototype.pause;
+  let pauses = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    Object.defineProperty(this, "paused", { configurable: true, value: false });
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function () {
+    pauses++;
+    Object.defineProperty(this, "paused", { configurable: true, value: true });
+  };
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, { url: "/api/media/av2", mime: "video/mp4", width: 1280, height: 720 })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.act(async () => {
+      fireIO(cbs, stage, 1);
+      await new Promise((r) => setTimeout(r, 30));
+      fireIO(cbs, stage, 0);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    assert.ok(pauses >= 1, "leaving the view must pause what entering started");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    dom.window.HTMLMediaElement.prototype.pause = origPause;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("data saver keeps its Manual Play promise: seen, never auto-started", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  let plays = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays++;
+    return Promise.resolve();
+  };
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/av3",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        dataSaver: true,
+      })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.act(async () => {
+      fireIO(cbs, stage, 1);
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    assert.equal(plays, 0, "Manual Play is a promise the setting makes in words; autoplay must honour it");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("the sound is one tap away: the speaker glyph unmutes without pausing", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, { url: "/api/media/av4", mime: "video/mp4", width: 1280, height: 720 })
+  );
+  const v = view.container.querySelector("video");
+  const sound = view.container.querySelector("[data-media-sound]");
+  assert.ok(sound, "a muted feed video must wear its speaker: silence you cannot lift is the old disease");
+  assert.equal(v.muted, true, "the feed starts silent, like every big feed");
+  await dom.tap(sound);
+  assert.equal(v.muted, false, "one tap on the speaker lifts the silence");
+  await dom.tap(sound);
+  assert.equal(v.muted, true, "and one tap returns it");
+  await view.unmount();
 });
 
 console.log(
