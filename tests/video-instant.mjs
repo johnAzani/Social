@@ -383,6 +383,25 @@ await check("a video the radio cannot deliver says so on the stage, and offers a
   await view.unmount();
 });
 
+await check("the video probe exists: the instrument that ends the guessing", async () => {
+  // "The video on post is still not playing" — after Range, after speech, the
+  // remaining suspects all live outside this sandbox (CDN edge cache, the
+  // Workers runtime's ranged read, the WebView's media pipeline). Four rounds
+  // of reasoned fixes without device confirmation were rejected as a method;
+  // the probe page is the instrument that writes the device's own testimony to
+  // the screen, for one screenshot to carry home.
+  const src = readFileSync(new URL("../src/app/diagnostics/video/page.tsx", import.meta.url), "utf8");
+  assert.match(src, /data-probe-run/, "one tap starts it — the person's whole effort");
+  assert.match(src, /data-probe-log/, "and every answer lands as persistent words, not a toast");
+  assert.match(src, /bytes=-64/, "the tail range — the metadata atom's usual address — must be asked");
+  assert.match(src, /cb=/, "and a cache-buster must separate the edge's memory from the origin's truth");
+  assert.match(
+    src,
+    /loadedmetadata[\s\S]{0,600}error/,
+    "the element's own events, with readyState and networkState, are the testimony"
+  );
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

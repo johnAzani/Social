@@ -3806,3 +3806,26 @@ speech check and went RED at "a video the device cannot fetch must say so in
 persistent words". GREEN: 6/6 and 11/11. Battery 61/61 — 48 live against a
 seeded production next start, 13 against a stopped port and wiped database.
 tsc clean. docs/DEVICE-KNOWLEDGE.md gains §9.
+
+## r211 — the video probe: the instrument that ends the guessing
+
+*"The video on post is still not playing."* Thirty-two minutes old, blur still
+on, no rose words — so the element was not erroring, it was still never
+receiving metadata, on a server that now speaks Range. Every suspect left
+lives outside this sandbox: the CDN edge's year-long immutable cache, the
+Workers runtime's ranged R2 read, the WebView's media pipeline. The service
+worker was cleared first — it skips `/api/` entirely, so it is not the
+middleman. Four rounds of reasoned fixes without device confirmation were
+rejected as a method; the picker war ended when an instrument wrote its
+evidence to the screen and one screenshot carried it home.
+
+So `/diagnostics/video` now does exactly that for video. One tap: it finds the
+newest video post in the reader's own feed and asks for it the ways the feed
+does — head range, tail (suffix) range, head range with a cache-buster — then
+runs two live `<video>` elements (plain and cache-busted) whose every event
+lands as a persistent stamped line with readyState and networkState. A
+screenshot of that page is the whole diagnosis: which hop lies, which hop
+stalls, which hop is silent. Pinned by tests/video-instant.mjs (12 checks now).
+
+Battery 61/61: 48 live against a seeded production next start (probe page
+serves 200), 13 against a stopped port and wiped database. tsc clean.
