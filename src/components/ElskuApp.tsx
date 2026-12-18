@@ -92,6 +92,7 @@ import type {
 } from "./types";
 import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
 import { emptyPickMessage, pickThrewMessage, silentPickMessage, sniffMime } from "@/lib/pick-speech";
+import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
@@ -3882,12 +3883,20 @@ function ElskuAppInner() {
     // and come back; five minutes is the longest a foreground tab can be
     // behind the times.
     const timer = setInterval(() => void check(), 5 * 60 * 1000);
+    // A check that failed on a dead radio is not a verdict. The moment the
+    // connection returns is the moment one becomes available, so ask again then
+    // instead of waiting for the next foreground event or five-minute tick.
+    const onOnline = () => {
+      void check();
+    };
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
     return () => {
       clearInterval(timer);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
 
@@ -9780,6 +9789,9 @@ function ElskuAppInner() {
         </div>
       </nav>
 
+      {/* A shell that admits when it is a copy: see OfflineCopyBanner. */}
+      <OfflineCopyBanner />
+
       {/* Create Post Modal */}
       {composerModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
@@ -10158,7 +10170,14 @@ function ElskuAppInner() {
                 {posting ? "Posting..." : "Post"}
               </button>
             </div>
-          </form>
+                      {/* Nine-point type at the foot of the sheet: the one place a
+                screenshot of a failure also carries the identity of the code that
+                failed. Deliberately quiet — it is for the report, not for the
+                person. */}
+            <div data-build-stamp className="select-none pt-1 text-center text-[9px] opacity-40">
+              build {BUILD_ID}
+            </div>
+</form>
         </div>
       )}
 

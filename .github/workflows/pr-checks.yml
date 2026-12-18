@@ -180,6 +180,16 @@ jobs:
       - name: Pick speech suite
         run: npm run test:pick-speech
 
+      # The third report arrived with the FIRST report's screenshot: same file,
+      # same 12:02:27 timestamp. Nothing on screen said which build the phone ran
+      # or whether the shell came from the network or from a cache written by an
+      # earlier visit - and the worker serving a navigation from cache on flaky 4G
+      # is exactly how a fixed app keeps looking broken. The sheet now carries its
+      # build id in nine-point type, and the worker posts a message when it answers
+      # from cache, held on screen by a banner with a Reload button.
+      - name: Stale shell suite
+        run: npm run test:stale-shell
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

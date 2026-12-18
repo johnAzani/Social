@@ -167,7 +167,16 @@ check("a tab older than the deploy reloads itself instead of running old code", 
   assert.match(appSource, /event\.persisted\) void check\(\)/, "a bfcache restore must re-check the build");
   assert.match(appSource, /document\.visibilityState === "visible"\) void check\(\)/, "returning to the tab must re-check the build");
   assert.match(appSource, /setInterval\(\(\) => void check\(\), 5 \* 60 \* 1000\)/, "a foreground tab across a deploy must re-check on a timer");
-  assert.match(swSource, /elsku-offline-v13/, "the offline cache name must move on so old chunks are purged");
+  // The cache name is a version, and the version IS the mechanism: activate
+  // purges every cache that is not the current one, so a bumped name is what
+  // actually deletes last week's chunks from a phone. Pinning the literal name
+  // (as this line once did, at v13) cannot express "must move on" — it can only
+  // go stale and fail the next bump, which is exactly the failure this line
+  // produced. So: pin the shape, pin the purge, and pin a FLOOR that moves
+  // whenever the name moves.
+  const cacheVersion = Number((swSource.match(/elsku-offline-v(\d+)/) || [])[1] || 0);
+  assert.ok(cacheVersion >= 14, `the offline cache name must move on so old chunks are purged (saw v${cacheVersion})`);
+  assert.match(swSource, /keys\.filter\(\(k\) => k !== CACHE_NAME\)/, "activate must purge every cache but the current one");
 });
 
 check("the settings sheet shows a human-readable staleness verdict", () => {

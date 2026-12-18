@@ -3481,3 +3481,43 @@ keeping both.
 
 58 suites green on a production `next start`: 53 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## A screenshot that cannot testify, and a shell that now identifies itself (December 2026)
+
+*"It still did not work no preview for images on mobile device."* The attachment
+was byte-identical to the previous report's: same filename, same 12:02:27
+timestamp, same 27% battery. A photograph taken before a deploy cannot testify
+about it — and that is not the person's fault, it is the app's. Nothing on the
+screen said WHICH build the phone was running, or whether the shell had come
+from the network or from a cache written by an earlier visit.
+
+Two gaps let "I fixed it" and "it still did not work" coexist honestly:
+
+1. **No build identity anywhere a screenshot will catch it.** The build id exists
+   (Settings, `/api/build`) but nobody photographs Settings. So a report can never
+   say which code ran, and diagnosing a device I cannot see becomes guesswork.
+2. **The service worker serves the shell from cache when the network fetch fails**
+   — correct offline-first behaviour — and says nothing. On flaky 4G that is a
+   phone running last week's bundle while believing it is live, and every fix is
+   invisible to it until some later navigation happens to reach the network.
+
+So the Create Post sheet now carries `build <id>` in nine-point type at its foot —
+quiet, for the report rather than the person — and the worker POSTS
+`elsku-served-from-cache` to every window when it answers a navigation from
+cache. `OfflineCopyBanner` holds that message on screen with a Reload button:
+"you are looking at an older copy" is exactly the sentence this app owes someone
+whose photo "still" will not preview. The stale-tab check, which used to skip
+entirely when its fetch threw, also re-asks on the `online` event, because a check
+that failed on a dead radio is not a verdict. `CACHE_NAME` moved v13 → v14 so
+every client installs the new worker and purges the old caches on its next
+navigation.
+
+`tests/stale-shell.mjs` — 5 checks, **0/5 RED**. One shipped pin objected, and it
+was right to: `test:profile` had pinned the literal string `elsku-offline-v13`
+under the comment "the cache name must move on". A literal cannot express "move
+on"; it can only go stale and fail the next bump, which is precisely what it did.
+It now pins the mechanism instead — a versioned name, a floor that moves with it,
+and `activate` purging every cache but the current one.
+
+59 suites green on a production `next start`: 54 live, then the five port-free
+ones against a stopped port and a wiped database.
