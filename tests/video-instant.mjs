@@ -383,6 +383,35 @@ await check("a video the radio cannot deliver says so on the stage, and offers a
   await view.unmount();
 });
 
+await check("a stage silent too long speaks, and hands over the probe", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/s1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      stallMs: 40,
+    })
+  );
+  assert.ok(
+    !view.container.querySelector("[data-media-stall]"),
+    "nothing accuses the radio before the window passes"
+  );
+  await dom.act(async () => {
+    await new Promise((r) => setTimeout(r, 90));
+  });
+  const stall = view.container.querySelector("[data-media-stall]");
+  assert.ok(
+    stall,
+    "twenty seconds of blur with nothing to tap is silence — the stage must say still loading"
+  );
+  assert.ok(
+    stall.querySelector("a[href='/diagnostics/video']"),
+    "and in a WebView shell with no address bar, the probe link is the only door to the instrument"
+  );
+  await view.unmount();
+});
+
 await check("the video probe exists: the instrument that ends the guessing", async () => {
   // "The video on post is still not playing" — after Range, after speech, the
   // remaining suspects all live outside this sandbox (CDN edge cache, the

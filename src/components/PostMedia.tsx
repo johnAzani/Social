@@ -163,6 +163,15 @@ function measureCanvas(source: CanvasImageSource, w: number, h: number): { bg: s
 export const VIDEO_FRAME_TIMEOUT_MS = 8000;
 
 /**
+ * How long a feed stage may sit without metadata before it says so. A stall
+ * that is not (yet) an error is still silence: twenty seconds of blur with
+ * nothing to tap reads as a broken app, and in a WebView shell with no address
+ * bar the person has no way to reach the instrument that would tell us which
+ * hop is lying. The stall line speaks, and hands over the probe.
+ */
+export const VIDEO_STALL_MS = 20000;
+
+/**
  * The frame a video should show its face with: the MIDDLE of the clip.
  *
  * Starting frames are where intros live — logo cards, title slabs, black
@@ -250,6 +259,7 @@ export function PostMedia({
   videoFrame = null,
   audioFrame = null,
   heal = false,
+  stallMs = VIDEO_STALL_MS,
 }: {
   url: string;
   mime: string;
@@ -299,6 +309,8 @@ export function PostMedia({
    * stage — a heal is a kindness, not a rewrite.
    */
   heal?: boolean;
+  /** How long the stage sits silent before the stall line speaks. Tests shorten it. */
+  stallMs?: number;
 }) {
   const [loaded, setLoaded] = useState(false);
   // A thumbnail that cannot decode must step down quietly, not sit there
@@ -309,6 +321,7 @@ export function PostMedia({
   // tap is the exact disease this app has spent six rounds curing.
   const [videoFailed, setVideoFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [stalled, setStalled] = useState(false);
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
@@ -319,6 +332,19 @@ export function PostMedia({
   const isImage = mime.startsWith("image/");
   const isVideo = mime.startsWith("video/");
   const isAudio = mime.startsWith("audio/");
+
+  // A stall that is not (yet) an error is still silence: twenty seconds of blur
+  // with nothing to tap reads as a broken app, and in a WebView shell with no
+  // address bar the person has no other door to the instrument that would tell
+  // us which hop is lying. The line speaks, and hands over the probe.
+  React.useEffect(() => {
+    if (!isVideo || loaded || videoFailed) {
+      setStalled(false);
+      return;
+    }
+    const t = setTimeout(() => setStalled(true), stallMs);
+    return () => clearTimeout(t);
+  }, [isVideo, loaded, videoFailed, stallMs]);
 
   if (isAudio) {
     return <>{audioFrame ?? <audio src={url} controls className="w-full h-9" />}</>;
@@ -466,6 +492,17 @@ export function PostMedia({
             >
               Try again
             </button>
+          </div>
+        )}
+        {stalled && (
+          <div
+            data-media-stall
+            className="absolute inset-x-2 bottom-2 flex items-center justify-center gap-2 rounded-full bg-zinc-950/85 px-3 py-1.5 text-[11px] text-zinc-300"
+          >
+            <span>Still loading…</span>
+            <a href="/diagnostics/video" className="font-semibold text-emerald-300 underline">
+              Run the video probe
+            </a>
           </div>
         )}
         {isImage ? (
