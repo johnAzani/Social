@@ -383,6 +383,33 @@ await check("a video the radio cannot deliver says so on the stage, and offers a
   await view.unmount();
 });
 
+await check("data saver starves the megabytes, never the metadata", async () => {
+  // The probe's testimony: server 206s in ~400ms, edge identical, and a bare
+  // element on the very phone READY in 47ms — while the feed's box sat blind
+  // for thirty-two minutes. The one flag the probe element did not carry was
+  // dataSaver, which set preload="none" and forbade the stage even the
+  // kilobytes of metadata that buy the frame, the duration and the visible
+  // controls. "Manual play" was always guaranteed by tap-to-play; blindness
+  // was never part of the promise.
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/ds1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      dataSaver: true,
+    })
+  );
+  const v = view.container.querySelector("video");
+  assert.ok(v, "the stage holds its video");
+  assert.equal(
+    v.getAttribute("preload"),
+    "metadata",
+    "a data-saver phone sat a blur for thirty-two minutes because the stage was forbidden the metadata; the megabytes still wait for the tap"
+  );
+  await view.unmount();
+});
+
 await check("a stage silent too long speaks, and hands over the probe", async () => {
   const view = await dom.mount(
     React.createElement(PostMedia, {

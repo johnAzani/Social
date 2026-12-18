@@ -266,6 +266,14 @@ export function PostMedia({
   alt?: string;
   width?: number;
   height?: number;
+  /**
+   * Kept in the signature because callers pass it, and because the megabytes
+   * still honour it elsewhere (upload compression). It no longer gates the
+   * video's preload: metadata is kilobytes that buy the frame, the duration
+   * and visible controls; "manual play" is guaranteed by tap-to-play, not by
+   * starving the stage. A data-saver phone sat a blind blur for thirty-two
+   * minutes while the probe's unstarved element readied in 47ms.
+   */
   dataSaver?: boolean;
   /**
    * The photo's own dominant colour, measured at upload and stored on the
@@ -387,7 +395,13 @@ export function PostMedia({
     src: url,
     controls: true,
     playsInline: true,
-    preload: dataSaver ? "none" : "metadata",
+    // Always metadata, even in data saver. The metadata is a few kilobytes
+    // that buy the frame, the duration, the loaded flag and — decisively —
+    // VISIBLE controls; the megabytes still wait for the person's tap, which
+    // is what "manual play" always meant. A data-saver phone sat a blur for
+    // thirty-two minutes with invisible controls while the probe's unstarved
+    // element readied in 47ms: starvation was never part of the promise.
+    preload: "metadata",
     onLoadedMetadata: (e) => {
       setLoaded(true);
       // Park the paused still on the clip's face, not its title page: the
