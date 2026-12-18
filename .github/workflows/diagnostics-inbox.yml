@@ -66,8 +66,9 @@ jobs:
           }
           trap fail ERR
           fetch_host() {
-            code=$(curl -s -o /tmp/diag.json -w '%{http_code}' --max-time 30 "$1" || echo 000)
-            CODES="$CODES $1=$code"
+            code=$(curl -s -o /tmp/diag.json -w '%{http_code}' --max-time 30 "$1") || ec=$?
+            CODES="$CODES $1=${code:-000}/exit${ec:-0}"
+            ec=0
             if [ "$code" = "200" ] && [ "$(head -c 1 /tmp/diag.json || true)" = "{" ]; then
               return 0
             fi
@@ -79,7 +80,20 @@ jobs:
             body=$(cat /tmp/diag.json)
           elif fetch_host "https://kora-social.tagme-int.workers.dev/api/diagnostics/video-report?key=$DIAG_KEY"; then
             body=$(cat /tmp/diag.json)
+          elif fetch_host "https://kora.social/api/diagnostics/video-report?key=$DIAG_KEY"; then
+            body=$(cat /tmp/diag.json)
           else
+            # Every host refused at some layer. Say WHICH layer, on a
+            # key-less path: DNS (6), connection (7), TLS (35/60), or a status.
+            stage="probe"
+            {
+              for h in elsku.com kora-social.tagme-int.workers.dev kora.social; do
+                c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$h/api/health") || e=$?
+                echo "$h=${c:-000}/exit${e:-0}"
+                e=0
+              done
+            } > /tmp/probe.txt || true
+            note "probe $(tr '\n' ' ' < /tmp/probe.txt 2>/dev/null)"
             body='{"reports":[]}'
           fi
           stage="count"
