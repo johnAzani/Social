@@ -26,6 +26,7 @@ export function AttachmentPreview({
   size,
   onRemove,
   busy = false,
+  compact = false,
 }: {
   /** Where the bytes come from: an object URL before upload, an asset URL after. */
   url: string;
@@ -35,9 +36,42 @@ export function AttachmentPreview({
   onRemove: () => void;
   /** True while a commit (Post / Send) is uploading this very file. */
   busy?: boolean;
+  /** Tile form for a carousel strip: seven full cards would be a scroll of doom. */
+  compact?: boolean;
 }) {
   const kind = kindOfMime(mime);
   const noun = kindNoun(kind);
+  if (compact) {
+    return (
+      <div
+        data-attach-preview
+        data-attach-kind={kind}
+        aria-busy={busy ? "true" : "false"}
+        className="relative w-full h-full rounded-xl overflow-hidden bg-black/40 border border-zinc-700"
+      >
+        {kind === "image" ? (
+          <img src={url} alt={name} className="w-full h-full object-cover" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-[10px] font-bold uppercase tracking-wide text-zinc-300">
+            {noun}
+          </div>
+        )}
+        {busy && (
+          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${name}`}
+          className="absolute top-1 right-1 p-1 rounded-full bg-black/70 text-rose-300 hover:text-rose-200"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
   // Bounded stage, whole file visible: object-contain on a capped height, the
   // same rule the photo viewer learned — a preview that crops is a preview
   // that can hide the mistake you were checking for.

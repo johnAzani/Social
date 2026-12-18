@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { computeFeedScore } from "@/lib/ranking";
 import { kickFlagPurge } from "@/lib/moderation-flags";
 import { kickReachRefresh } from "@/lib/feed-reach";
+import { attachMediaLists } from "@/lib/post-media";
 
 /**
  * How long your newest post is guaranteed the top of your own feed.
@@ -1144,7 +1145,7 @@ export async function GET(req: Request) {
     const trendingTopics = chosen;
 
     return NextResponse.json({
-      posts: enriched,
+      posts: await attachMediaLists(db, enriched as Array<Record<string, unknown> & { id: string }>),
       trendingTopics,
       cursor: cursorFor(enriched),
       // `has_more` is exact: the query asked for one page, so a full page means
@@ -1336,7 +1337,7 @@ export async function GET(req: Request) {
   }
 
   return NextResponse.json({
-    posts: enriched,
+    posts: await attachMediaLists(db, enriched as Array<Record<string, unknown> & { id: string }>),
     cursor: mainCursor,
     has_more: mainHasMore,
     meta: { detectedCountry, activeCountry, range },

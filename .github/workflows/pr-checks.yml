@@ -356,6 +356,14 @@ jobs:
       - name: Offline outbox suite
         run: npm run test:offline-outbox
 
+      # Carousel posts (up to seven slides) and the tap-to-open full photo
+      # viewer: ordered slides in a second ledger table, the legacy media
+      # column keeping the first slide, the bouncer rules (seven, photos-only,
+      # Shorts stay single), the cascade knowing the new table, and the thumb
+      # path from feed tap to swipeable viewer.
+      - name: Carousel and photo viewer suite
+        run: npm run test:carousel-viewer
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 

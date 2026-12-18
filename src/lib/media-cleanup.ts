@@ -75,6 +75,7 @@ async function isReferenced(
   const row = await db.get<{ one: number }>(
     `SELECT
        EXISTS(SELECT 1 FROM posts WHERE media_url = ?)
+       OR EXISTS(SELECT 1 FROM post_media WHERE media_url = ?)
        OR EXISTS(SELECT 1 FROM stories WHERE media_url = ? AND expires_at > ?)
        OR EXISTS(SELECT 1 FROM messages WHERE media_url = ? AND COALESCE(is_deleted, 0) = 0)
        OR EXISTS(SELECT 1 FROM users WHERE avatar_url = ? OR cover_url = ?)
@@ -82,6 +83,11 @@ async function isReferenced(
        OR EXISTS(SELECT 1 FROM ad_creatives WHERE creative_url = ?)
        OR EXISTS(SELECT 1 FROM store_products WHERE file_media_id = ?)
      AS one`,
+    // One bind per placeholder, IN PLACEHOLDER ORDER: posts, post_media,
+    // stories(url, now), messages, users(avatar, cover), ad_campaigns,
+    // ad_creatives, store_products. Drift here once threw "wrong number of
+    // bindings" per probe and every deletion silently kept its bytes.
+    url,
     url,
     url,
     now,

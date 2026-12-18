@@ -175,7 +175,10 @@ await check("posting uploads the preview first, then publishes", () => {
   const post = submit.indexOf("/api/posts");
   assert.ok(up !== -1, "handleCreatePost must upload the staged file");
   assert.ok(post !== -1 && up < post, "the upload must precede the publish");
-  assert.match(submit, /composerMedia\.file|composerMedia\?\.file/, "only a still-local preview needs uploading");
+  // A post became a carousel: the commit uploads EVERY still-local slide, in
+  // order, before the publish — a carousel whose third photo failed would
+  // otherwise publish as a two-photo lie.
+  assert.match(submit, /item\.file/, "only still-local slides need uploading");
 });
 
 await check("a refused upload is said inside the sheet and keeps the draft", () => {

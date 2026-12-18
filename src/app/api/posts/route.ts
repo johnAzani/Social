@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { normalizeLqip } from "@/lib/lqip";
+import { MAX_CAROUSEL_SLIDES } from "@/lib/post-media";
 import { normalizeHexColor } from "@/lib/dominant-color";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: tooLongError(content.length) }, { status: 400 });
   }
   const postType = String(body.post_type || "text");
-  const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
+  let mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   let mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const mediaAlt = String(body.media_alt || "").trim().slice(0, 200);
   const communityId = body.community_id ? String(body.community_id) : null;
@@ -53,48 +54,97 @@ export async function POST(req: Request) {
   // Reserved media geometry: the post inherits its media's pixel dimensions
   // from the ASSET row (server-read), never from the request body — so every
   // feed can reserve the exact box before a byte arrives, and a client cannot
-  // lie its way into somebody else's layout.
+  // lie its way into somebody else's layout. A carousel reads every slide the
+  // same way: seven body URLs, seven asset rows, seven truths.
   let mediaWidth = 0;
   let mediaHeight = 0;
   let mediaBgColor = "";
   let mediaLqip = "";
-  const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
-  if (assetId) {
-    // …and the same row settles WHAT the media is, for the same reason. `post_type`
-    // decides which surface serves a post — the Shorts tab filters on
-    // ('short','video') — and until now it arrived from the request body with no
-    // cross-check, so a client could file a photograph as a Short and the Shorts
-    // feed would serve a video player with nothing to play. The asset's MIME was
-    // computed from the bytes at upload time; it is the only trustworthy witness
-    // here, so it is read alongside the geometry and it wins.
+  const familyOf = (mime: string) =>
+    mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : mime.startsWith("audio/") ? "audio" : "";
+  const bodyUrls = Array.isArray(body.media_urls)
+    ? body.media_urls.map((u: unknown) => String(u || "").trim().slice(0, 300)).filter(Boolean)
+    : [];
+  const mediaUrls = bodyUrls.length > 0 ? bodyUrls : mediaUrl ? [mediaUrl] : [];
+  if (mediaUrls.length > MAX_CAROUSEL_SLIDES) {
+    return NextResponse.json(
+      { error: `A post holds up to seven media files — ${mediaUrls.length} is too many.` },
+      { status: 400 }
+    );
+  }
+  type MediaItem = {
+    url: string;
+    mime: string;
+    family: string;
+    width: number;
+    height: number;
+    bg: string;
+    lqip: string;
+  };
+  const items: MediaItem[] = [];
+  for (const u of mediaUrls) {
+    const aid = /\/api\/media\/([\w-]+)$/.exec(u)?.[1];
+    if (!aid) {
+      // Not an asset URL (an external reference, say): nothing server-known to
+      // read, so the body's mime stands and geometry stays unreserved.
+      const mime = String(mediaMime || "").toLowerCase();
+      items.push({ url: u, mime, family: familyOf(mime), width: 0, height: 0, bg: "", lqip: "" });
+      continue;
+    }
+    // …and the same row settles WHAT the media is, for the same reason.
+    // `post_type` decides which surface serves a post — the Shorts tab filters
+    // on ('short','video') — and a client could file a photograph as a Short so
+    // the Shorts feed would serve a video player with nothing to play. The
+    // asset's MIME was computed from the bytes at upload time; it is the only
+    // trustworthy witness here, so it is read alongside the geometry and wins.
     const dims = await db.get<{
       width?: number;
       height?: number;
       bg_color?: string;
       lqip?: string;
       mime_type?: string;
-    }>("SELECT width, height, bg_color, lqip, mime_type FROM media_assets WHERE id = ?", assetId);
-    mediaWidth = Number(dims?.width || 0);
-    mediaHeight = Number(dims?.height || 0);
-    mediaBgColor = normalizeHexColor(dims?.bg_color);
-    mediaLqip = normalizeLqip(dims?.lqip);
+    }>("SELECT width, height, bg_color, lqip, mime_type FROM media_assets WHERE id = ?", aid);
     const assetMime = String(dims?.mime_type || "").toLowerCase();
-    if (assetMime) {
-      // The stored MIME is the truth; whatever the body claimed is discarded.
-      mediaMime = assetMime.slice(0, 80);
-      const assetFamily = assetMime.startsWith("image/")
-        ? "image"
-        : assetMime.startsWith("video/")
-          ? "video"
-          : assetMime.startsWith("audio/")
-            ? "audio"
-            : "";
-      // Only the three media types are policed. A poll or a text post carrying an
-      // attachment is long-standing publishing behaviour — polls have shipped
-      // with video attached — and rejecting that would break authors who did
-      // nothing wrong. The cases refused here are the ones where the post would
-      // render BROKEN on the surface it claims: a photo filed as a Short, a video
-      // filed as a photo post, audio filed as either.
+    items.push({
+      url: u,
+      mime: assetMime || String(mediaMime || "").toLowerCase(),
+      family: familyOf(assetMime),
+      width: Number(dims?.width || 0),
+      height: Number(dims?.height || 0),
+      bg: normalizeHexColor(dims?.bg_color),
+      lqip: normalizeLqip(dims?.lqip),
+    });
+  }
+  if (items.length > 0) {
+    // Only the three media types are policed. A poll or a text post carrying an
+    // attachment is long-standing publishing behaviour — polls have shipped
+    // with video attached — and rejecting that would break authors who did
+    // nothing wrong. The cases refused here are the ones where the post would
+    // render BROKEN on the surface it claims: a photo filed as a Short, a video
+    // filed as a photo post, audio filed as either.
+    if (items.length > 1) {
+      // A carousel is a row of photos. A Short is ONE video and a voice post is
+      // ONE audio: those surfaces play a single stream, so a multi-slide version
+      // of them would be a promise the player cannot keep.
+      if (finalType === "short" || finalType === "video" || finalType === "voice") {
+        return NextResponse.json(
+          {
+            error:
+              finalType === "voice"
+                ? "A voice post is one audio file, not a carousel."
+                : "A Short is one video, not a carousel.",
+          },
+          { status: 400 }
+        );
+      }
+      if (items.some((i) => i.family !== "image")) {
+        return NextResponse.json(
+          { error: "Carousels hold photos — post a video on its own as a Short." },
+          { status: 400 }
+        );
+      }
+    } else {
+      const assetFamily = items[0].family;
       const wantedFamily =
         finalType === "image" ? "image" : finalType === "short" || finalType === "video" ? "video" : finalType === "voice" ? "audio" : "";
       if (wantedFamily && assetFamily && wantedFamily !== assetFamily) {
@@ -111,9 +161,18 @@ export async function POST(req: Request) {
         );
       }
     }
+    // The stored MIME is the truth; whatever the body claimed is discarded —
+    // and the first slide becomes the legacy column, so every reader that
+    // predates carousels sees exactly what it saw before them.
+    mediaMime = items[0].mime.slice(0, 80);
+    mediaUrl = items[0].url;
+    mediaWidth = items[0].width;
+    mediaHeight = items[0].height;
+    mediaBgColor = items[0].bg;
+    mediaLqip = items[0].lqip;
   }
 
-  await db.run(
+    await db.run(
     `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
@@ -132,6 +191,24 @@ export async function POST(req: Request) {
     now,
     now
   );
+
+  // The slides, in the author's order. posts.media_url already carries the
+  // first one for every legacy reader; this table is what makes it a carousel.
+  for (let i = 0; i < items.length; i++) {
+    await db.run(
+      `INSERT INTO post_media (id, post_id, position, media_url, mime, width, height, bg_color, lqip)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      newId("pmd"),
+      id,
+      i,
+      items[i].url,
+      items[i].mime,
+      items[i].width,
+      items[i].height,
+      items[i].bg,
+      items[i].lqip
+    );
+  }
 
   if (pollOptions.length >= 2) {
     const pollId = newId("pol");

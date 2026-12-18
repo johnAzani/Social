@@ -162,6 +162,7 @@ export function PostMedia({
   fallbackRatio,
   stageClassName,
   imageAddon = null,
+  onOpen,
   videoFrame = null,
   audioFrame = null,
 }: {
@@ -194,6 +195,12 @@ export function PostMedia({
   stageClassName?: string;
   /** Rendered after the stage for images (e.g. the in-feed banner slot). */
   imageAddon?: React.ReactNode;
+  /**
+   * A photo is not a wall: tapping it must open the whole image. When provided
+   * for an image, the stage becomes a button — keyboard included, because a
+   * tap-only photo is a tap-only promise.
+   */
+  onOpen?: () => void;
   /** Ads wrap the video element; pass a frame that receives the video props. */
   videoFrame?: ((props: VideoStageProps) => React.ReactNode) | null;
   /** Audio has no geometry to reserve — the player row is stable by itself. */
@@ -238,7 +245,23 @@ export function PostMedia({
         data-media-wash={wash ? "true" : "false"}
         data-media-lqip={blur ? "true" : "false"}
         style={{ aspectRatio: String(ratio), ...(wash ? { backgroundColor: wash } : null) }}
-        className={stageClassName ?? "relative w-full overflow-hidden bg-zinc-900/70"}
+        className={`${stageClassName ?? "relative w-full overflow-hidden bg-zinc-900/70"} ${
+          isImage && onOpen ? "cursor-zoom-in" : ""
+        }`}
+        {...(isImage && onOpen
+          ? {
+              role: "button" as const,
+              tabIndex: 0,
+              "aria-label": "View photo full screen",
+              onClick: onOpen,
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onOpen();
+                }
+              },
+            }
+          : null)}
       >
         {!loaded &&
           (blur ? (
