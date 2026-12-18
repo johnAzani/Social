@@ -1230,6 +1230,18 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE posts ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE messages ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
+    // ── Device autopsies ──────────────────────────────────────────────────
+    // The stage reports its own video failures (stall, error, tap that never
+    // becomes playback) so nobody has to tap a probe link or photograph a page
+    // again. A scheduled workflow lifts these rows from production into the
+    // repo's inbox issue — the one channel the sandbox can read. Payloads are
+    // capped at 8 KB and carry no credentials, only the device's own words.
+    `CREATE TABLE IF NOT EXISTS device_reports (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`,
     // ── Moderation by quarantine, not by deletion ───────────────────────────
     // A moderator flags a post instead of removing it: the post leaves every
     // audience surface at once but stays visible to its author on their own

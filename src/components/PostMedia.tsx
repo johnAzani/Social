@@ -19,6 +19,7 @@
 import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
+import { autopsyNote, maybeAutopsy } from "@/lib/video-autopsy";
 
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
@@ -260,6 +261,7 @@ export function PostMedia({
   audioFrame = null,
   heal = false,
   stallMs = VIDEO_STALL_MS,
+  playWindowMs = 15000,
 }: {
   url: string;
   mime: string;
@@ -319,6 +321,12 @@ export function PostMedia({
   heal?: boolean;
   /** How long the stage sits silent before the stall line speaks. Tests shorten it. */
   stallMs?: number;
+  /**
+   * After a tap on a video stage, how long playback may take to start before
+   * the stage performs its own autopsy and reports the silent tap. Tests
+   * shorten it.
+   */
+  playWindowMs?: number;
 }) {
   const [loaded, setLoaded] = useState(false);
   // A thumbnail that cannot decode must step down quietly, not sit there
@@ -330,6 +338,8 @@ export function PostMedia({
   const [videoFailed, setVideoFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [stalled, setStalled] = useState(false);
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const playingRef = React.useRef(false);
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
@@ -350,9 +360,13 @@ export function PostMedia({
       setStalled(false);
       return;
     }
-    const t = setTimeout(() => setStalled(true), stallMs);
+    const t = setTimeout(() => {
+      setStalled(true);
+      // The stall line speaks to the person; the autopsy speaks to the repo.
+      void maybeAutopsy("stall", { url, dataSaver, stage: stageRef.current });
+    }, stallMs);
     return () => clearTimeout(t);
-  }, [isVideo, loaded, videoFailed, stallMs]);
+  }, [isVideo, loaded, videoFailed, stallMs, url, dataSaver]);
 
   if (isAudio) {
     return <>{audioFrame ?? <audio src={url} controls className="w-full h-9" />}</>;
@@ -391,6 +405,17 @@ export function PostMedia({
       // A heal that cannot land today is not a loss: the next view retries.
     });
   };
+  // A finger that never turns into playback is exactly the silence worth
+  // reporting: arm the window on the tap, and let onPlaying disarm it.
+  const armTap = () => {
+    if (playingRef.current) return;
+    autopsyNote(url, "tap");
+    setTimeout(() => {
+      if (!playingRef.current) {
+        void maybeAutopsy("tapped-no-play", { url, dataSaver, stage: stageRef.current });
+      }
+    }, playWindowMs);
+  };
   const videoProps: VideoStageProps = {
     src: url,
     controls: true,
@@ -403,6 +428,7 @@ export function PostMedia({
     // element readied in 47ms: starvation was never part of the promise.
     preload: "metadata",
     onLoadedMetadata: (e) => {
+      autopsyNote(url, `loadedmetadata rs=${e.currentTarget.readyState}`);
       setLoaded(true);
       // Park the paused still on the clip's face, not its title page: the
       // middle frame. A video element left at zero paints the intro card —
@@ -422,14 +448,27 @@ export function PostMedia({
       // expects a video to begin. Every play after this is their own business.
       if (e.currentTarget.currentTime > 0) e.currentTarget.currentTime = 0;
     },
-    onLoadedData: healOnFirstFrame,
-    onError: () => setVideoFailed(true),
+    onLoadedData: (e) => {
+      autopsyNote(url, `loadeddata rs=${e.currentTarget.readyState}`);
+      healOnFirstFrame(e);
+    },
+    onPlaying: () => {
+      playingRef.current = true;
+      autopsyNote(url, "playing");
+    },
+    onWaiting: () => autopsyNote(url, "waiting"),
+    onError: () => {
+      setVideoFailed(true);
+      autopsyNote(url, "error");
+      void maybeAutopsy("error", { url, dataSaver, stage: stageRef.current });
+    },
     className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
   };
 
   return (
     <>
       <div
+        ref={stageRef}
         data-post-media
         data-media-loaded={loaded ? "true" : "false"}
         data-media-wash={wash ? "true" : "false"}
@@ -451,7 +490,9 @@ export function PostMedia({
                 }
               },
             }
-          : null)}
+          : isVideo
+            ? { onClick: armTap }
+            : null)}
       >
         {!loaded &&
           !videoFailed &&
