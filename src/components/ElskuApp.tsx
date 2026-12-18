@@ -91,7 +91,7 @@ import { compressImageFile } from "@/lib/compress";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
-import { cacheGet, cacheSet, flushOfflineOutbox } from "@/lib/offlineCache";
+import { cacheGet, cacheSet, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
 import {
   DEFAULT_APPEARANCE,
   dateLocale,
@@ -3620,17 +3620,54 @@ function ElskuAppInner() {
         window.history.replaceState({}, "", "/");
       }
       setIsOffline(!navigator.onLine);
-      const onOnline = async () => {
-        setIsOffline(false);
-        const sent = await flushOfflineOutbox();
-        if (sent > 0) {
-          showToast(`Back online! Sent ${sent} queued message${sent > 1 ? "s" : ""}.`);
+      // One honest reporter for every queue drain: celebration for what went
+      // out, a sentence for what died, and — the case the old outbox ate in
+      // silence — a queue blocked behind an expired session, which no retry
+      // timer can ever fix.
+      const reportOutbox = (r: { sent: number; failed: number; authBlocked: boolean }) => {
+        if (r.sent > 0) {
+          showToast(`Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
           void loadConversations();
         }
+        if (r.authBlocked) {
+          showToast("Your queued messages are waiting: sign in again to send them.");
+        } else if (r.failed > 0) {
+          showToast(
+            `${r.failed} queued message${r.failed > 1 ? "s" : ""} couldn't be sent — open the chat to retry or delete them.`
+          );
+        }
+      };
+      const onOnline = async () => {
+        setIsOffline(false);
+        const r = await flushOfflineOutbox();
+        if (r.sent > 0) {
+          showToast(`Back online! Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
+          void loadConversations();
+        }
+        if (r.authBlocked) showToast("Your queued messages are waiting: sign in again to send them.");
+        else if (r.failed > 0)
+          showToast(
+            `${r.failed} queued message${r.failed > 1 ? "s" : ""} couldn't be sent — open the chat to retry or delete them.`
+          );
       };
       const onOffline = () => setIsOffline(true);
       window.addEventListener("online", onOnline);
       window.addEventListener("offline", onOffline);
+      // No browser we ship to promises Background Sync, and a service worker
+      // can be terminated at any moment — so foreground recovery IS the
+      // mechanism: returning to the tab drains the queue, and a slow heartbeat
+      // retries whatever is due while Elsku sits open on a desk.
+      const onVisible = () => {
+        if (document.visibilityState !== "visible") return;
+        void flushOfflineOutbox().then(reportOutbox);
+      };
+      document.addEventListener("visibilitychange", onVisible);
+      const drainTimer = window.setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        if (!getOfflineOutbox().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now())) return;
+        void flushOfflineOutbox().then(reportOutbox);
+      }, 30_000);
+      void onVisible();
       if ("serviceWorker" in navigator) {
         // Always pick up new deployments: check for an updated SW on load and whenever Elsku is
         // brought back to the foreground, then swap to the new bundle once it activates.
@@ -3659,6 +3696,8 @@ function ElskuAppInner() {
       return () => {
         window.removeEventListener("online", onOnline);
         window.removeEventListener("offline", onOffline);
+        document.removeEventListener("visibilitychange", onVisible);
+        window.clearInterval(drainTimer);
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

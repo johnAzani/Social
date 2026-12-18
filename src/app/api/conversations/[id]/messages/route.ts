@@ -249,11 +249,41 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     mediaLqip = normalizeLqip(dims?.lqip);
   }
 
+  // Idempotency: the offline outbox retries until it holds an ack, and on a
+  // flaky link the commonest failure is a send that SUCCEEDED while its
+  // response died in transit. Without a key, that retry is a second message in
+  // your friend's chat. With one, the replay answers with the row already
+  // written — exactly-once delivery over an at-least-once transport. The key is
+  // scoped to (conversation, sender) by the partial unique index, so a copied
+  // or hostile request from somebody else collides with nothing.
+  const clientId = String(body.client_id || "").trim().slice(0, 64);
+  if (clientId) {
+    const existing = await db.get<{ id: string }>(
+      "SELECT id FROM messages WHERE conversation_id = ? AND sender_id = ? AND client_id = ?",
+      id,
+      user.id,
+      clientId
+    );
+    if (existing) {
+      const dup = await db.get(
+        `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
+                CASE WHEN COALESCE(rm.is_deleted, 0) = 1 OR COALESCE(rm.deleted_for_everyone, 0) = 1 THEN '' ELSE rm.content END as reply_to_content, ru.display_name as reply_to_sender
+         FROM messages m
+         JOIN users u ON u.id = m.sender_id
+         LEFT JOIN messages rm ON rm.id = m.reply_to_id
+         LEFT JOIN users ru ON ru.id = rm.sender_id
+         WHERE m.id = ?`,
+        existing.id
+      );
+      return NextResponse.json({ message: dup, deduped: true }, { status: 200 });
+    }
+  }
+
   const mid = newId("msg");
   const now = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, media_width, media_height, media_bg_color, media_lqip, reply_to_id, reactions, is_deleted, is_forwarded, view_once, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, media_width, media_height, media_bg_color, media_lqip, reply_to_id, reactions, is_deleted, is_forwarded, view_once, client_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?, ?, ?)`,
     mid,
     id,
     user.id,
@@ -267,6 +297,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     replyToId,
     isForwarded,
     viewOnce,
+    clientId,
     now
   );
 

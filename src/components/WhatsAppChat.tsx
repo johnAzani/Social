@@ -42,6 +42,8 @@ import {
   MoreVertical,
   Pencil,
   Camera,
+  Clock,
+  AlertTriangle,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 
@@ -51,7 +53,15 @@ import type { Conversation, Message, User } from "./types";
 // paint, which is the only place it can be invisible.
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 import { compressImageFile } from "@/lib/compress";
-import { queueOfflineMessage } from "@/lib/offlineCache";
+import {
+  queueOfflineMessage,
+  getOfflineOutbox,
+  retryOutboxItem,
+  removeOutboxItem,
+  flushOfflineOutbox,
+  OUTBOX_EVENT,
+  type QueuedMessage,
+} from "@/lib/offlineCache";
 import GroupInfoSheet from "./GroupInfoSheet";
 import PollModal from "./PollModal";
 import type { PollPlayInfo } from "./GroupPollManager";
@@ -804,16 +814,30 @@ export default function WhatsAppChat({
     );
   }
 
+  const sendBusyRef = useRef(false);
+
   const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
     if (!activeConvId) return false;
-    if (typeof navigator !== "undefined" && !navigator.onLine && payload.content) {
-      queueOfflineMessage({
-        id: `offline_${Date.now()}`,
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      // Offline is a state with its own rules, not a failure. Text joins the
+      // persistent outbox and appears in the thread at once as a waiting
+      // bubble. Media CANNOT queue — its bytes live in memory and this build
+      // has no blob store yet — so it is refused out loud with the draft kept.
+      // Silence here is exactly how messages used to vanish.
+      if (payload.media_url) {
+        showToast("You're offline — photos and voice notes can't queue yet. Your draft is kept here.");
+        return false;
+      }
+      if (!payload.content) return false;
+      const queued = queueOfflineMessage({
         conversationId: activeConvId,
         content: payload.content,
         replyToId: replyTo?.id || null,
-        createdAt: Date.now(),
       });
+      if (!queued) {
+        showToast("Phone storage is full — the message couldn't be saved offline. Your draft is kept here.");
+        return false;
+      }
       setMsgText("");
       setReplyTo(null);
       showToast("Saved offline — will send automatically when back online");
@@ -841,20 +865,43 @@ export default function WhatsAppChat({
         showToast(d.error || "Failed to send");
       }
     } catch {
-      if (payload.content) {
-        queueOfflineMessage({
-          id: `offline_${Date.now()}`,
-          conversationId: activeConvId,
-          content: payload.content,
-          replyToId: replyTo?.id || null,
-          createdAt: Date.now(),
-        });
-        setMsgText("");
-        setReplyTo(null);
-        showToast("Network unavailable — queued to send when online");
+      // The link died mid-send. Text queues exactly like the offline case;
+      // media stays staged, because its bytes never left the device and a
+      // staged photo costs nothing but a retry.
+      if (payload.media_url) {
+        showToast("Connection dropped before your photo went out — nothing was sent. Try again.");
+        return false;
       }
+      if (!payload.content) return false;
+      const queued = queueOfflineMessage({
+        conversationId: activeConvId,
+        content: payload.content,
+        replyToId: replyTo?.id || null,
+      });
+      if (!queued) {
+        showToast("Phone storage is full — the message couldn't be queued. Your draft is kept here.");
+        return false;
+      }
+      setMsgText("");
+      setReplyTo(null);
+      showToast("Network unavailable — queued to send when online");
+      return true;
     }
   };
+
+  // Your own queued words, rendered as bubbles from the moment of the tap: the
+  // offline-first contract is immediate reflection, not a toast and a prayer.
+  // The list re-reads itself on every outbox mutation (queue, flush, retry,
+  // delete) through the shared event, in every open tab.
+  const [outboxItems, setOutboxItems] = useState<QueuedMessage[]>([]);
+  const refreshOutbox = useCallback(() => {
+    setOutboxItems(getOfflineOutbox().filter((i) => i.conversationId === activeConvId));
+  }, [activeConvId]);
+  useEffect(() => {
+    refreshOutbox();
+    window.addEventListener(OUTBOX_EVENT, refreshOutbox);
+    return () => window.removeEventListener(OUTBOX_EVENT, refreshOutbox);
+  }, [refreshOutbox]);
 
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
 
@@ -943,6 +990,12 @@ export default function WhatsAppChat({
 
   // Single entry point for sending the current draft (tap Send, Enter key, or Gboard send key)
   const submitDraft = async () => {
+    // A second tap mid-flight must not fire a second send: on a laggy link the
+    // first request can look frozen while it is still in the air, and the
+    // duplicate would land in your friend's chat twice.
+    if (sendBusyRef.current) return;
+    sendBusyRef.current = true;
+    try {
     if (editingMsg) {
       void saveEdit();
       return;
@@ -1030,6 +1083,9 @@ export default function WhatsAppChat({
       el.focus({ preventScroll: true });
     }
     scrollToBottom();
+    } finally {
+      sendBusyRef.current = false;
+    }
   };
 
   // Reset the auto-growing composer height whenever the draft is emptied
@@ -2317,6 +2373,52 @@ export default function WhatsAppChat({
                   );
                 });
                 })()}
+
+                {/* Your own words that have not reached the server yet. A queued
+                    message wears a clock from the moment of the tap; a refused
+                    one wears its reason and the way forward. Silence is the one
+                    state this thread is not allowed to show. */}
+                {outboxItems.map((q) => (
+                  <div key={q.id} className="flex justify-end">
+                    <div
+                      className={`max-w-[78%] px-3 py-2 rounded-2xl rounded-br-sm bg-emerald-600 text-white ${
+                        q.status === "failed" ? "ring-1 ring-rose-400" : "opacity-80"
+                      }`}
+                    >
+                      <div className="text-sm whitespace-pre-wrap break-words">{q.content}</div>
+                      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-emerald-100">
+                        {q.status === "failed" ? (
+                          <>
+                            <AlertTriangle className="w-3 h-3 text-rose-300 shrink-0" />
+                            <span className="truncate max-w-[130px]">{q.failedReason || "Not sent"}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                retryOutboxItem(q.id);
+                                void flushOfflineOutbox();
+                              }}
+                              className="underline font-bold text-white ml-1"
+                            >
+                              Retry
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeOutboxItem(q.id)}
+                              className="underline text-rose-200 ml-1"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>waiting for connection</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
                 {showJumpBottom && (
                   <div className="sticky bottom-24 -mb-12 flex justify-end pointer-events-none z-20">
                     <button

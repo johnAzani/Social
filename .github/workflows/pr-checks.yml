@@ -349,6 +349,13 @@ jobs:
       - name: Post media integrity suite
         run: npm run test:post-media-integrity
 
+      # The offline outbox is a queue with an idempotency contract: a replay
+      # returns the row already written, an expired session stops the flush
+      # instead of eating the queue, retries are scheduled and capped and
+      # locked across tabs, and queued messages wear pending bubbles.
+      - name: Offline outbox suite
+        run: npm run test:offline-outbox
+
       - name: Wallet idempotency suite
         run: npm run test:wallet
 
