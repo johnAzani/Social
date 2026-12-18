@@ -3566,3 +3566,35 @@ the stale-shell suite's character window again.
 
 59 suites green on a production `next start`: 54 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## Stop guessing: a probe page for the phone nobody can see (December 2026)
+
+*"I am tired of this back and forth it is not working."* Fair. Four rounds of
+sentences about failures no instrument observed is the wrong loop to put a person
+in. The 2:23 screenshot carried `build 4f73e93` — the watchdog build — with no
+preview and no alert, which means even the 25-second timer did not fire in the
+window photographed. Every client-side theory is now exhausted or unfalsifiable
+from here.
+
+So `/diagnostics/pick` ships: a bare route, no auth, no link from the app, nothing
+uploaded. Four file inputs — the four shapes in question (`image/*`+multiple,
+`image/*` single, concrete-formats single, and the video shape that provably
+works on the reporting device) — and every event each one emits, written to the
+screen in type large enough to screenshot from arm's length: taps, `change` with
+the file count, each name, each declared type **verbatim** (`type="(empty)"` when
+the provider declares nothing), each size, `cancel`, `focus`, `blur`,
+`visibilitychange`, and the user agent at the top so the screenshot identifies the
+WebView. One photograph of that page answers, with evidence instead of inference:
+which shapes this picker answers for, whether the page ever goes hidden, and
+whether the declared types are real.
+
+`tests/pick-probe.mjs` holds the probe to the standard it applies to phones — 8
+checks, and it earned two of them on the first run: **React's `onCancel` never
+fires on a file input** (the composer binds cancel natively since r201; the probe
+had drifted onto the React prop and would have misread every back-out as a
+dropped result), and `visibilitychange` fires on `document`, not `window`, which
+is where the test had been sending it. A stethoscope that lies is worse than no
+stethoscope.
+
+60 suites green on a production `next start`: 55 live, then the five port-free
+ones against a stopped port and a wiped database.
