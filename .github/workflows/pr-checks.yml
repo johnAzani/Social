@@ -199,6 +199,16 @@ jobs:
       - name: Pick probe suite
         run: npm run test:pick-probe
 
+      # The report that ended four rounds of browser-side theory: "I am trying
+      # from the Android apk." A WebView shell ferries file picks through
+      # onShowFileChooser, and its multi-select paths are where silence lives -
+      # while single picks carry their URI in Intent data and arrive fine. That
+      # is exactly why videos worked and photos did not. The web half now routes
+      # photo picks through the single-select input inside bridge-less APKs; the
+      # Java half answers every path and carries a version so multi can return.
+      - name: APK bridge suite
+        run: npm run test:apk-bridge
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

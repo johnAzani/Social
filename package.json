@@ -25,6 +25,7 @@
     "test:pick-speech": "node tests/pick-speech.mjs",
     "test:stale-shell": "node tests/stale-shell.mjs",
     "test:pick-probe": "node tests/pick-probe.mjs",
+    "test:apk-bridge": "node tests/apk-bridge.mjs",
     "test:post-landing": "node tests/post-landing.mjs",
     "test:admin-telemetry": "node tests/admin-telemetry.mjs",
     "test:feed-media": "node tests/feed-media-reserve.mjs",

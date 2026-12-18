@@ -60,6 +60,10 @@ public class MainActivity extends Activity {
                 try {
                     startActivityForResult(params.createIntent(), FILE_CHOOSER_REQ);
                 } catch (Exception e) {
+                    // Answer anyway. A callback left dangling is an input that
+                    // waits for ever: no change, no cancel, just silence — the
+                    // exact report this bridge has been producing.
+                    cb.onReceiveValue(null);
                     filePathCallback = null;
                     return false;
                 }
@@ -69,6 +73,15 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
         webView.addJavascriptInterface(new AndroidPushBridge(this), "AndroidPush");
+        // Capability, not version string: the web composer offers multi-select
+        // photo picks only to a bridge that ferries them correctly. Bump this
+        // number whenever onShowFileChooser or onActivityResult change behaviour.
+        webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public int filePickerVersion() {
+                return 2;
+            }
+        }, "ElskuBridge");
         if (!handleAuthIntent(getIntent()) && !handleWebLinkIntent(getIntent())) {
             webView.loadUrl(APP_URL);
         }
@@ -115,6 +128,13 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Tell the page a pick came back empty, so silence is never the answer. */
+    private void tellPagePickEmpty() {
+        if (webView != null) {
+            webView.evaluateJavascript("(window.__elskuPickEmpty && window.__elskuPickEmpty())", null);
+        }
+    }
+
     private void ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             android.app.NotificationChannel channel = new android.app.NotificationChannel(
@@ -138,10 +158,31 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
+        if (requestCode == FILE_CHOOSER_REQ) {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
+            // A RESULT_OK with nothing in it is what a misbehaving OEM gallery
+            // returns for a multi-select pick: parseResult yields null and the
+            // WebView turns a null callback into a silent cancel. Read the
+            // result ourselves — clipData first, then data — before believing it.
+            if (resultCode == RESULT_OK && (results == null || results.length == 0) && data != null) {
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    results = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) results[i] = clip.getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            if (resultCode == RESULT_OK && (results == null || results.length == 0)) tellPagePickEmpty();
+            if (filePathCallback != null) {
+                filePathCallback.onReceiveValue(results);
+                filePathCallback = null;
+            } else if (resultCode == RESULT_OK) {
+                // The activity was recreated while the picker was up and the
+                // callback died with the old instance. The bytes are gone, but
+                // the page deserves to know a pick happened and died in transit.
+                tellPagePickEmpty();
+            }
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }

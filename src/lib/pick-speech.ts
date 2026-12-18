@@ -62,6 +62,32 @@ export function sniffMime(file: { name?: string; type?: string }): string {
  *  change, no cancel. In that world a timer is the only witness there is. */
 export const PICK_WATCHDOG_MS = 25_000;
 
+/**
+ * Which door photo picks go through.
+ *
+ * The APK's WebView shell appends "ElskuApp/<version>" to the user agent, and a
+ * fixed APK also exposes window.ElskuBridge.filePickerVersion(). Absent that
+ * bridge, the multi-select ferry is the silent one on that device class — a
+ * RESULT_OK with empty data, a callback left dangling — while single-select
+ * picks carry their URI in Intent data and arrive fine. So inside a bridge-less
+ * APK, photos travel the single-select road: the same shape as the video input
+ * that provably works on the reporting phone. Multi-select returns the moment a
+ * bridge-carrying APK is installed. Browsers were never the broken party.
+ */
+export function imagePickShape(
+  ua: string,
+  bridge: { filePickerVersion?: () => number } | null | undefined
+): "multi" | "single" {
+  if (!/ElskuApp\//.test(ua || "")) return "multi";
+  let version = 0;
+  try {
+    version = typeof bridge?.filePickerVersion === "function" ? Number(bridge.filePickerVersion()) || 0 : 0;
+  } catch {
+    version = 0;
+  }
+  return version >= 2 ? "multi" : "single";
+}
+
 export type PickIntent = "image" | "video" | "file";
 
 const noun = (intent: PickIntent) => (intent === "image" ? "photo" : intent === "video" ? "video" : "file");
