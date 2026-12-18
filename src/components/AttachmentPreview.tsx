@@ -15,9 +15,43 @@
 //
 // Pinned by tests/composer-preview.mjs.
 
-import React from "react";
-import { FileText, Loader2, X } from "lucide-react";
-import { formatBytes, kindNoun, kindOfMime } from "@/lib/media-format";
+import React, { useEffect, useState } from "react";
+import { FileText, ImageOff, Loader2, X } from "lucide-react";
+import { formatBytes, kindNoun, kindOfMime, undecodableMessage } from "@/lib/media-format";
+
+/**
+ * What replaces the picture when the browser cannot decode the bytes.
+ *
+ * Every markup test in the world passes on a torn-photo glyph, because the
+ * image element is there with the right src — the pixels are what never arrive.
+ * So the
+ * failure gets words: the kind, the likely cause, and the fix. In a tile it has
+ * to fit a tile, which is why the compact form is two short lines and the card
+ * form carries the whole sentence.
+ */
+function Unavailable({ mime, noun, compact }: { mime: string; noun: string; compact: boolean }) {
+  if (compact) {
+    return (
+      <div
+        data-attach-unavailable
+        className="w-full h-full flex flex-col items-center justify-center gap-0.5 px-1 text-center"
+      >
+        <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-200">{noun}</span>
+        <span className="text-[9px] leading-tight text-rose-300">Can&apos;t open</span>
+      </div>
+    );
+  }
+  return (
+    <div
+      data-attach-unavailable
+      className="w-full rounded-xl bg-black/40 px-4 py-6 flex flex-col items-center justify-center gap-1.5 text-center"
+    >
+      <ImageOff className="w-6 h-6 text-rose-300" aria-hidden="true" />
+      <span className="text-xs font-bold text-rose-300">Can&apos;t preview this {noun.toLowerCase()}</span>
+      <span className="text-[11px] text-zinc-300 max-w-sm">{undecodableMessage(mime)}</span>
+    </div>
+  );
+}
 
 export function AttachmentPreview({
   url,
@@ -41,6 +75,13 @@ export function AttachmentPreview({
 }) {
   const kind = kindOfMime(mime);
   const noun = kindNoun(kind);
+  // Raised by the media element's own error event: the browser tried the bytes
+  // and could not open them. Reset when the url changes, because the single-item
+  // card is reused across picks — without this, one photo the phone could not
+  // read would condemn every photo picked after it.
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [url]);
+
   if (compact) {
     return (
       <div
@@ -50,7 +91,16 @@ export function AttachmentPreview({
         className="relative w-full h-full rounded-xl overflow-hidden bg-black/40 border border-zinc-700"
       >
         {kind === "image" ? (
-          <img src={url} alt={name} className="w-full h-full object-cover" />
+          failed ? (
+            <Unavailable mime={mime} noun={noun} compact />
+          ) : (
+            <img
+              onError={() => setFailed(true)}
+              src={url}
+              alt={name}
+              className="w-full h-full object-cover"
+            />
+          )
         ) : (
           <div className="w-full h-full flex items-center justify-center text-[10px] font-bold uppercase tracking-wide text-zinc-300">
             {noun}
@@ -84,8 +134,11 @@ export function AttachmentPreview({
       aria-busy={busy ? "true" : "false"}
       className="relative rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-2"
     >
-      {kind === "image" ? (
+      {failed ? (
+        <Unavailable mime={mime} noun={noun} compact={false} />
+      ) : kind === "image" ? (
         <img
+          onError={() => setFailed(true)}
           src={url}
           alt={name ? `Preview of ${name}` : "Preview of attached image"}
           decoding="async"
@@ -95,6 +148,7 @@ export function AttachmentPreview({
         // preload="metadata": enough for the first frame and the duration,
         // not enough to pull a whole video across mobile data twice.
         <video
+          onError={() => setFailed(true)}
           src={url}
           controls
           playsInline
@@ -104,6 +158,7 @@ export function AttachmentPreview({
         />
       ) : kind === "audio" ? (
         <audio
+          onError={() => setFailed(true)}
           src={url}
           controls
           preload="metadata"

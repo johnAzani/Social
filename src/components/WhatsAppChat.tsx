@@ -65,7 +65,7 @@ import {
 } from "@/lib/offlineCache";
 import { PENDING_CLAIM, deleteMediaBlob, mediaObjectUrl, setMediaRef, storeMediaBlob } from "@/lib/mediaBlobStore";
 import { mediaKindForMime } from "@/lib/media-limits";
-import { kindNoun } from "@/lib/media-format";
+import { kindNoun, kindOfMime, undecodableMessage } from "@/lib/media-format";
 import GroupInfoSheet from "./GroupInfoSheet";
 import PollModal from "./PollModal";
 import type { PollPlayInfo } from "./GroupPollManager";
@@ -297,6 +297,10 @@ export default function WhatsAppChat({
     { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[]
   >([]);
   const [uploadingAttach, setUploadingAttach] = useState(0);
+  /** Attachments this browser could not decode, by object URL: the strip shows
+   *  words where a thumbnail would have been. Bounded by the attachments in one
+   *  send, and a stale url costs nothing because every pick gets a fresh one. */
+  const [brokenThumbs, setBrokenThumbs] = useState<string[]>([]);
   useEffect(() => {
     for (const pm of pendingMedia) {
       if (pm.file && pm.url.startsWith("blob:")) URL.revokeObjectURL(pm.url);
@@ -1332,6 +1336,13 @@ export default function WhatsAppChat({
         setPendingMedia((prev) =>
           prev.map((p) => (p.url === item.url ? { ...p, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : p))
         );
+        // Zero by zero means this browser could not decode the bytes. The thumb
+        // says so and the toast says why, in the same words the post composer
+        // uses: one failure, one vocabulary. The attachment stays staged — it is
+        // the person's to remove.
+        if (kindOfMime(item.mime) === "image" && (!d.w || !d.h)) {
+          showToast(undecodableMessage(item.mime));
+        }
       });
     }
     if (staged.length) {
@@ -2923,10 +2934,23 @@ export default function WhatsAppChat({
                       <div className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto py-1">
                         {pendingMedia.map((pm, i) => (
                           <div key={`${pm.url}-${i}`} className="relative shrink-0">
-                            {pm.mime.startsWith("image/") ? (
-                              <img src={pm.url} alt={`Attachment ${i + 1}`} className="w-12 h-12 rounded-lg object-cover" />
+                            {brokenThumbs.includes(pm.url) ? (
+                              // The bytes will not open here. A torn 12×12 glyph
+                              // is indistinguishable from a dark thumbnail, so
+                              // the tile says it in words instead.
+                              <span className="w-12 h-12 rounded-lg bg-rose-500/15 border border-rose-500/40 flex items-center justify-center px-0.5 text-center text-[8px] font-bold leading-tight text-rose-300">
+                                Can&apos;t open
+                              </span>
+                            ) : pm.mime.startsWith("image/") ? (
+                              <img
+                                onError={() => setBrokenThumbs((b) => (b.includes(pm.url) ? b : [...b, pm.url]))}
+                                src={pm.url}
+                                alt={`Attachment ${i + 1}`}
+                                className="w-12 h-12 rounded-lg object-cover"
+                              />
                             ) : pm.mime.startsWith("video/") ? (
                               <video src={pm.url}
+                                onError={() => setBrokenThumbs((b) => (b.includes(pm.url) ? b : [...b, pm.url]))}
                                 muted
                                 playsInline
                                 preload="metadata"

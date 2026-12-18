@@ -146,6 +146,16 @@ jobs:
       - name: Composer preview suite
         run: npm run test:composer-preview
 
+      # The companion to the suite above, and the reason it exists: a markup test
+      # cannot tell a photograph from a torn-photo glyph, because jsdom never
+      # loads an image. This dispatches the error a browser fires when it cannot
+      # decode the bytes (HEIC off a camera, a cloud-only file that streamed in
+      # empty, a truncated download) and asserts the preview says so in words, in
+      # the card and in the tile, for image, video and audio alike - and that one
+      # unreadable photo does not condemn the next one picked.
+      - name: Preview decode failure suite
+        run: npm run test:preview-decode
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 

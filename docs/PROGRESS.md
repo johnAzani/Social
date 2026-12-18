@@ -3299,3 +3299,60 @@ checks could not, because dedup works fine on a scan.
 
 55 suites green on a production `next start`: 50 live, then the five port-free
 ones against a stopped port and a wiped database.
+
+## The preview that passed every test and still did not work (December 2026)
+
+*"The photo upload post preview did not work what is the issue you said you have
+done it."*
+
+The markup was right and the report was right, and both were true at once. The
+strip is three columns at thumb height with order badges; the single photo gets
+the full card. What the suite proved was that an `<img>` exists, carries the
+staged bytes as its `src`, and sits beside the filename, the size and a Remove
+that removes. **jsdom never loads an image.** To a markup test, a photograph and
+the browser's torn-photo glyph on a dark card are the same element — so 19 green
+checks said nothing at all about whether a picture ever appeared on a phone.
+That is the honest answer to "you said you have done it": I proved the wiring and
+called it the preview.
+
+What actually breaks it is ordinary. A picker hands back bytes this browser
+cannot decode: HEIC or HEIF straight off an Android or iPhone camera, AVIF from a
+downloader, a cloud-only photo that streams in as an empty file, a truncated
+download, a 0-byte share. The element fires `error`, nothing caught it, and the
+sheet answered with a dark rectangle and nothing to read. "The preview did not
+work" is an accurate description of that.
+
+**`AttachmentPreview` now fails in words.** Every media element — the card's
+image, video and audio, and the tile's image — carries `onError`, and a decode
+failure replaces the element with the kind, the likely cause and the fix: HEIC
+names HEIC and the camera setting that turns it off, a JPEG that will not open is
+told it may still be in the cloud, a video is pointed at MP4. The tile gets two
+short lines because a tile has no room for a paragraph. The failure state resets
+when the url changes, because the single-item card is reused across picks and one
+unreadable photo would otherwise condemn every photo picked after it. Remove
+still works on a file you cannot see — which matters, since it is the only way
+out of one.
+
+The measurement already in place became the diagnosis: `readMediaGeometry`
+returns zero by zero for an image the browser could not decode, so both composers
+now say the sentence out loud (in-sheet for a post, a toast in chat) while
+**keeping the pick staged**. Nothing is removed behind the person's back; an
+unopenable file today is not unopenable for ever. Chat's own 12×12 attachment
+strip admits a broken thumb the same way. The words live in one function,
+`undecodableMessage`, so one failure has one vocabulary in both composers.
+
+`tests/preview-decode.mjs` — 9 checks, **0/9 RED** against the merged build, and
+the last one printed the offending line: `<img src={url} alt={name} …/>` with no
+`onError`. It dispatches the real `error` event rather than inspecting markup, so
+it fails when a person would.
+
+One trap worth recording: the first run of this suite was **OOM-killed at 3.8GB
+before printing a line**. Not the component — `assert.equal(view.q("img"), null)`
+on a *failing* assertion makes node diff the two values, and inspecting a jsdom
+element walks the document and window behind it. Assert truthiness against DOM
+nodes; equality only against strings and numbers. The shipped suite had used
+`assert.equal(node, null)` for years without incident, because passing assertions
+never build a diff.
+
+56 suites green on a production `next start`: 51 live, then the five port-free
+ones against a stopped port and a wiped database.
