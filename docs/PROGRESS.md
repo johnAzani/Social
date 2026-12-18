@@ -3890,3 +3890,39 @@ permanent door: "video not playing? run the probe".
 tests/video-instant.mjs pins the confessions (14 checks). Battery 61/61: 48
 live on a seeded production next start (probe serves 200), 13 on a stopped port
 and wiped DB. tsc clean.
+
+## r214 — the probe runs itself: zero taps, forever
+
+*"I want you to automatically get the probe. I don't need to click any
+thing."* Every round until now ended the same way: ship an instrument, ask for
+one screenshot, wait. That loop is closed. The stage now performs its own
+autopsy the moment a disease shows — a 20 s stall, a video error, or a tap
+that never becomes playback within 15 s — and mails the confession home by
+itself: element attributes, computed opacity/visibility, readyState,
+networkState, currentTime, paused, the full event ring, an elementFromPoint
+tap audit, a programmatic play() attempt with the WebView's own refusal name,
+and the range probes (head, tail, cache-busted). One report per trigger per
+clip per session; every failure inside the autopsy is swallowed — telemetry
+must never become the next bug.
+
+The mail lands at /api/diagnostics/video-report: POST is session-gated (401
+anonymous), rate-limited (6/hour), capped at 8 KB, stored in a new
+device_reports ledger. GET is the courier door, keyed by a SHA-256 the server
+verifies without holding the cleartext, windowed to 48 h, and identity-stripped
+— user ids stay in the ledger, never in the response. A scheduled GitHub
+workflow (every 15 min, issues: write) lifts fresh reports from production —
+elsku.com, falling back to the workers.dev host — into a repo issue titled
+"Device diagnostics inbox", creating it on first sight. GitHub is the one
+channel the sandbox can read, so from now on the device's testimony arrives
+without a single tap, screenshot, or round trip through the person holding
+the phone.
+
+tests/video-autopsy.mjs (7 fail-first checks, RED 1/7 before the wiring):
+the stage confesses and reports on stall, on error, and on the silent tap;
+once per session; the report survives a dead radio; the endpoint gates,
+rate-limits, caps, and keys; the migration and the courier are pinned.
+Verified live end to end against a seeded production next start: anonymous
+POST 401, authed POST 200, oversized 413, keyed GET returns the stored
+trigger with no user id, keyless GET 403, seventh report in an hour 429.
+Battery 64/64: 50 live suites plus 14 on a stopped port and wiped DB
+(video-autopsy needs no server). tsc clean.

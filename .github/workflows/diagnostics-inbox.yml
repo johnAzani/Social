@@ -1,0 +1,65 @@
+name: Diagnostics inbox
+
+# The courier: the answer to "I don't need to click any thing."
+#
+# Phones post video autopsies to /api/diagnostics/video-report when a stage
+# stalls, errors, or receives a tap that never becomes playback. This workflow
+# lifts recent reports from production into the repo's inbox issue on a timer,
+# because GitHub is the one channel the sandbox can read. The read key lives in
+# this file (it gates a mild, identity-stripped payload); the server keeps only
+# its SHA-256.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  lift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Lift device autopsies into the inbox issue
+        env:
+          GH_TOKEN: ${ github.token }
+          DIAG_KEY: cfb4286e7aa95b8aafe2152a86a874241e138c563ddbf2552138902ac1f43b5c
+        run: |
+          set -e
+          body=$(curl -sf --max-time 30 "https://elsku.com/api/diagnostics/video-report?key=$DIAG_KEY" || true)
+          if [ -z "$body" ]; then
+            body=$(curl -sf --max-time 30 "https://kora-social.tagme-int.workers.dev/api/diagnostics/video-report?key=$DIAG_KEY" || echo '{"reports":[]}')
+          fi
+          count=$(printf '%s' "$body" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("reports", [])))')
+          echo "reports lifted: $count"
+          if [ "$count" = "0" ]; then exit 0; fi
+          export BODY="$body"
+          python3 <<'PY' > /tmp/inbox.md
+          import json, os, datetime
+          d = json.loads(os.environ["BODY"])
+          out = []
+          for r in d.get("reports", []):
+              p = r["payload"]
+              if isinstance(p, str):
+                  try: p = json.loads(p)
+                  except Exception: p = {"raw": p[:1500]}
+              ts = datetime.datetime.utcfromtimestamp(int(r["created_at"]) / 1000).strftime("%Y-%m-%d %H:%M:%S")
+              conf = json.dumps(p.get("confession", {}))[:1500]
+              out.append(
+                  "### report " + str(r["id"]) + " at " + ts + " UTC\n"
+                  + "trigger: `" + str(p.get("trigger")) + "` clip: `" + str(p.get("url")) + "` build: `" + str(p.get("stamp")) + "` dataSaver: " + str(p.get("dataSaver")) + "\n"
+                  + "ua: " + str(p.get("ua")) + "\n"
+                  + "playProbe: " + str(p.get("playProbe")) + "\n"
+                  + "ranges: " + ", ".join(p.get("ranges", [])) + "\n"
+                  + "confession: `" + conf + "`\n"
+              )
+          print("\n".join(out))
+          PY
+          num=$(gh issue list --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' | head -1)
+          if [ -z "$num" ]; then
+            num=$(gh issue create --title "Device diagnostics inbox" --body "Automated inbox for device video autopsies lifted from production by the diagnostics-inbox workflow. Read only; the courier comments below." --json number --jq .number)
+          fi
+          gh issue comment "$num" --body-file /tmp/inbox.md
+          echo "commented on issue $num"

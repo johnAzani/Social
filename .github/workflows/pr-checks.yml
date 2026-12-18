@@ -216,6 +216,12 @@ jobs:
       - name: Media range suite
         run: npm run test:media-range
 
+      # The automatic autopsy: the stage reports its own failure to the
+      # ledger, and a scheduled courier lifts it into the repo's inbox issue.
+      # Zero taps, zero screenshots, forever.
+      - name: Video autopsy suite
+        run: npm run test:video-autopsy
+
       # The report that ended four rounds of browser-side theory: "I am trying
       # from the Android apk." A WebView shell ferries file picks through
       # onShowFileChooser, and its multi-select paths are where silence lives -

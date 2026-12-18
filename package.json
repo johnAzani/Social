@@ -28,6 +28,7 @@
     "test:apk-bridge": "node tests/apk-bridge.mjs",
     "test:video-instant": "node tests/video-instant.mjs",
     "test:media-range": "node tests/media-range.mjs",
+    "test:video-autopsy": "node tests/video-autopsy.mjs",
     "test:post-landing": "node tests/post-landing.mjs",
     "test:admin-telemetry": "node tests/admin-telemetry.mjs",
     "test:feed-media": "node tests/feed-media-reserve.mjs",
