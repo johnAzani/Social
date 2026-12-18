@@ -94,7 +94,17 @@ import { compressImageFile } from "@/lib/compress";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
-import { cacheGet, cacheSet, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
+import { cacheGet, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
+import {
+  OFFLINE_POSTS_EVENT,
+  flushOfflinePosts,
+  getOfflinePosts,
+  queueOfflinePost,
+  removeOfflinePost,
+  retryOfflinePost,
+  type QueuedPost,
+} from "@/lib/offlinePosts";
+import { PENDING_CLAIM, deleteMediaBlob, storeMediaBlob } from "@/lib/mediaBlobStore";
 import {
   DEFAULT_APPEARANCE,
   dateLocale,
@@ -980,6 +990,23 @@ function ElskuAppInner() {
   const setAsideMediaRef = useRef<ComposerMediaItem[] | null>(null);
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
+  /**
+   * Posts waiting for a connection, read from the queue and re-read whenever it
+   * changes — in this tab or any other. A queue nobody can see is a queue
+   * nobody trusts, so it is rendered where the person handed the post over.
+   */
+  const [queuedPosts, setQueuedPosts] = useState<QueuedPost[]>([]);
+  // Scoped by owner: on a shared phone, one member's unpublished draft and its
+  // photos are not another's to read, retry or delete.
+  const refreshQueuedPosts = useCallback(
+    () => setQueuedPosts(drainableItems(getOfflinePosts(), meRef.current?.id || "")),
+    []
+  );
+  useEffect(() => {
+    refreshQueuedPosts();
+    window.addEventListener(OFFLINE_POSTS_EVENT, refreshQueuedPosts);
+    return () => window.removeEventListener(OFFLINE_POSTS_EVENT, refreshQueuedPosts);
+  }, [refreshQueuedPosts]);
   const [recording, setRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordStartedAtRef = useRef(0);
@@ -3638,7 +3665,10 @@ function ElskuAppInner() {
       // out, a sentence for what died, and — the case the old outbox ate in
       // silence — a queue blocked behind an expired session, which no retry
       // timer can ever fix.
-      const reportOutbox = (r: { sent: number; failed: number; authBlocked: boolean }) => {
+      const reportOutbox = (r: { sent: number; failed: number; authBlocked: boolean; storageError?: boolean }) => {
+        if (r.storageError) {
+          showToast("Phone storage is full — your queued messages couldn't be saved back. Free some space.");
+        }
         if (r.sent > 0) {
           showToast(`Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
           void loadConversations();
@@ -3651,9 +3681,30 @@ function ElskuAppInner() {
           );
         }
       };
+      // Both queues drain through the same events, and both are scoped to the
+      // signed-in member: on a shared phone, a draft queued by one person must
+      // never publish through another person's session.
+      const meId = () => meRef.current?.id || "";
+      const reportPosts = (r: { published: number; failed: number; authBlocked: boolean; storageError?: boolean }) => {
+        if (r.storageError) {
+          showToast("Phone storage is full — your queued posts couldn't be saved back. Free some space.");
+        }
+        if (r.published > 0) {
+          showToast(`Published ${r.published} queued post${r.published > 1 ? "s" : ""}.`);
+          void loadFeed();
+        }
+        if (r.authBlocked) showToast("Your queued posts are waiting: sign in again to publish them.");
+        else if (r.failed > 0)
+          showToast(
+            `${r.failed} queued post${r.failed > 1 ? "s" : ""} couldn't publish — open the composer to retry or delete ${
+              r.failed > 1 ? "them" : "it"
+            }. The photos are still on this phone.`
+          );
+      };
       const onOnline = async () => {
         setIsOffline(false);
-        const r = await flushOfflineOutbox();
+        void flushOfflinePosts(meId()).then(reportPosts);
+        const r = await flushOfflineOutbox(meId());
         if (r.sent > 0) {
           showToast(`Back online! Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
           void loadConversations();
@@ -3673,13 +3724,16 @@ function ElskuAppInner() {
       // retries whatever is due while Elsku sits open on a desk.
       const onVisible = () => {
         if (document.visibilityState !== "visible") return;
-        void flushOfflineOutbox().then(reportOutbox);
+        void flushOfflineOutbox(meId()).then(reportOutbox);
+        void flushOfflinePosts(meId()).then(reportPosts);
       };
       document.addEventListener("visibilitychange", onVisible);
       const drainTimer = window.setInterval(() => {
         if (document.visibilityState !== "visible") return;
-        if (!getOfflineOutbox().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now())) return;
-        void flushOfflineOutbox().then(reportOutbox);
+        const dueMessages = getOfflineOutbox().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now());
+        const duePosts = getOfflinePosts().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now());
+        if (dueMessages) void flushOfflineOutbox(meId()).then(reportOutbox);
+        if (duePosts) void flushOfflinePosts(meId()).then(reportPosts);
       }, 30_000);
       void onVisible();
       if ("serviceWorker" in navigator) {
@@ -4554,6 +4608,40 @@ function ElskuAppInner() {
 
   const confirmVoiceNote = async () => {
     const blobSize = voicePreview?.blob.size || 0;
+    // Offline, the recording is staged as the bytes it is rather than refused at
+    // the upload: a local composer item carries its File, so the same submit
+    // path that queues a photo queues this — and Post publishes it when the
+    // connection comes back. Recording works without a network; only sending
+    // needs one, so throwing the take away would waste what it cost to say.
+    if (voicePreview && typeof navigator !== "undefined" && !navigator.onLine) {
+      const mime = voicePreview.mime || "audio/webm";
+      const name = `voice-${Date.now()}.weba`;
+      const file = new File([voicePreview.blob], name, { type: mime });
+      const closedPoll = showPollBuilder;
+      if (closedPoll) setShowPollBuilder(false);
+      setComposerMediaList([
+        {
+          url: voicePreview.url,
+          mime,
+          kind: "audio",
+          name: "Voice note",
+          size: blobSize,
+          file,
+          savedKb: 0,
+          w: 0,
+          h: 0,
+          bg: "",
+          lqip: "",
+        },
+      ]);
+      setVoicePreview(null);
+      showToast(
+        closedPoll
+          ? "Voice note attached 🎤 Offline — it publishes when you're back online. Poll builder closed; any options you typed are kept."
+          : "Voice note attached 🎤 Offline — it publishes when you're back online."
+      );
+      return;
+    }
     const asset = await uploadVoicePreview();
     if (asset) {
       const closedPoll = showPollBuilder;
@@ -4656,6 +4744,109 @@ function ElskuAppInner() {
     }
     setPosting(true);
     try {
+      // Offline, the commit point is the phone's storage instead of the
+      // network: bytes go to IndexedDB, the post goes to the queue with its own
+      // idempotency key, and the sheet clears BECAUSE the queue is now holding
+      // the work — clearing after a refusal would be the old bug in a new hat.
+      // Slides already uploaded keep their asset URL, so nothing is paid twice.
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const slides: {
+          blobId: string;
+          url: string;
+          mime: string;
+          name: string;
+          size: number;
+          w: number;
+          h: number;
+          bg: string;
+          lqip: string;
+        }[] = [];
+        for (let i = 0; i < composerMediaList.length; i++) {
+          const item = composerMediaList[i];
+          if (!item.file) {
+            slides.push({
+              blobId: "",
+              url: item.url,
+              mime: item.mime,
+              name: "",
+              size: 0,
+              w: item.w || 0,
+              h: item.h || 0,
+              bg: item.bg || "",
+              lqip: item.lqip || "",
+            });
+            continue;
+          }
+          const stored = await storeMediaBlob({
+            blob: item.file,
+            mime: item.mime,
+            name: item.name || "",
+            purpose: "post",
+            w: item.w || 0,
+            h: item.h || 0,
+            bg: item.bg || "",
+            lqip: item.lqip || "",
+            ownerId: me?.id || "",
+            // Claimed before the queue row exists: an unclaimed record looks
+            // like an orphan to the eviction rule, in this tab or another.
+            ref: PENDING_CLAIM,
+          });
+          if (!stored.ok) {
+            // Bytes this phone cannot keep are bytes that cannot be queued.
+            // Everything stays in the sheet, and the reason is printed in it.
+            for (const kept of slides) if (kept.blobId) void deleteMediaBlob(kept.blobId);
+            setComposerUploadError(
+              stored.reason ||
+                "This phone can't keep that photo offline. Publish it while you have a connection — your draft is still here."
+            );
+            return;
+          }
+          slides.push({
+            blobId: stored.id,
+            url: "",
+            mime: item.mime,
+            name: item.name || "",
+            size: stored.size,
+            w: item.w || 0,
+            h: item.h || 0,
+            bg: item.bg || "",
+            lqip: item.lqip || "",
+          });
+        }
+        const queuedType = showPollBuilder
+          ? "poll"
+          : composerMedia?.kind === "video"
+          ? "short"
+          : composerMedia?.kind === "audio"
+          ? "voice"
+          : composerMedia?.kind === "image"
+          ? "image"
+          : "text";
+        const queued = queueOfflinePost({
+          content: composerText,
+          postType: queuedType,
+          ownerId: me?.id || "",
+          communityId: composerCommunity || activeCommunityId || null,
+          pollOptions: showPollBuilder ? pollOptions : [],
+          slides,
+        });
+        if (!queued.ok) {
+          for (const kept of slides) if (kept.blobId) void deleteMediaBlob(kept.blobId);
+          setComposerUploadError(queued.reason);
+          return;
+        }
+        setComposerText("");
+        clearComposerMedia();
+        setShowPollBuilder(false);
+        setPollOptions(["", ""]);
+        closeComposer();
+        showToast(
+          slides.length > 0
+            ? "Saved offline — your photos are kept on this phone and publish when you're back online."
+            : "Saved offline — it will publish automatically when you're back online."
+        );
+        return;
+      }
       // A staged file is still local: push it up NOW, at the commit, then
       // publish what the upload returned. A refusal (admin gate, size cap)
       // lands in the sheet in red and keeps text + preview for a retry.
@@ -5689,7 +5880,11 @@ function ElskuAppInner() {
             className="bg-amber-500/20 border-t border-amber-500/30 text-amber-300 text-[11px] font-semibold text-center py-1 px-3"
           >
             {isOffline
-              ? "Offline mode — viewing cached feed & chats. New messages will sync automatically."
+              ? `Offline mode — viewing cached feed & chats. New messages will sync automatically.${
+                  queuedPosts.length > 0
+                    ? ` ${queuedPosts.length} post${queuedPosts.length > 1 ? "s" : ""} queued to publish, photos kept on this phone.`
+                    : ""
+                }`
               : "Connection trouble — requests aren't getting through. Anything already loaded stays on screen, and each panel can be retried."}
           </div>
         ) : null}
@@ -9687,6 +9882,49 @@ function ElskuAppInner() {
                 {composerMediaList.length >= MAX_CAROUSEL_SLIDES
                   ? "Seven photos — a full carousel. Remove one to swap."
                   : `${composerMediaList.length} of ${MAX_CAROUSEL_SLIDES} photos — the photo icon adds more.`}
+              </div>
+            )}
+
+            {/* Posts waiting for a connection, listed where they were handed
+                over. Each row says what it carries, why it is still here, and
+                the two ways forward: Retry now, or Delete — the only deletion
+                there is, and it frees the bytes on this phone with it. */}
+            {queuedPosts.length > 0 && (
+              <div className="space-y-1.5 p-3 rounded-xl border border-amber-500/30 bg-amber-500/5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-400">
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  {queuedPosts.length} queued to publish when you&rsquo;re back online
+                </div>
+                {queuedPosts.map((qp) => (
+                  <div key={qp.id} className="flex items-center gap-2 text-[11px]">
+                    <span className={`truncate max-w-[150px] ${qp.status === "failed" ? "text-rose-400" : "text-zinc-400"}`}>
+                      {qp.slides.length > 0
+                        ? `${qp.slides.length} photo${qp.slides.length > 1 ? "s" : ""}`
+                        : qp.pollOptions.length >= 2
+                        ? "Poll"
+                        : "Post"}
+                      {qp.content ? ` — ${qp.content.slice(0, 40)}` : ""}
+                    </span>
+                    {qp.status === "failed" && qp.failedReason ? (
+                      <span className="truncate max-w-[130px] text-rose-400" title={qp.failedReason}>
+                        {qp.failedReason}
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        retryOfflinePost(qp.id);
+                        void flushOfflinePosts(me?.id || "");
+                      }}
+                      className="ml-auto underline font-bold text-emerald-400"
+                    >
+                      Retry
+                    </button>
+                    <button type="button" onClick={() => removeOfflinePost(qp.id)} className="underline text-rose-300">
+                      Delete
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 

@@ -54,6 +54,7 @@ import type { Conversation, Message, User } from "./types";
 const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffect;
 import { compressImageFile } from "@/lib/compress";
 import {
+  drainableItems,
   queueOfflineMessage,
   getOfflineOutbox,
   retryOutboxItem,
@@ -62,6 +63,9 @@ import {
   OUTBOX_EVENT,
   type QueuedMessage,
 } from "@/lib/offlineCache";
+import { PENDING_CLAIM, deleteMediaBlob, mediaObjectUrl, setMediaRef, storeMediaBlob } from "@/lib/mediaBlobStore";
+import { mediaKindForMime } from "@/lib/media-limits";
+import { kindNoun } from "@/lib/media-format";
 import GroupInfoSheet from "./GroupInfoSheet";
 import PollModal from "./PollModal";
 import type { PollPlayInfo } from "./GroupPollManager";
@@ -163,6 +167,53 @@ function fmtDateLabel(ts: number, nowMs: number = Date.now()): string {
 const MAX_ATTACH_PER_SEND = 30;
 
 const fmtMMSS = (total: number) => `${Math.floor(total / 60)}:${String(Math.floor(total % 60)).padStart(2, "0")}`;
+
+/**
+ * The preview a queued photo or voice note wears while it waits.
+ *
+ * Read back out of the blob store rather than kept in a ref, because the whole
+ * point of the store is that it outlives the component: after a refresh, a
+ * browser restart or a device reboot the staged object URL is gone and the bytes
+ * are not. The URL the store hands out is cached per record and revoked when the
+ * record is deleted, so a waiting bubble is not a memory leak the size of a
+ * photo. While it resolves — or if the browser dropped the payload — the bubble
+ * shows the reserved box and the noun, which is a truth ("there is a photo
+ * here") instead of a grey nothing.
+ */
+function QueuedMediaThumb({ item }: { item: QueuedMessage }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const kind = mediaKindForMime(item.mediaMime) || "file";
+  useEffect(() => {
+    let alive = true;
+    if (item.mediaBlobId) {
+      void mediaObjectUrl(item.mediaBlobId).then((u) => {
+        if (alive) setUrl(u);
+      });
+    } else if (item.mediaUrl) {
+      // Already uploaded; offline this may well not load, and the box says so.
+      setUrl(item.mediaUrl);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [item.mediaBlobId, item.mediaUrl]);
+
+  if (!url) {
+    return (
+      <div className="mb-1 w-40 h-24 rounded-lg bg-emerald-700/60 flex items-center justify-center">
+        <span className="text-[10px] font-bold text-emerald-100">{kindNoun(kind)}</span>
+      </div>
+    );
+  }
+  if (kind === "audio") {
+    return <audio src={url} controls className="mb-1 h-9 w-56 max-w-full" />;
+  }
+  if (kind === "video") {
+    return <video src={url} className="mb-1 max-h-40 w-full rounded-lg object-cover" muted playsInline />;
+  }
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt={item.mediaName || "Queued photo"} className="mb-1 max-h-40 w-full rounded-lg object-cover" />;
+}
 
 export default function WhatsAppChat({
   me,
@@ -816,23 +867,80 @@ export default function WhatsAppChat({
 
   const sendBusyRef = useRef(false);
 
+  /**
+   * Keep bytes on the phone, then queue the message that carries them.
+   *
+   * One place for both, because the rules must not differ between a photo and a
+   * voice note: store first, queue second, claim the bytes for the queue item,
+   * and if either step refuses, say so and keep the draft. A stored blob whose
+   * queue row could not be written is deleted again — otherwise it is an orphan
+   * nobody can see, retry or reclaim.
+   */
+  const queueMediaOffline = async (opts: {
+    blob: Blob;
+    mime: string;
+    name: string;
+    purpose: string;
+    content?: string;
+    w?: number;
+    h?: number;
+    bg?: string;
+    lqip?: string;
+    viewOnce?: boolean;
+  }): Promise<boolean> => {
+    if (!activeConvId) return false;
+    const stored = await storeMediaBlob({
+      blob: opts.blob,
+      mime: opts.mime,
+      name: opts.name,
+      purpose: opts.purpose,
+      w: opts.w || 0,
+      h: opts.h || 0,
+      bg: opts.bg || "",
+      lqip: opts.lqip || "",
+      ownerId: me?.id || "",
+      // Claimed before the queue row exists: an unclaimed record is an orphan,
+      // and another tab draining under storage pressure may legally free one.
+      ref: PENDING_CLAIM,
+    });
+    if (!stored.ok) {
+      showToast(stored.reason || "This phone can't keep that offline — send it while you have a connection. Your draft is kept here.");
+      return false;
+    }
+    const queued = queueOfflineMessage({
+      conversationId: activeConvId,
+      content: opts.content || "",
+      replyToId: replyTo?.id || null,
+      ownerId: me?.id || "",
+      viewOnce: Boolean(opts.viewOnce),
+      media: { blobId: stored.id, mime: opts.mime, name: opts.name, size: stored.size },
+    });
+    if (!queued) {
+      void deleteMediaBlob(stored.id);
+      showToast("Phone storage is full — the message couldn't be saved offline. Your draft is kept here.");
+      return false;
+    }
+    void setMediaRef(stored.id, queued.id);
+    return true;
+  };
+
   const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
     if (!activeConvId) return false;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      // Offline is a state with its own rules, not a failure. Text joins the
-      // persistent outbox and appears in the thread at once as a waiting
-      // bubble. Media CANNOT queue — its bytes live in memory and this build
-      // has no blob store yet — so it is refused out loud with the draft kept.
-      // Silence here is exactly how messages used to vanish.
-      if (payload.media_url) {
-        showToast("You're offline — photos and voice notes can't queue yet. Your draft is kept here.");
-        return false;
-      }
-      if (!payload.content) return false;
+      // Offline is a state with its own rules, not a failure. Everything joins
+      // the persistent outbox and appears in the thread at once as a waiting
+      // bubble — text, and media whose bytes are already on the server, because
+      // a `media_url` here means the upload landed and only the SEND is offline.
+      // Media whose bytes are still local never reaches this function: it is
+      // stored and queued by queueMediaOffline before any request is attempted.
+      if (!payload.content && !payload.media_url) return false;
       const queued = queueOfflineMessage({
         conversationId: activeConvId,
-        content: payload.content,
+        content: payload.content || "",
         replyToId: replyTo?.id || null,
+        ownerId: me?.id || "",
+        viewOnce: Boolean(payload.media_url && viewOnceMode),
+        media: payload.media_url ? { url: payload.media_url, mime: payload.media_mime || "" } : null,
       });
       if (!queued) {
         showToast("Phone storage is full — the message couldn't be saved offline. Your draft is kept here.");
@@ -840,7 +948,12 @@ export default function WhatsAppChat({
       }
       setMsgText("");
       setReplyTo(null);
-      showToast("Saved offline — will send automatically when back online");
+      if (payload.media_url && viewOnceMode) setViewOnceMode(false);
+      showToast(
+        payload.media_url
+          ? "Saved offline — it will send when you're back online"
+          : "Saved offline — will send automatically when back online"
+      );
       return true;
     }
     try {
@@ -865,18 +978,35 @@ export default function WhatsAppChat({
         showToast(d.error || "Failed to send");
       }
     } catch {
-      // The link died mid-send. Text queues exactly like the offline case;
-      // media stays staged, because its bytes never left the device and a
-      // staged photo costs nothing but a retry.
+      // The link died mid-send. Text queues exactly like the offline case, and
+      // so does media that already uploaded: the bytes are on the server, so the
+      // queue carries the asset URL and the retry costs a request, never a
+      // second upload on somebody's capped plan.
       if (payload.media_url) {
-        showToast("Connection dropped before your photo went out — nothing was sent. Try again.");
-        return false;
+        const queuedMedia = queueOfflineMessage({
+          conversationId: activeConvId,
+          content: payload.content || "",
+          replyToId: replyTo?.id || null,
+          ownerId: me?.id || "",
+          viewOnce: Boolean(viewOnceMode),
+          media: { url: payload.media_url, mime: payload.media_mime || "" },
+        });
+        if (!queuedMedia) {
+          showToast("Connection dropped and this phone couldn't keep the message — nothing was sent. Your photo is still staged here.");
+          return false;
+        }
+        setMsgText("");
+        setReplyTo(null);
+        if (viewOnceMode) setViewOnceMode(false);
+        showToast("Connection dropped — queued, and it will send when you're back online");
+        return true;
       }
       if (!payload.content) return false;
       const queued = queueOfflineMessage({
         conversationId: activeConvId,
         content: payload.content,
         replyToId: replyTo?.id || null,
+        ownerId: me?.id || "",
       });
       if (!queued) {
         showToast("Phone storage is full — the message couldn't be queued. Your draft is kept here.");
@@ -895,8 +1025,13 @@ export default function WhatsAppChat({
   // delete) through the shared event, in every open tab.
   const [outboxItems, setOutboxItems] = useState<QueuedMessage[]>([]);
   const refreshOutbox = useCallback(() => {
-    setOutboxItems(getOfflineOutbox().filter((i) => i.conversationId === activeConvId));
-  }, [activeConvId]);
+    // Scoped by conversation AND by owner: on a shared phone, one member's
+    // unsent words — and now their unsent photos — are not another's to read,
+    // retry or delete.
+    setOutboxItems(
+      drainableItems(getOfflineOutbox(), me?.id || "").filter((i) => i.conversationId === activeConvId)
+    );
+  }, [activeConvId, me?.id]);
   useEffect(() => {
     refreshOutbox();
     window.addEventListener(OUTBOX_EVENT, refreshOutbox);
@@ -1003,6 +1138,68 @@ export default function WhatsAppChat({
     if (pendingMedia.length) {
       const items = pendingMedia;
       const caption = msgText;
+      // Offline, the commit point is the phone's storage rather than the
+      // network. Every staged byte goes to IndexedDB and every message goes to
+      // the queue, in the order they were attached, and the thread shows a
+      // waiting bubble for each one immediately — the offline-first contract is
+      // reflection at the moment of the tap, not a toast and a prayer. Slides
+      // that already uploaded keep their asset URL, so nothing is paid twice.
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        if (!activeConvId) return;
+        const stillStaged: typeof items = [];
+        let queuedAny = false;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const isCaption = i === 0 ? caption : "";
+          const isViewOnce = viewOnceMode && i === 0;
+          const ok = item.file
+            ? await queueMediaOffline({
+                blob: item.file,
+                mime: item.mime,
+                name: item.name,
+                purpose: item.mime.startsWith("audio/") ? "voice" : "chat",
+                content: isCaption,
+                w: item.w,
+                h: item.h,
+                bg: item.bg,
+                lqip: item.lqip,
+                viewOnce: isViewOnce,
+              })
+            : Boolean(
+                queueOfflineMessage({
+                  conversationId: activeConvId,
+                  content: isCaption,
+                  replyToId: replyTo?.id || null,
+                  ownerId: me?.id || "",
+                  viewOnce: isViewOnce,
+                  media: { url: item.url, mime: item.mime, name: item.name, size: item.size },
+                })
+              );
+          if (!ok) {
+            // queueMediaOffline has already said why. What was not queued stays
+            // staged — a refusal is never a deletion.
+            stillStaged.push(...items.slice(i));
+            break;
+          }
+          if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+          queuedAny = true;
+        }
+        if (queuedAny) {
+          setPendingMedia(stillStaged);
+          if (!stillStaged.length) {
+            setMsgText("");
+            setReplyTo(null);
+            if (viewOnceMode) setViewOnceMode(false);
+          }
+          showToast(
+            stillStaged.length
+              ? "Some are saved offline to send; the rest are still staged here."
+              : "Saved offline — they will send when you're back online"
+          );
+          scrollToBottom();
+        }
+        return;
+      }
       const remaining: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
       const uploaded: { url: string; mime: string; name: string; size: number; file: File | null; w: number; h: number; bg: string; lqip: string }[] = [];
       // The commit point: anything still local uploads now, in order, and only
@@ -1197,6 +1394,25 @@ export default function WhatsAppChat({
           return;
         }
         const file = new File([blob], `voice-${Date.now()}.weba`, { type: blob.type || "audio/webm" });
+        // A voice note recorded in a tunnel: the bytes go to the phone, the
+        // message goes to the queue, and the thread shows it waiting. Recording
+        // works offline — only sending needs a network — so refusing here would
+        // throw away something the person has already paid for in breath.
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          const kept = await queueMediaOffline({
+            blob,
+            mime: blob.type || "audio/webm",
+            name: file.name,
+            purpose: "voice",
+            viewOnce: false,
+          });
+          if (kept) {
+            setReplyTo(null);
+            showToast("Voice note saved offline — it will send when you're back online");
+            scrollToBottom();
+          }
+          return;
+        }
         const fd = new FormData();
         fd.append("file", file);
         fd.append("purpose", "voice");
@@ -2385,7 +2601,8 @@ export default function WhatsAppChat({
                         q.status === "failed" ? "ring-1 ring-rose-400" : "opacity-80"
                       }`}
                     >
-                      <div className="text-sm whitespace-pre-wrap break-words">{q.content}</div>
+                      {(q.mediaBlobId || q.mediaUrl) && <QueuedMediaThumb item={q} />}
+                      {q.content ? <div className="text-sm whitespace-pre-wrap break-words">{q.content}</div> : null}
                       <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-emerald-100">
                         {q.status === "failed" ? (
                           <>

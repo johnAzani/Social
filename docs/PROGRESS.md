@@ -3223,3 +3223,79 @@ The strip check ran RED against the merged build on exactly itself; the
 single-preview pin ran green pre-change, which is the answer to the question in
 test form. Full battery green on a production `next start`: 50 live suites then
 the five port-free ones against a stopped port.
+
+## The bytes have a home on the phone (December 2026)
+
+*"Add it."* — said of the one refusal this app kept repeating: media had no local
+blob store, so a photo or a voice note could not queue offline and was turned
+away at the tap. Honest, but a refusal is the floor, not the feature. A picture
+taken in a tunnel should still be there on the train.
+
+**`src/lib/mediaBlobStore.ts`** is the missing piece: IndexedDB, one database,
+one store, a `Blob` per record with its mime, name, measured geometry, colour,
+thumbnail, owner and the queue item that needs it. It survives a refresh, a
+browser restart and a device reboot, which is the whole argument. Around it the
+rules that make it safe rather than merely present:
+
+- **Refuse early, with the server's own words.** `src/lib/media-limits.ts` now
+  holds the type and size caps once; `media.ts` derives its table from it, so a
+  40MB photo is refused before it occupies storage instead of after a day on the
+  device and a minute of upload. Drift can only fail closed.
+- **Never free a pending photo.** Eviction touches orphans only, oldest first,
+  and stops as soon as enough fits. Bytes claimed by a queue row are the
+  author's to delete.
+- **A claim in flight is not an orphan.** Bytes are stored already claiming
+  `PENDING_CLAIM`, because the milliseconds before a queue row exists were
+  otherwise a window in which another tab under storage pressure could legally
+  reclaim them. A claim an hour old is wreckage from a dead tab, and is
+  reclaimable — so a crash strands nothing for good.
+- **Detect what the browser dropped.** Safari and Chrome reclaim blob data under
+  pressure and leave the record. A missing payload, or a size that no longer
+  matches, is reported `gone` in words. Uploading it would have sent an empty
+  message and called it sent.
+- **Resume, don't repeat.** An acknowledged upload writes its asset URL onto the
+  record *and* onto the queue row before the send that follows, so a crash in
+  between costs a request, never a second upload of the same photo on a capped
+  plan. Uploads abort at three minutes rather than holding the queue and its
+  lock until the tab dies.
+- **Ask for persistence, report the answer.** `navigator.storage.persist()` is
+  requested and its verdict recorded — "your photos are safe" and "probably
+  safe" are different promises.
+
+**Both queues now carry media, and both know whose they are.** Chat stages
+photos, videos and voice notes through one helper, and a waiting bubble shows
+the real photo or a playable voice note read back out of the store — after a
+reboot, not just after a tap. The composer stages slides the same way and queues
+the post itself, carousel order intact, with a queued-drafts row offering Retry
+and Delete. `POST /api/posts` gained the `client_id` idempotency key messages
+already had (`posts(author_id, client_id)`, partial unique, additive, index
+after column): a publish whose response died replays into the post already
+written instead of a twin in everybody's feed.
+
+The hole found while enumerating, not while building: **the queue carried no
+owner.** Queue offline, sign out, let somebody else sign in on the same phone,
+and the drain fired through their session — your words, and now your photos,
+attributed to them. Items are stamped with the account that queued them, both
+drains are scoped to the member signed in, and both surfaces filter by owner, so
+one member's unsent draft is not another's to read, retry or delete. Rows
+written before owners existed still drain; stranding real content on a device
+that upgraded mid-queue would be the worse failure.
+
+Storage failures are still spoken: a full phone names the free megabytes, a
+queue that could not be written back says so after the drain, and a refusal
+keeps every byte staged.
+
+`tests/offline-media.mjs` — 37 checks, and the store ones run against a real
+IndexedDB (`fake-indexeddb`, dev-only, Apache-2.0) rather than a description of
+one: bytes written, database closed and reopened, payloads corrupted from
+outside, budgets tightened until eviction has to choose. The shipped outbox
+suite's pin that media offline "is refused out loud" was retired, because the
+refusal it described is gone; it now pins that media queues and that no outcome
+is silent. Suite ran RED against the merged build — 25 of 29 failing — before a
+line of it existed. One migration failed on first boot and the log said so
+plainly: the index was scoped to `posts(user_id)`, a column that table calls
+`author_id`. The pin that reads `PRAGMA index_list` caught what the passing API
+checks could not, because dedup works fine on a scan.
+
+55 suites green on a production `next start`: 50 live, then the five port-free
+ones against a stopped port and a wiped database.

@@ -4,6 +4,8 @@
  * instantly even with zero internet connection (just like WhatsApp).
  */
 
+import { deleteMediaBlob, markMediaUploaded, readMediaBytes } from "./mediaBlobStore";
+
 export function cacheSet<T>(key: string, value: T): void {
   if (typeof window === "undefined") return;
   try {
@@ -41,12 +43,40 @@ export interface QueuedMessage {
   status: OutboxStatus;
   /** Why a permanent refusal refused. Empty while pending. */
   failedReason: string;
+  /**
+   * Who queued it. A phone is shared: without this, signing out and letting
+   * somebody else sign in would drain YOUR queue through THEIR session — your
+   * photo arriving in your friend's chat attributed to them. Empty on rows
+   * written before owners were recorded.
+   */
+  ownerId: string;
+  /** True for a disappearing photo or video. */
+  viewOnce: boolean;
+  /** The blob-store record holding the bytes. Empty for a text-only message. */
+  mediaBlobId: string;
+  mediaMime: string;
+  mediaName: string;
+  mediaSize: number;
+  /**
+   * The asset URL from an acknowledged upload, written the moment the upload
+   * lands and BEFORE the send that follows it. A crash in between resumes with
+   * the bytes already paid for instead of uploading the same photo twice.
+   */
+  mediaUrl: string;
 }
 
 /** Retrying forever is a battery drain, a rate limit and a lie. */
 export const MAX_OUTBOX_ATTEMPTS = 8;
 /** Five minutes: past that, waiting longer buys nothing a person wouldn't. */
 export const BACKOFF_CAP_MS = 5 * 60_000;
+
+/**
+ * How long one queued upload may take before it is called a failure and
+ * rescheduled. Generous — a 25MB video on 3G legitimately needs minutes — but
+ * not infinite: a hung request would otherwise hold the queue (and its lock)
+ * until the tab died, and the person would watch a clock for ever.
+ */
+export const MEDIA_UPLOAD_TIMEOUT_MS = 3 * 60_000;
 
 /**
  * Exponential backoff with jitter. Pure and injected-random so the maths is
@@ -87,7 +117,12 @@ function normalize(raw: unknown): QueuedMessage | null {
   const r = raw as Record<string, unknown>;
   const conversationId = String(r.conversationId || "");
   const content = String(r.content || "");
-  if (!conversationId || !content) return null;
+  const mediaBlobId = String(r.mediaBlobId || "");
+  const mediaUrl = String(r.mediaUrl || "");
+  // A photo with no caption is a message. The old rule required text, which
+  // meant a media-only row read back from an older build was dropped on the
+  // floor — content lost by the thing whose job is never to lose it.
+  if (!conversationId || (!content && !mediaBlobId && !mediaUrl)) return null;
   const id = String(r.id || newKey("oq"));
   return {
     id,
@@ -100,7 +135,31 @@ function normalize(raw: unknown): QueuedMessage | null {
     nextAttemptAt: Number(r.nextAttemptAt || 0),
     status: r.status === "failed" ? "failed" : "pending",
     failedReason: String(r.failedReason || ""),
+    ownerId: String(r.ownerId || ""),
+    viewOnce: r.viewOnce === true || r.viewOnce === 1,
+    mediaBlobId,
+    mediaMime: String(r.mediaMime || ""),
+    mediaName: String(r.mediaName || ""),
+    mediaSize: Number(r.mediaSize || 0),
+    mediaUrl,
   };
+}
+
+/**
+ * Which of these items this session may send.
+ *
+ * Pure, so the guard is testable without a browser: an item belongs to the
+ * account that queued it, and an item with no recorded owner (written by an
+ * older build) still drains, because refusing to send it would strand real
+ * content on a device that upgraded mid-queue.
+ */
+export function drainableItems<T extends { ownerId?: string | null }>(list: T[], currentUserId: string): T[] {
+  const me = String(currentUserId || "");
+  return (Array.isArray(list) ? list : []).filter((item) => {
+    const owner = String(item?.ownerId || "");
+    if (!owner) return true;
+    return owner === me;
+  });
 }
 
 export function getOfflineOutbox(): QueuedMessage[] {
@@ -132,6 +191,14 @@ export function queueOfflineMessage(input: {
   conversationId: string;
   content: string;
   replyToId?: string | null;
+  ownerId?: string;
+  viewOnce?: boolean;
+  /**
+   * Media, referenced rather than carried: `blobId` for bytes on this phone, or
+   * `url` for an asset that already uploaded and whose SEND is what failed.
+   * Never inline — a queue in localStorage has room for neither.
+   */
+  media?: { blobId?: string; url?: string; mime: string; name?: string; size?: number } | null;
 }): QueuedMessage | null {
   if (typeof window === "undefined") return null;
   const item: QueuedMessage = {
@@ -145,6 +212,13 @@ export function queueOfflineMessage(input: {
     nextAttemptAt: 0,
     status: "pending",
     failedReason: "",
+    ownerId: String(input.ownerId || ""),
+    viewOnce: Boolean(input.viewOnce),
+    mediaBlobId: String(input.media?.blobId || ""),
+    mediaMime: String(input.media?.mime || ""),
+    mediaName: String(input.media?.name || ""),
+    mediaSize: Number(input.media?.size || 0),
+    mediaUrl: String(input.media?.url || ""),
   };
   const list = getOfflineOutbox();
   list.push(item);
@@ -167,12 +241,18 @@ export function retryOutboxItem(id: string): boolean {
   return true;
 }
 
-/** The only deletion: the person who wrote it chooses to discard it. */
+/**
+ * The only deletion: the person who wrote it chooses to discard it. Their photo
+ * goes with it — bytes kept for a queue item that no longer exists are a leak
+ * that no eviction rule is allowed to reclaim.
+ */
 export function removeOutboxItem(id: string): boolean {
   const list = getOfflineOutbox();
+  const doomed = list.find((x) => x.id === id);
   const next = list.filter((x) => x.id !== id);
   if (next.length === list.length) return false;
   if (!writeOutbox(next)) return false;
+  if (doomed?.mediaBlobId) void deleteMediaBlob(doomed.mediaBlobId);
   announce();
   return true;
 }
@@ -187,40 +267,97 @@ export interface FlushResult {
   storageError: boolean;
 }
 
-const TAB_ID = newKey("tab");
+export const QUEUE_TAB_ID = newKey("tab");
 const LOCK_STALE_MS = 45_000;
 
-/** Two tabs flushing at once is how a queue doubles; the lock is advisory and self-expiring. */
-function acquireLock(): boolean {
+/**
+ * Two tabs flushing at once is how a queue doubles. The lock is advisory and
+ * self-expiring, and keyed: the message outbox and the post queue are separate
+ * queues that may legitimately drain at the same time, but one queue may never
+ * have two drains running.
+ */
+export function acquireQueueLock(key: string): boolean {
   try {
-    const raw = localStorage.getItem(OUTBOX_LOCK);
+    const raw = localStorage.getItem(key);
     if (raw) {
       const held = JSON.parse(raw) as { tab?: string; at?: number };
-      if (held.tab && held.tab !== TAB_ID && Date.now() - Number(held.at || 0) < LOCK_STALE_MS) return false;
+      if (held.tab && held.tab !== QUEUE_TAB_ID && Date.now() - Number(held.at || 0) < LOCK_STALE_MS) return false;
     }
-    localStorage.setItem(OUTBOX_LOCK, JSON.stringify({ tab: TAB_ID, at: Date.now() }));
+    localStorage.setItem(key, JSON.stringify({ tab: QUEUE_TAB_ID, at: Date.now() }));
     return true;
   } catch {
     return true;
   }
 }
 
-function releaseLock(): void {
+export function releaseQueueLock(key: string): void {
   try {
-    const raw = localStorage.getItem(OUTBOX_LOCK);
-    if (raw && (JSON.parse(raw) as { tab?: string }).tab === TAB_ID) localStorage.removeItem(OUTBOX_LOCK);
+    const raw = localStorage.getItem(key);
+    if (raw && (JSON.parse(raw) as { tab?: string }).tab === QUEUE_TAB_ID) localStorage.removeItem(key);
   } catch {
     /* nothing to defend */
   }
 }
 
-export async function flushOfflineOutbox(): Promise<FlushResult> {
-  const result: FlushResult = { sent: 0, failed: 0, pending: 0, authBlocked: false, storageError: false };
+function acquireLock(): boolean {
+  return acquireQueueLock(OUTBOX_LOCK);
+}
+
+function releaseLock(): void {
+  releaseQueueLock(OUTBOX_LOCK);
+}
+
+export interface FlushResult {
+  sent: number;
+  failed: number;
+  pending: number;
+  /** A 401 stopped the drain: the queue waits for a person, not a timer. */
+  authBlocked: boolean;
+  /** The queue could not be persisted afterwards (quota, private mode). */
+  storageError: boolean;
+  /** Items left alone because another account on this device queued them. */
+  foreignItems: number;
+  /** Bytes this drain pushed up, so a data meter can be honest about it. */
+  uploadedBytes: number;
+}
+
+/**
+ * Drain the outbox.
+ *
+ * Two stages per item, in this order, because the second depends on the first:
+ * upload any bytes the item carries, persist the asset URL the server returned,
+ * then send the message that points at it. Persisting between the two is what
+ * makes a crash cheap — the commonest failure on a bad link is a request that
+ * succeeded while its response died, and without that write the retry would pay
+ * for the same photo again on somebody's capped plan.
+ *
+ * `currentUserId` scopes the drain. Items belonging to a different account on a
+ * shared device are kept and counted, never sent: a queue drained through the
+ * wrong session attributes your photo to whoever signed in last.
+ */
+export async function flushOfflineOutbox(currentUserId?: string): Promise<FlushResult> {
+  const result: FlushResult = {
+    sent: 0,
+    failed: 0,
+    pending: 0,
+    authBlocked: false,
+    storageError: false,
+    foreignItems: 0,
+    uploadedBytes: 0,
+  };
   const countPending = (list: QueuedMessage[]) => list.filter((i) => i.status === "pending").length;
   if (typeof window === "undefined") return result;
   const list = getOfflineOutbox();
   if (list.length === 0) return result;
   if (!navigator.onLine) {
+    result.pending = countPending(list);
+    return result;
+  }
+
+  const mine = drainableItems(list, String(currentUserId || ""));
+  const foreign = list.filter((item) => !mine.includes(item));
+  result.foreignItems = foreign.length;
+  if (mine.length === 0) {
     result.pending = countPending(list);
     return result;
   }
@@ -231,20 +368,77 @@ export async function flushOfflineOutbox(): Promise<FlushResult> {
   try {
     const now = Date.now();
     const kept: QueuedMessage[] = [];
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
+    for (let i = 0; i < mine.length; i++) {
+      const item = mine[i];
       if (item.status !== "pending" || item.nextAttemptAt > now) {
         kept.push(item);
         continue;
       }
+
+      // ── stage one: the bytes ─────────────────────────────────────────────
+      if (item.mediaBlobId && !item.mediaUrl) {
+        const up = await uploadQueuedBytes(item);
+        if (up.kind === "ok") {
+          item.mediaUrl = up.url;
+          // The upload budget is spent; the send that follows gets its own.
+          item.attempts = 0;
+          result.uploadedBytes += Number(item.mediaSize || 0);
+          void markMediaUploaded(item.mediaBlobId, up.url);
+          // Written before the send, so a crash in between resumes instead of
+          // repeating. The foreign items go back untouched, in place.
+          if (!writeOutbox([...kept, ...mine.slice(i), ...foreign])) result.storageError = true;
+        } else if (up.kind === "permanent") {
+          // A refusal from the server's own policy (type, size, admin gate).
+          // The item is marked with the server's sentence and the BYTES STAY:
+          // the person may still Retry after an admin re-enables uploads, or
+          // Delete and reclaim the space. Neither choice is ours to make.
+          item.status = "failed";
+          item.failedReason = up.reason;
+          result.failed += 1;
+          kept.push(item);
+          continue;
+        } else if (up.kind === "auth") {
+          result.authBlocked = true;
+          kept.push(item);
+          for (let j = i + 1; j < mine.length; j++) kept.push(mine[j]);
+          break;
+        } else {
+          item.attempts += 1;
+          if (item.attempts >= MAX_OUTBOX_ATTEMPTS) {
+            item.status = "failed";
+            item.failedReason =
+              up.status === 429
+                ? "Uploads kept being refused as too frequent — try again later."
+                : up.status === 0
+                  ? "No connection for the upload after every retry."
+                  : "The upload kept failing after every retry.";
+            result.failed += 1;
+          } else {
+            item.nextAttemptAt =
+              Date.now() + (up.retryAfter > 0 ? Math.min(BACKOFF_CAP_MS, up.retryAfter * 1_000) : backoffMs(item.attempts));
+          }
+          kept.push(item);
+          continue;
+        }
+      }
+
+      // ── stage two: the message ───────────────────────────────────────────
       try {
         const res = await fetch(`/api/conversations/${item.conversationId}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: item.content, reply_to_id: item.replyToId, client_id: item.clientId }),
+          body: JSON.stringify({
+            content: item.content,
+            reply_to_id: item.replyToId,
+            client_id: item.clientId,
+            ...(item.mediaUrl ? { media_url: item.mediaUrl, media_mime: item.mediaMime } : {}),
+            ...(item.mediaUrl && item.viewOnce ? { view_once: true } : {}),
+          }),
         });
         if (res.ok) {
           // Ack — including a deduped replay of a send that already landed.
+          // Now, and only now, the bytes have served their purpose.
+          if (item.mediaBlobId) await deleteMediaBlob(item.mediaBlobId);
           result.sent += 1;
           continue;
         }
@@ -253,7 +447,7 @@ export async function flushOfflineOutbox(): Promise<FlushResult> {
           // way, and retrying cannot fix it. Stop, keep everything, say so.
           result.authBlocked = true;
           kept.push(item);
-          for (let j = i + 1; j < list.length; j++) kept.push(list[j]);
+          for (let j = i + 1; j < mine.length; j++) kept.push(mine[j]);
           break;
         }
         if (res.status === 429 || res.status >= 500) {
@@ -296,11 +490,62 @@ export async function flushOfflineOutbox(): Promise<FlushResult> {
         kept.push(item);
       }
     }
-    if (!writeOutbox(kept)) result.storageError = true;
-    result.pending = countPending(kept);
+    const finalList = [...kept, ...foreign];
+    if (!writeOutbox(finalList)) result.storageError = true;
+    result.pending = countPending(finalList);
     announce();
     return result;
   } finally {
     releaseLock();
+  }
+}
+
+type UploadOutcome =
+  | { kind: "ok"; url: string }
+  /** The server's policy refused these bytes. Retrying cannot change its mind. */
+  | { kind: "permanent"; reason: string }
+  | { kind: "auth" }
+  /** status 0 means the request never completed: a drop, a timeout, a portal. */
+  | { kind: "retry"; status: number; retryAfter: number };
+
+/**
+ * Push one queued item's bytes up to /api/media/upload.
+ *
+ * Declared after the flush that calls it (function declarations hoist) so the
+ * two stages read in the order they run. Aborts on a timeout rather than
+ * waiting for ever: a hung upload would hold the queue and its lock until the
+ * tab died. If an aborted upload in fact landed server-side, the asset is
+ * unreferenced and the existing media sweep frees it after its grace day — the
+ * same policy that already covers a dropped online upload.
+ */
+async function uploadQueuedBytes(item: QueuedMessage): Promise<UploadOutcome> {
+  const read = await readMediaBytes(item.mediaBlobId);
+  if (!read.ok) {
+    // The browser dropped the payload, or the record is gone. Reported as a
+    // permanent failure with the words to fix it — never sent as an empty file.
+    return { kind: "permanent", reason: read.reason };
+  }
+  const fd = new FormData();
+  fd.append("file", read.file);
+  fd.append("purpose", item.mediaMime.startsWith("audio/") ? "voice" : "chat");
+  fd.append("w", String(read.meta.w || 0));
+  fd.append("h", String(read.meta.h || 0));
+  fd.append("bg", read.meta.bg || "");
+  fd.append("lqip", read.meta.lqip || "");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), MEDIA_UPLOAD_TIMEOUT_MS);
+  try {
+    const res = await fetch("/api/media/upload", { method: "POST", body: fd, signal: ctrl.signal });
+    const data = (await res.json().catch(() => ({}))) as { asset?: { url?: string }; error?: string; retry_after?: number };
+    if (res.ok && data.asset?.url) return { kind: "ok", url: String(data.asset.url) };
+    if (res.status === 401) return { kind: "auth" };
+    if (res.status === 429 || res.status >= 500) {
+      return { kind: "retry", status: res.status, retryAfter: Number(data.retry_after || 0) };
+    }
+    return { kind: "permanent", reason: String(data.error || "The server refused this upload.") };
+  } catch {
+    return { kind: "retry", status: 0, retryAfter: 0 };
+  } finally {
+    clearTimeout(timer);
   }
 }
