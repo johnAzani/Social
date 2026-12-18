@@ -3121,3 +3121,60 @@ database created before the column existed.
 
 Full battery green on a production `next start`: 49 live suites then the five
 port-free ones against a stopped port. CI gains an `Offline outbox suite` step.
+
+## Tap the photo. Seven photos. One round. (December 2026)
+
+Two asks arrived in one sentence-pair from the same phone: *"Users should be
+able to click the image on feed to see the full image"* and *"I want users to
+also be able to create carousel post, maximum of seven media files."* One round,
+because a carousel without a viewer is a row of thumbnails you cannot look at,
+and a viewer without carousels only ever sees the first slide.
+
+**The ledger grew a second table, not a second lie.** `post_media` holds slides
+in the author's order; `posts.media_url` keeps the FIRST slide, so every reader
+that predates carousels — moderation, the cascade, the share page, old clients —
+keeps working untouched. A legacy post is a one-slide carousel, never a special
+case: the feed answers every row with a `media` array, synthesised from the old
+columns when no slides exist, so the render layer never branches on old vs new.
+
+**The server is the bouncer.** Eight slides refuse with the limit named; a
+"Short" with two slides refuses (a Short is one video, by the rule an earlier
+round wrote); a carousel containing a video refuses (slides are photos; a video
+posts alone); geometry for every slide is read from its asset row, never the
+body. Polls and text keep their long-standing right to carry media.
+
+**The cascade learned the new table — and nearly didn't.** The media sweep frees
+uploads "referenced by nothing"; adding `post_media` to the reference scan came
+with a positional-bind drift (ten placeholders, nine values) that made every
+probe throw "wrong number of parameter bindings", which the cascade logged and
+swallowed: deletions would have kept their bytes forever, quietly. The battery
+caught it in the same round it was born; the bind list now carries its order in
+a comment, and the stop-log shows the cascade freeing uploads again.
+
+**The thumb path.** A feed photo is now a button (keyboard included) that opens
+`PhotoViewer`: a black stage bounded in height with the image contained inside
+it — the rules the avatar lightbox learned when a 96px avatar marooned in a void
+taught them — with Escape, a cross, and tap-on-the-stage as three doors out, and
+a swipe through the slides when the post is a carousel. A swipe never doubles as
+a tap: stepping a slide sets a guard the close-handler respects. Carousels
+render as scroll-snap slides with a counter and dots; the share page gets the
+same row in pure CSS, because crawlers and link-visitors run no JavaScript at
+all. The composer's photo input takes a multi-pick up to seven, says so when the
+eighth arrives ("Up to seven photos per post — the first N of your pick were
+kept"), shows a tile per slide with its own Remove, and uploads every still-local
+slide in order before the post exists — a carousel whose third photo failed
+would otherwise publish as a two-photo lie. Picking a different media kind sets
+the staged list aside behind an Undo, in the same idiom as polls.
+
+`tests/carousel-viewer.mjs` (twelve checks): the live ledger contract (ordered
+slides, first-slide legacy column, one media shape for old and new posts), the
+bouncer (eight, Short-with-two, video-in-carousel, single video untouched), the
+cascade pin, and source pins for the tappable photo, the bounded contained
+viewer, the snapping counted carousel, the seven-cap with its spoken refusal and
+the per-tile Remove. RED first on eleven of twelve — the twelfth, "a single
+video still publishes as a Short", green before any change: backward
+compatibility proved before it is touched.
+
+Full battery green on a production `next start`: 50 live suites then the five
+port-free ones against a stopped port. CI gains a `Carousel and photo viewer
+suite` step.

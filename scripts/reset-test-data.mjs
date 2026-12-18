@@ -46,6 +46,8 @@ const PREFIXES = [
   "pmi",
   // tests/offline-outbox.mjs — idempotent replay of the offline outbox.
   "poq",
+  // tests/carousel-viewer.mjs — carousel ledger, bouncer rules, viewer wiring.
+  "cvw",
 ];
 
 // ESCAPE is required: in SQLite "\_" inside LIKE matches a literal backslash,

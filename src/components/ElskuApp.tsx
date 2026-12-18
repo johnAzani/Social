@@ -10,6 +10,9 @@ import { FlaggedNotice } from "./FlaggedNotice";
 import { ConfirmProvider, useConfirm, usePrompt } from "./ConfirmSheet";
 import { ToastProvider, useToast } from "./ToastLayer";
 import MediaGallery, { type MediaItem, type MediaTotals } from "./MediaGallery";
+import { Carousel } from "./Carousel";
+import { PhotoViewer } from "./PhotoViewer";
+import { MAX_CAROUSEL_SLIDES, type PostSlide } from "@/lib/post-media";
 import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
 // from the live worker. Equal = current tab, different = stale tab.
@@ -941,7 +944,7 @@ function ElskuAppInner() {
   /** Media staged for a post. While `file` is set, `url` is a local object URL
    *  and NOTHING has left the device — the preview renders from those bytes.
    *  At Post time the file uploads and `url` becomes the asset url, `file` null. */
-  const [composerMedia, setComposerMedia] = useState<{
+  type ComposerMediaItem = {
     url: string;
     mime: string;
     kind: string;
@@ -955,15 +958,26 @@ function ElskuAppInner() {
     bg: string;
     /** A ~1 KB blurred thumbnail of the same bytes: the blur-up placeholder. */
     lqip: string;
-  } | null>(null);
+  };
+  /** Staged media, in the author's order: one slide today, seven tomorrow.
+   *  While `file` is set, `url` is a local object URL and NOTHING has left the
+   *  device — the preview renders from those bytes. At Post time each file
+   *  uploads and its `url` becomes the asset url, `file` null. */
+  const [composerMediaList, setComposerMediaList] = useState<ComposerMediaItem[]>([]);
+  /** Every single-media reader keeps reading the first slide: a post is a
+   *  carousel of one until the author says otherwise. */
+  const composerMedia = composerMediaList[0] ?? null;
+  const setComposerMedia = (v: ComposerMediaItem | null) => setComposerMediaList(v ? [v] : []);
   /** An upload refused at Post time (admin gate, size cap). Said inside the
    *  sheet, in red, keeping text and preview — never a silent close. */
   const [composerUploadError, setComposerUploadError] = useState("");
   const [showPollBuilder, setShowPollBuilder] = useState(false);
+  /** The full-screen photo viewer: which slides, and which one you tapped. */
+  const [photoViewer, setPhotoViewer] = useState<{ slides: PostSlide[]; index: number } | null>(null);
   // A pick released by a mode switch stays alive for the length of its toast so
   // Undo can hand back the very same bytes and preview; clearComposerMedia —
   // every exit path — revokes it for good.
-  const setAsideMediaRef = useRef<typeof composerMedia>(null);
+  const setAsideMediaRef = useRef<ComposerMediaItem[] | null>(null);
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [posting, setPosting] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -4337,9 +4351,9 @@ function ElskuAppInner() {
     e: React.ChangeEvent<HTMLInputElement>,
     intent: "image" | "video"
   ) => {
-    const rawFile = e.target.files?.[0];
+    const picked = Array.from(e.target.files || []);
     e.target.value = ""; // re-picking the same file after Remove must fire change again
-    if (!rawFile) return;
+    if (!picked.length) return;
     if (!me) {
       setAuthModal("login");
       return;
@@ -4348,41 +4362,80 @@ function ElskuAppInner() {
     // film icon and picking a photo published a photo that would never enter the
     // Shorts feed — the author's only feedback being silence. Say what happened
     // and what to do instead, and leave the composer otherwise untouched.
-    const pickedMime = rawFile.type || "";
-    const family = pickedMime.startsWith("image/")
-      ? "image"
-      : pickedMime.startsWith("video/")
-        ? "video"
-        : pickedMime.startsWith("audio/")
-          ? "audio"
-          : "";
-    if (intent === "video" && family !== "video") {
+    const familyOfMime = (m: string) =>
+      m.startsWith("image/") ? "image" : m.startsWith("video/") ? "video" : m.startsWith("audio/") ? "audio" : "";
+    const bad = picked.find((f) => familyOfMime(f.type || "") !== intent);
+    if (bad) {
+      const family = familyOfMime(bad.type || "");
       setComposerUploadError(
-        family === "image"
-          ? "That's a photo, not a clip. Shorts need an MP4 or WebM video — the photo icon will post it to your feed instead."
-          : "Shorts need an MP4 or WebM video clip. Pick a video file, or use the photo icon for images."
+        intent === "video"
+          ? family === "image"
+            ? "That's a photo, not a clip. Shorts need an MP4 or WebM video — the photo icon will post it to your feed instead."
+            : "Shorts need an MP4 or WebM video clip. Pick a video file, or use the photo icon for images."
+          : family === "video"
+            ? "That's a video, not a photo. Use the film icon to post it as a Short."
+            : "The photo icon takes images. Use the film icon for video, or the mic for a voice note."
       );
       return;
     }
-    if (intent === "image" && family !== "image") {
-      setComposerUploadError(
-        family === "video"
-          ? "That's a video, not a photo. Use the film icon to post it as a Short."
-          : "The photo icon takes images. Use the film icon for video, or the mic for a voice note."
-      );
-      return;
+    // Seven slides is the whole carousel. Beyond it, keep the first seven of
+    // the pick and SAY so — a silent truncation is a lie with extra steps.
+    let files = picked;
+    if (intent === "image") {
+      const room = MAX_CAROUSEL_SLIDES - composerMediaList.length;
+      if (room <= 0) {
+        showToast("Up to seven photos per post — remove one to add another.");
+        return;
+      }
+      if (files.length > room) {
+        showToast(`Up to seven photos per post — the first ${room} of your pick were kept.`);
+        files = files.slice(0, room);
+      }
     }
-    const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
-    if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
-    setComposerUploadError("");
-    const stagedUrl = URL.createObjectURL(file);
-    // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
-    // phone already holds, so the upload carries all three into the ledger:
-    // every future feed reserves the exact box, wears the photo's palette, and
-    // previews the photo itself while it is still downloading.
-    void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
-      setComposerMedia((m) => (m && m.file === file ? { ...m, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : m));
-    });
+    // A different kind already staged means you changed kind, not added: the
+    // staged list steps aside behind an Undo instead of being eaten.
+    const stagedKind = composerMedia?.kind || "";
+    if (stagedKind && stagedKind !== intent) {
+      const word = stagedKind === "video" ? "clip" : stagedKind === "audio" ? "voice note" : "photo";
+      setAsideMediaRef.current = composerMediaList;
+      setComposerMedia(null);
+      showToast(`The ${word} was set aside — a post is one kind of media at a time.`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            setComposerMediaList(setAsideMediaRef.current || []);
+            setAsideMediaRef.current = null;
+          },
+        },
+      });
+    }
+    const staged: ComposerMediaItem[] = [];
+    for (const rawFile of files) {
+      const file = await compressImageFile(rawFile, dataSaver ? 800 : 1280, dataSaver ? 0.65 : 0.82);
+      const stagedUrl = URL.createObjectURL(file);
+      // Dimensions, the dominant colour AND a blurred thumbnail, from bytes the
+      // phone already holds, so the upload carries all three into the ledger:
+      // every future feed reserves the exact box, wears the photo's palette, and
+      // previews the photo itself while it is still downloading.
+      void readMediaGeometry(stagedUrl, file.type || rawFile.type).then((d) => {
+        setComposerMediaList((m) =>
+          m.map((it) => (it.file === file ? { ...it, w: d.w, h: d.h, bg: d.bg, lqip: d.lqip } : it))
+        );
+      });
+      staged.push({
+        url: stagedUrl,
+        mime: file.type || rawFile.type,
+        kind: kindOfMime(file.type || rawFile.type),
+        name: rawFile.name || "attachment",
+        size: file.size,
+        file,
+        savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
+        w: 0,
+        h: 0,
+        bg: "",
+        lqip: "",
+      });
+    }
     // Two modes, one sheet: attaching media while the poll builder is open means
     // you changed your mind again, so poll mode steps aside. It closes as a VIEW
     // change only — the options stay in state, so tapping the poll icon brings
@@ -4391,20 +4444,9 @@ function ElskuAppInner() {
       setShowPollBuilder(false);
       showToast("Poll builder closed — any options you typed are kept.");
     }
-    setComposerMedia({
-      url: stagedUrl,
-      mime: file.type || rawFile.type,
-      kind: kindOfMime(file.type || rawFile.type),
-      name: rawFile.name || "attachment",
-      size: file.size,
-      file,
-      savedKb: Math.max(0, Math.round((rawFile.size - file.size) / 1024)),
-      w: 0,
-      h: 0,
-      bg: "",
-      lqip: "",
-    });
+    setComposerMediaList((cur) => [...cur, ...staged]);
   };
+
 
   // Live elapsed ticker while recording a voice note + preview URL cleanup
   useEffect(() => {
@@ -4516,7 +4558,7 @@ function ElskuAppInner() {
     if (asset) {
       const closedPoll = showPollBuilder;
       if (closedPoll) setShowPollBuilder(false);
-      setComposerMedia({ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "", lqip: "" });
+      setComposerMediaList([{ ...asset, name: "Voice note", size: blobSize, file: null, savedKb: 0, w: 0, h: 0, bg: "", lqip: "" }]);
       showToast(
         closedPoll
           ? "Voice note attached 🎤 Poll builder closed — any options you typed are kept."
@@ -4535,12 +4577,23 @@ function ElskuAppInner() {
    *  composer releases a pick: every exit (backdrop tap, X) goes through
    *  closeComposer, so an abandoned draft costs zero bytes and zero rows. */
   const clearComposerMedia = () => {
-    if (composerMedia?.file && composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
+    for (const it of composerMediaList) {
+      if (it.file && it.url.startsWith("blob:")) URL.revokeObjectURL(it.url);
+    }
     const aside = setAsideMediaRef.current;
-    if (aside?.url.startsWith("blob:")) URL.revokeObjectURL(aside.url);
+    if (aside) for (const it of aside) if (it.url.startsWith("blob:")) URL.revokeObjectURL(it.url);
     setAsideMediaRef.current = null;
-    setComposerMedia(null);
+    setComposerMediaList([]);
     setComposerUploadError("");
+  };
+
+  /** Drop one slide: its bytes are revoked, the rest keep their order. */
+  const removeComposerItem = (index: number) => {
+    setComposerMediaList((cur) => {
+      const it = cur[index];
+      if (it && it.file && it.url.startsWith("blob:")) URL.revokeObjectURL(it.url);
+      return cur.filter((_, i) => i !== index);
+    });
   };
 
   // A poll and an attachment are two different promises about what the post IS,
@@ -4552,16 +4605,17 @@ function ElskuAppInner() {
   // only thing worse than a mode switch that cleans up is one that eats work.
   const togglePollBuilder = () => {
     if (!showPollBuilder && composerMedia) {
-      const held = composerMedia;
-      const word = held.kind === "video" ? "clip" : held.kind === "audio" ? "voice note" : "photo";
+      const held = composerMediaList;
+      const word =
+        composerMedia.kind === "video" ? "clip" : composerMedia.kind === "audio" ? "voice note" : "photo";
       setAsideMediaRef.current = held;
       setComposerMedia(null);
       setComposerUploadError("");
-      showToast(`The ${word} was set aside — a poll posts on its own.`, {
+      showToast(`The ${word}${held.length > 1 ? "s" : ""} ${held.length > 1 ? "were" : "was"} set aside — a poll posts on its own.`, {
         action: {
           label: "Undo",
           onClick: () => {
-            setComposerMedia(setAsideMediaRef.current);
+            setComposerMediaList(setAsideMediaRef.current || []);
             setAsideMediaRef.current = null;
           },
         },
@@ -4605,17 +4659,27 @@ function ElskuAppInner() {
       // A staged file is still local: push it up NOW, at the commit, then
       // publish what the upload returned. A refusal (admin gate, size cap)
       // lands in the sheet in red and keeps text + preview for a retry.
-      let mediaUrl = composerMedia?.url || "";
-      let mediaMime = composerMedia?.mime || "";
-      const savedKb = composerMedia?.savedKb || 0;
-      if (composerMedia?.file) {
+      // Every slide uploads in order before the post exists: a carousel whose
+        // third photo failed would otherwise publish as a two-photo lie. A
+        // refusal keeps every staged byte for a retry — nothing leaves the sheet.
+      const mediaUrls: string[] = [];
+      const mediaMimes: string[] = [];
+      let savedKb = 0;
+      for (let i = 0; i < composerMediaList.length; i++) {
+        const item = composerMediaList[i];
+        savedKb += item.savedKb || 0;
+        if (!item.file) {
+          mediaUrls.push(item.url);
+          mediaMimes.push(item.mime);
+          continue;
+        }
         const fd = new FormData();
-        fd.append("file", composerMedia.file);
+        fd.append("file", item.file);
         fd.append("purpose", "post");
-        fd.append("w", String(composerMedia.w || 0));
-        fd.append("h", String(composerMedia.h || 0));
-        fd.append("bg", composerMedia.bg || "");
-        fd.append("lqip", composerMedia.lqip || "");
+        fd.append("w", String(item.w || 0));
+        fd.append("h", String(item.h || 0));
+        fd.append("bg", item.bg || "");
+        fd.append("lqip", item.lqip || "");
         try {
           const up = await fetch("/api/media/upload", { method: "POST", body: fd });
           const ud = await up.json().catch(() => ({}));
@@ -4623,16 +4687,19 @@ function ElskuAppInner() {
             setComposerUploadError(ud.error || "Upload failed — nothing left this sheet.");
             return;
           }
-          mediaUrl = String(ud.asset?.url || "");
-          mediaMime = String(ud.asset?.mimeType || mediaMime);
-          if (composerMedia.url.startsWith("blob:")) URL.revokeObjectURL(composerMedia.url);
-          setComposerMedia({ ...composerMedia, url: mediaUrl, file: null });
-          setComposerUploadError("");
+          const url = String(ud.asset?.url || "");
+          const mime = String(ud.asset?.mimeType || item.mime);
+          if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+          mediaUrls.push(url);
+          mediaMimes.push(mime);
+          setComposerMediaList((cur) => cur.map((c, j) => (j === i ? { ...c, url, mime, file: null } : c)));
         } catch {
           setComposerUploadError("Upload failed — check your connection and try again.");
           return;
         }
       }
+      const mediaUrl = mediaUrls[0] || "";
+      const mediaMime = mediaMimes[0] || "";
       const postType = showPollBuilder
         ? "poll"
         : composerMedia?.kind === "video"
@@ -4651,6 +4718,7 @@ function ElskuAppInner() {
           post_type: postType,
           media_url: mediaUrl,
           media_mime: mediaMime,
+          media_urls: mediaUrls,
           community_id: composerCommunity || activeCommunityId || null,
           poll_options: showPollBuilder ? pollOptions : [],
         }),
@@ -5350,19 +5418,54 @@ function ElskuAppInner() {
           renders as text-only and then grows under the thumb. */}
       {post.media_url && (
         <div className="mt-3 rounded-xl overflow-hidden border border-zinc-800/60">
-          <PostMedia
-            url={post.media_url}
-            mime={post.media_mime}
-            alt={post.media_alt}
-            width={post.media_width}
-            height={post.media_height}
-            bgColor={post.media_bg_color}
-            lqip={post.media_lqip}
-            dataSaver={dataSaver}
-            imageAddon={post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
-            videoFrame={(vp) => <VideoAdFrame postId={post.id} videoProps={vp} />}
-            audioFrame={<AudioAdFrame postId={post.id} url={post.media_url} />}
-          />
+          {post.media && post.media.length > 1 ? (
+            <>
+              {/* A row of photos with edges: counter, dots, snap — and every
+                  slide one tap from the whole image. */}
+              <Carousel
+                slides={post.media}
+                dataSaver={dataSaver}
+                onOpen={(i) => setPhotoViewer({ slides: post.media || [], index: i })}
+              />
+              {post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
+            </>
+          ) : (
+            <PostMedia
+              url={post.media_url}
+              mime={post.media_mime}
+              alt={post.media_alt}
+              width={post.media_width}
+              height={post.media_height}
+              bgColor={post.media_bg_color}
+              lqip={post.media_lqip}
+              dataSaver={dataSaver}
+              onOpen={
+                post.media_mime.startsWith("image/")
+                  ? () =>
+                      setPhotoViewer({
+                        slides:
+                          post.media && post.media.length > 0
+                            ? post.media
+                            : [
+                                {
+                                  position: 0,
+                                  url: post.media_url,
+                                  mime: post.media_mime,
+                                  width: post.media_width || 0,
+                                  height: post.media_height || 0,
+                                  bg_color: post.media_bg_color || "",
+                                  lqip: post.media_lqip || "",
+                                },
+                              ],
+                        index: 0,
+                      })
+                  : undefined
+              }
+              imageAddon={post.media_mime.startsWith("image/") ? <ImageBannerAd postId={post.id} /> : null}
+              videoFrame={(vp) => <VideoAdFrame postId={post.id} videoProps={vp} />}
+              audioFrame={<AudioAdFrame postId={post.id} url={post.media_url} />}
+            />
+          )}
         </div>
       )}
 
@@ -9538,15 +9641,32 @@ function ElskuAppInner() {
               </div>
             )}
 
-            {composerMedia && (
+            {composerMediaList.length === 1 && composerMedia && (
               <AttachmentPreview
                 url={composerMedia.url}
                 mime={composerMedia.mime}
                 name={composerMedia.name}
                 size={composerMedia.size}
                 busy={posting}
-                onRemove={clearComposerMedia}
+                onRemove={() => removeComposerItem(0)}
               />
+            )}
+            {composerMediaList.length > 1 && (
+              <div className="grid grid-cols-4 gap-2">
+                {composerMediaList.map((it, i) => (
+                  <div key={`${it.url}-${i}`} className="h-20">
+                    <AttachmentPreview
+                      compact
+                      url={it.url}
+                      mime={it.mime}
+                      name={it.name}
+                      size={it.size}
+                      busy={posting}
+                      onRemove={() => removeComposerItem(i)}
+                    />
+                  </div>
+                ))}
+              </div>
             )}
 
             {/* The surface a post lands on is decided by its media kind, and until
@@ -9595,6 +9715,7 @@ function ElskuAppInner() {
                   ref={imageInputRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   onChange={(e) => handlePickComposerFile(e, "image")}
                   className="hidden"
                 />
@@ -9668,6 +9789,17 @@ function ElskuAppInner() {
             void loadWallet();
             void loadRewards();
           }}
+        />
+      )}
+
+      {/* The whole photo, one tap from the feed: bounded stage, contained
+          image, three doors out (cross, backdrop, Escape) and a swipe through
+          the slides when the post is a carousel. */}
+      {photoViewer && (
+        <PhotoViewer
+          slides={photoViewer.slides}
+          index={photoViewer.index}
+          onClose={() => setPhotoViewer(null)}
         />
       )}
 

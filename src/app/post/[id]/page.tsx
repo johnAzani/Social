@@ -19,6 +19,7 @@ interface PostRow {
   author_avatar: string | null;
   author_is_private: number;
   author_is_suspended: number;
+  slides?: { position: number; media_url: string; mime: string; width: number; height: number }[];
 }
 
 /**
@@ -52,11 +53,23 @@ async function getPostById(id: string): Promise<PostRow | null> {
       id
     );
     if (!row) return null;
+    // The share page is server-rendered for people and crawlers who never run
+    // our JS: a carousel here is pure CSS scroll-snap, no client required.
+    const slides = await db
+      .all<{ position: number; media_url: string; mime: string; width: number; height: number }>(
+        "SELECT position, media_url, mime, width, height FROM post_media WHERE post_id = ? ORDER BY position",
+        id
+      )
+      .catch(() => []);
     // The schema stores media_mime (e.g. "video/mp4"); the render layer below
     // speaks media_type ("video" | anything else). Translate at the boundary —
     // the old query selected a phantom p.media_type column and threw on every
     // request, which the catch below silently turned into "Post not found".
-    return { ...row, media_type: row.media_mime?.startsWith("video/") ? "video" : row.media_mime ? "image" : null };
+    return {
+      ...row,
+      slides: slides || [],
+      media_type: row.media_mime?.startsWith("video/") ? "video" : row.media_mime ? "image" : null,
+    };
   } catch {
     return null;
   }
@@ -161,15 +174,29 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
               <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{post.content}</p>
             )}
 
-            {post.media_url && (
-              <div className="rounded-xl overflow-hidden bg-black">
-                {post.media_type === "video" ? (
-                  <video src={post.media_url} controls playsInline className="w-full max-h-[480px] object-contain" />
-                ) : (
-                  <img src={post.media_url} alt="Post attachment" className="w-full max-h-[520px] object-cover" />
-                )}
-              </div>
-            )}
+            {post.media_url &&
+              (post.slides && post.slides.length > 1 ? (
+                <div className="rounded-xl overflow-hidden bg-black">
+                  <div className="flex overflow-x-auto snap-x snap-mandatory" aria-label={`Photo carousel, ${post.slides.length} photos`}>
+                    {post.slides.map((sl, i) => (
+                      <img
+                        key={`${sl.media_url}-${i}`}
+                        src={sl.media_url}
+                        alt={`Post attachment ${i + 1} of ${post.slides!.length}`}
+                        className="snap-center shrink-0 w-full max-h-[520px] object-contain"
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl overflow-hidden bg-black">
+                  {post.media_type === "video" ? (
+                    <video src={post.media_url} controls playsInline className="w-full max-h-[480px] object-contain" />
+                  ) : (
+                    <img src={post.media_url} alt="Post attachment" className="w-full max-h-[520px] object-cover" />
+                  )}
+                </div>
+              ))}
 
             <div className="pt-3 border-t border-[#222e35] flex items-center justify-between gap-3">
               <span className="text-xs text-zinc-400">Shared from Elsku</span>

@@ -85,6 +85,10 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  // Slides cascade by foreign key where the engine enforces it; deleting them
+  // explicitly as well means a carousel never outlives its post on any
+  // SQLite configuration, and the sweep has nothing of theirs to find.
+  await db.run("DELETE FROM post_media WHERE post_id = ?", id);
   await db.run("DELETE FROM posts WHERE id = ?", id);
   await logAudit(user.id, "post.delete", "post", id);
   // The upload goes with the post — unless something else still references it,

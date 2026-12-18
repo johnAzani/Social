@@ -408,6 +408,23 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
     FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
+  // Carousel slides, in the author's order. posts.media_url keeps the FIRST
+  // slide so every reader that predates carousels (moderation, the cascade,
+  // the share page, old clients) keeps working untouched: a legacy post is a
+  // one-slide carousel, never a special case.
+  `CREATE TABLE IF NOT EXISTS post_media (
+    id TEXT PRIMARY KEY,
+    post_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    media_url TEXT NOT NULL,
+    mime TEXT NOT NULL DEFAULT '',
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    bg_color TEXT NOT NULL DEFAULT '',
+    lqip TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media(post_id, position)",
   `CREATE TABLE IF NOT EXISTS typing_state (
     conversation_id TEXT NOT NULL,
     user_id TEXT NOT NULL,

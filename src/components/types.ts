@@ -84,6 +84,17 @@ export interface Poll {
   total_votes: number;
 }
 
+/** One slide of a post's carousel: the ledger row, client-shaped. */
+export interface PostSlideView {
+  position: number;
+  url: string;
+  mime: string;
+  width: number;
+  height: number;
+  bg_color: string;
+  lqip: string;
+}
+
 export interface Post {
   id: string;
   author_id: string;
@@ -105,6 +116,9 @@ export interface Post {
   media_bg_color?: string;
   /** A ~1 KB blurred thumbnail of the photo, shown until it decodes. */
   media_lqip?: string;
+  /** Carousel slides, in the author's order. Always present from the feed:
+   *  a pre-carousel post is a one-slide carousel, never a special case. */
+  media?: PostSlideView[];
   created_at: number;
   /**
    * When a moderator flagged this post, or 0/absent when nobody has. The server
