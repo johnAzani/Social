@@ -157,9 +157,14 @@ rules and pins the existence of this document; deleting either fails CI.
   `/api/media/placeholder`, which fills every empty copy (media_assets, posts,
   post_media, messages, stories). Uploader-only (403 else), empty-only (a later
   frame never overwrites a sooner one), once per stage. Viewers never write.
-- Playback stays tap-to-play, `preload="metadata"` (`none` in data saver).
-  "Instantly" means instant to SEE — never spend a stranger's data to look
-  fast. Pinned by `tests/video-instant.mjs` (in CI).
+- Playback stays tap-to-play. `preload` is ALWAYS "metadata", including in
+  data saver: the metadata is kilobytes that buy the frame, the duration and
+  VISIBLE controls; the megabytes wait for the tap, which is what "manual
+  play" always meant. The probe proved the cost of starving it: a data-saver
+  phone sat a blind blur for thirty-two minutes with invisible controls while
+  an unstarved element on the same phone readied in 47ms. Pinned by
+  `tests/video-instant.mjs` (in CI): "data saver starves the megabytes, never
+  the metadata."
 
 ## 9. Videos play only if the server speaks Range
 

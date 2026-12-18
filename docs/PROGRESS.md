@@ -3840,3 +3840,27 @@ metadata and without error now says "Still loading…" with a link: Run the vide
 probe. A stall that is not yet an error is still silence; and the link is the
 only door from inside the shell to the instrument. tests/video-instant.mjs is
 at 13 checks; battery 61/61 again (48 live, 13 port-free); tsc clean.
+
+## r212 — the probe names it: data saver starved the metadata, not the megabytes
+
+The probe testimony, from the reporting phone (Android 13, ElskuApp/1.5.0,
+build b7a0fa8): every range answered 206 in ~400ms with exact Content-Range;
+the cache-busted range identical, so the CDN edge was not lying; and a bare
+`<video>` element created on that very WebView fired loadedmetadata in 44ms
+and READY in 47ms, seeked to the parked middle frame without a complaint.
+Server, edge and WebView all acquitted. The one flag the probe element did not
+carry was `dataSaver`, and the feed stage carried it: `preload: dataSaver ?
+"none" : "metadata"` forbade the element even the kilobytes of metadata — so
+`loaded` never flipped, the blur never lifted, the controls stayed at opacity
+zero, and every tap was a blind lottery on invisible buttons. Thirty-two
+minutes of blind box, one flag.
+
+"Data Saver: Manual Play" was never a promise of blindness: manual play is
+guaranteed by tap-to-play, which nothing here touches. The metadata is
+kilobytes; the megabytes still wait for the tap. So preload is now always
+"metadata", and the suite pins it at 14 checks — RED first at `'none' !==
+'metadata'`, the whole disease in one assertion.
+
+Battery 61/61: 48 live against a seeded production next start, 13 against a
+stopped port and wiped database. tsc clean. docs/DEVICE-KNOWLEDGE.md §8
+corrected: the old line literally prescribed the starvation.
