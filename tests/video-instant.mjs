@@ -357,6 +357,32 @@ await check("the feed card asks its own posts to heal", async () => {
   );
 });
 
+await check("a video the radio cannot deliver says so on the stage, and offers a retry", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, { url: "/api/media/err1", mime: "video/mp4", width: 1280, height: 720 })
+  );
+  const v = view.container.querySelector("video");
+  assert.ok(v, "the stage holds its video");
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("error", { bubbles: true }));
+  });
+  const text = view.container.textContent || "";
+  assert.match(
+    text,
+    /could not load|can.?t play|won.?t play/i,
+    "a video the device cannot fetch must say so in persistent words, not sit a blur for ever"
+  );
+  const retry = view.container.querySelector("[data-media-retry]");
+  assert.ok(retry, "and offer a tap that tries again — silence plus a dead tap is the old disease");
+  await dom.tap(retry);
+  assert.ok(view.container.querySelector("video"), "the retry puts a fresh element on the stage");
+  assert.ok(
+    !/could not load/i.test(view.container.textContent || ""),
+    "and the words step down when the second attempt begins"
+  );
+  await view.unmount();
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

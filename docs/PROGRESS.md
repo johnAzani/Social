@@ -3773,3 +3773,36 @@ fatter thumbnail copied onto every post and message row.
 `tests/video-instant.mjs` grew to 10 checks and went RED first at `1 !== 32`
 (the old quarter-in-cap formula) plus three missing behaviours; GREEN after.
 composer-preview holds 19/19; tsc clean; full battery next, then main.
+
+## r210 — the video was one Range request away from playable
+
+*"The video is not playing."* Screenshot: a feed card twenty seconds old still
+wearing its blur placeholder — the layer that only shows until the video
+element reports metadata — and a tap with nothing to play. The composer
+preview of the same clip played, because it feeds on local bytes; the feed
+element feeds on `/api/media/<id>`, and that route answered every request,
+ranged or not, with 200 and the whole body: no Accept-Ranges, no 206, no
+Content-Range. Photos never notice. A video player asks for the byte ranges
+holding the MP4's metadata atom — often at the TAIL of a phone recording — and
+a server that cannot speak Range leaves it waiting on a sequential download it
+may never finish on a radio, or refuses to start at all. Every video on every
+network has been one range request away from playable since the day the route
+was written.
+
+The route now speaks Range: Accept-Ranges on every answer; 206 with exact
+Content-Range and byte-exact slices for head, tail and open-ended ranges; 416
+with `bytes */size` for impossible ones; a ranged answer allocates only its
+slice. Content-Length is deliberately not the pinned contract — an HTTP/1.1
+server may transfer-chunk a route response, where the header is illegal and
+dropped (Node does exactly that, which the suite learned the hard way at
+`null !== '832'`); Content-Range and the bytes are the contract, the transfer
+encoding is the runtime's business. And because a radio can still fail a
+person, the stage now speaks on the element's error event: persistent rose
+words and a Try-again tap, because silence plus a dead tap is the old disease.
+
+tests/media-range.mjs (new, live, in CI) went RED first at `null !== 'bytes'`
+and `200 !== 206` three times over; tests/video-instant.mjs grew the error-
+speech check and went RED at "a video the device cannot fetch must say so in
+persistent words". GREEN: 6/6 and 11/11. Battery 61/61 — 48 live against a
+seeded production next start, 13 against a stopped port and wiped database.
+tsc clean. docs/DEVICE-KNOWLEDGE.md gains §9.
