@@ -3178,3 +3178,22 @@ compatibility proved before it is touched.
 Full battery green on a production `next start`: 50 live suites then the five
 port-free ones against a stopped port. CI gains a `Carousel and photo viewer
 suite` step.
+
+## The question that was a bug report (December 2026)
+
+*"So how do I upload carousel?"* — from the person who asked for carousels,
+after carousels shipped. A question is a defect report when the asker is the
+product owner: if they cannot find the feature, a first-time user never will.
+The photo button said "Upload a photo", singular, and nothing on the sheet
+taught that more photos can join, so the feature existed and was invisible.
+
+Two lines of teaching, pinned by a thirteenth check in the carousel suite. The
+photo button now says "Upload photos — up to seven per post", and one staged
+photo answers the question before it is asked: "N of 7 photos — the photo icon
+adds more", becoming "Seven photos — a full carousel. Remove one to swap." at
+the cap, so the ceiling is visible instead of silent. Discoverability is a
+feature, not documentation.
+
+The check ran RED against the merged build on exactly itself before the copy
+changed, then green with the whole battery: 50 live suites and the five
+port-free ones on a production `next start`.

@@ -9669,6 +9669,19 @@ function ElskuAppInner() {
               </div>
             )}
 
+            {/* Discoverability is a feature, not docs: the person who asked for
+                carousels had to ask HOW to make one, which is what a first-time
+                user will never do. One staged photo therefore teaches that more
+                can join, and seven says so instead of silently refusing the
+                eighth tap's overflow. */}
+            {composerMediaList.length > 0 && composerMedia?.kind === "image" && (
+              <div className="text-[11px] text-zinc-400">
+                {composerMediaList.length >= MAX_CAROUSEL_SLIDES
+                  ? "Seven photos — a full carousel. Remove one to swap."
+                  : `${composerMediaList.length} of ${MAX_CAROUSEL_SLIDES} photos — the photo icon adds more.`}
+              </div>
+            )}
+
             {/* The surface a post lands on is decided by its media kind, and until
                 now nothing said so out loud — which is how "I uploaded a video,
                 where is my Short?" became a support question. The chip states the
@@ -9729,8 +9742,8 @@ function ElskuAppInner() {
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
-                  title="Upload a photo"
-                  aria-label="Upload a photo"
+                  title="Upload photos — up to seven per post"
+                  aria-label="Upload photos — up to seven per post"
                   className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
                 >
                   <ImageIcon className="w-5 h-5" />

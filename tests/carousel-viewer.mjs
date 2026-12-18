@@ -316,6 +316,16 @@ await check("each staged photo keeps its own Remove", () => {
   assert.match(appSrc, /onRemove=/, "per-item removal must be wired");
 });
 
+await check("the composer teaches the carousel before anyone has to ask", () => {
+  // The product owner asked "how do I upload a carousel" after it shipped.
+  // If the person who asked for the feature cannot find it, a first-time user
+  // never will: the button said "Upload a photo", singular, and nothing on the
+  // sheet taught that more can join. Discoverability is a feature, not docs.
+  assert.match(appSrc, /Upload photos — up to seven per post/, "the photo button must say it takes more than one");
+  assert.match(appSrc, /the photo icon adds more/, "one staged photo must teach that more can join");
+  assert.match(appSrc, /a full carousel/, "reaching the cap must be visible, not silent");
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed\n`);
 if (failed > 0) {
   console.error("CAROUSEL + VIEWER BROKEN");
