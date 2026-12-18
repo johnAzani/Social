@@ -36,7 +36,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { register } from "node:module";
 
 register("./lib/tsx-loader.mjs", import.meta.url);
@@ -169,6 +169,29 @@ await check("Later is session-scoped: every new session brings the update back u
   // localStorage would not.
   assert.match(dialogSource, /sessionStorage\.setItem\("elsku\.apkUpdate\.later"/, "dismissal lasts a session, not for ever");
   assert.ok(!/localStorage/.test(dialogSource), "and no localStorage: the update must come back next session");
+});
+
+// ── the knowledge itself is pinned: it lives in the repo, not in chat memory ──
+await check("the locked-in device knowledge lives in the repo, where the next round reads it", async () => {
+  // "Please always know all this things so I don't waste my time." Knowledge
+  // that lives only in a conversation gets relearned at the user's expense, one
+  // round at a time. The doc is the memory; this check makes deleting it loud.
+  const docPath = new URL("../docs/DEVICE-KNOWLEDGE.md", import.meta.url);
+  assert.ok(
+    existsSync(docPath),
+    "docs/DEVICE-KNOWLEDGE.md is missing — the rounds that paid for every line of it would be relearned from scratch"
+  );
+  const doc = readFileSync(docPath, "utf8");
+  for (const marker of [
+    "onShowFileChooser",
+    "imagePickShape",
+    "ElskuBridge.filePickerVersion",
+    "sessionStorage",
+    "Bake APK availability canary",
+  ]) {
+    assert.ok(doc.includes(marker), `the doc must carry "${marker}" — a reported round paid for that fact`);
+  }
+  assert.match(doc, /do not retry/i, "and it must keep the dead ends, so nobody pays for them twice");
 });
 
 console.log(
