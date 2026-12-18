@@ -3680,3 +3680,34 @@ correctly.
 
 61 suites green on a production `next start`: 56 live, then the five port-free
 ones against a stopped port and a wiped database. `test:apk-contract` holds.
+
+## r207 — the device said yes; the knowledge moved into the repo
+
+The screenshot that closed the war: composer on the reporting device, build
+stamp `5a32dbc`, **two photos staged, "2 of 7 photos — the photo icon adds
+more."** Multi-select picks ferry correctly under APK 1.5.0 and its v2 bridge;
+the update dialog brought the fixed build to the phone exactly as the locked-in
+rule demands. Six reported rounds (r199–r204 "it is not working", r205 the
+diagnosis, r206 the audibility bump) end in a working photo picker.
+
+The user's instruction with that screenshot: *"please always know all this
+things so I don't waste my time."* Knowledge that lives only in a conversation
+gets relearned at the user's expense, one round at a time — so it now lives in
+the repository: **`docs/DEVICE-KNOWLEDGE.md`** carries the device truth (APK
+WebView shell, video never broken, stamps self-date shots), the ferry semantics
+(every path answers `filePathCallback`; the three silent paths and their
+fixes), the gating rules (capability via `imagePickShape`, never version
+strings; `cancel` bound natively; `visibilitychange` on document), the speech
+rules (persistent on-screen words, keep staged picks, 25 s watchdog), the
+update-dialog locked rules (always bring it up; bump versionCode+versionName in
+both halves; strictly `<`; sessionStorage dismissal; the canary and its
+by-design first-deploy failure), the verification method (fail-first, real
+production server, one screenshot), and the dead ends nobody may pay for twice.
+
+`tests/apk-bridge.mjs` gained the check that makes forgetting loud: the doc
+must exist and carry the markers each round paid for, or the suite goes RED —
+which it did, at 14/15, with *"docs/DEVICE-KNOWLEDGE.md is missing — the rounds
+that paid for every line of it would be relearned from scratch"*, before the doc
+landed and turned it 15/15 VERIFIED. `test:apk-contract` holds; tsc clean. No
+runtime change and no version bump this round: nothing about the APK moved, and
+the audibility rule says equal versions stay silent only when nothing changed.

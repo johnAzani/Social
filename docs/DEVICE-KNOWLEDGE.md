@@ -1,0 +1,143 @@
+# Device Knowledge — locked in, paid for, not to be relearned
+
+> "It is now working. Please always know all this things so I don't waste my
+> time." — the user, the day multi-photo picks finally staged on device
+> (2026-12-18, build `5a32dbc`, APK 1.5.0, composer showing "2 of 7 photos").
+
+Read this **before touching**: the photo/video picker, media previews, the APK
+bridge, the update dialog, or any upload path. Every line below cost a
+user-reported round. `tests/apk-bridge.mjs` pins the mechanical half of these
+rules and pins the existence of this document; deleting either fails CI.
+
+---
+
+## 1. The device truth
+
+- The reporting device runs the **Android APK WebView shell**, not a plain
+  browser. Its user agent carries `ElskuApp/<version>`. Picker behaviour is
+  therefore `MainActivity.onShowFileChooser` + `onActivityResult` ferrying URIs
+  into the WebView, plus whatever the OEM gallery does — browser-side theory
+  alone looked at the wrong machine for four rounds.
+- **Confirmed working on device, 2026-12-18:** multi-select photo picks stage
+  multiple thumbnails ("2 of 7 photos — the photo icon adds more") on build
+  `5a32dbc` / APK 1.5.0 (versionCode 7, bridge v2). The six-round picker war is
+  closed. Do not reopen it.
+- **The video path was never broken.** Single-select inputs carry their URI in
+  `Intent.getData()` and arrive fine; the photo input is the multi-select one.
+  Keep video untouched.
+- Every screenshot must identify its own build: the composer renders
+  `data-build-stamp` (working on device since r203). Stamps self-date shots — a
+  "new" screenshot without a new stamp is a re-send.
+
+## 2. Picker ferry semantics (`android-apk/.../MainActivity.java`)
+
+- **Every path out of the picker must answer `filePathCallback`**: success with
+  URIs, cancel with null, failure with null. A path that returns without
+  answering is silence for ever — no change event, no cancel event, nothing.
+  This single fact was the bug for five rounds. The three silent paths, all
+  fixed in r205:
+  1. the `catch` around `startActivityForResult(params.createIntent())`
+     returned false **without answering the callback**;
+  2. `RESULT_OK` with empty data (what a misbehaving OEM gallery returns for
+     `EXTRA_ALLOW_MULTIPLE`) parsed to null, and the WebView turns a null
+     callback into a silent cancel — now: read `clipData` items, then
+     `data.getData()`, and if still empty tell the page;
+  3. an activity recreated while the picker was up found `filePathCallback`
+     null and dropped the result — now it reports empty instead of swallowing.
+- When a pick dies in transit the ferry calls `window.__elskuPickEmpty()` via
+  `evaluateJavascript`; the composer hears it as a persistent rose alert plus
+  the single-photo offer. Silence is never an acceptable outcome.
+- `ElskuBridge.filePickerVersion()` is the ferry's behaviour generation (2 as
+  of r205). **Bump it whenever ferry behaviour changes** — the web half gates
+  on it.
+
+## 3. Web gating rules
+
+- Gate media behaviour on **capability, never on version strings**:
+  `imagePickShape(ua, bridge)` in `src/lib/pick-speech.ts` — no `ElskuApp/` in
+  the UA → multi; bridge `filePickerVersion()` ≥ 2 → multi; older bridge-less
+  APK → single (the shape that provably works today).
+- **Never gate photos behind an APK update.** Already-installed old APKs must
+  degrade to a path that works now. Capability gate ≠ update-prompt gate (see
+  §5) — confusing the two shipped a fixed bridge under an unchanged version.
+- React `onCancel` on `<input type="file">` **never fires** — bind `cancel`
+  natively. `visibilitychange` fires on `document`, not `window` (dispatch on
+  `dom.window.document` in tests).
+- An overlay picker world fires no focus/blur/visibility event at all; that is
+  why r203 added the 25 s pick watchdog and the single-photo fallback instead
+  of trusting return-events.
+
+## 4. Speech rules (non-negotiable)
+
+- **Every pick outcome speaks in persistent on-screen words** — the composer's
+  rose alert, never a toast, never a silent blank preview. A preview shows the
+  real photo or says in words why it cannot.
+- Refusals (too large, wrong type, undecodable bytes) say why, in words, on
+  screen, and **keep the staged pick** — never remove staged media behind the
+  person's back, never silently lose user data.
+- Watchdog: if neither change nor cancel arrives within `PICK_WATCHDOG_MS`
+  (25 000), speak the fallback ("Pick one photo instead…").
+- Fixes stay **backward compatible**, and are verified fail-first: write the
+  check, watch it go RED with the sentence that names the bug, then fix to
+  GREEN — against a real production server (`npm run build` + `next start`),
+  not markup alone.
+
+## 5. Update-dialog locked rules ("always bring up the update in that apk")
+
+- The update prompt **must always come up** when a newer APK exists. The user
+  locked this in; forgetting it once already shipped a silent fix.
+- **Any APK change bumps `versionCode` AND `versionName` in BOTH
+  `android-apk/app/build.gradle` and `src/lib/appConfig.ts`**, together, tag
+  `android-v<versionName>` (`test:apk-contract` enforces the pairing). Installs
+  compare versions and *equal is silent* — an unchanged version is an
+  inaudible release. Never again reason "no bump needed because the gate is
+  capability-based": that applies to the capability gate only.
+- The dialog gate stays **strictly `running < published`** — never `<=`, which
+  would hide an update from the very build that needs it.
+- "Later" dismissal stays **`sessionStorage`-scoped** so every new session
+  brings the update back up. `localStorage` would bury a security fix under
+  one impatient tap, for ever.
+- `src/generated/app-update.json` is a canary: `{available:false}` in git; the
+  deploy step **"Bake APK availability canary"** writes the true value after
+  the tagged release asset exists. Consequently **the first deploy run after a
+  version bump fails at that step by design** (the race guard refuses to bake a
+  stale canary); `build-apk` then publishes the release and the next deploy run
+  succeeds. One red run is expected, not a regression — check *which step*
+  failed before reacting.
+
+## 6. Verification method
+
+- Fail-first, always: RED with the naming sentence, then GREEN.
+- Verify against a real production build/server. **`.next` and `/tmp` do not
+  survive round boundaries** — rebuild (`npm run build`) before `next start`
+  every round; regenerate `/tmp` battery lists from `pr-checks.yml`.
+- When device behaviour is unknown and prior instruments saw nothing: ship a
+  minimal self-reporting instrument (`/diagnostics/pick`) and ask for **ONE
+  screenshot**. No speculative composer fix first. Four rounds of reasoned
+  fixes without device confirmation were rejected as a method; the instrument
+  plus one screenshot ended the war.
+- Suite map: `tests/apk-bridge.mjs` (ferry + gating + update rules + this doc),
+  `tests/pick-speech.mjs` (speech/watchdog), `tests/pick-probe.mjs` (probe
+  page), `tests/stale-shell.mjs` (stale shell + build stamp),
+  `tests/image-preview.mjs`, `tests/preview-decode.mjs`,
+  `tests/composer-preview.mjs` (do not append — new concern, new suite file).
+
+## 7. Dead ends — do not retry
+
+- Service-worker stale-HTML pinning, stale tabs, broken input wiring, and
+  "overlay pickers fire focus/visibility events" as explanations (r201 ruled
+  them out; the ferry was the disease).
+- Reading raw GitHub workflow logs from this sandbox (EOF from the log host);
+  use check-runs, `gh run list --json status,conclusion`, the jobs API, and the
+  Releases API instead.
+- `git reset --hard`; JSON imports in ESM; a named `ImageCropModal` import;
+  `/tmp` scratch importing the tsx-loader; `assert.equal(node, null)` on DOM
+  nodes (OOMs — use `assert.ok(!node, …)`).
+- Re-investigating why photos failed before r205. The answer is §2. It was
+  confirmed on device. It is finished.
+
+---
+
+*History: rounds r192–r206 fought this war; r207 (2026-12-18) recorded the
+device confirmation and consolidated the knowledge here. Round-by-round detail
+lives in `docs/PROGRESS.md`.*
