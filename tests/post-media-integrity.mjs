@@ -158,6 +158,23 @@ async function check(label, fn) {
   }
 }
 
+/** Brace-matched function body, so pins talk about a whole behaviour and not a lucky substring. */
+function fnBody(src, signature) {
+  const at = src.indexOf(signature);
+  if (at < 0) return "";
+  const open = src.indexOf("{", at);
+  if (open < 0) return "";
+  let depth = 0;
+  for (let j = open; j < src.length; j++) {
+    if (src[j] === "{") depth += 1;
+    else if (src[j] === "}") {
+      depth -= 1;
+      if (depth === 0) return src.slice(open, j + 1);
+    }
+  }
+  return "";
+}
+
 const readIf = (rel) => {
   try {
     return readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -343,6 +360,61 @@ await check("the Shorts empty state no longer points at a composer that is not t
   assert.ok(
     !/from the Home composer/.test(appSrc),
     "the empty state must not name a location the global composer does not have"
+  );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log("\nChanging your mind: a poll and an attachment are two modes, not two piles");
+
+// Reported from a phone, with a screenshot showing both at once: "I wanted to
+// upload an image then I changed my mind I click on poll to create a poll — the
+// image supposed go out so I can continue with the polls." It did not go out.
+// The poll toggle was a bare `setShowPollBuilder((s) => !s)` with no idea that
+// media existed, so the photo stayed staged inside what the author now thought
+// of as "my poll", between the text and the options, until they hunted down
+// Remove themselves. Switching mode must clear the other mode — out loud, and
+// reversibly where anything could be lost.
+
+await check("the poll icon goes through a handler that knows media exists", () => {
+  assert.match(appSrc, /onClick={togglePollBuilder}/, "the poll button must route through a mode-aware handler");
+  assert.ok(
+    !/onClick=\{\(\) => setShowPollBuilder\(\(s\) => !s\)\}/.test(appSrc),
+    "the bare visibility flip must be gone — it is what let both modes coexist"
+  );
+});
+
+await check("switching to a poll releases a staged attachment, reversibly", () => {
+  const body = fnBody(appSrc, "const togglePollBuilder = () => {");
+  assert.ok(body, "togglePollBuilder must exist");
+  assert.match(body, /setComposerMedia\(null\)/, "opening the poll must release the staged attachment");
+  assert.match(body, /label: "Undo"/, "releasing somebody's pick must offer the way back in the toast");
+  assert.ok(
+    !/revokeObjectURL/.test(body),
+    "the released bytes must stay alive while Undo can still bring them back"
+  );
+});
+
+await check("attaching media closes the poll builder but keeps the typed options", () => {
+  const body = fnBody(appSrc, "const handlePickComposerFile = async (");
+  assert.match(body, /setShowPollBuilder\(false\)/, "changing your mind towards media must leave poll mode");
+  assert.match(body, /kept/, "the notice must say the options survive");
+  assert.ok(
+    !/setPollOptions\(\[\]\)/.test(body),
+    "closing the builder is a view change, never a deletion of typed options"
+  );
+});
+
+await check("a confirmed voice note closes the poll builder too", () => {
+  const body = fnBody(appSrc, "const confirmVoiceNote = async () => {");
+  assert.match(body, /setShowPollBuilder\(false\)/, "the voice path is an attach path and must behave like one");
+});
+
+await check("a released attachment cannot leak its blob URL", () => {
+  const body = fnBody(appSrc, "const clearComposerMedia = () => {");
+  assert.match(
+    body,
+    /setAsideMediaRef/,
+    "whatever the release kept alive for Undo must be revoked by every exit path"
   );
 });
 

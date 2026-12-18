@@ -3015,3 +3015,47 @@ before trusting them.
 Full battery green on a production `next start`: 48 live suites including the new
 one, then the five port-free suites against a stopped port. CI gains a `Post
 media integrity suite` step.
+
+## The photo that stayed inside the poll (December 2026)
+
+The next report from the same phone, with a screenshot showing both things at
+once: *"I wanted to upload an image then I changed my mind I click on poll to
+create a poll — the image supposed go out so I can continue with the polls."* It
+did not go out. The poll icon was a bare `setShowPollBuilder((s) => !s)` with no
+idea that media existed, so the staged photo kept sitting between the text and
+the poll options — inside what the author now thought of as "my poll" — until
+they hunted down Remove themselves. Changing your mind was not a state the
+composer modelled; it was a state the author had to clean up by hand.
+
+The composer now treats poll and attachment as **two modes, not two piles**, and
+every mode switch clears the other mode out loud:
+
+- Opening the poll with something staged releases it and says so — *"The photo
+  was set aside — a poll posts on its own."* — with **Undo** in the toast,
+  because the only thing worse than a mode switch that cleans up is one that
+  eats work. The released bytes stay alive behind the Undo and are revoked by
+  `clearComposerMedia`, which every exit path already calls, so nothing leaks
+  whether you undo, close, or post.
+- Attaching a photo, a clip or a confirmed voice note while the poll builder is
+  open closes the builder — as a *view* change only. The typed options stay in
+  state, so tapping the poll icon brings them back exactly as written. Closing
+  is never a deletion.
+
+Both directions, because a one-directional rule would leave the confusing
+co-existence reachable from the other door. What the server accepts is
+deliberately unchanged: polls carrying media remain valid posts (last round's
+carve-out, pinned by its own check), so nothing already published shifts and API
+clients keep working — this round is purely about what the sheet promises your
+thumb.
+
+`tests/post-media-integrity.mjs` grows five checks on top of its fourteen, each
+reading a whole brace-matched function body rather than a lucky substring: the
+poll button routes through a mode-aware handler and the bare visibility flip is
+gone; the release offers Undo and does not revoke the bytes it promises to
+restore; the pick path and the voice path both leave poll mode while forbidding
+`setPollOptions([])`; and `clearComposerMedia` revokes whatever a release kept
+alive. Run RED against the merged build first, they failed exactly those five
+while the fourteen older checks stayed green.
+
+Full battery green on a production `next start`: 48 live suites then the five
+port-free ones against a stopped port.
