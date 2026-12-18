@@ -91,7 +91,13 @@ import type {
   StaffAccess,
 } from "./types";
 import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
-import { emptyPickMessage, pickThrewMessage, silentPickMessage, sniffMime } from "@/lib/pick-speech";
+import {
+  PICK_WATCHDOG_MS,
+  emptyPickMessage,
+  pickThrewMessage,
+  silentPickMessage,
+  sniffMime,
+} from "@/lib/pick-speech";
 import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
@@ -1037,9 +1043,47 @@ function ElskuAppInner() {
    *  quiet. A return to the foreground with NEITHER change nor cancel is not a
    *  choice — it is the renderer having died mid-choose — and the sheet says so. */
   const pickIntentRef = useRef<{ intent: "image" | "video"; at: number; answered: boolean } | null>(null);
-  const openPick = (intent: "image" | "video") => {
+  const pickWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** What to offer when a pick went unanswered: a way around it, on the alert. */
+  const [pickFallback, setPickFallback] = useState<null | "image" | "video">(null);
+  const singleImageInputRef = useRef<HTMLInputElement | null>(null);
+
+  /** The pick answered (change) or was deliberately cancelled: stop watching. */
+  const answerPick = useCallback(() => {
+    if (pickWatchdogRef.current) clearTimeout(pickWatchdogRef.current);
+    pickWatchdogRef.current = null;
+    if (pickIntentRef.current) pickIntentRef.current.answered = true;
+  }, []);
+
+  const watchPick = useCallback((intent: "image" | "video") => {
+    if (pickWatchdogRef.current) clearTimeout(pickWatchdogRef.current);
     pickIntentRef.current = { intent, at: Date.now(), answered: false };
+    // Some Android WebViews draw the gallery picker as an overlay in the same
+    // task: the page never goes hidden, so neither visibilitychange nor focus
+    // fires, and a picker that drops the result leaves NO event at all. That is
+    // exactly what the screenshot pair showed — a video staged perfectly, a
+    // photo leaving the sheet untouched with no alert, same build, same device.
+    // The multi-select wildcard input is the one that goes silent there; the
+    // single concrete-accept input (the shape the video input already has) is
+    // the way around it. In that world a timer is the only witness available.
+    pickWatchdogRef.current = setTimeout(() => {
+      const pick = pickIntentRef.current;
+      if (!pick || pick.answered) return;
+      pickIntentRef.current = null;
+      setPickFallback(pick.intent);
+      setComposerUploadError(silentPickMessage(pick.intent));
+    }, PICK_WATCHDOG_MS);
+  }, []);
+
+  const openPick = (intent: "image" | "video") => {
+    watchPick(intent);
     (intent === "image" ? imageInputRef : videoInputRef).current?.click();
+  };
+  /** One photo, named formats, no multi-select UI to drop: the shape that works
+   *  on the devices where the gallery picker swallows the result. */
+  const openPickSingle = () => {
+    watchPick("image");
+    singleImageInputRef.current?.click();
   };
 
   // Back from the picker with no event at all. A slow hand gets 1.5 seconds:
@@ -1051,6 +1095,7 @@ function ElskuAppInner() {
       if (!pick || pick.answered) return;
       if (Date.now() - pick.at < 1_500) return;
       pickIntentRef.current = null;
+      setPickFallback(pick.intent);
       setComposerUploadError(silentPickMessage(pick.intent));
     };
     window.addEventListener("focus", onReturn);
@@ -1065,9 +1110,7 @@ function ElskuAppInner() {
   // the hidden inputs — exists.
   useEffect(() => {
     if (!composerModalOpen) return;
-    const mark = () => {
-      if (pickIntentRef.current) pickIntentRef.current.answered = true;
-    };
+    const mark = () => answerPick();
     const inputs = [imageInputRef.current, videoInputRef.current].filter((n): n is HTMLInputElement => !!n);
     for (const input of inputs) input.addEventListener("cancel", mark);
     return () => {
@@ -4465,7 +4508,7 @@ function ElskuAppInner() {
   ) => {
     const picked = Array.from(e.target.files || []);
     e.target.value = ""; // re-picking the same file after Remove must fire change again
-    if (pickIntentRef.current) pickIntentRef.current.answered = true;
+    answerPick();
     if (!picked.length) {
       // A picker that hands back nothing is not a nothing on a phone: a
       // permission dismissed, a cloud-only file that never finished
@@ -4570,6 +4613,13 @@ function ElskuAppInner() {
         showToast("Poll builder closed — any options you typed are kept.");
       }
       setComposerMediaList((cur) => [...cur, ...staged]);
+      // A photo that arrived retires the fallback offer and its sentence: the
+      // picker came through in the end, and keeping a rose alert up would be
+      // accusing a witness that already testified.
+      if (pickFallback) {
+        setPickFallback(null);
+        setComposerUploadError("");
+      }
       // The picture is on screen now. Measure it and shrink it afterwards: neither
       // is allowed to decide whether the preview exists.
       for (const item of staged) {
@@ -9970,6 +10020,32 @@ function ElskuAppInner() {
               >
                 {composerUploadError}
                 {composerMedia ? " Your text and preview are right where you left them." : ""}
+                {pickFallback === "image" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickFallback(null);
+                      setComposerUploadError("");
+                      openPickSingle();
+                    }}
+                    className="mt-2 block w-full rounded-lg bg-rose-500/15 px-2 py-1.5 text-left font-semibold active:scale-[0.99]"
+                  >
+                    Pick one photo instead — some galleries only hand back one at a time
+                  </button>
+                )}
+                {pickFallback === "video" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickFallback(null);
+                      setComposerUploadError("");
+                      openPick("video");
+                    }}
+                    className="mt-2 block w-full rounded-lg bg-rose-500/15 px-2 py-1.5 text-left font-semibold active:scale-[0.99]"
+                  >
+                    Open the video picker again
+                  </button>
+                )}
               </div>
             )}
 
@@ -10120,6 +10196,13 @@ function ElskuAppInner() {
                   type="file"
                   accept="video/mp4,video/webm"
                   onChange={(e) => handlePickComposerFile(e, "video")}
+                  className="hidden"
+                />
+                <input
+                  ref={singleImageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  onChange={(e) => handlePickComposerFile(e, "image")}
                   className="hidden"
                 />
                 <button

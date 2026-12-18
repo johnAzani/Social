@@ -55,6 +55,13 @@ export function sniffMime(file: { name?: string; type?: string }): string {
   return EXT_MIME[name.slice(dot + 1).toLowerCase()] || "";
 }
 
+/** How long a pick may go unanswered before the app concludes the picker lost
+ *  it. Patient on purpose — browsing a gallery of four thousand photos is not a
+ *  failure — but not infinite, because on some Android WebViews the gallery
+ *  picker is an overlay in the same task: no visibilitychange, no focus, no
+ *  change, no cancel. In that world a timer is the only witness there is. */
+export const PICK_WATCHDOG_MS = 25_000;
+
 export type PickIntent = "image" | "video" | "file";
 
 const noun = (intent: PickIntent) => (intent === "image" ? "photo" : intent === "video" ? "video" : "file");

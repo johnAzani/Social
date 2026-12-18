@@ -107,7 +107,7 @@ await check("the Create Post sheet carries its build id where a screenshot will 
   const sheetAt = appSource.indexOf("<h3 className=\"font-bold text-base\">Create Post</h3>");
   assert.ok(sheetAt !== -1);
   // The whole sheet: header to closing form tag is ~12k chars of JSX.
-  const sheet = appSource.slice(sheetAt, sheetAt + 20000);
+  const sheet = appSource.slice(sheetAt, sheetAt + 22000);
   const stamp = sheet.indexOf("data-build-stamp");
   assert.ok(stamp !== -1, "a stamp a test — and a screenshot — can find");
   assert.match(sheet.slice(stamp, stamp + 200), /BUILD_ID/, "carrying the real id, not a label");
