@@ -14,7 +14,13 @@
  *
  *   - at pick time, readMediaGeometry SEEKS the staged video (bytes the phone
  *     already holds — no network) and measures the frame it lands on: colour
- *     and blur-up, into the same ledger columns photos use;
+ *     and blur-up, into the same ledger columns photos use. The frame is the
+ *     MIDDLE of the clip, because the starting frame is a title page — intro
+ *     cards, logo slabs, black fades — and a phone looked at one and said,
+ *     correctly, "the starting frame is not looking good";
+ *   - every surface that shows a still (feed stage, viewer, the composer's
+ *     staged card) parks the paused element on that same middle frame, and the
+ *     first play rewinds to the top: a face is a face, not a surprise start;
  *   - for posts that predate that (the drum line itself), the owner's device
  *     heals the ledger: the first time a frame decodes on a stage with nothing
  *     to wear, the frame is measured and posted to /api/media/placeholder,
@@ -104,11 +110,16 @@ await check("a video is measured like a photo: seek a frame, carry its shape", a
   await new Promise((r) => setTimeout(r, 10));
   const el = created[created.length - 1];
   assert.ok(el, "measuring a video must create a video element off bytes the phone holds");
-  give(el, { duration: 8, videoWidth: 1280, videoHeight: 720 });
+  give(el, { duration: 64, videoWidth: 1280, videoHeight: 720 });
   el.dispatchEvent(new dom.window.Event("loadedmetadata"));
   assert.ok(
     Number(el.currentTime) > 0,
     `the measurement must SEEK into the clip (currentTime=${el.currentTime}) — frame zero of a drum line is a black fade`
+  );
+  assert.equal(
+    Number(el.currentTime),
+    32,
+    "and it must seek the MIDDLE: the starting frame of a clip is its title page — intro card, logo slab, black fade — not its face"
   );
   el.dispatchEvent(new dom.window.Event("seeked"));
   const geo = await geoPromise;
@@ -156,6 +167,86 @@ await check("the stage wears the video's own frame the moment the ledger has one
     "a video with no frame yet still promises in words, exactly as before"
   );
   await bare.unmount();
+});
+
+await check("the paused element parks on the clip's face; the first play rewinds to the top", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, { url: "/api/media/p1", mime: "video/mp4", width: 1280, height: 720 })
+  );
+  const v = view.container.querySelector("video");
+  assert.ok(v, "the stage holds its video");
+  give(v, { duration: 64 });
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("loadedmetadata", { bubbles: true }));
+  });
+  assert.equal(
+    Number(v.currentTime),
+    32,
+    "the paused still must be the middle of the clip — the starting frame is a title page, not the content"
+  );
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("play", { bubbles: true }));
+  });
+  assert.equal(
+    Number(v.currentTime),
+    0,
+    "and the first play rewinds to the top: a parked still must never become a surprise start"
+  );
+  v.currentTime = 7;
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("play", { bubbles: true }));
+  });
+  assert.equal(
+    Number(v.currentTime),
+    7,
+    "a pause-and-resume mid-clip is the person's own business — no second rewind"
+  );
+  await view.unmount();
+});
+
+await check("the composer's staged preview wears the same face", async () => {
+  const { AttachmentPreview } = await import("../src/components/AttachmentPreview.tsx");
+  const view = await dom.mount(
+    React.createElement(AttachmentPreview, {
+      url: "blob:stub",
+      mime: "video/mp4",
+      name: "drum.mp4",
+      size: 1600000,
+      onRemove: () => {},
+    })
+  );
+  const v = view.container.querySelector("video");
+  assert.ok(v, "the staged card holds its video");
+  give(v, { duration: 64 });
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("loadedmetadata", { bubbles: true }));
+  });
+  assert.equal(
+    Number(v.currentTime),
+    32,
+    "the Create Post sheet must show the clip's face, not its title page"
+  );
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("play", { bubbles: true }));
+  });
+  assert.equal(
+    Number(v.currentTime),
+    0,
+    "and pressing play in the sheet starts at the top, like every player the person trusts"
+  );
+  await view.unmount();
+});
+
+await check("one formula names the face, everywhere", async () => {
+  const post = readFileSync(new URL("../src/components/PostMedia.tsx", import.meta.url), "utf8");
+  const attach = readFileSync(new URL("../src/components/AttachmentPreview.tsx", import.meta.url), "utf8");
+  assert.match(post, /export function representativeVideoTime/, "the formula lives in one place, exported");
+  assert.match(post, /representativeVideoTime\(dur\)/, "the measurement seeks it");
+  assert.match(
+    attach,
+    /representativeVideoTime/,
+    "and every surface that shows a still asks the same formula — two formulas would drift into two faces"
+  );
 });
 
 await check("an old video heals its placeholder on first decoded frame — once, and only when bare", async () => {

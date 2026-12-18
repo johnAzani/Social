@@ -18,6 +18,7 @@
 import React, { useEffect, useState } from "react";
 import { FileText, ImageOff, Loader2, X } from "lucide-react";
 import { formatBytes, kindNoun, kindOfMime, undecodableMessage } from "@/lib/media-format";
+import { representativeVideoTime } from "./PostMedia";
 
 /**
  * What replaces the picture when the browser cannot decode the bytes.
@@ -81,6 +82,10 @@ export function AttachmentPreview({
   // read would condemn every photo picked after it.
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
+  // Until the person presses play, the paused element parks on the clip's face
+  // (the middle frame); the first play rewinds to the top. A staged video
+  // showing its intro card is a staged video showing the wrong picture.
+  const startedRef = React.useRef(false);
 
   if (compact) {
     return (
@@ -145,7 +150,7 @@ export function AttachmentPreview({
           className={`${stage} object-contain`}
         />
       ) : kind === "video" ? (
-        // preload="metadata": enough for the first frame and the duration,
+        // preload="metadata": enough for the middle frame and the duration,
         // not enough to pull a whole video across mobile data twice.
         <video
           onError={() => setFailed(true)}
@@ -153,6 +158,19 @@ export function AttachmentPreview({
           controls
           playsInline
           preload="metadata"
+          onLoadedMetadata={(e) => {
+            if (startedRef.current) return;
+            try {
+              e.currentTarget.currentTime = representativeVideoTime(e.currentTarget.duration);
+            } catch {
+              /* metadata-only: paint what arrived */
+            }
+          }}
+          onPlay={(e) => {
+            if (startedRef.current) return;
+            startedRef.current = true;
+            if (e.currentTarget.currentTime > 0) e.currentTarget.currentTime = 0;
+          }}
           aria-label={name ? `Preview of ${name}` : "Preview of attached video"}
           className={stage}
         />
