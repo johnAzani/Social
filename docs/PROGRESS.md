@@ -3864,3 +3864,29 @@ kilobytes; the megabytes still wait for the tap. So preload is now always
 Battery 61/61: 48 live against a seeded production next start, 13 against a
 stopped port and wiped database. tsc clean. docs/DEVICE-KNOWLEDGE.md §8
 corrected: the old line literally prescribed the starvation.
+
+## r213 — the probe grows eyes inside the UI itself
+
+*"It still did not play. Is there a way you remotely get this, so you can see
+what is happening in the UI?"* The new screenshot differed from every earlier
+one: a PURE BLACK box, not the blur. The blur only lifts when metadata lands,
+so the starvation fix worked — what remains lives between "metadata loaded"
+and "picture plays": an overlay stealing the tap, a play() the WebView refuses
+with a named error, a parked seek that never paints, controls hidden behind an
+opacity the class list lies about.
+
+No live remote eye exists — the phone talks to production, the sandbox cannot.
+So the probe stops interviewing the network and interviews the STAGE: it now
+mounts the real PostMedia component, twice (data saver on and off), on the
+newest video post in the reader's feed, and each stage confesses its element's
+attributes and computed opacity, every event with readyState/networkState, a
+programmatic play() attempt with the WebView's own refusal name if refused, and
+a tap audit — document.elementFromPoint at the stage's centre, naming whatever
+actually receives the finger. v1's fetch probes stay. And because the shell has
+no address bar and the stall line only speaks on silence, the composer's foot —
+the one place every failure report already photographs — now carries a
+permanent door: "video not playing? run the probe".
+
+tests/video-instant.mjs pins the confessions (14 checks). Battery 61/61: 48
+live on a seeded production next start (probe serves 200), 13 on a stopped port
+and wiped DB. tsc clean.

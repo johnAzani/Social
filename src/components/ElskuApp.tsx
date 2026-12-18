@@ -10290,6 +10290,15 @@ function ElskuAppInner() {
             <div data-build-stamp className="select-none pt-1 text-center text-[9px] opacity-40">
               build {BUILD_ID}
             </div>
+            {/* A permanent door to the instrument. The APK shell has no address
+                bar, and the stall line only speaks when the stage is silent —
+                so the composer's foot, which every failure report already
+                photographs, also carries the probe's door. */}
+            <div className="select-none pb-1 text-center text-[9px] opacity-40">
+              <a href="/diagnostics/video" data-probe-door className="underline">
+                video not playing? run the probe
+              </a>
+            </div>
 </form>
         </div>
       )}

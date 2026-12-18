@@ -453,9 +453,21 @@ await check("the video probe exists: the instrument that ends the guessing", asy
   assert.match(src, /cb=/, "and a cache-buster must separate the edge's memory from the origin's truth");
   assert.match(
     src,
-    /loadedmetadata[\s\S]{0,600}error/,
+    /loadedmetadata[\s\S]{0,900}error/,
     "the element's own events, with readyState and networkState, are the testimony"
   );
+  // v2: after a phone showed a pure black box with metadata landed, the probe
+  // had to stop interviewing the network and start interviewing the STAGE.
+  assert.ok(
+    src.includes('from "@/components/PostMedia"'),
+    "it mounts the REAL feed stage, not a lookalike"
+  );
+  assert.match(src, /dataSaver=\{true\}/, "twice: data saver on and off, because that flag once starved a phone for thirty-two minutes");
+  assert.match(src, /\.play\(\)/, "a programmatic play attempt,");
+  assert.match(src, /REFUSED/, "whose refusal — named by the WebView itself — is the whole diagnosis when taps do nothing");
+  assert.match(src, /elementFromPoint/, "and a tap audit: whatever receives the finger at the stage's centre has nowhere to hide");
+  const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /data-probe-door/, "the composer foot carries a permanent door: the shell has no address bar");
 });
 
 console.log(
