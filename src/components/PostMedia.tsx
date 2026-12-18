@@ -79,18 +79,24 @@ export function readMediaDimensions(url: string, mime: string): Promise<{ w: num
 }
 
 /**
- * Dimensions *and* the dominant colour, measured from bytes the browser already
- * holds. The colour is a placeholder palette, so it is allowed to come from the
- * client (a wrong hue costs nothing but a slightly off wash) — the server still
- * validates it as a hex before storing, because it ends up in a style attribute.
+ * Dimensions *and* the dominant colour *and* a blurred thumbnail, measured from
+ * bytes the browser already holds — for photos AND videos. The colour is a
+ * placeholder palette, so it is allowed to come from the client (a wrong hue
+ * costs nothing but a slightly off wash) — the server still validates it as a
+ * hex before storing, because it ends up in a style attribute.
  *
- * Anything that fails — a tainted canvas, a video, a browser with no 2D context
- * — resolves to an empty colour, and the neutral skeleton takes over.
+ * Anything that fails — a tainted canvas, a clip that never seeks, a browser
+ * with no 2D context — resolves to an empty colour, and the neutral skeleton
+ * takes over.
  */
 export async function readMediaGeometry(
   url: string,
-  mime: string
+  mime: string,
+  opts?: { timeoutMs?: number }
 ): Promise<{ w: number; h: number; bg: string; lqip: string }> {
+  if (mime.startsWith("video/")) {
+    return readVideoGeometry(url, opts?.timeoutMs ?? VIDEO_FRAME_TIMEOUT_MS);
+  }
   const { w, h } = await readMediaDimensions(url, mime);
   if (!mime.startsWith("image/") || !w || !h) return { w, h, bg: "", lqip: "" };
   try {
@@ -101,50 +107,111 @@ export async function readMediaGeometry(
       img.onerror = () => reject(new Error("image did not load"));
       img.src = url;
     });
-
-    // One draw serves both measurements: the pixels name the photo's colour,
-    // and the same canvas exports the blur-up thumbnail. 24px on the long edge
-    // is plenty for either and cheap enough to draw on a phone mid-scroll.
-    const attempt = (edge: number, quality: number) => {
-      const scale = Math.min(edge / w, edge / h, 1);
-      const cw = Math.max(1, Math.round(w * scale));
-      const ch = Math.max(1, Math.round(h * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = cw;
-      canvas.height = ch;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return { bg: "", lqip: "" };
-      ctx.drawImage(img, 0, 0, cw, ch);
-      let bg = "";
-      let lqip = "";
-      try {
-        // A cross-origin photo gives up its pixels to nobody (tainted canvas):
-        // no colour, and no thumbnail either — the skeleton takes over.
-        const shot = ctx.getImageData(0, 0, cw, ch);
-        bg = normalizeHexColor(dominantColorHex(shot.data, cw, ch));
-      } catch {
-        /* no pixels, no wash */
-      }
-      try {
-        lqip = normalizeLqip(canvas.toDataURL("image/jpeg", quality));
-      } catch {
-        /* no encoder — jsdom, or a WebView without canvas export */
-      }
-      return { bg, lqip };
-    };
-
-    let { bg, lqip } = attempt(LQIP_EDGE, 0.4);
-    if (!lqip) {
-      // A busy photo can overshoot the byte budget at 24px. One smaller retry
-      // is cheaper than shipping no placeholder at all.
-      const retry = attempt(16, 0.3);
-      lqip = retry.lqip;
-      bg = bg || retry.bg;
-    }
-    return { w, h, bg, lqip };
+    return { w, h, ...measureCanvas(img, w, h) };
   } catch {
     return { w, h, bg: "", lqip: "" };
   }
+}
+
+/**
+ * One draw serves both measurements, for ANY drawable — a decoded photo, or a
+ * video element parked on a seeked frame: the pixels name the media's colour,
+ * and the same canvas exports the blur-up thumbnail. 24px on the long edge is
+ * plenty for either and cheap enough to draw on a phone mid-scroll.
+ */
+function measureCanvas(source: CanvasImageSource, w: number, h: number): { bg: string; lqip: string } {
+  const attempt = (edge: number, quality: number) => {
+    const scale = Math.min(edge / w, edge / h, 1);
+    const cw = Math.max(1, Math.round(w * scale));
+    const ch = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return { bg: "", lqip: "" };
+    ctx.drawImage(source, 0, 0, cw, ch);
+    let bg = "";
+    let lqip = "";
+    try {
+      // A cross-origin source gives up its pixels to nobody (tainted canvas):
+      // no colour, and no thumbnail either — the skeleton takes over.
+      const shot = ctx.getImageData(0, 0, cw, ch);
+      bg = normalizeHexColor(dominantColorHex(shot.data, cw, ch));
+    } catch {
+      /* no pixels, no wash */
+    }
+    try {
+      lqip = normalizeLqip(canvas.toDataURL("image/jpeg", quality));
+    } catch {
+      /* no encoder — jsdom, or a WebView without canvas export */
+    }
+    return { bg, lqip };
+  };
+
+  let { bg, lqip } = attempt(LQIP_EDGE, 0.4);
+  if (!lqip) {
+    // A busy frame can overshoot the byte budget at 24px. One smaller retry
+    // is cheaper than shipping no placeholder at all.
+    const retry = attempt(16, 0.3);
+    lqip = retry.lqip;
+    bg = bg || retry.bg;
+  }
+  return { bg, lqip };
+}
+
+/** How long a video measurement may chase a frame before it gives up. */
+export const VIDEO_FRAME_TIMEOUT_MS = 8000;
+
+/**
+ * Measure a staged VIDEO the way photos have always been measured: seek into
+ * the clip — bytes the phone already holds, no radio involved — and measure the
+ * frame it lands on. Frame zero of a drum line can be a black fade, so the seek
+ * aims a quarter in, capped at a second; short clips go halfway in, never
+ * before a tenth. A clip whose metadata or seek never arrives resolves with
+ * what the guard has — dimensions at best, empties otherwise — because a
+ * missing placeholder costs a skeleton, never a post.
+ */
+function readVideoGeometry(
+  url: string,
+  timeoutMs: number
+): Promise<{ w: number; h: number; bg: string; lqip: string }> {
+  if (typeof document === "undefined") return Promise.resolve({ w: 0, h: 0, bg: "", lqip: "" });
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    let done = false;
+    function finish(w: number, h: number, bg: string, lqip: string) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ w, h, bg, lqip });
+    }
+    const timer = setTimeout(() => finish(v.videoWidth || 0, v.videoHeight || 0, "", ""), timeoutMs);
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => {
+      const dur = Number(v.duration) || 0;
+      const at = dur > 1 ? Math.min(1, dur * 0.25) : Math.max(0.1, dur / 2);
+      v.addEventListener(
+        "seeked",
+        () => {
+          const w = v.videoWidth || 0;
+          const h = v.videoHeight || 0;
+          if (!w || !h) return finish(0, 0, "", "");
+          const m = measureCanvas(v, w, h);
+          finish(w, h, m.bg, m.lqip);
+        },
+        { once: true }
+      );
+      try {
+        v.currentTime = at;
+      } catch {
+        // A browser that refuses the seek still owes us the box's shape.
+        finish(v.videoWidth || 0, v.videoHeight || 0, "", "");
+      }
+    };
+    v.onerror = () => finish(0, 0, "", "");
+    v.src = url;
+  });
 }
 
 export type VideoStageProps = React.VideoHTMLAttributes<HTMLVideoElement>;
@@ -165,6 +232,7 @@ export function PostMedia({
   onOpen,
   videoFrame = null,
   audioFrame = null,
+  heal = false,
 }: {
   url: string;
   mime: string;
@@ -205,11 +273,23 @@ export function PostMedia({
   videoFrame?: ((props: VideoStageProps) => React.ReactNode) | null;
   /** Audio has no geometry to reserve — the player row is stable by itself. */
   audioFrame?: React.ReactNode;
+  /**
+   * A video posted before frames were measured has nothing to wear until the
+   * radio delivers bytes. The OWNER's device can heal that: the first time a
+   * bare stage decodes a frame, measure it and post it to
+   * /api/media/placeholder, which fills every empty copy in the ledger.
+   * Owner-only (the feed passes it for your own posts), empty-only, once per
+   * stage — a heal is a kindness, not a rewrite.
+   */
+  heal?: boolean;
 }) {
   const [loaded, setLoaded] = useState(false);
   // A thumbnail that cannot decode must step down quietly, not sit there
   // broken: the skeleton takes back over and nothing else changes.
   const [lqipFailed, setLqipFailed] = useState(false);
+  // A heal is once per stage, even if the same frame decodes again (a looped
+  // seek, a retry): the ledger asks once, not per heartbeat.
+  const healedRef = React.useRef(false);
   const isImage = mime.startsWith("image/");
   const isVideo = mime.startsWith("video/");
   const isAudio = mime.startsWith("audio/");
@@ -228,12 +308,36 @@ export function PostMedia({
     contained ? STORY_RATIO_FALLBACK : MEDIA_RATIO_MIN
   );
   const fitClass = contained ? "object-contain" : "object-cover";
+  // The heal: a video whose ledger row predates frame measurement wears the
+  // skeleton until bytes arrive. The owner's device, the first time it decodes
+  // a frame on a bare stage, measures that frame and offers it to the ledger —
+  // every future feed, every device, offline included, then paints a preview
+  // OF the video in its first render. Viewers offer nothing; the endpoint
+  // refuses them, and a stage already clothed never asks.
+  const healOnFirstFrame = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (!heal || blur || healedRef.current) return;
+    healedRef.current = true;
+    const v = e.currentTarget;
+    const w = v.videoWidth || 0;
+    const h = v.videoHeight || 0;
+    if (!w || !h || typeof document === "undefined") return;
+    const m = measureCanvas(v, w, h);
+    if (!m.lqip) return; // no pixels to heal with (tainted, no encoder): silence
+    void fetch("/api/media/placeholder", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url, bg: m.bg, lqip: m.lqip }),
+    }).catch(() => {
+      // A heal that cannot land today is not a loss: the next view retries.
+    });
+  };
   const videoProps: VideoStageProps = {
     src: url,
     controls: true,
     playsInline: true,
     preload: dataSaver ? "none" : "metadata",
     onLoadedMetadata: () => setLoaded(true),
+    onLoadedData: healOnFirstFrame,
     className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
   };
 

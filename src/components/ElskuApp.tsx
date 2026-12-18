@@ -5842,6 +5842,7 @@ function ElskuAppInner() {
               height={post.media_height}
               bgColor={post.media_bg_color}
               lqip={post.media_lqip}
+              heal={me?.id === post.author_id}
               dataSaver={dataSaver}
               onOpen={
                 post.media_mime.startsWith("image/")

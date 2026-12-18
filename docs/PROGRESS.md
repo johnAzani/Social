@@ -3711,3 +3711,43 @@ that paid for every line of it would be relearned from scratch"*, before the doc
 landed and turned it 15/15 VERIFIED. `test:apk-contract` holds; tsc clean. No
 runtime change and no version bump this round: nothing about the APK moved, and
 the audibility rule says equal versions stay silent only when nothing changed.
+
+## r208 — videos load instantly: the frame travels with the post
+
+Report: *"This video is not loading instantly fast."* Screenshot: a feed card
+one minute old, 4G radio, and a grey pulsing slab labelled VIDEO where the drum
+line should be. Diagnosis, structural and old: a photo is measured at pick time
+— dimensions, dominant colour, a 24px blur-up — and the ledger carries all
+three, so every future feed paints a preview OF the photo before a byte
+arrives. `readMediaGeometry` explicitly skipped videos ("a tainted canvas, a
+video, a browser with no 2D context"), so a video's reserved box wore the
+skeleton until the clip's own bytes trickled in.
+
+Fix, both ends. At pick time the measurement now SEEKS the staged video — bytes
+the phone already holds — a quarter in capped at a second (short clips halfway,
+never before a tenth: frame zero of a drum line can be a black fade), and
+measures the frame it lands on through the same canvas photos use; an 8 s guard
+(`VIDEO_FRAME_TIMEOUT_MS`) resolves with what it has, because a missing
+placeholder costs a skeleton, never a post. The composer and chat both measure
+through it and the upload door was already mime-agnostic, so colour and blur
+ride into the ledger for every future video.
+
+For posts that predate it — the drum line itself — the owner's device heals the
+ledger: the first time a bare stage decodes a frame it measures that frame and
+posts it to `/api/media/placeholder`, which fills every empty copy (asset,
+post, post_media, message, story) in one guarded pass: uploader-only,
+empty-only, once per stage. A viewer's radio is not a migration tool, and a
+frame measured later never overwrites one measured sooner. Playback stays
+tap-to-play with `preload=metadata`: instant to SEE was the promise; instant to
+spend somebody's data was never asked for.
+
+`tests/video-instant.mjs` (new, in CI, 7 checks) went RED first with *"the
+measurement must SEEK into the clip (currentTime=0) — frame zero of a drum line
+is a black fade"* — and with a hung top-level await proving today's measurement
+had no guard at all, only an eternal wait. GREEN 7/7 after. Battery: 60 suites
+green — 47 live against a seeded production `next start` (`KORA_SEED_DEMO=1`),
+then 13 against a stopped port and wiped database, including the five
+self-hosted harnesses (fcm, payments, withdrawals, settlement, money) which
+start their own app with the Flutterwave stub and therefore need port 3000
+free. `test:apk-contract` untouched; tsc clean. `docs/DEVICE-KNOWLEDGE.md`
+gains §8 so the rule outlives the round.

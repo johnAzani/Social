@@ -136,6 +136,25 @@ rules and pins the existence of this document; deleting either fails CI.
 - Re-investigating why photos failed before r205. The answer is §2. It was
   confirmed on device. It is finished.
 
+## 8. Videos load instantly: the frame travels with the post
+
+- A video's first paint in any feed is a preview OF the video, exactly like a
+  photo's: at pick time `readMediaGeometry` SEEKS the staged clip — a quarter
+  in, capped at one second; short clips halfway in, never before a tenth,
+  because frame zero of a drum line can be a black fade — and measures colour
+  plus the 24px blur-up into the same ledger columns photos use. The seek runs
+  on bytes the phone already holds; no radio involved.
+- The 8 s guard (`VIDEO_FRAME_TIMEOUT_MS`) resolves with what it has: a clip
+  that never seeks costs a skeleton, never a post and never a hung publish.
+- Posts that predate the measurement heal themselves: the first time a bare
+  stage decodes a frame, the OWNER's device posts the measured frame to
+  `/api/media/placeholder`, which fills every empty copy (media_assets, posts,
+  post_media, messages, stories). Uploader-only (403 else), empty-only (a later
+  frame never overwrites a sooner one), once per stage. Viewers never write.
+- Playback stays tap-to-play, `preload="metadata"` (`none` in data saver).
+  "Instantly" means instant to SEE — never spend a stranger's data to look
+  fast. Pinned by `tests/video-instant.mjs` (in CI).
+
 ---
 
 *History: rounds r192–r206 fought this war; r207 (2026-12-18) recorded the
