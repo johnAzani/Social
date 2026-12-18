@@ -139,11 +139,17 @@ rules and pins the existence of this document; deleting either fails CI.
 ## 8. Videos load instantly: the frame travels with the post
 
 - A video's first paint in any feed is a preview OF the video, exactly like a
-  photo's: at pick time `readMediaGeometry` SEEKS the staged clip — a quarter
-  in, capped at one second; short clips halfway in, never before a tenth,
-  because frame zero of a drum line can be a black fade — and measures colour
-  plus the 24px blur-up into the same ledger columns photos use. The seek runs
-  on bytes the phone already holds; no radio involved.
+  photo's: at pick time `readMediaGeometry` SEEKS the staged clip and measures
+  colour plus the 24px blur-up into the same ledger columns photos use. The
+  seek runs on bytes the phone already holds; no radio involved.
+- The frame is the MIDDLE of the clip (`representativeVideoTime`, one exported
+  formula): the starting frame is a title page — intro cards, logo slabs, black
+  fades — and a phone staged one and said, correctly, "the starting frame is
+  not looking good." Halfway in is almost always the content.
+- Every surface that shows a still (feed stage, viewer, the composer's staged
+  card) parks the paused element on that same middle frame once metadata lands,
+  and the FIRST play rewinds to the top: a face is a face, not a surprise
+  start. A pause-and-resume mid-clip afterwards is the person's own business.
 - The 8 s guard (`VIDEO_FRAME_TIMEOUT_MS`) resolves with what it has: a clip
   that never seeks costs a skeleton, never a post and never a hung publish.
 - Posts that predate the measurement heal themselves: the first time a bare

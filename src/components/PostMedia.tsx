@@ -163,13 +163,30 @@ function measureCanvas(source: CanvasImageSource, w: number, h: number): { bg: s
 export const VIDEO_FRAME_TIMEOUT_MS = 8000;
 
 /**
+ * The frame a video should show its face with: the MIDDLE of the clip.
+ *
+ * Starting frames are where intros live — logo cards, title slabs, black
+ * fades. A phone staged a 1:04 clip whose 0:00 was a grey logo card and said,
+ * correctly, "the starting frame is not looking good": a title page is not a
+ * face. Halfway in is almost always the thing the clip is actually about, on a
+ * drum line as on a ten-minute lesson. The tenth-of-a-second floor keeps a
+ * sub-second clip from seeking past its own end; a clip too short to have a
+ * middle (≤0.2s) keeps frame zero, because it has nothing else.
+ */
+export function representativeVideoTime(duration: number): number {
+  const dur = Number(duration) || 0;
+  if (dur <= 0.2) return 0;
+  return Math.max(0.1, dur * 0.5);
+}
+
+/**
  * Measure a staged VIDEO the way photos have always been measured: seek into
  * the clip — bytes the phone already holds, no radio involved — and measure the
- * frame it lands on. Frame zero of a drum line can be a black fade, so the seek
- * aims a quarter in, capped at a second; short clips go halfway in, never
- * before a tenth. A clip whose metadata or seek never arrives resolves with
- * what the guard has — dimensions at best, empties otherwise — because a
- * missing placeholder costs a skeleton, never a post.
+ * frame it lands on: the MIDDLE of the clip (see representativeVideoTime),
+ * because the starting frame is a title page, not a face. A clip whose
+ * metadata or seek never arrives resolves with what the guard has — dimensions
+ * at best, empties otherwise — because a missing placeholder costs a skeleton,
+ * never a post.
  */
 function readVideoGeometry(
   url: string,
@@ -190,7 +207,7 @@ function readVideoGeometry(
     v.muted = true;
     v.onloadedmetadata = () => {
       const dur = Number(v.duration) || 0;
-      const at = dur > 1 ? Math.min(1, dur * 0.25) : Math.max(0.1, dur / 2);
+      const at = representativeVideoTime(dur);
       v.addEventListener(
         "seeked",
         () => {
@@ -290,6 +307,10 @@ export function PostMedia({
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
+  // Whether the person has pressed play on this stage. Until they do, the
+  // paused element parks on the clip's face (the middle frame); the first play
+  // rewinds to the top so a parked still never becomes a surprise start.
+  const startedRef = React.useRef(false);
   const isImage = mime.startsWith("image/");
   const isVideo = mime.startsWith("video/");
   const isAudio = mime.startsWith("audio/");
@@ -336,7 +357,26 @@ export function PostMedia({
     controls: true,
     playsInline: true,
     preload: dataSaver ? "none" : "metadata",
-    onLoadedMetadata: () => setLoaded(true),
+    onLoadedMetadata: (e) => {
+      setLoaded(true);
+      // Park the paused still on the clip's face, not its title page: the
+      // middle frame. A video element left at zero paints the intro card —
+      // the grey logo slab a phone called out — and reads as "this video is
+      // a logo".
+      if (startedRef.current) return;
+      try {
+        e.currentTarget.currentTime = representativeVideoTime(e.currentTarget.duration);
+      } catch {
+        // A browser that refuses the seek paints what it has; nothing else changes.
+      }
+    },
+    onPlay: (e) => {
+      if (startedRef.current) return;
+      startedRef.current = true;
+      // The first play rewinds to the top: playback begins where the person
+      // expects a video to begin. Every play after this is their own business.
+      if (e.currentTarget.currentTime > 0) e.currentTarget.currentTime = 0;
+    },
     onLoadedData: healOnFirstFrame,
     className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
   };

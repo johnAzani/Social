@@ -3751,3 +3751,25 @@ self-hosted harnesses (fcm, payments, withdrawals, settlement, money) which
 start their own app with the Flutterwave stub and therefore need port 3000
 free. `test:apk-contract` untouched; tsc clean. `docs/DEVICE-KNOWLEDGE.md`
 gains §8 so the rule outlives the round.
+
+## r209 — the starting frame is a title page, not a face
+
+One line back from the phone: *"The starting frame is not looking good."* The
+screenshot proved it: a staged 1:04 clip whose 0:00 is a grey logo card — and
+every surface that shows a video's still (the composer's staged card, the
+paused feed element, and r208's placeholder measurement at one second in) was
+wearing that intro card as the video's face. A title page is not a face.
+
+The face is now the MIDDLE of the clip, from one exported formula
+(`representativeVideoTime` in `PostMedia.tsx`, so no two surfaces can drift
+into two faces): the placeholder measurement seeks it; the feed stage, the
+viewer and the composer's staged card all park the paused element on it once
+metadata lands; and the first play rewinds to the top, because a parked still
+must never become a surprise start — while a pause-and-resume mid-clip
+afterwards stays the person's own business. The 24px/1600-char ledger budget
+stays untouched: the sharper still comes from the element itself, not from a
+fatter thumbnail copied onto every post and message row.
+
+`tests/video-instant.mjs` grew to 10 checks and went RED first at `1 !== 32`
+(the old quarter-in-cap formula) plus three missing behaviours; GREEN after.
+composer-preview holds 19/19; tsc clean; full battery next, then main.
