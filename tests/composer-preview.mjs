@@ -227,5 +227,27 @@ await check("chat shows a real frame for staged video, and cancel refunds", () =
   assert.match(strip, /revokeObjectURL/, "removing a staged attachment must revoke its object URL");
 });
 
+await check("a single staged photo still gets the full preview card", () => {
+  // "Did you removed preview for images?" — no, but the wiring that decides
+  // WHETHER a preview renders at all was never pinned: the suite rendered the
+  // component in isolation while the composer's conditions went untested. A
+  // preview nobody pins is a preview somebody can delete by refactor.
+  const at = appSource.indexOf("composerMediaList.length === 1 && composerMedia");
+  assert.ok(at !== -1, "the composer must render the full preview for exactly one staged item");
+  const block = appSource.slice(at, at + 400);
+  assert.match(block, /<AttachmentPreview/, "the full card must be the single-item preview");
+  assert.match(block, /onRemove=/, "and it must keep its Remove");
+});
+
+await check("a multi-photo strip is a preview, not a postage stamp", () => {
+  const at = appSource.indexOf("composerMediaList.length > 1");
+  assert.ok(at !== -1, "the composer must render a strip for several staged items");
+  const block = appSource.slice(at, at + 900);
+  assert.match(block, /grid-cols-3/, "three columns: a tile you can actually inspect on a phone");
+  assert.match(block, /h-24/, "and tall enough to check what you are about to publish");
+  assert.match(block, /compact/, "tiles use the compact tile form");
+  assert.match(block, /onRemove=/, "each tile keeps its own Remove");
+});
+
 console.log(`\n${passed}/${passed + failed} composer-preview checks passed`);
 process.exit(failed ? 1 : 0);

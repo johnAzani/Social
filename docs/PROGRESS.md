@@ -3197,3 +3197,29 @@ feature, not documentation.
 The check ran RED against the merged build on exactly itself before the copy
 changed, then green with the whole battery: 50 live suites and the five
 port-free ones on a production `next start`.
+
+## The preview that was never removed (December 2026)
+
+*"Did you removed preview for images when uploading post?"* No — and the
+investigation proved it both ways. A single staged photo still renders the full
+preview card (the bytes back, name, true size, a Remove that works); the pin that
+says so passes against the merged build before any change this round. What the
+question exposed was a judgement error from the carousel round: several staged
+photos rendered as 80px tiles in a four-column grid — stamps, not previews. The
+preview's whole job is letting you catch the wrong photo before paying for it,
+and a 72px stamp cannot catch anything. On a phone, "the preview is gone" was a
+fair description of what remained.
+
+The strip is now three columns at thumb height with an order badge per tile —
+the badge because slide order is authorship: the carousel serves slides in
+exactly that order, so the order is shown, not implied. And the gap that let the
+question arise at all is closed: the composer-preview suite rendered
+`AttachmentPreview` in isolation while the composer's *wiring* — whether a
+preview renders at all, and at what size — went unpinned. Two checks now pin the
+single-item card and the multi-item strip (columns, height, per-tile Remove),
+so a preview nobody can delete by refactor.
+
+The strip check ran RED against the merged build on exactly itself; the
+single-preview pin ran green pre-change, which is the answer to the question in
+test form. Full battery green on a production `next start`: 50 live suites then
+the five port-free ones against a stopped port.

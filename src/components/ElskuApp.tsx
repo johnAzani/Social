@@ -9651,10 +9651,15 @@ function ElskuAppInner() {
                 onRemove={() => removeComposerItem(0)}
               />
             )}
+            {/* A strip of previews, not a sheet of stamps: three columns at
+                thumb height, because the preview's whole job is letting you
+                catch the wrong photo BEFORE paying for it — and a 72px stamp
+                cannot catch anything. The badge shows slide order, which is
+                authorship: the carousel serves slides in exactly this order. */}
             {composerMediaList.length > 1 && (
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {composerMediaList.map((it, i) => (
-                  <div key={`${it.url}-${i}`} className="h-20">
+                  <div key={`${it.url}-${i}`} className="relative h-24">
                     <AttachmentPreview
                       compact
                       url={it.url}
@@ -9664,6 +9669,9 @@ function ElskuAppInner() {
                       busy={posting}
                       onRemove={() => removeComposerItem(i)}
                     />
+                    <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold tabular-nums pointer-events-none">
+                      {i + 1}
+                    </span>
                   </div>
                 ))}
               </div>
