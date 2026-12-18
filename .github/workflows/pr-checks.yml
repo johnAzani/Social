@@ -190,6 +190,15 @@ jobs:
       - name: Stale shell suite
         run: npm run test:stale-shell
 
+      # Four rounds of reports about a phone nobody can see ended the same way:
+      # a sentence about a failure no instrument observed. /diagnostics/pick is
+      # the instrument - four inputs, the four shapes in question, every event
+      # written to the screen for a screenshot. This suite holds the probe to the
+      # standard it applies to phones: exact attributes, verbatim types, cancel
+      # distinguishable from a dropped result.
+      - name: Pick probe suite
+        run: npm run test:pick-probe
+
       - name: Legal, errors & analytics suite
         run: npm run test:legal
 
