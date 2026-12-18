@@ -3829,3 +3829,14 @@ stalls, which hop is silent. Pinned by tests/video-instant.mjs (12 checks now).
 
 Battery 61/61: 48 live against a seeded production next start (probe page
 serves 200), 13 against a stopped port and wiped database. tsc clean.
+
+### r211 addendum — the stall line: a door to the instrument from inside the shell
+
+The probe page shipped, then a hole showed in the plan: the APK is a WebView
+shell with no address bar, so "open /diagnostics/video" is not a sentence a
+phone can act on — and the WebView's own media pipeline is precisely one of the
+suspects. So a feed stage that sits twenty seconds (VIDEO_STALL_MS) without
+metadata and without error now says "Still loading…" with a link: Run the video
+probe. A stall that is not yet an error is still silence; and the link is the
+only door from inside the shell to the instrument. tests/video-instant.mjs is
+at 13 checks; battery 61/61 again (48 live, 13 port-free); tsc clean.

@@ -181,6 +181,13 @@ rules and pins the existence of this document; deleting either fails CI.
   persistent rose words and a Try-again tap on the element's error event.
   Silence plus a dead tap is the old disease. Pinned by tests/media-range.mjs
   (live) and tests/video-instant.mjs (dom).
+- A stall that is not (yet) an error is still silence: after VIDEO_STALL_MS
+  (20 s) without metadata the stage says "Still loading…" and hands over a link
+  to /diagnostics/video — the probe page that asks for the clip exactly the
+  ways the feed does (head range, tail range, cache-busted range, two live
+  elements with every event written down). The APK shell has no address bar:
+  that link is the only door to the instrument, and one screenshot of the probe
+  is the whole diagnosis. Never guess across the sandbox/device boundary again.
 
 ---
 
