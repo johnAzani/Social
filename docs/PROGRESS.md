@@ -3646,3 +3646,37 @@ the first `silentPickMessage(` above the foreground effect it was anchoring on.
 ones against a stopped port and a wiped database. `test:apk-contract` holds: no
 version bump this round, because the gate keys off the bridge, not the version —
 the release process bumps versions when the APK actually ships.
+
+## "Remember I told to always bring up the update app in that apk I locked it in" (December 2026)
+
+She was right, and the failure was mine, not the dialog's. `ApkUpdateDialog` is
+exactly as strict as the rule demands: APK-only, canary-verified, `running <
+published`, and a "Later" that lives in `sessionStorage` so every new session
+brings the update back. What broke the rule was **my judgement call in the bridge
+round: "no version bump this round, because the gate keys off the bridge, not the
+version."** The gate keys off the bridge; the *update dialog* keys off the
+version. `build-apk` therefore republished the fixed-bridge APK under the
+**unchanged** tag `android-v1.4.0`, every installed copy compared 6 against 6,
+found itself up to date, and stayed silent about a build that fixes its photo
+picker. An inaudible release is the precise disease the locked-in rule exists to
+prevent.
+
+So the rule is now a check, in `tests/apk-bridge.mjs`, and it failed RED at
+versionCode 6 with the sentence that states it: *"versionCode 6 would ship the v2
+bridge inaudibly — installs compare versions, and equal is silent."* Alongside it
+two mechanism pins keep the dialog honest: the gate must stay strictly `<` (never
+`<=`, which would hide an update from the very build that needs it), and the
+dismissal must stay in `sessionStorage` — `localStorage` would bury a security fix
+under one impatient tap for ever.
+
+Bumped together, as `test:apk-contract` demands: `build.gradle` and
+`src/lib/appConfig.ts` to **versionCode 7 / versionName 1.5.0 / tag
+android-v1.5.0**, with honest notes — one photo at a time, the ferry answers
+every path, installs as an update with nothing to migrate. On merge, `build-apk`
+publishes `android-v1.5.0` carrying the v2 bridge, the deploy bakes the canary
+true for that tag, and every installed 1.4.0 sees the dialog on its next session:
+update, and multi-select photo picks return under the bridge that ferries them
+correctly.
+
+61 suites green on a production `next start`: 56 live, then the five port-free
+ones against a stopped port and a wiped database. `test:apk-contract` holds.

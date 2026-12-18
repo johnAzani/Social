@@ -6,16 +6,16 @@
  * the update dialog is shown — so users can never be offered a stale build.
  */
 export const APK_UPDATE = {
-  versionCode: 6,
-  versionName: "1.4.0",
-  tag: "android-v1.4.0",
-  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.4.0/Elsku-Android.apk",
+  versionCode: 7,
+  versionName: "1.5.0",
+  tag: "android-v1.5.0",
+  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.5.0/Elsku-Android.apk",
   /** Below this versionCode the app must update; between this and latest, update is offered. */
   minSupportedVersionCode: 1,
   /** Shown inside the update dialog as "What's new". Keep honest and short. */
   notes: [
-    "New look: the Elsku mark replaces the old K icon, and the app is labelled Elsku",
-    "The app opens elsku.com directly; elsku.com links now open inside the app",
+    "Photos upload inside the app again: the picker asks for one photo at a time, the shape that works on your phone",
+    "The file ferry answers every path — a pick that dies in transit now says so instead of going silent",
     "Installs as an update — same account, same data, nothing to migrate",
   ],
 } as const;
