@@ -765,10 +765,19 @@ export function PostMedia({
   // muted, by itself, no tap asked — muted playback needs no permission
   // anywhere Chrome runs, which is exactly the gate a gestured play() kept
   // hitting in the shell's WebView. Scrolling past pauses it, so the radio is
-  // never spent behind the person's back. Data saver keeps its own promise:
-  // its setting literally says "Manual Play", so there the tap gate stands.
+  // never spent behind the person's back.
+  //
+  // r226, read out of the inbox: "It is not pausing on its own as I scroll away
+  // from the video." Every report from the CPH2217 carries `dataSaver: True`,
+  // and its event trails run `tap: play with sound` → `playing` → `presenter:
+  // canvas wearing the picture` with NO `left view:` entry at all — because
+  // this whole effect used to `return` on dataSaver, so a data-saver phone had
+  // no view manager whatsoever. Data saver's promise is about STARTING
+  // playback (its own words in Settings are "Data Saver: Manual Play"); it was
+  // never a promise to keep playing to nobody. Stopping is the half that SAVES
+  // the radio, so the pause runs for everybody and only the start is gated.
   React.useEffect(() => {
-    if (!isVideo || dataSaver || videoFailed) return;
+    if (!isVideo || videoFailed) return;
     if (typeof window === "undefined" || typeof window.IntersectionObserver === "undefined") return;
     const el = stageRef.current;
     if (!el) return;
@@ -786,6 +795,12 @@ export function PostMedia({
               leftPausedRef.current = false;
               continue;
             }
+            // Manual Play is a promise the setting makes in words: a data-saver
+            // phone is never auto-started, and never auto-resumed either. What
+            // it DOES get is the pause on the way out, below — a clip that
+            // stops costs nothing, and sound from an off-screen card is the
+            // radio spent for nobody.
+            if (dataSaver) continue;
             // Backed off: this WebView has already refused twice, and asking a
             // third time spends the radio for nothing. The stage says so and
             // waits for a finger.
