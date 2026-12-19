@@ -1927,3 +1927,64 @@ which is the r224→r226 fix holding on a real device rather than in a theory. T
 one soft spot is `playProbe: pending`, and it is soft in every recent report: the
 probe that exists to name the *reason* a picture did not start has nothing to say
 when the picture did start, which is a probe with no vocabulary for success.
+
+## 35. The stamp answered its first question, and the answer was a map
+
+§34.1 asked the next lift one question: do its `http:` and `slow:` lines carry
+`srv=<build>`? The lift of 213 events at 19:16 UTC answered it on every line —
+`73af12f` throughout — and with the answer came the locus: the slowest lines in
+the window were this app's own chat routes, on the chat list's 4-second poll:
+
+    slow: GET /api/conversations 15487ms   srv=73af12f…
+    slow: GET /api/conversations 12523ms   srv=73af12f…
+    slow: GET /api/conversations/…/messages 12129ms   srv=73af12f…
+    slow: POST /api/conversations/…/typing 19884ms   srv=73af12f…
+
+Provenance said our code spent the time. The route's shape said how: after one
+good main SELECT, the enrichment ran **two queries per 1:1 conversation** — the
+peer's row, then the count of their unviewed statuses — inside a
+`Promise.all(convs.map(…))`. The list cost `1 + 2N` round trips, every four
+seconds, per active reader.
+
+**Why no local test ever flinched, and what that obliges.** Against SQLite each
+of those queries costs microseconds; the whole enrichment finishes before a
+human could notice, so every suite that ever touched the route was green. In
+production each query is a D1 network hop, and thirty-one hops queued behind
+each other is what fifteen seconds looks like from a phone. The defect lived
+entirely in the *cost model of the database it ran against*, which is the one
+thing a local run cannot reproduce. §28.4 says verify the command against the
+toolchain that runs it; when the toolchain that runs it is remote and expensive
+per call, the honest local proxy is **the number of calls**. Hence the counting
+querier: `src/lib/conversationRows.ts` takes a db-shaped interface, and
+`tests/conversation-rows.mjs` hands it a fake that counts, pinning two round
+trips for N=1, 3 and 9 alike. Batching turned `1+2N` into `3` and the contract
+did not move a field.
+
+**A counter blind to half the interface is not a counter.** The first counting
+fake counted only `all`. Mutating the library to add a `db.get` per row — the
+*exact shape of the original defect* — left every check green, because the old
+code's per-row calls were `get`s. The mutation escaped until the fake counted
+both verbs. An instrument that cannot see the failure it was built for is worse
+than no instrument, because it prints a clean number while the defect walks past.
+
+**The composer's single text was a mis-send, not an inconvenience.** The list's
+own page held one piece of draft text for the whole app: switch conversations and
+the half-written message travelled to the next chat's input box — a note to one
+person sitting in another person's composer, one mis-tap from being sent. The old
+code knew drafts were dangerous and answered by abandoning them; WhatsApp's
+answer is better and is now this one: every chat keeps its draft, the composer
+restores it on return, the cache holds it across a restart scoped per reader
+(the outbox's rule for shared phones), and the row prints `Draft:` in
+WhatsApp's red so the list itself says which chat still owes somebody a reply.
+A live typer outranks your own unsent text on the row; sending spends it;
+emptying the box empties it.
+
+**A check that can run only once is not a check.** The pulse suite's flood check
+posts 480 events and asserts the door cuts the window at 400, oldest first. It
+passed on a clean ledger. Re-run minutes later it failed by exactly one event —
+and then by more each run, 1440 flood rows deep — because the door's oldest-400
+window now began inside the *previous run's* flood. The check was measuring its
+own residue and calling it the door's behaviour. The fix is one `DELETE` before
+the flood: a suite that leaves the ledger where it found it can fail for the
+reason it was written for, every time, which is the only kind of failure a check
+is allowed to have.
