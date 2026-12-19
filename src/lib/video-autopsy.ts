@@ -46,6 +46,63 @@ async function rangeProbe(url: string, headers: Record<string, string>) {
   }
 }
 
+/**
+ * Ask the decoder what it is actually outputting, bypassing the screen: draw
+ * the current frame to a 16×16 canvas and read the pixels back. "black" means
+ * uniform darkness (mean luminance < 6, spread < 6) — a decoder yielding
+ * night; "dark-varied" means dark but structured (a genuinely dark scene,
+ * which is not a disease); "painted" means light enough to be a picture.
+ * Never throws: a witness that stumbled says "tainted" or "none".
+ */
+export function probePaint(video: HTMLVideoElement): string {
+  try {
+    if (typeof document === "undefined") return "none";
+    const c = document.createElement("canvas");
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext("2d");
+    if (!ctx || typeof (ctx as CanvasRenderingContext2D).getImageData !== "function") return "none";
+    ctx.drawImage(video, 0, 0, 16, 16);
+    const d = (ctx as CanvasRenderingContext2D).getImageData(0, 0, 16, 16).data;
+    let sum = 0;
+    let max = 0;
+    let min = 255;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+      sum += l;
+      if (l > max) max = l;
+      if (l < min) min = l;
+    }
+    const mean = sum / Math.max(1, d.length / 4);
+    if (mean < 6 && max - min < 6) return "black";
+    if (mean < 6) return "dark-varied";
+    return "painted";
+  } catch {
+    return "tainted";
+  }
+}
+
+async function sniffCodec(url: string): Promise<string> {
+  // The FourCC lives in the moov box, which a phone may park at either end of
+  // the file: sniff both ends with ranged reads and name the first video
+  // codec mark found. A sniff that fails says "unknown", never a lie.
+  const marks = ["hvc1", "hev1", "av01", "avc1", "mp4v", "vp09"];
+  try {
+    for (const range of ["bytes=0-32767", "bytes=-32768"]) {
+      const r = await fetch(url, { headers: { Range: range }, cache: "no-store" });
+      if (!r.ok || typeof r.arrayBuffer !== "function") continue;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      let s = "";
+      for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+      const hit = marks.find((m) => s.includes(m));
+      if (hit) return hit;
+    }
+  } catch {
+    /* silence here is not a reason to stay silent elsewhere */
+  }
+  return "unknown";
+}
+
 export interface AutopsyOpts {
   url: string;
   dataSaver: boolean;
@@ -64,7 +121,7 @@ export interface AutopsyOpts {
  * take the feed with it.
  */
 export async function maybeAutopsy(
-  trigger: "stall" | "error" | "tapped-no-play" | "autoplay-refused" | "playing-no-frame",
+  trigger: "stall" | "error" | "tapped-no-play" | "autoplay-refused" | "playing-blind",
   opts: AutopsyOpts
 ) {
   const { url, dataSaver, stage, refusal } = opts;
@@ -105,6 +162,25 @@ export async function maybeAutopsy(
           confession.tapAudit = "unknown";
         }
       }
+      // The three eyes that see past the screen: does the platform promise
+      // frame callbacks at all, what do the playback quality counters say,
+      // and what does the decoder's own canvas output look like. Together
+      // they split "black cover" into decoder-silent, decoder-black and
+      // compositor-blind — the three diseases one screenshot cannot tell apart.
+      confession.rVFC =
+        typeof (video as HTMLVideoElement & { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback ===
+        "function"
+          ? "yes"
+          : "no";
+      try {
+        const q = (
+          video as HTMLVideoElement & { getVideoPlaybackQuality?: () => { totalVideoFrames: number; droppedVideoFrames: number } }
+        ).getVideoPlaybackQuality?.();
+        confession.frames = q ? `total=${q.totalVideoFrames} dropped=${q.droppedVideoFrames}` : "none";
+      } catch {
+        confession.frames = "unknown";
+      }
+      confession.paint = probePaint(video);
       if (!refusal)
         try {
           const p = video.play() as unknown as Promise<void> | undefined;
@@ -133,6 +209,8 @@ export async function maybeAutopsy(
     `tail:${await rangeProbe(url, { range: "bytes=-64" })}`,
     `nocache:${await rangeProbe(`${url}${url.includes("?") ? "&" : "?"}cb=${Date.now()}`, { range: "bytes=0-99" })}`,
   ];
+
+  confession.codec = await sniffCodec(url);
 
   try {
     await fetch("/api/diagnostics/video-report", {

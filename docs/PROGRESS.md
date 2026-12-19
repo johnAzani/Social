@@ -3986,3 +3986,30 @@ the disease was behavioural, not personal to one phone.
 
 docs/DEVICE-KNOWLEDGE.md §12 records how to read a confession and every
 courier birth defect, pinned by tests/apk-bridge.mjs.
+## r216 — the black cover named: sound yes, picture no
+
+*"There is this black covering it. If I click on it it will start playing. I
+hear the video playing but the black is covering it."* The missing report was
+the first clue: r215's playing-no-frame detector stayed silent in that session
+because frame callbacks DO fire when only the compositor lies. So the
+confession learned three eyes that see past the screen — requestVideoFrameCallback
+presence, getVideoPlaybackQuality counters, and a 16x16 canvas read-back of
+the decoder's own output — plus a codec FourCC sniffed from ranged reads of
+both ends of the file (moov sits where the phone parked it). One trigger,
+`playing-blind`, now names decoder-silent and decoder-black; "dark-varied"
+(a genuinely dark scene) is never accused.
+
+The third flavour — canvas painted, screen black, compositor-blind — no page
+can observe, so every video now wears the layer nudge
+(`transform: translateZ(0)`), the composite path that skips the WebView bug
+where a video inside a rounded, overflow-hidden ancestor becomes a black
+sheet while its audio plays.
+
+And when blindness fires the stage speaks: "Sound yes, picture no…" with
+three doors — open in another player, save the file, try repaint (a fresh
+element, a fresh layer, checks re-armed). data-media-blind, pinned by
+tests/video-autopsy.mjs (13 checks) and tests/video-instant.mjs (19).
+
+The courier's cron went quiet for hours under GitHub load after one revival;
+its push-to-main trigger is the promise now, so this merge lifts by itself.
+Battery 65/65. docs/DEVICE-KNOWLEDGE.md §§13–14.

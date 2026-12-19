@@ -600,6 +600,40 @@ await check("the sound is one tap away: the speaker glyph unmutes without pausin
   await view.unmount();
 });
 
+await check("a blind stage offers a repaint that re-hangs the video layer", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/av5",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        frameGraceMs: 40,
+      })
+    );
+    const first = view.container.querySelector("video");
+    Object.defineProperty(first, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      first.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 140));
+    });
+    const blind = view.container.querySelector("[data-media-blind]");
+    assert.ok(blind, "the blindness is spoken");
+    const repaint = blind.querySelector("button");
+    await dom.tap(repaint);
+    const second = view.container.querySelector("video");
+    assert.ok(second && second !== first, "the repaint puts a fresh element on the stage — a new layer to hang");
+    assert.ok(!view.container.querySelector("[data-media-blind]"), "and the words step down while the second attempt begins");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

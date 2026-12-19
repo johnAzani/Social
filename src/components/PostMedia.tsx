@@ -19,7 +19,7 @@
 import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
-import { autopsyNote, maybeAutopsy } from "@/lib/video-autopsy";
+import { autopsyNote, maybeAutopsy, probePaint } from "@/lib/video-autopsy";
 
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
@@ -351,10 +351,14 @@ export function PostMedia({
   // flavour no WebView may refuse, so the clip moves without waiting for a
   // finger. The speaker glyph — and a tap on a paused stage — lift the mute.
   const [muted, setMuted] = useState(true);
+  // "I hear the video playing but the black is covering it": the stage knows
+  // when its own picture never arrives, and says so in words with doors out.
+  const [blind, setBlind] = useState(false);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const playingRef = React.useRef(false);
   const frameSeenRef = React.useRef(false);
+  const blindCheckedRef = React.useRef(false);
   // A heal is once per stage, even if the same frame decodes again (a looped
   // seek, a retry): the ledger asks once, not per heartbeat.
   const healedRef = React.useRef(false);
@@ -508,6 +512,10 @@ export function PostMedia({
     controls: true,
     playsInline: true,
     muted,
+    // The layer nudge: a composite layer of its own, the path that skips the
+    // WebView bug where a video inside a rounded, overflow-hidden ancestor
+    // composites as a black sheet while its audio plays happily.
+    style: { transform: "translateZ(0)" },
     ref: (el) => {
       videoRef.current = el;
     },
@@ -546,25 +554,33 @@ export function PostMedia({
     onPlaying: (e) => {
       playingRef.current = true;
       autopsyNote(url, "playing");
-      // "Playing" with no painted frame is the black box six screenshots
-      // carried: the decoder accepts, the radio delivers, the picture never
-      // comes. Where the platform can promise a frame callback, its silence
-      // for the grace window is a confession.
+      // "I hear the video playing but the black is covering it." Audio runs,
+      // the element says playing, and a black sheet sits over the picture.
+      // Two flavours are observable from inside the page: no frame ever
+      // presented (the decoder stays silent), and frames presented whose
+      // canvas read-back is uniform black (the decoder yields night). The
+      // third — canvas painted, screen black, a compositor lie — no page can
+      // see; the layer nudge on the element is the standing apology for it.
       const v = e.currentTarget;
+      if (blindCheckedRef.current) return;
+      blindCheckedRef.current = true;
       const rvfc = (
         v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }
       ).requestVideoFrameCallback;
       if (typeof rvfc === "function" && !frameSeenRef.current) {
         rvfc.call(v, () => {
           frameSeenRef.current = true;
-          autopsyNote(url, "frame painted");
+          autopsyNote(url, "frame presented");
         });
-        setTimeout(() => {
-          if (!frameSeenRef.current && playingRef.current && !v.paused) {
-            void maybeAutopsy("playing-no-frame", { url, dataSaver, stage: stageRef.current });
-          }
-        }, frameGraceMs);
       }
+      setTimeout(() => {
+        if (!playingRef.current || v.paused) return;
+        const blindNow = !frameSeenRef.current || probePaint(v) === "black";
+        if (!blindNow) return;
+        autopsyNote(url, "blind: sound without picture");
+        setBlind(true);
+        void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
+      }, frameGraceMs);
     },
     onVolumeChange: (e) => setMuted(e.currentTarget.muted),
     onWaiting: () => autopsyNote(url, "waiting"),
@@ -706,6 +722,50 @@ export function PostMedia({
           >
             {muted ? "🔇" : "🔊"}
           </button>
+        )}
+        {isVideo && blind && (
+          // Sound without picture is not a spinner's job: the stage says what
+          // happened in the person's language and hands over three doors —
+          // another player that can paint this format, the file itself, and a
+          // repaint that re-hangs the video layer from scratch.
+          <div
+            data-media-blind
+            className="absolute inset-x-2 bottom-12 z-10 flex flex-col items-center gap-2 rounded-xl bg-zinc-950/90 px-3 py-2 text-center"
+          >
+            <span className="text-[11px] font-semibold text-amber-200">
+              Sound yes, picture no: this phone cannot paint this clip's picture format.
+            </span>
+            <span className="flex flex-wrap items-center justify-center gap-2">
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener"
+                className="rounded-full border border-amber-300/50 px-3 py-1 text-[11px] font-semibold text-amber-200"
+              >
+                Open in another player
+              </a>
+              <a
+                href={url}
+                download
+                className="rounded-full border border-amber-300/50 px-3 py-1 text-[11px] font-semibold text-amber-200"
+              >
+                Save the file
+              </a>
+              <button
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setBlind(false);
+                  frameSeenRef.current = false;
+                  blindCheckedRef.current = false;
+                  setRetryKey((k) => k + 1);
+                }}
+                className="rounded-full border border-amber-300/50 px-3 py-1 text-[11px] font-semibold text-amber-200"
+              >
+                Try repaint
+              </button>
+            </span>
+          </div>
         )}
       </div>
       {isImage ? imageAddon : null}

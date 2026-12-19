@@ -271,3 +271,47 @@ runners, kora.social is dead in DNS, both kept only in the probe table).
 Multiline ::notice never registered; percent-encode (%0A) into one line.
 Run logs are UNREADABLE from the sandbox (results-receiver host outside the
 allowlist): annotations and the inbox issue are the only diaries.
+## 13. The black cover: sound yes, picture no — three diseases, one screenshot
+
+"I hear the video playing but the black is covering it." Audio runs, the
+element says playing, a black sheet sits over the picture. The page can see
+two of the three flavours; the third it can only apologise for:
+
+1. **decoder-silent**: no frame is ever presented. Detect via
+   requestVideoFrameCallback silence over the grace window.
+2. **decoder-black**: frames ARE presented, but a 16x16 canvas read-back of
+   the decoder output is uniform night (mean luminance < 6, spread < 6).
+   "dark-varied" (dark but structured) is a genuinely dark scene — NOT a
+   disease; never accuse it.
+3. **compositor-blind**: canvas painted, screen black. No page can observe
+   the screen. The standing apology is the layer nudge every video wears
+   (`transform: translateZ(0)`), which forces a composite layer of its own
+   and skips the WebView bug where a video inside a rounded, overflow-hidden
+   ancestor composites as a black sheet.
+
+All three report as trigger `playing-blind`, and the confession now carries
+the three eyes that see past the screen: `rVFC` (yes/no), `frames`
+(getVideoPlaybackQuality counters), `paint` (black/dark-varied/painted/
+tainted/none), plus `codec` — the FourCC (hvc1/hev1/av01/avc1/mp4v/vp09)
+sniffed from ranged reads of both ends of the file, because moov sits where
+the phone parked it. hvc1/hev1 (HEVC, Oppo's recorder loves it) is the prime
+suspect for decoder-black on WebViews without the hardware path.
+
+When blindness fires the stage SPEAKS (data-media-blind): "Sound yes, picture
+no…" with three doors — Open in another player (target _blank), Save the file
+(download), Try repaint (fresh element, fresh layer, checks re-armed). Words
+plus doors, never a spinner, never silence.
+
+Prevention lives at the camera: a clip recorded with HEVC/"high efficiency"
+on is a clip some WebViews can only hear. Until upload-time transcoding
+exists, the owner-side warning at compose time is the next round's job.
+
+## 14. Cron is a maybe; the push trigger is the promise
+
+GitHub's */15 schedule revived once (23:54Z) and then went quiet for hours
+under load — schedules are best-effort. The courier therefore also runs on
+push-to-main of its own file, so EVERY merge proves the lift end to end. Keep
+touching the workflow comment on rounds that ship device-side changes. Run
+logs remain unreadable from the sandbox (results-receiver outside the
+allowlist); annotations (single-line, percent-encoded) and the inbox issue are
+the only diaries.

@@ -160,3 +160,5 @@ jobs:
           gh issue comment --repo "$GITHUB_REPOSITORY" "$num" --body-file /tmp/inbox.md
           note "commented on issue $num"
           echo "commented on issue $num"
+
+# r216 touch: every merge proves the lift (cron is best-effort).
