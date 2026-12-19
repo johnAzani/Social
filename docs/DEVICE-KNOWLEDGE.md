@@ -1343,6 +1343,46 @@ The general form, worth keeping: after adding source pins, mutate the source the
 way a careless future edit would and confirm the suite goes red. A pin that has
 never failed is a comment with an exit code.
 
+### 28.7 A diary that cannot carry a whole window must say it was cut
+
+The pulse suite went red on a database two battery runs had dirtied, and the
+reason was worth more than the failure. The read door is
+`WHERE at > ? ORDER BY at ASC LIMIT 400` — **oldest first**, on purpose: the
+courier's marker advances to the newest event it was *handed*, so a window wider
+than 400 is carried into the next lift rather than dropped. But a caller who asks
+with no `since` at all gets the default window (the whole 48-hour retention) and
+therefore the **earliest** 400 events of the last two days. Once the ledger passed
+400 rows, a run's own freshly-posted events were exactly the ones that fell off
+the end. On a fresh database — which is what CI starts from every time — the suite
+could never see this.
+
+Two fixes, because two things were wrong:
+
+- **The suite read the door the way no caller does.** It now passes `since`, the
+  way the courier passes its marker, and the read-back is stable on a dirty
+  database.
+- **The door could not tell a reader that it had cut anything.** It now asks for
+  `LIMIT + 1` rows — so "the window overflowed" is *measured* by the extra row
+  rather than inferred from a count that might happen to equal the limit — throws
+  the extra away, and returns an additive `window: { since, limit, returned,
+  truncated, oldest_at, newest_at, order }`. The digest prints
+  `window cut at 400 events — the ledger holds more than one lift can carry, and
+  the next lift starts where this one stopped` when `truncated` is true, and an
+  older courier that reads only `events` is unaffected.
+
+`order: "asc"` is in that payload for the reader who expects "the latest": the
+shape is right for a diary and wrong for a dashboard, and the only honest way to
+serve both is to say which one it is.
+
+The pins that guarded the old query broke, and one deserved to: `LIMIT 400` was a
+pin on the *string the implementation wore*, so making the query more honest
+failed it (§28.6's cousin — pin the fact, a bound and a measured overflow, not the
+SQL text). Fail-first against the pre-fix door: **pulse-live 14/16**, both
+failures "Cannot read properties of undefined" on `window` — the door described
+nothing about its own slice. After: **16/16**, including a live flood of 480
+strictly-increasing events proving `returned: 400`, `truncated: true`,
+`newest_at` at the 400th, the head present and the tail carried.
+
 ## 29. A push has three renderers, and only one of them is ours
 
 One funnel writes every notification (`createNotification` in `src/lib/auth.ts`),
@@ -1550,3 +1590,131 @@ a check in `tests/reengage-live.mjs`.
    `dry=1` computes the whole report and writes nothing, which is how a first
    look in production answers "who would this have interrupted, and about what?"
    before anybody is interrupted.
+
+## 31. A deploy that died on an expected answer, and one that cried wolf on a green run
+
+Merging r229 bumped the APK version, which is what exposed both of these. They
+are the same defect wearing two faces: a step that cannot tell an *expected*
+answer from a *bad* one.
+
+**The canary killed the deploy.** `Build Android APK` and `Deploy to Cloudflare
+Workers` start from the same push, so the first deploy after any version bump
+asks the Releases API for a tag that cannot exist yet. It answered `404`, and the
+step treated that as "GitHub release lookup failed … refusing to bake a stale
+canary" and exited 1. Run `50504431838`: step 3 failure, **steps 4–10 skipped** —
+no type-check, no build, no deploy. Main was not shipped at all.
+
+The recovery path worked (the re-deploy that `Build Android APK` triggers on
+completion shipped it), which is exactly why this would have survived: a red run
+that fixes itself in ten minutes gets read as a flake. But the re-deploy is gated
+on the APK build **succeeding**, so the coupling ran further than the race — a
+Gradle failure in the APK would have meant *no web deploy either*, with two red Xs
+and no explanation. A canary whose documented promise is "any lookup problem
+bakes `false` and the dialog stays hidden rather than offering a missing APK"
+must never be the thing that stops the deploy. **A 404 is an answer** — "not
+published yet" — and it bakes the safe value with a `::warning::` naming the tag.
+A 5xx, a 403 or a dead curl still exits 1 after four retries, because those
+cannot be told apart from "not published" by an honest reader, and silently baking
+`false` on them is how the update dialog went missing in the first place.
+
+**The bucket step cried wolf on every green deploy.** `Ensure R2 media bucket
+exists` ran `r2 bucket create kora-media` through the wrangler action with
+`continue-on-error: true`. The bucket has existed for months, so the command
+failed with Cloudflare code **10004** — "The bucket you tried to create already
+exists, and you own it" — on every deploy after the first, and the action emitted
+three **failure-level annotations** that `continue-on-error` does not suppress.
+Confirmed on the green run `50504553523`: job conclusion `success`, all ten steps
+`success`, three red annotations. Permanent red on the one workflow whose health
+matters most is how a real red gets skimmed past (§26.1).
+
+It was blind in the other direction too: with `continue-on-error`, a genuine R2 or
+auth failure — the case where media has nowhere to go — was indistinguishable from
+the routine one. The step now handles its own three outcomes and names each:
+created, already exists (quiet), anything else (one `::error::` saying "media may
+have nowhere to go") — and still exits 0, because a bucket check is not a reason
+to withhold the app. That is the same law the canary broke: **no routine check
+may hold the deploy hostage.**
+
+Both fixes were verified by extracting each step's own shell and *running* it
+against the answers the API can give (§28.4), not by reading it: the canary against
+404 / 200-with-asset / 200-asset-still-uploading / 200-no-assets / 500 / 403, and
+the bucket step against created / 10004 / auth failure. `tests/deploy-hygiene.mjs`
+pins both, and four mutations against it were each caught — including two pins
+that first failed for the wrong reason, one satisfied by the *prose* explaining
+`continue-on-error` and one by an unbounded string split (§28.6).
+
+## 32. What the 272-event lift said: refusals no route in this app can emit
+
+The biggest digest yet, and the first one whose `http:` section outweighed
+everything else:
+
+```
+pulse digest: 272 events since the last lift
+seen by builds: 72839b4=231, 35dbd67=41
+kinds: http=81, media=61, net=44, slow=29, tap=29, feed=7, boot=6, view=6, hide=4, online=3, offline=1, show=1
+sessions: 35dbd67 shell=apk saver=false cores=8 … 72839b4 shell=apk saver=false cores=8 (×6)
+http:
+- 72839b4 GET  /api/conversations/cnv_24f21d83b661462cbb9b/messages 503 320ms
+- 72839b4 GET  /api/conversations 503 296ms   … eight of these, 263–456ms
+- 72839b4 POST /api/conversations/cnv_24f21d83b661462cbb9b/messages 503 307ms
+net:
+- 35dbd67 GET /api/auth/me TypeError 43ms   … eight, all 43–82ms, all on 35dbd67
+slow:
+- 72839b4 GET /api/ads/serve 8119ms … 29 rows, 8119–8759ms, six unrelated routes
+server said:
+- the server logged nothing in this window
+- no server note for: GET /api/users/me, GET /api/ads/serve, POST /api/telemetry, …
+```
+
+**The 503s cannot have come from this application.** Ten routes in the whole of
+`src/` can emit a 503 — `cron/settle-payments`, `fx/rate`, `media/[id]`, two
+`payments/flutterwave`, `stores/products/[id]/purchase`, two `wallet`, and that is
+the list. **Not one of them is under `/api/conversations`.** So the refusal came
+from below the handler: the platform answered, our code never ran to completion,
+and that is why the error ledger holds nothing. The courier's own parenthetical —
+"the failure and the failure to record it are the same failure: `logError` writes
+through `getDb()`" — is close but too kind to us. It is not that the ledger could
+not write; it is that there was **nothing to write from**. A witness inside the
+house cannot testify to somebody being turned away at the gate.
+
+Which settles the shape of the instrument that is still owed. Two open leads — the
+uniform ~8.5 s latency across six unrelated routes with zero errors, and these
+fast platform 503s — are answered by the *same* addition: **stamp every response
+the application actually produces.** A duration header (`x-elsku-ms`) plus a build
+header on the way out means:
+
+- a response **with** the stamp and a huge duration is our slowness, and the
+  number says how much of the 8.5 s is server-side;
+- a response **without** the stamp — a 503 in 300 ms, or anything else — is proved
+  not to have come from our code, and stops being a mystery argued about from the
+  client side.
+
+Until then, the client is the only witness that can see a platform refusal at all,
+and it did: the pulse `http` kind carries the status *and* the duration, which is
+what makes "503 in 296 ms" a finding rather than a shrug. Silence is a finding
+(§0); so is a status code no route can emit.
+
+Two smaller facts from the same window, both worth keeping:
+
+- **The `net:` TypeErrors are all on one build and all fast.** Eight of them,
+  43–82 ms, every one on `35dbd67`, every one a `TypeError` rather than a timeout,
+  and the window also holds `online=3, offline=1`. A fetch that fails in 43 ms with
+  a TypeError is a fetch that never left the phone — the radio, not the server.
+  Note also that `35dbd67` is a build id no deploy of main ever produced, so a
+  second shell was in play; identifying it is part of the provenance work above.
+- **A media probe 500 does not mean the clip failed.** `#341`'s newest report
+  (SM-N960U1, Android 10, `dataSaver: False`) carries `ranges: head:500 cr=null
+  ar=null, tail:206 …, nocache:500 cr=null ar=null` — two 500s on the same clip
+  whose tail probe answered 206, and whose playback then ran `readyState 4`,
+  `frames total=24 dropped=0`, `paint=painted`. The probes are the instrument's
+  own; the person's video played. Read a range-probe 500 as "this probe shape was
+  refused once", never as "this clip is broken" — and the two shapes refused here
+  (first-bytes and no-cache) while `tail` succeeded is the lead to pull if it
+  repeats.
+
+One defect in the autopsy's own output: `tapAudit` printed
+`<svg class="[object SVGAnimatedString]">`. An SVG element's `className` is an
+`SVGAnimatedString`, not a string, so the audit that exists to say *what was
+actually under the finger* degrades exactly on the taps that hit an icon. The fix
+is one attribute read (`getAttribute("class")`), and it belongs with the next
+instrument round, not smuggled into a feature one.

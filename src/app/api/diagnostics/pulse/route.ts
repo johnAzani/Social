@@ -22,6 +22,17 @@ import { BUILD_ID } from "@/generated/build-id";
  */
 const READ_KEY_HASH = "7e094c3abbf8b68aea027ccaffd37908ad903939fc976b5a1bb506d6f79e0f6c";
 const KEEP_MS = 48 * 3_600_000;
+/**
+ * How much of a window one lift may carry.
+ *
+ * The query reads OLDEST first and the courier's marker advances to the newest
+ * event it was handed, so a window wider than this is not lost — it is carried
+ * into the next lift. What must not happen is the digest printing "400 events
+ * since the last lift" as though that were the whole window: a busy twenty
+ * minutes is exactly when the diary matters most, and §28.5's law is that a
+ * section which cannot show everything says so out loud.
+ */
+const READ_LIMIT = 400;
 const MAX_EVENTS = 240;
 const DETAIL_MAX = 160;
 const KIND_MAX = 40;
@@ -98,10 +109,16 @@ export async function GET(req: Request) {
   // Identity stays in the ledger and never travels: the digest counts kinds and
   // reads details, and a diary that named its witnesses would be a liability
   // the moment it was lifted into a public issue.
-  const rows = await db.all<{ kind: string; detail: string; build: string; at: number }>(
-    "SELECT kind, detail, build, at FROM pulse_events WHERE at > ? ORDER BY at ASC LIMIT 400",
-    since
-  );
+  // Ask for one more than the limit: "did the window overflow?" has to be an
+  // answer, not a guess. `rows.length >= READ_LIMIT` would report a cut on a
+  // window that happened to hold exactly 400 events and no more.
+  const fetched =
+    (await db.all<{ kind: string; detail: string; build: string; at: number }>(
+      `SELECT kind, detail, build, at FROM pulse_events WHERE at > ? ORDER BY at ASC LIMIT ${READ_LIMIT + 1}`,
+      since
+    )) || [];
+  const truncated = fetched.length > READ_LIMIT;
+  const rows = truncated ? fetched.slice(0, READ_LIMIT) : fetched;
   // The last known boot lines, from the whole retention window and not just this
   // lift's slice. A boot happens once per session, so a window that opens
   // mid-session carries no boot line at all — and the r227 lift proved the cost:
@@ -113,5 +130,27 @@ export async function GET(req: Request) {
     "SELECT detail, build, at FROM pulse_events WHERE kind = 'boot' AND detail <> '' AND at > ? ORDER BY at DESC LIMIT 6",
     Date.now() - KEEP_MS
   );
-  return NextResponse.json({ build: BUILD_ID, events: rows, sessions: sessions || [] });
+  return NextResponse.json({
+    build: BUILD_ID,
+    events: rows,
+    sessions: sessions || [],
+    /**
+     * Additive, so an older courier reading `events` alone still works. What it
+     * lets the digest do is say when a window was cut, and let any other reader
+     * know that "oldest first" is the order — a caller who asks with no `since`
+     * and expects the latest 400 gets the *earliest* 400 of the last two days,
+     * which is the carry-over shape the courier needs and a surprise to everybody
+     * else. The suite that found this read it without a window and could not find
+     * the events it had just posted.
+     */
+    window: {
+      since,
+      limit: READ_LIMIT,
+      returned: rows.length,
+      truncated,
+      oldest_at: rows.length ? Number(rows[0].at) : null,
+      newest_at: rows.length ? Number(rows[rows.length - 1].at) : null,
+      order: "asc",
+    },
+  });
 }

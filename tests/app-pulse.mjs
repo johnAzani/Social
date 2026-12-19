@@ -327,7 +327,11 @@ await check("the inbox door rate-limits, clips, prunes, and its courier door dem
   assert.match(src, /48/, "48 hours of retention: long enough for the courier, short enough to stay small");
   assert.match(src, /DELETE FROM pulse_events/, "and it prunes itself — nobody has to remember to clean the diary");
   assert.match(src, /7e094c3abbf8b68aea027ccaffd37908ad903939fc976b5a1bb506d6f79e0f6c/, "the GET door is the same keyed door the video-report courier already uses");
-  assert.match(src, /LIMIT 400/, "one lift is bounded, so a busy day cannot blow the 60 KB issue cap");
+  assert.match(src, /const READ_LIMIT = 400/, "one lift is bounded, so a busy day cannot blow the 60 KB issue cap");
+  assert.match(src, /LIMIT \$\{READ_LIMIT \+ 1\}/, "and the door asks for ONE ROW MORE than the limit, because 'the window overflowed' has to be measured — a count that happens to equal the limit is not evidence of a cut");
+  assert.match(src, /truncated = fetched\.length > READ_LIMIT/, "the extra row is the tell, and it is thrown away rather than served");
+  assert.match(src, /window: \{/, "the answer describes its own window: since, limit, returned, truncated, both ends…");
+  assert.match(src, /order: "asc"/, "…and the order, said out loud, because a caller who asks with no window and expects 'the latest' is otherwise handed the earliest events of the last two days and cannot tell the difference");
   assert.match(src, /BUILD_ID/, "and every lift says which build it came from: a report without a build is a rumour");
   // The first real digest printed the SERVER's build over events from phones
   // running something else, so a wall of 500s could not be attributed to the
@@ -424,6 +428,12 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   const route = readFileSync("src/app/api/diagnostics/pulse/route.ts", "utf8");
   assert.match(route, /WHERE kind = 'boot' AND detail <> '' AND at > \? ORDER BY at DESC LIMIT 6/, "the door returns the six most recent boot lines from the whole retention window, bounded");
   assert.match(route, /sessions: sessions \|\| \[\]/, "as an additive field, so an older courier reading the same door is unaffected");
+  // §28.5 again, on the widest window of all: the courier reads oldest-first and
+  // carries the remainder into the next lift, so nothing is lost — but "400 events
+  // since the last lift" printed over a 900-event window reads as complete.
+  assert.match(src, /win\.get\("truncated"\)/, "so when the door says the window was cut, the digest says it too…");
+  assert.match(src, /window cut at %d events/, "…in words that name the carry-over rather than apologising for it");
+  assert.match(route, /truncated,/, "and the door's own answer carries the flag the digest reads, so an old courier simply ignores it");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a

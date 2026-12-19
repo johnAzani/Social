@@ -89,6 +89,15 @@ jobs:
       - name: Push visuals suite
         run: npm run test:push-visuals
 
+      # The workflow that ships production, pinned: an expected answer (a release
+      # not published yet, a bucket that already exists) must bake its safe value
+      # and let the deploy go on, and a genuine failure must be named once. Both
+      # defects were found in one lift — a 404 that killed every step after it,
+      # and three failure annotations on every green deploy. See
+      # docs/DEVICE-KNOWLEDGE.md §31.
+      - name: Deploy workflow hygiene suite
+        run: npm run test:deploy-hygiene
+
       # The server has to be running for the suites to talk to it. `next start`
       # serves the build from the step above; the schema and demo users are
       # created on the first request into an empty KORA_DB_PATH.
