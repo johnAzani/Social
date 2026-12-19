@@ -4804,3 +4804,96 @@ self-hosting money/push suites — with `test:backnav:legacy` unchanged at 22/26
 as YAML, the re-engagement workflow's extracted shell passes `bash -n`, and its
 embedded Python report was run against two synthetic payloads.
 DEVICE-KNOWLEDGE.md §28.6, §29 (+ §29.1–29.5), §30.
+
+### r229 addendum — the deploy died on an answer it should have baked, and cried wolf on every green run
+
+Merging r229 bumped the APK version, and the first deploy after that bump
+**never deployed**. `Build Android APK` and `Deploy to Cloudflare Workers` start
+from the same push, so the canary step asked the Releases API for
+`android-v1.6.0` before it could exist, got a `404`, and treated that as a failed
+lookup: `::error::…refusing to bake a stale canary`, `exit 1`, steps 4–10 skipped
+— no type-check, no build, no deploy (run `50504431838`). The re-deploy that the
+APK build triggers on completion shipped it ten minutes later, which is exactly
+why this would have survived as a "flake". It reaches further than the race: that
+re-deploy is gated on the APK build **succeeding**, so a Gradle failure would have
+meant no web deploy either, with two red Xs and no explanation.
+
+A 404 is an answer — "not published yet" — and `available: false` is the
+documented safe bake. The step now bakes it, warns with the tag it could not find,
+leaves the same step-summary trail, and lets the deploy go on. A 5xx, a 403 or a
+dead curl still exits 1 after four retries: those cannot be told apart from "not
+published" by an honest reader, and silently baking `false` on them is how the
+update dialog went missing once before. **No routine check may hold the deploy
+hostage.**
+
+The second defect was on the green run. `Ensure R2 media bucket exists` ran
+`r2 bucket create` through the wrangler action with `continue-on-error: true`; the
+bucket has existed for months, so every deploy after the first failed with
+Cloudflare code 10004 ("already exists, and you own it") and the action emitted
+three **failure-level annotations** that `continue-on-error` does not suppress.
+Job conclusion `success`, all ten steps `success`, three red annotations — on the
+one workflow whose health matters most (§26.1: permanent red is how a real red
+gets skimmed past). It was blind the other way too: with continue-on-error, a
+genuine R2 or auth failure looked exactly like the routine one. The step now names
+which of the three happened — created, already exists (quiet), anything else (one
+`::error::`: "the deploy continues, but media may have nowhere to go") — and still
+exits 0.
+
+Both were verified the way §28.4 asks: each step's own shell was extracted from
+the workflow and **run** against the answers the API can give — the canary against
+404 / 200-with-uploaded-asset / 200-with-asset-still-uploading / 200-no-assets /
+500 / 403 (baking `false, true, false, false` and exiting `0,0,0,0,1,1`), the
+bucket step against created / 10004 / auth failure. `tests/deploy-hygiene.mjs`
+pins both from the extracted step, not the file around it; four mutations were run
+against it and all four were caught, after two of its own pins first failed for
+the wrong reason — one satisfied by the *prose* explaining `continue-on-error`,
+one by an unbounded string split that reached past the branch it meant to inspect
+(§28.6, twice in one suite).
+
+The lift this landed on is in §32, and it changed what the deferred instrument has
+to do. Eight `503`s on `/api/conversations` in 263–456 ms, and **no route under
+`/api/conversations` in this app can emit a 503** — the ten that can are listed by
+grep in §32 and none of them is a chat route. So the platform refused and our code
+never ran, which is why the error ledger is empty: not because `logError` could
+not write, but because there was nothing to write from. That and the still-open
+~8.5 s wall (29 rows, 8119–8759 ms, six unrelated routes, zero errors) are
+answered by one instrument: **stamp every response the application actually
+produces** — a duration header and a build header — so a response carrying them is
+ours and measurable, and a response without them is *proved* not to have come from
+our code. Also recorded: eight fast `TypeError` fetches all on a build id no
+deploy of main ever produced (`35dbd67`, 43–82 ms, with `online=3, offline=1` in
+the same window — the radio, not the server); a media report whose head and
+no-cache probes 500'd while its tail answered 206 and the clip played to
+`paint=painted` with 24 frames and none dropped; and the autopsy's `tapAudit`
+printing `<svg class="[object SVGAnimatedString]">`, an instrument defect that
+degrades exactly the taps that hit an icon.
+
+tests: deploy-hygiene **6/6** (new, no server); apk-bridge **21 → 22** (the canary
+pin, extracted from the step that runs). `android-v1.6.0` published with
+`Elsku-Android.apk`, the re-deploy baked the canary green, and 1.5.0 installs now
+see the update dialog. `tsc --noEmit` clean; all four touched workflows parse as
+YAML; profile-realtime 12/12 (it pins both workflows' build-id steps).
+DEVICE-KNOWLEDGE.md §31, §32.
+
+The same session's third `pulse-live` run went **14/15**, and the cause was not
+the addendum: the read door is `ORDER BY at ASC LIMIT 400` — oldest first, on
+purpose, so the courier's marker carries a wide window into the next lift instead
+of dropping it. A caller who asks with **no** `since` gets the whole 48-hour
+retention window and therefore the *earliest* 400 events, so once the ledger
+passed 400 rows a run's own fresh posts were exactly what fell off the end. CI
+never saw it because CI starts from an empty database. Two things were wrong and
+both are fixed: the suite now reads the door the way the courier does (with a
+window it owns), and the door describes its own slice — it asks for `LIMIT + 1`
+rows so "overflowed" is **measured** rather than inferred from a count that might
+equal the limit, throws the extra away, and returns an additive
+`window: { since, limit, returned, truncated, oldest_at, newest_at, order }`. The
+digest prints `window cut at 400 events — the ledger holds more than one lift can
+carry, and the next lift starts where this one stopped`, probed against four
+synthetic payloads (cut, fits, old door with no `window` field, empty window) so a
+courier that predates the field neither crashes nor invents a cut (§28.5). The pin
+that broke on the way was `LIMIT 400` — a pin on the string the implementation
+wore, which failed the moment the query got more honest (§28.7, §28.6).
+**Fail-first against the pre-fix door: pulse-live 14/16**, both failures the
+missing `window`. After: **16/16**, including a live flood of 480
+strictly-increasing events that proves `returned: 400`, `truncated: true`, the
+head present and the tail carried rather than dropped; app-pulse **22/22**.

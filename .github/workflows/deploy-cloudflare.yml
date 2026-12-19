@@ -57,10 +57,40 @@ jobs:
               -o /tmp/rel.json > /tmp/rel.status || STATUS=$?
           HTTP=$(cat /tmp/rel.status 2>/dev/null || echo 000)
           echo "canary: curl exit=$STATUS http=$HTTP"
-          if [ "$STATUS" -ne 0 ] || [ "$HTTP" != "200" ]; then
+          if [ "$STATUS" -ne 0 ] || { [ "$HTTP" != "200" ] && [ "$HTTP" != "404" ]; }; then
             echo "::error::GitHub release lookup failed (curl exit=$STATUS http=$HTTP); refusing to bake a stale canary"
             head -c 400 /tmp/rel.json 2>/dev/null || true
             exit 1
+          fi
+          if [ "$HTTP" = "404" ]; then
+            # A 404 is not a failed lookup — it is the ANSWER "this release does
+            # not exist yet", and it is what the first deploy after an APK version
+            # bump always sees: this job and Build Android APK start from the same
+            # push, so the release cannot be published yet. Baking `false` is the
+            # documented safe failure (the dialog stays hidden rather than offering
+            # a missing APK), and the re-deploy that Build Android APK triggers
+            # flips it to true once the asset exists.
+            #
+            # Dying here instead made the whole web deploy depend on an APK release
+            # existing first: every step after this one was skipped, so main was not
+            # deployed at all — and since the re-deploy is gated on the APK build
+            # SUCCEEDING, a Gradle failure would have meant no deploy of the web app
+            # either, with nothing but two red Xs to show for it. A canary whose
+            # promise is "any lookup problem bakes false" must never be the thing
+            # that stops the deploy.
+            echo "::warning::release $TAG does not exist yet (http 404) — baking available:false; the re-deploy after Build Android APK publishes it flips this to true"
+            echo '{ "available": false }' > src/generated/app-update.json
+            if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+              {
+                echo "## APK canary bake"
+                echo "- tag: \`$TAG\` (wanted \`$WANT\`)"
+                echo "- Releases API answered **404** — release not published yet"
+                echo "- **baked available: false**"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "--- src/generated/app-update.json after bake:"
+            cat src/generated/app-update.json
+            exit 0
           fi
           node -e '
             const fs = require("fs");
@@ -109,13 +139,43 @@ jobs:
 
       # Ensures the R2 media bucket exists before the deploy. Safe to re-run:
       # fails harmlessly if the bucket already exists (deploy then binds to it).
+      # Idempotent, and quiet about being idempotent.
+      #
+      # `r2 bucket create` fails with Cloudflare code 10004 ("The bucket you
+      # tried to create already exists, and you own it") on every deploy after
+      # the first — which is every deploy, for ever. The wrangler action turned
+      # that into three failure-level annotations on a GREEN production deploy,
+      # and `continue-on-error: true` kept the job alive without keeping the log
+      # honest: permanent red on the one workflow whose health matters most is
+      # how a real red gets skimmed past (DEVICE-KNOWLEDGE §26.1 — a diary that
+      # repeats itself is noise, and noise is where findings hide).
+      #
+      # The old shape was also blind in the other direction: with
+      # continue-on-error, a genuine R2 or API failure — the case where media has
+      # nowhere to go — was indistinguishable from the routine one. So this step
+      # now names which of the three happened, and never stops the deploy: a
+      # bucket check is not a reason to withhold the app, exactly as the canary
+      # above is not (that coupling already cost main a deploy this round).
       - name: Ensure R2 media bucket exists
-        continue-on-error: true
-        uses: cloudflare/wrangler-action@v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: r2 bucket create kora-media
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          out=$(npx --yes wrangler r2 bucket create kora-media 2>&1)
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "r2: bucket kora-media created"
+            exit 0
+          fi
+          if echo "$out" | grep -qE "10004|already exists"; then
+            echo "r2: bucket kora-media already exists — nothing to do"
+            exit 0
+          fi
+          echo "$out" | head -20
+          echo "::error::R2 bucket check failed (exit=$code) — the deploy continues, but media may have nowhere to go"
+          exit 0
 
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v4.1.3

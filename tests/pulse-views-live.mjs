@@ -95,6 +95,17 @@ const countView = (cookie, id = mediaId, post = postId) =>
     body: JSON.stringify({ post }),
   });
 
+/**
+ * Everything this run posts is newer than this instant, which is the window the
+ * read-back below asks for. Reading with NO `since` used to work on a fresh
+ * database and then stopped working: the door defaults to the whole 48-hour
+ * retention window and reads OLDEST first, so once the ledger holds more than its
+ * 400-event limit, a run's own events are the ones that fall off the end. The
+ * suite found that by failing on a database two battery runs had dirtied — the
+ * courier never hit it because the courier always passes the marker it read last.
+ */
+const runStartedAt = Date.now();
+
 await check("a batch the app ships lands in the ledger", async () => {
   const marker = `live-${sfx}`;
   const r = await fetch(`${BASE}/api/diagnostics/pulse`, {
@@ -143,10 +154,11 @@ await check("the diary is closed to everybody but the courier", async () => {
 });
 
 await check("the courier's keyed door reads back what the app saw, with the build that saw it", async () => {
-  const r = await fetch(`${BASE}/api/diagnostics/pulse?key=${READ_KEY}`);
+  const r = await fetch(`${BASE}/api/diagnostics/pulse?key=${READ_KEY}&since=${runStartedAt - 1000}`);
   assert.equal(r.status, 200);
   const body = await r.json();
   assert.ok(body.build, "the lift names the build serving it");
+  assert.equal(body.window.truncated, false, "a window this run owns is not the cut one — the cut is proven below, on purpose");
   // Attribution is per event, not per lift: the first real digest printed the
   // SERVER's build over events from phones running something else.
   const marked = body.events.filter((e) => (e.detail || "").includes(`live-${sfx}`));
@@ -161,6 +173,45 @@ await check("the courier's keyed door reads back what the app saw, with the buil
   const secret = body.events.find((e) => (e.detail || "").includes(`live-${sfx}`));
   assert.ok(secret, "and the marked tap from this run is readable, which is the whole point of the probe");
   assert.ok(!("user_id" in secret), "the diary strips who did it: kinds and details travel, identities stay in the ledger");
+});
+
+await check("a window too wide for one lift is cut, measured, and says so", async () => {
+  // The courier reads oldest-first and advances its marker to the newest event it
+  // was handed, so a wide window is CARRIED into the next lift rather than lost.
+  // That is the right shape for a diary — and it is only honest if the door knows
+  // whether it overflowed and the digest says so. "400 events since the last lift"
+  // printed over a 900-event window is a report that reads as complete (§28.5).
+  const base = Date.now();
+  for (let batch = 0; batch < 2; batch++) {
+    const events = Array.from({ length: 240 }, (_, i) => ({
+      k: "tap",
+      d: `flood-${sfx} ${batch * 240 + i}`,
+      // Strictly increasing and in the past: the door clamps a clock that lies,
+      // and 480 equal timestamps would make "oldest first" mean nothing.
+      at: base - 480 + batch * 240 + i,
+    }));
+    const r = await fetch(`${BASE}/api/diagnostics/pulse`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+      body: JSON.stringify({ build: `floodtest-${sfx}`, events }),
+    });
+    assert.equal(r.status, 200, `batch ${batch} was refused: ${r.status}`);
+    assert.equal((await r.json()).kept, 240, `batch ${batch} kept fewer than it was given`);
+  }
+
+  const r = await fetch(`${BASE}/api/diagnostics/pulse?key=${READ_KEY}&since=${base - 481}`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.window.limit, 400, "the door names its own limit");
+  assert.equal(body.window.returned, 400, "and how much of the window it handed over");
+  assert.equal(body.events.length, 400, "which is what came back");
+  assert.equal(body.window.truncated, true, "and it says the window overflowed — measured by asking for one more row, not by guessing from the count");
+  assert.equal(body.window.order, "asc", "oldest first, so a reader who expected 'the latest' is told otherwise");
+  assert.equal(body.events[0].at, base - 480, "the first event of the window is the first one returned");
+  assert.equal(body.window.newest_at, base - 81, "and the newest returned is the 400th, which is where the next lift's marker goes");
+  const returned = new Set(body.events.map((e) => e.detail));
+  assert.ok(!returned.has(`flood-${sfx} 479`), "the tail of the window is NOT in this lift…");
+  assert.ok(returned.has(`flood-${sfx} 0`) && returned.has(`flood-${sfx} 399`), "…and the head is, so nothing is skipped: it is carried, not dropped");
 });
 
 await check("two seconds of playback counts one view on the clip and on its post", async () => {

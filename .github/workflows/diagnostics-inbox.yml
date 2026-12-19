@@ -343,6 +343,16 @@ jobs:
           # an old shell's failures.
           builds = collections.Counter((e.get("build") or "unattributed")[:7] for e in ev)
           lines = ["pulse digest: %d events since the last lift" % len(ev), ""]
+          # A window wider than the door's limit is carried, not lost: the read
+          # is oldest-first and the marker below advances to the newest event
+          # RETURNED, so the remainder arrives in the next lift. What would be a
+          # lie is printing "400 events since the last lift" as though that were
+          # the whole window — §28.5: a section that cannot show everything says
+          # so out loud, and labels it.
+          win = d.get("window") or {}
+          if win.get("truncated"):
+              lines.append("window cut at %d events — the ledger holds more than one lift can carry, and the next lift starts where this one stopped" % (win.get("limit") or len(ev)))
+              lines.append("")
           lines.append("seen by builds: " + ", ".join("%s=%d" % (b, n) for b, n in builds.most_common(6)))
           lines.append("kinds: " + ", ".join("%s=%d" % (k, n) for k, n in kinds.most_common(24)))
           # The boot lines are the only place the diary says WHAT woke up: the

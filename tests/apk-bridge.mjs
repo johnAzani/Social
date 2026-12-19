@@ -52,6 +52,7 @@ const serviceSource = readFileSync(
   "utf8"
 );
 const fcmSource = readFileSync(new URL("../src/lib/fcm.ts", import.meta.url), "utf8");
+const deploySource = readFileSync(new URL("../.github/workflows/deploy-cloudflare.yml", import.meta.url), "utf8");
 const authSource = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
 
 let passed = 0;
@@ -210,6 +211,31 @@ await check("the locked-in device knowledge lives in the repo, where the next ro
 // info glyph, no face, no photo, no deep link, and an id from the clock so
 // unrelated alerts could not replace one another. The phone that reports
 // `shell=apk` in the pulse diary was getting the poorest push in the fleet.
+// §28.4: pin the command that RUNS. The canary step is extracted from the
+// workflow rather than grepped file-wide, so an explanatory comment cannot
+// satisfy a pin that is about behaviour — and so this cannot pass on a step that
+// has been renamed out of existence (the extraction asserts its own length).
+const canaryStep =
+  /- name: Bake APK availability canary[\s\S]*?run: \|\n([\s\S]*?)\n      - name: Set up Node/.exec(deploySource)?.[1] || "";
+
+await check("a release that does not exist yet is an answer, not a dead deploy", async () => {
+  assert.ok(canaryStep.length > 800, `extracted ${canaryStep.length} chars of the step that actually runs — a rename or a re-indent must not silently empty this`);
+  // The first deploy after an APK version bump ALWAYS sees a 404: this job and
+  // Build Android APK start from the same push, so the release cannot exist yet.
+  assert.match(canaryStep, /\[ "\$HTTP" != "404" \]/, "404 must be excluded from the lookup-failure branch");
+  assert.match(canaryStep, /if \[ "\$HTTP" = "404" \]; then/, "and have its own branch");
+  const branch = canaryStep.split('if [ "$HTTP" = "404" ]; then')[1] || "";
+  assert.match(branch, /available": false/, "which bakes the documented safe answer");
+  assert.match(branch, /exit 0/, "and lets the deploy continue — a canary whose promise is 'any lookup problem bakes false' must never be the thing that stops the deploy");
+  assert.match(branch, /::warning::release \$TAG does not exist yet/, "loudly, naming the tag it could not find");
+  assert.match(branch, /GITHUB_STEP_SUMMARY/, "and leaving the forensic trail the step keeps for every other answer");
+  // What must STAY a failure: a 5xx, a rate limit or a dead curl cannot be told
+  // apart from "no release yet" by an honest reader, and baking false on those is
+  // how the dialog went missing in the first place.
+  assert.match(canaryStep, /::error::GitHub release lookup failed/, "a 5xx or a curl failure still refuses to bake a stale canary");
+  assert.match(canaryStep, /--retry 4 --retry-delay 5 --retry-all-errors/, "and still retries before believing a transient failure");
+});
+
 await check("the renderer reads the four things the server actually sends, by the same names", async () => {
   // A cross-language contract with no compiler in common: rename a key on either
   // side and the picture silently stops arriving, on every phone, for ever.
