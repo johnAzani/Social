@@ -569,3 +569,17 @@ inside a portrait hole. Two cures, both pinned:
 
 CSS note for whoever reads the assertion next: `style.aspectRatio` serialises a
 bare number as `"1.77778 / 1"`. Parse before the slash.
+
+### 20.1 A FourCC is a rumour; ffprobe is the evidence
+
+The lift that carried the success report also carried an `error` confession for
+a DIFFERENT clip (`med_8e9d1912…`, 6,660,546 bytes): `networkState 3`,
+`readyState 0`, `playProbe REFUSED NotSupportedError: The element has no
+supported sources` — while the ledger row for it says `avc1`. A container's
+mark can lie about the stream inside it, and a sweep that filters its worklist
+by the ledger's codec skips exactly the clips whose mark lied.
+
+So the sweep no longer filters by codec at all: it lists every video the deed
+table has not verified yet, ffprobes each one, records the h264 ones untouched
+and converts the liars. Ten clips an hour, once each, forever gated by
+media_transcoded.

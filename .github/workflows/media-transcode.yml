@@ -136,7 +136,13 @@ jobs:
             # overwrite always land on the same object the post points at.
             npx wrangler d1 execute kora-db --remote --json --command "SELECT id, storage_path FROM media_assets WHERE id='$clip'" > /tmp/list.json 2>/tmp/d1.err || true
           else
-            npx wrangler d1 execute kora-db --remote --json --command "SELECT id, storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" > /tmp/list.json 2>/tmp/d1.err || true
+            # No codec filter: the container's mark can lie. A device reported
+            # NotSupportedError ("the element has no supported sources") for a
+            # clip whose ledger row says avc1, so the ledger's word is a rumour
+            # and ffprobe's is the evidence. Every clip is therefore verified
+            # once — the h264 ones are recorded and left untouched, the liars
+            # are converted — and never twice (the deed table gates the list).
+            npx wrangler d1 execute kora-db --remote --json --command "SELECT id, storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" > /tmp/list.json 2>/tmp/d1.err || true
           fi
           if [ -s /tmp/d1.err ]; then
             err "d1 list refused: $(head -c 500 /tmp/d1.err | tr '\n' ' ')"

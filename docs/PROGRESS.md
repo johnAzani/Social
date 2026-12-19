@@ -4192,3 +4192,13 @@ tests: video-instant 37 (three new pins: the unmeasured clip's box wears the
 clip's ratio; a clothed stage still offers its dimensions; the heal fills dims
 only where empty), video-autopsy 13. Battery 66/66: 51 live against a seeded
 production next start, 15 free. tsc clean. DEVICE-KNOWLEDGE.md §20.
+
+### r222 addendum — the sweep trusts ffprobe, not the ledger's FourCC
+
+The success lift also carried an `error` confession for another clip:
+NotSupportedError, "the element has no supported sources", networkState 3 — on
+a row whose ledger codec says avc1. A container's mark can lie about the stream
+inside it, and the sweep's codec filter skipped exactly those liars. The sweep
+now lists every video the deed table has not verified yet, whatever the ledger
+claims: h264 ones are recorded untouched, liars are converted. Ten an hour,
+once each, gated by media_transcoded. tests: media-transcode 13.
