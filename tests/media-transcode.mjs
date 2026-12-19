@@ -134,6 +134,22 @@ await check("the bytes that arrive are described before they are converted", asy
   assert.match(src, /codec_tag_string/, "and ffprobe names the FourCC tag, not just the codec family");
 });
 
+await check("the sweep trusts ffprobe, never the ledger's word about a codec", async () => {
+  // A device reported NotSupportedError — "the element has no supported
+  // sources" — for a clip whose ledger row says avc1. The container's mark is a
+  // rumour; ffprobe is the evidence. So the sweep lists every clip the deed
+  // table has not verified yet, whatever the ledger claims, and the h264 ones
+  // are recorded and left untouched while the liars are converted.
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  const list = /--command "(SELECT id, storage_path FROM media_assets WHERE mime_type LIKE[^"]*)"/.exec(src);
+  assert.ok(list, "the sweep's list is one readable query");
+  assert.ok(
+    !/codec NOT IN/.test(list[1]),
+    "filtering the list by the ledger's codec would skip exactly the clips whose mark lied"
+  );
+  assert.match(list[1], /NOT IN \(SELECT key FROM media_transcoded\)/, "and the deed table still gates it: no clip twice");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} media-transcode checks passed\nMEDIA TRANSCODE BROKEN`
