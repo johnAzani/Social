@@ -437,3 +437,55 @@ The cure is to stop believing events and start believing the element:
 Law: an element's own state is evidence; an event is a rumour. Anything that
 decides whether a person can SEE their media must be provable from the element,
 with the events as a shortcut, never as the only door.
+## 18. The shell's video layer lies, and a page cannot catch it in the act
+
+Two phones, both `ElskuApp/1.5.0` — a CPH2217 on Android 13 and an SM-N960U1 on
+Android 10 — described the same rectangle in their own measurements:
+
+    opacity: "1"   visibility: "visible"   readyState: 4   networkState: 1
+    events: loadedmetadata rs=4, loadeddata rs=1, tap, tap, tap, playing,
+            playProbe accepted, waiting, playing
+    ranges: head 206 bytes 0-99/1648543, tail 206 bytes 1648479-1648542/1648543
+    tapAudit: <div class="relative w-full overflow-hidden bg-zinc-900/70 ">
+
+Visible. Ready. Playing. Audible. Bytes served exactly. And black. The clip was
+H.264 — ffprobe on a runner: `codec=h264 tag=avc1`, 1,648,543 bytes,
+`ftyp isom/iso2`. So every theory that blames the file, the server, the range
+answers, the dropped event or the placeholder is dead, measured dead by the
+device itself.
+
+What is left is the one thing JavaScript cannot see: the WebView composites
+video on a hardware overlay of its own. When that overlay lies, `readyState`,
+`videoWidth`, the frame callback and even a canvas read-back of the decoder all
+say the picture is fine — because they are. The picture exists; the layer that
+was supposed to put it on glass does not.
+
+So the shell stops depending on that layer:
+
+- **Inside the shell** (`ElskuApp/` in the agent, or `window.ElskuBridge` /
+  `window.AndroidPush` present) a canvas wears the picture from the moment the
+  stage has one — paused first frame included — and the video element keeps
+  decoding underneath at `opacity-0`. The canvas is a different compositing
+  path: it is the page's own surface, not an overlay.
+- **The canvas must prove its pixels.** Every `paintProbeMs` (700 ms) the stage
+  asks `probePaint`: `painted` or `dark-varied` keeps the canvas up; `black`
+  means the decoder itself yields night, so the canvas steps DOWN (a canvas over
+  night is a second black sheet), the phone's own layer gets the picture back,
+  and the person is told with three doors. `dark-varied` is never accused — a
+  night scene is a night scene, not a fault.
+- **A door hands the picture back**: "Use my phone's player" / "Repaint in the
+  app", remembered in `elsku.video-presenter`. A cure the person cannot refuse
+  is not a cure, and the native layer keeps the phone's own controls.
+- The canvas wears `pointer-events-none`, so taps still reach the stage and
+  tap-to-play still works.
+- The stage carries `data-media-shell`, `data-media-presenter` and
+  `data-media-paint`, so every confession and every screenshot says which
+  surface was wearing the picture and what the pixels answered.
+
+Note discipline: the presenter speaks (`canvas-presenting`) only when the
+pixels are provable, once a session, and never on a clip already accused of
+blindness — the inbox is for evidence, and the rate limit is six an hour.
+
+Reach the stores through `window`: a bare `localStorage` is a ReferenceError in
+an environment that installs a window without the shadowing globals (the DOM
+harness), and a swallowed error there silently forgot a choice the person made.

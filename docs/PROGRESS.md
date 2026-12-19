@@ -4102,3 +4102,38 @@ proof with no events at all, blindness repainted whatever the codec; plus the
 synchronous-callback regression pin), video-autopsy 13, media-transcode 12.
 Battery 66/66 (51 live on a seeded production next start, 15 free). tsc clean.
 docs/DEVICE-KNOWLEDGE.md §17.
+## r220 — the shell's video layer lies: a canvas that proves its own pixels
+
+"It is still black." Two phones answered with their own measurements, and both
+said the same thing: `opacity: "1"`, `visibility: "visible"`, `readyState: 4`,
+`loadedmetadata rs=4`, `playing`, ranges answered 206 with exact Content-Range,
+and the clip is H.264 (ffprobe on a runner: `codec=h264 tag=avc1`). Visible,
+ready, playing, audible — and black. That kills the file, the server, the ranges
+and the dropped-event theory alike, and leaves the one thing a page cannot see:
+the WebView's hardware video overlay lying about a picture that exists.
+
+So the shell stops depending on it. Inside the app shell (`ElskuApp/` in the
+agent, or a bridge on `window`) a canvas wears the picture from the moment the
+stage has one — paused first frame included — while the video element decodes
+underneath at opacity-0, pointer-events-none on the canvas so tap-to-play still
+works. The canvas must prove its pixels every 700 ms: `painted`/`dark-varied`
+keeps it up; `black` steps it DOWN (a canvas over night is a second black
+sheet), hands the picture back to the phone's own layer and tells the person
+with three doors. A visible door — "Use my phone's player" / "Repaint in the
+app", remembered in localStorage — lets the person refuse the cure, because a
+cure they cannot refuse is not a cure and the native layer keeps their controls.
+
+The stage now carries `data-media-shell`, `data-media-presenter` and
+`data-media-paint`, so every confession and screenshot says which surface wore
+the picture and what the pixels answered. The presenter speaks once a session,
+only when the pixels are provable, and never over a clip already accused of
+blindness — the inbox is for evidence and the rate limit is six an hour.
+
+tests: video-instant 29 (four new pins: shell presents through canvas; a
+browser keeps its own layer; a night decoder is not covered by a second black
+sheet; the door hands the picture back and the choice is remembered),
+video-autopsy 13 (its "exactly one confession" pin caught the presenter
+double-speaking and now guards it). Battery 66/66: 51 live against a seeded
+production next start, 15 free. tsc clean. New src/lib/app-shell.ts.
+docs/DEVICE-KNOWLEDGE.md §18. The merge also lifts the diagnostics inbox, so
+anything the phones have sent since 04:14Z lands where I can read it.
