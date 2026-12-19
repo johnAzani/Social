@@ -119,10 +119,11 @@ jobs:
           # the courier re-comments yesterday's testimony every tick. The
           # inbox's own comments are the memory of what it already carries.
           if [ -n "$num" ]; then
-            already=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '[.comments[].body] | join(" ")' 2>/dev/null || true)
+            already=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$num/comments?per_page=100" | python3 -c 'import json,sys; print(" ".join(c["body"] for c in json.load(sys.stdin)))' || true)
           else
             already=""
           fi
+          note "dedup memory bytes=${#already}"
           stage="format"
           export BODY="$body"
           export ALREADY="$already"
@@ -151,7 +152,10 @@ jobs:
                   + "confession: `" + conf + "`\n"
               )
           print("\n".join(out))
+          with open("/tmp/skipped.txt", "w") as f:
+              f.write(str(len(d.get("reports", [])) - len(out)))
           PY
+          note "dedup skipped=$(cat /tmp/skipped.txt 2>/dev/null || echo ?)"
           if [ ! -s /tmp/inbox.md ]; then
             note "nothing new since the last lift; the inbox already carries it all"
             exit 0
