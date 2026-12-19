@@ -8,6 +8,7 @@ import { kickFlagPurge } from "@/lib/moderation-flags";
 import { kickReachRefresh } from "@/lib/feed-reach";
 import { attachMediaLists } from "@/lib/post-media";
 import { loadPollsForPosts } from "@/lib/feedPolls";
+import { renderableCommentClause } from "@/lib/commentThreads";
 
 /**
  * How long your newest post is guaranteed the top of your own feed.
@@ -469,7 +470,7 @@ export async function GET(req: Request) {
           (SELECT 1 FROM community_members cm4 WHERE cm4.user_id = ? AND cm4.community_id = p.community_id)
         THEN 1 ELSE 0 END AS c_comm,
        (SELECT COUNT(*) FROM likes l9 WHERE l9.post_id = p.id) AS c_like,
-       (SELECT COUNT(*) FROM comments c7 WHERE c7.post_id = p.id) AS c_cmt,
+       (SELECT COUNT(*) FROM comments c7 WHERE c7.post_id = p.id AND ${renderableCommentClause("c7")}) AS c_cmt,
        (SELECT COUNT(*) FROM reposts r7 WHERE r7.post_id = p.id) AS c_reposts,
        COALESCE(pr.impressions, 0) AS c_imp,
        COALESCE(cr.impressions, 0) AS c_reach,
@@ -679,7 +680,7 @@ export async function GET(req: Request) {
   const hydrateParams: SqlParam[] = me ? [me.id, me.id, me.id, me.id] : [];
   const hydrate = (inner: string) => `SELECT h.*,
         (SELECT COUNT(*) FROM likes l WHERE l.post_id = h.id) AS like_count,
-        (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = h.id) AS comment_count,
+        (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = h.id AND ${renderableCommentClause("cm")}) AS comment_count,
         (SELECT COUNT(*) FROM reposts r WHERE r.post_id = h.id) AS repost_count,
         (SELECT cm.content FROM comments cm WHERE cm.post_id = h.id ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment,
         (SELECT u2.username FROM comments cm JOIN users u2 ON u2.id = cm.author_id

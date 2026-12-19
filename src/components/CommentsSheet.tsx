@@ -43,6 +43,7 @@ export default function CommentsSheet({
   onChanged,
   onRequireLogin,
   showToast,
+  pollMs = 8000,
 }: {
   post: Post;
   me: User | null;
@@ -51,6 +52,8 @@ export default function CommentsSheet({
   onChanged: () => void;
   onRequireLogin: () => void;
   showToast: (msg: string) => void;
+  /** The live-refresh interval; tests pass a small one, 0 disables. */
+  pollMs?: number;
 }) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,9 +88,41 @@ export default function CommentsSheet({
     }
   }, [post.id]);
 
+  /** The poll's quiet twin of `load`: the thread updates, the sheet never blinks. */
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/posts/${post.id}/comments`, { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.comments)) return;
+      setComments(data.comments);
+      // An edit or a reply target the server no longer has is a ghost: close
+      // it rather than let a person type into a row that is gone.
+      setEditingId((cur) => (cur && !data.comments.some((c: Comment) => c.id === cur) ? null : cur));
+      setReplyTo((cur) => (cur && !data.comments.some((c: Comment) => c.id === cur.id) ? null : cur));
+    } catch {
+      // A missed poll is nothing: the next one, or the next open, catches up.
+    }
+  }, [post.id]);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A comments sheet you can watch fill up is the difference between a page
+  // and a place: the chat already live-polls, and a friend's reply landing
+  // while you read is exactly what the big apps show without a reopen. The
+  // refresh is silent (no loading state, no scroll yank — the list is
+  // replaced where it stands), skipped while the tab is away so a background
+  // sheet spends nobody's radio, and it dies with the sheet.
+  useEffect(() => {
+    if (pollMs <= 0) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh();
+    }, pollMs);
+    return () => window.clearInterval(timer);
+  }, [pollMs, refresh]);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -98,6 +133,15 @@ export default function CommentsSheet({
   }, []);
 
   const roots = useMemo(() => comments.filter((c) => !c.parent_id), [comments]);
+  // The headcount is the thread THIS SHEET can draw: roots plus replies whose
+  // parent is in the payload. A count borrowed from the post object is a
+  // count borrowed from the feed cache — minutes old and happy to outrank the
+  // rows on screen (§37). Orphans should never arrive (the query excludes
+  // them); if one ever does, it is not counted and not drawn, together.
+  const renderedCount = useMemo(() => {
+    const ids = new Set(comments.map((c) => c.id));
+    return comments.filter((c) => !c.parent_id || ids.has(c.parent_id)).length;
+  }, [comments]);
   const repliesOf = useCallback(
     (id: string) => comments.filter((c) => c.parent_id === id),
     [comments]
@@ -341,7 +385,7 @@ export default function CommentsSheet({
         <div className={`px-4 py-3 border-b flex items-center justify-between shrink-0 ${"border-zinc-200 dark:border-[#222e35]"}`}>
           <div className="min-w-0">
             <h3 className="text-sm font-bold">
-              Comments{post.comment_count ? ` (${Math.max(post.comment_count, comments.length)})` : ""}
+              Comments{!loading ? ` (${renderedCount})` : ""}
             </h3>
             <p className={`text-[11px] truncate ${subtle}`}>@{post.author_username}&apos;s post</p>
           </div>

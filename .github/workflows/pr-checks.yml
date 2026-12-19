@@ -385,6 +385,13 @@ jobs:
       - name: video source-error recovery
         run: npm run test:video-recovery
 
+      # "Comments (5)" over three rows: orphans counted by COUNT(*) and drawn
+      # by nobody, plus a header that let a cached feed count outrank the
+      # thread on screen. One shared clause makes every headcount equal the
+      # drawable thread; the sheet also live-refreshes while open.
+      - name: comment thread headcount
+        run: npm run test:comment-thread
+
       # Drafts belong to the chat they were written in. The composer used to
       # carry one piece of text across every conversation — a half-written
       # message to one person sitting in another person's input box. Real DOM:

@@ -81,6 +81,20 @@ export async function deleteAccountCascade(userId: string, username: string): Pr
     await db.run("DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE post_id = ?)", pid);
     await db.run("DELETE FROM post_hashtags WHERE post_id = ?", pid);
   }
+  // Replies die with the comment they answer — the same policy the DELETE
+  // route applies when a person removes one comment (§37). Without this line
+  // the leaver's comments vanished and every reply under them became an
+  // orphan: neither a root nor a reply to any rendered root, so no sheet ever
+  // drew it while every COUNT(*) kept counting it. That is how a thread
+  // titled "Comments (5)" showed three rows.
+  await db.run(
+    "DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE parent_id IN (SELECT id FROM comments WHERE author_id = ?))",
+    userId
+  );
+  await db.run(
+    "DELETE FROM comments WHERE parent_id IN (SELECT id FROM comments WHERE author_id = ?)",
+    userId
+  );
   await db.run("DELETE FROM comments WHERE author_id = ?", userId);
   const posts = await db.run("DELETE FROM posts WHERE author_id = ?", userId);
   bump("posts", posts.changes);
