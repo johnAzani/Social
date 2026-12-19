@@ -24,6 +24,12 @@ export async function resolve(specifier, context, next) {
         if (existsSync(base + ext)) spec = pathToFileURL(base + ext).href;
       }
   }
+  // Bare `next/server` is how 130 route files in this repo import it, and Next's
+  // own build resolves it. Node's ESM resolver, reached through this hook, does
+  // not: it wants the extension. The rewrite is here rather than in the source so
+  // the source stays idiomatic Next and the loader stays the only place that
+  // knows it is standing in for a bundler.
+  if (spec === "next/server") spec = "next/server.js";
   if ((spec.startsWith("./") || spec.startsWith("../")) && context.parentURL?.startsWith("file:") && !hasExt(spec)) {
     const base = dirname(fileURLToPath(context.parentURL));
     for (const ext of [".tsx", ".ts", ".js", "/index.tsx", "/index.ts"]) {
