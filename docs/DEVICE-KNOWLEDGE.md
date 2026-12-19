@@ -489,3 +489,52 @@ blindness — the inbox is for evidence, and the rate limit is six an hour.
 Reach the stores through `window`: a bare `localStorage` is a ReferenceError in
 an environment that installs a window without the shadowing globals (the DOM
 harness), and a swallowed error there silently forgot a choice the person made.
+## 19. The stage was fighting the person's own tap
+
+The lift after r220 brought two fresh confessions, and they were not about
+paint at all. CPH2217, build f43c249, `ElskuApp/1.5.0`:
+
+    playProbe: play() REFUSED AbortError: The play() request was interrupted
+               by a call to pause()
+    events: tap: play with sound, waiting, loadedmetadata rs=1, tap: pause,
+            tap play REFUSED AbortError (interrupted by a call to pause),
+            loadeddata rs=4
+    readyState 1, currentTime 0, paused true, frames total=0, rVFC yes
+
+And SM-N960U1, build 03971ba: twenty-five events of
+`in view: muted autoplay attempt` → `playing` → `left view: paused` → attempt
+again, ending in the same AbortError, `opacity "0"`, `readyState 0`.
+
+Read plainly: a person taps a black rectangle, the tap toggles play, the next
+tap toggles pause, the third tap's play() is aborted by our own pause, and the
+stage ends where it began — paused at zero, no frames, nothing on the glass.
+Meanwhile the view manager runs the same fight on its own: it pauses whatever
+leaves the view and restarts it MUTED, so a clip the person started by hand,
+with sound, comes back silent. The AbortError we then reported as
+`autoplay-refused` was our own pause, not the phone's refusal — the instrument
+was blaming the device for the app's behaviour.
+
+Two more lessons hide in those numbers:
+
+- `frames: total=0` and `paint: "black"` were measured on a paused element at
+  currentTime 0. A canvas read-back of a clip that has not presented a frame
+  measures nothing, so a presenter that judges pixels must only judge a clip
+  that is actually running (`!paused && readyState >= 2`). Otherwise it steps
+  itself down for a clip that never started and accuses the decoder of night.
+- A refusal is only evidence when the phone caused it. An AbortError whose
+  message names a pause is our own bookkeeping: retry the intent once, note it,
+  and do not spend the six-an-hour inbox on it.
+
+The laws now pinned in the stage:
+
+1. A tap means **play** until playback has actually been proved (`playing`
+   seen). Only a proved, running playback may be paused by a tap.
+2. Play and pause are serialized behind one intent; our own interruption
+   retries once instead of ending the person's request at zero.
+3. Autoplay that is refused twice for a clip **backs off** and the stage says
+   so in words (`data-media-tap-to-play`): a radio is not spent asking a
+   WebView that has already said no.
+4. Once the person takes control (`manualRef`), the automatic manager steps out
+   entirely: it does not pause their clip when it scrolls out of view, and it
+   never restarts it silent. Resuming a hand-started clip keeps the sound they
+   chose.
