@@ -2064,3 +2064,57 @@ its own round. Likewise the media route's `node:fs` fallback, which the previous
 window stamped as two production 500s on post media: on Workers the disk it
 reads does not exist, so guarding the fallback changes the error, not the
 outcome — the fix is in how uploads are stored, which is an architecture round.
+
+## 37. "Comments (5)" over three rows: a headcount must equal its thread
+
+The round's screenshot titled the comments sheet "Comments (5)" above three
+visible rows. A number on a page is a report (§28.5), and this one reported a
+thread nobody could read. Two mechanisms, one lie:
+
+**Orphans.** Removing one comment removes its replies with it — the DELETE
+route says so, and it is the only sane policy: a reply to a removed comment is
+a sentence in a conversation that no longer exists. Account deletion
+disagreed. It removed the leaver's comments but not the replies other people
+had written under them, leaving rows whose `parent_id` points at nothing. An
+orphan is neither a root (it has a parent) nor a reply to any rendered root
+(its parent is gone), so no sheet ever draws one — while every
+`COUNT(*) FROM comments` counts it. Five rows in the table, three drawable,
+header five.
+
+**A stale number resurrected.** The header read
+`Math.max(post.comment_count, comments.length)`. The post object arrives from
+the feed and the feed arrives from cache, so a count fetched minutes ago
+outranked the thread on screen; max(), meant as a safety net ("never show
+fewer than the post claims"), was a machine for printing stale numbers over
+fresh ones. Either mechanism alone reproduces the screenshot; both were live.
+
+The fix is one clause in one place — `renderableCommentClause(alias)` in
+`src/lib/commentThreads.ts`: a comment is renderable, and therefore countable,
+if it is a root or its parent still exists. The thread query and every
+reader-facing per-post count (the served feed count, the ranking signal, the
+post route, the author's insights, the re-engagement scorer) read through it,
+so the header, the feed bubble, "View all N comments" and the thread cannot
+drift apart again (§29.5). Account deletion now cascades replies so no new
+orphans are born; the clause heals the old ones by silence. The admin activity
+meter keeps its raw count on purpose: it counts work that happened, not a
+thread a person can read. And the sheet's header counts the rows it can draw —
+roots plus replies whose parent is in the payload — so even a payload that
+somehow carries an orphan counts and draws the same three.
+
+**While the sheet was open, nothing happened.** The chat live-polls; the
+comments sheet fetched once on open and again never, so a friend's reply
+arrived only on reopen. The sheet now refreshes on an interval while it is
+open: silently (no loading state, no scroll yank — the list is replaced where
+it stands), skipped while the tab is hidden so a background sheet spends
+nobody's radio, dead with the sheet, and it closes an edit or a reply target
+the server no longer has rather than letting a person type into a ghost.
+
+Tests: `tests/comment-thread.mjs` — the header equals the drawable thread over
+a payload carrying orphans and a post object claiming more; an arriving reply
+appears mid-draft without touching the draft; the poll dies with the sheet and
+sleeps in a hidden tab; the clause, the cascade and the honest header pinned
+at their sites; and a live check that inserts an orphan into a running
+server's ledger and watches the thread query refuse to return it. Four
+mutations caught: the stale header back (4 failures), the poll removed (4),
+the clause out of the thread query (1), the cascade out of account deletion
+(1).

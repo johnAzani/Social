@@ -1,3 +1,4 @@
+import { renderableCommentClause } from "@/lib/commentThreads";
 import { getDb, newId } from "./db";
 import { computeFeedScore } from "./ranking";
 import { createNotification } from "./auth";
@@ -187,7 +188,7 @@ type ScoredPost = {
 const POST_SQL = `SELECT p.id, p.author_id, p.created_at, p.post_type,
        au.display_name AS author_name, au.username AS author_username,
        (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) AS comment_count,
+       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id AND ${renderableCommentClause("cm")}) AS comment_count,
        (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) AS repost_count,
        EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.author_id) AS is_following_author
   FROM posts p

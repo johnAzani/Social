@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
+import { renderableCommentClause } from "@/lib/commentThreads";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -29,7 +30,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
             (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) as liked_by_me
      FROM comments c
      JOIN users u ON u.id = c.author_id
-     WHERE c.post_id = ?
+     WHERE c.post_id = ? AND ${renderableCommentClause("c")}
      ORDER BY c.created_at ASC`,
     me?.id || "",
     id

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteUnreferencedMedia, mediaIdsFromUrls } from "@/lib/media-cleanup";
+import { renderableCommentClause } from "@/lib/commentThreads";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
@@ -22,7 +23,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
             u.avatar_url as author_avatar, COALESCE(u.is_verified, 0) as author_verified,
             c.name as community_name, c.slug as community_slug,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
-            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count,
+            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id AND ${renderableCommentClause("cm")}) as comment_count,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
      FROM posts p
      JOIN users u ON u.id = p.author_id

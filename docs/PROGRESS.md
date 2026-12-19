@@ -5143,3 +5143,33 @@ and the media route's `node:fs` fallback (guarding it changes the error, not the
 outcome; the fix is in upload storage). The r231-decisive stamped window has
 still not arrived — the newest lift is six events on `73af12f` — so "did the
 batching move the slow: lines off the chat list" remains the next lift's answer.
+
+### r233 — the comments sheet: the headcount is the thread, and the thread is live
+
+The screenshot titled the sheet "Comments (5)" over three rows. Orphan replies
+— parents removed by account deletion, which never cascaded replies the way
+the DELETE route does — were counted by every `COUNT(*)` and drawn by nobody;
+and the header's `Math.max(post.comment_count, comments.length)` let a count
+carried in the feed cache outrank the rows on screen. One shared clause now
+defines renderable (`src/lib/commentThreads.ts`): a root, or a reply whose
+parent still exists. The thread query and all five reader-facing per-post
+counts read through it; account deletion cascades; the header counts what the
+sheet draws. While we were in there: the sheet never refreshed while open, so
+a friend's reply arrived only on reopen — it now polls, silently, skipped in a
+hidden tab, dead with the sheet.
+
+Numbers: comment-thread **6/6** new (orphans+stale post object in the payload,
+mid-draft live arrival, poll dies with the sheet, hidden-tab silence, pins,
+and a live check that inserts an orphan into a running server and watches the
+query refuse it); four mutations caught (4/4/1/1). Feed family, intelligence,
+intelligence-surface, moderation-flag, post-landing, reengage, api **14/14**
+all green live; battery **75/79** with the server up (the known seven), the
+five self-hosting suites verified with it down; tsc and build clean; pr-checks
+73 test steps.
+
+The first stamped window on the r232 builds also arrived this round (#357, 43
+events on `b95d1aa`): every route 500ing at ~12.7s in one cluster minutes after
+the deploy, with the server unable to record any of it — an infrastructure
+episode (cold isolate/D1 wake), not a code shape: no route family singled out,
+and the media lines that follow at 16-18s are the same stall's tail. Noted,
+not chased; the next window after a quieter deploy minute will tell.

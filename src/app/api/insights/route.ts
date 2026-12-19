@@ -1,3 +1,4 @@
+import { renderableCommentClause } from "@/lib/commentThreads";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
     `SELECT p.id, p.content, p.post_type, p.created_at,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) as views,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as likes,
-            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) as comments,
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND ${renderableCommentClause("c")}) as comments,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as reposts,
             (SELECT COUNT(*) FROM bookmarks b WHERE b.post_id = p.id) as bookmarks,
             (SELECT COUNT(*) FROM follows f
