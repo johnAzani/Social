@@ -1888,3 +1888,42 @@ actually waits for.
 The `Fetchish` response type grew an optional `headers` member rather than the
 stamp being reached through a cast: a real `Response` has always had headers, and
 a type that hides them forces a lie at every call site to work around it.
+
+### 34.1 The last unstamped window, read the same hour the stamp deployed
+
+The courier lifted 98 events at 17:37 UTC, minutes after `96cf9fa` went out. Every
+line in it is build `097a2bf` — the build *before* the stamp — so this is the last
+window that cannot say whose refusals they were. Read it as the baseline the next
+lift will be measured against, not as a verdict on the stamp:
+
+- `http:` eight `500`s at **9.3–19.1s** across six unrelated routes (`/api/stories`,
+  `/api/notifications`, `/api/media/…`, `/api/telemetry`, `/api/ads/serve`,
+  `/api/analytics`) — and beside them, `server said: the server logged nothing in
+  this window`, with "no server note for" every one of the six. That is §32's shape
+  repeating exactly: the failure and the failure to record it are the same failure,
+  because `logError` writes through the `getDb()` the request already needed.
+- `net:` eight `TypeError`s at **4650–4955ms** plus one `AbortError 300ms`. The
+  spread is the finding: unrelated routes dying inside a 300ms band of each other
+  is a connection failing once, not six handlers breaking independently.
+- `slow:` **`GET /api/conversations 8885ms`** — the chat route itself, inside the
+  same ~8.5s wall. This is the lead to pull next, and it is now measurable from
+  both ends: the client's number is in the diary, and the response it came from
+  will carry `srv=` saying whether our code spent it.
+
+No `503`s this window, where §32's had eight on `/api/conversations`.
+
+**What the next lift must be asked.** Whether its `http:` and `slow:` lines carry
+`srv=<build>`. If a 9-second `500` arrives stamped, the time was spent in our code
+and the route is the subject. If it arrives `srv=-`, our code never ran, and reading
+our source for it — as §32 did for two rounds — was the wrong instrument pointed at
+the right mystery. Either answer ends an argument; only the stamp can.
+
+The video inbox, the same hour: `rep__68d499d3` on CPH2217, Android 13,
+**dataSaver True**, ElskuApp/1.6.0, build `097a2bf` — `head:206 tail:206
+nocache:206`, all with `cr=bytes … ar=bytes`; `tap: play with sound` → `playing` →
+`frame presented` → `presenter: canvas wearing the picture, paint=painted`;
+`currentTime 0.403`, `readyState 4`. A picture that played on a data-saver phone,
+which is the r224→r226 fix holding on a real device rather than in a theory. The
+one soft spot is `playProbe: pending`, and it is soft in every recent report: the
+probe that exists to name the *reason* a picture did not start has nothing to say
+when the picture did start, which is a probe with no vocabulary for success.
