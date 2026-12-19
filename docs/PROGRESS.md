@@ -5007,3 +5007,31 @@ known 22/26.
 
 Docs: DEVICE-KNOWLEDGE.md §33 (the reader's position) and §34 (provenance, and the
 two things measured and deleted).
+
+### r230 addendum — the last window that cannot say whose refusals they were
+
+Merged at 17:33 UTC, verified on `96cf9fa`: deploy steps 1–10 all success, **zero
+annotations**; the courier answered on attempt 1 (`errors code=200 bytes=86`,
+`fetch code=200 bytes=12921`, `since=1797691571118 src=marker`) and — unlike the
+two lifts before it, which correctly posted nothing — **commented on #357**: 98
+events.
+
+Every one of them is build `097a2bf`, the build before the stamp, so this is the
+last window that cannot answer §32's question. Eight `500`s at 9.3–19.1s across six
+unrelated routes, with `the server logged nothing in this window` and no server note
+for any of them; eight `TypeError`s inside a 300ms band of each other at ~4.7s,
+which reads as a connection failing once rather than six handlers breaking
+separately; no `503`s at all, where §32's window had eight on `/api/conversations`.
+And in `slow:`, **`GET /api/conversations 8885ms`** — the chat route itself inside
+the ~8.5s wall, which is the lead to pull next and is now measurable from both ends.
+
+The video inbox, the same hour, is good news worth recording: `rep__68d499d3`,
+CPH2217, Android 13, **dataSaver True**, ElskuApp/1.6.0 — `head:206 tail:206
+nocache:206` all with `cr=bytes … ar=bytes`, `tap: play with sound` → `playing` →
+`frame presented` → `canvas wearing the picture, paint=painted`. A picture that
+played on a data-saver phone: r224→r226 holding on a device, not in a theory. Its
+one soft spot, `playProbe: pending`, is soft in every recent report — the probe
+built to name why a picture did *not* start has no vocabulary for one that did.
+
+Docs: DEVICE-KNOWLEDGE.md §34.1 (the baseline the next lift is measured against,
+and the one question to ask it).
