@@ -168,7 +168,10 @@ await check("the fetch probe stays quiet about a request that worked, and slow i
   assert.equal(pulseRing().length, 0, "success is not news: only refusals, deaths and slowness are");
   const src = readFileSync("src/lib/pulse.ts", "utf8");
   assert.match(src, /SLOW_MS = 8_000/, "slowness is eight seconds, pinned so nobody loosens it silently");
-  assert.match(src, /pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{Date\.now\(\) - t0\}ms`\)/, "and a slow request is named with its path and its cost");
+  assert.match(src, /else if \(s\.awake > SLOW_MS\) pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{s\.text\}`\)/,
+    "and a slow request is named with its path and its AWAKE cost — the threshold is applied to the same number the reader is shown, so the two can never disagree");
+  assert.ok(!/pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{Date\.now\(\) - t0\}ms`\)/.test(src),
+    "wall clock is never printed as a cost: the first digest that carried costs said `GET /api/notifications 1248687ms` — twenty minutes, which was a parked page, not a hung dependency");
 });
 
 await check("installing the capture once means installing it twice changes nothing", async () => {
@@ -202,6 +205,10 @@ await check("a frozen page ships what it holds: the last honest moment before a 
   assert.ok(kinds.includes("tap"), "with everything that happened before it");
   const src = readFileSync("src/lib/pulse.ts", "utf8");
   assert.match(src, /FIRST_SHIP_MS = 12_000/, "the early ship is twelve seconds, pinned so nobody lengthens it past a real session");
+  // A check that leaves the probe believing the page is still frozen corrupts
+  // every check after it: from r227 the probe subtracts parked time from each
+  // request's cost, so an unclosed suspension would discount the neighbours too.
+  dom.window.dispatchEvent(new dom.window.Event("resume"));
 });
 
 await check("every tap on anything that acts is recorded, by the thinnest label it has", async () => {
@@ -249,6 +256,44 @@ await check("hiding the page ships what it holds: the last thing a dying tab saw
   assert.ok(sent.some((e) => e.k === "tap" && e.d === "video:fullscreen"), "the tap that happened before the hide must be inside the batch");
   assert.equal(sent.at(-1).k, "hide", "and the hide itself is the last word, so the diary shows where the session ended");
   Object.defineProperty(dom.window.document, "visibilityState", { value: "visible", configurable: true });
+  // …and the page must be told it came back, not just relabelled: the probe
+  // keeps a tally of parked time and an unclosed suspension leaks into every
+  // request measured afterwards.
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+});
+
+await check("a request measured across a parked page reports the awake time, and says it was reconstructed", async () => {
+  await drain();
+  // Close any suspension an earlier check left open, so this one measures only
+  // the park it creates itself.
+  Object.defineProperty(dom.window.document, "visibilityState", { value: "visible", configurable: true });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+
+  let release = () => {};
+  const win = {};
+  win.fetch = () => new Promise((r) => { release = () => r({ ok: false, status: 500 }); });
+  installFetchProbe(win);
+  const inflight = win.fetch("/api/notifications", { method: "GET" });
+
+  // Park the page while the request is outstanding — exactly what a phone does
+  // when the person locks the screen mid-scroll.
+  Object.defineProperty(dom.window.document, "visibilityState", { value: "hidden", configurable: true });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await new Promise((r) => setTimeout(r, 140));
+  Object.defineProperty(dom.window.document, "visibilityState", { value: "visible", configurable: true });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+
+  release();
+  await inflight;
+  const ev = pulseRing().find((e) => e.k === "http");
+  assert.ok(ev, "the refusal is still recorded — discounting the park must not discount the finding");
+  assert.match(ev.d, /^GET \/api\/notifications 500 \d+ms \(page away \d+ms\)$/, `a reconstructed number names itself; got "${ev.d}"`);
+  const awake = Number(/500 (\d+)ms/.exec(ev.d)[1]);
+  const away = Number(/page away (\d+)ms/.exec(ev.d)[1]);
+  assert.ok(away >= 120, `the parked span is reported honestly (expected >=120ms, got ${away}ms)`);
+  assert.ok(awake < away, `the cost shown is the awake time (${awake}ms), not the wall clock across a parked page (${away}ms)`);
+  assert.ok(awake < 1000, `and it is a believable number: ${awake}ms for a refusal, not twenty minutes`);
 });
 
 await check("the service worker's own words are heard: a stale shell is a fact, not a mystery", async () => {
@@ -350,6 +395,14 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /the error door refused \(%s\)/, "a refusal on the read side is printed as a refusal — never as a quiet server");
   assert.match(src, /no server note for: /, "and a 500 with no server note names itself, because the failure to answer and the failure to record are the same failure");
   assert.match(src, /if missing and not doc\.get\("refused"\):/, "but that inference is drawn only when the door ANSWERED: a closed read door must not be dressed up as the server's own silence");
+  // r227's first lift proved three defects in the instruments themselves.
+  assert.match(src, /while \[ "\$eattempt" -lt 4 \]/, "the errors door is asked four times: it 404s until THIS merge's deploy lands — measured at 128s — while the pulse door answers from the old build");
+  assert.match(src, /%s after %d attempts/, "and a refusal that survives them says how many tries it took, so a lost race with a deploy is distinguishable from a broken door");
+  assert.match(src, /read_body\(\)/, "the marker is read through one function…");
+  assert.match(src, /gh_err="exit=\$\?/, "…whose failure is recorded instead of discarded: a transient API hiccup and a genuinely missing marker must not both print marker=none");
+  assert.match(src, /sleep 10/, "and the read is retried once before the lift falls back to a shorter window");
+  assert.match(src, /body_bytes=\$\{#last_body\}/, "with the body's size in the annotation, which tells a failed read (0) from a diary that genuinely lost its marker");
+  assert.match(src, /timeout-minutes: 9/, "and the job is given room for both doors to wait out a deploy");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a

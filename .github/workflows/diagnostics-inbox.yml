@@ -197,7 +197,9 @@ jobs:
 
   pulse:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    # Both doors may now wait out a deploy: 3 attempts for the pulse, 4 for the
+    # errors door, 45s apart. Six minutes was measured too tight by r227.
+    timeout-minutes: 9
     steps:
       - name: Lift the app pulse digest into its diary issue
         env:
@@ -230,11 +232,30 @@ jobs:
           # And a missing marker falls back to a SHORT window (the cron's own
           # cadence), never to everything: a failed extraction must not dump the
           # ledger again.
-          last_body=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '.comments[-1].body // ""' 2>/dev/null || true)
+          # The read is retried once and its failure is RECORDED. The first
+          # version discarded stderr (`2>/dev/null || true`), so a transient API
+          # hiccup and a genuinely missing marker looked identical — both printed
+          # `marker=none` — and the lift fell back to twenty minutes without
+          # saying why. That is the same disease addendum II cured on the
+          # timestamp side, still alive on the read side: a fallback that cannot
+          # explain itself cannot be trusted.
+          gh_err=""
+          read_body() { gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '.comments[-1].body // ""' 2>/tmp/gherr.txt; }
+          last_body=$(read_body) || { gh_err="exit=$? $(head -c 160 /tmp/gherr.txt 2>/dev/null | tr '\n' ' ')"; last_body=""; }
+          if [ -z "$last_body" ]; then
+            sleep 10
+            last_body=$(read_body) || gh_err="retry exit=$? $(head -c 160 /tmp/gherr.txt 2>/dev/null | tr '\n' ' ')"
+          fi
           marker=$(printf '%s' "$last_body" | grep -oE 'pulse-since: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
           now_ms=$(date -u +%s000)
-          if [ -n "$marker" ]; then since_ms=$marker; src="marker"; else since_ms=$(( now_ms - 1200000 )); src="fallback-20min"; fi
-          note "since=$since_ms src=$src marker=${marker:-none}"
+          # body_bytes tells the two fallbacks apart: 0 means the read failed,
+          # a real number with no marker means the diary genuinely lost it.
+          if [ -n "$marker" ]; then
+            since_ms=$marker; src="marker"
+          else
+            since_ms=$(( now_ms - 1200000 )); src="fallback-20min"
+          fi
+          note "since=$since_ms src=$src marker=${marker:-none} body_bytes=${#last_body} gh_err=${gh_err:-none}"
           stage="fetch"
           # A push-triggered lift starts the moment the merge lands, which is
           # BEFORE the new build is serving: the first run of this job fetched a
@@ -277,11 +298,29 @@ jobs:
           # refusal, because "no server notes" means either a quiet server or a
           # closed door, and those are different findings (§0 law 2: silence is a
           # finding, not a shrug).
+          # Asked four times, not once. A push-triggered lift starts the instant
+          # the merge lands, BEFORE the new build is serving: the pulse door
+          # answers from the OLD build (it already existed) while a door added by
+          # THIS merge 404s until the deploy finishes. Measured on r227: the
+          # deploy landed 128s after the courier started, and the single attempt
+          # came back `code=404`, so the instrument built to read the server's
+          # own words was blind on the very first lift it existed for. Four
+          # attempts with 45s between covers that, and a refusal that survives
+          # them all is still printed as a refusal — never as a quiet server.
+          eattempt=0
           ecode="000"
-          ecode=$(curl -s -o /tmp/errors.json -w '%{http_code}' --max-time 45 "https://elsku.com/api/diagnostics/errors?key=$DIAG_KEY&since=$since_ms") || ecode="000"
-          note "errors fetch code=${ecode:-000} bytes=$(stat -c %s /tmp/errors.json 2>/dev/null || echo 0)"
+          ECODES=""
+          while [ "$eattempt" -lt 4 ]; do
+            eattempt=$((eattempt+1))
+            eec=0
+            ecode=$(curl -s -o /tmp/errors.json -w '%{http_code}' --max-time 45 "https://elsku.com/api/diagnostics/errors?key=$DIAG_KEY&since=$since_ms") || { ecode="000"; eec=$?; }
+            ECODES="$ECODES #$eattempt=${ecode:-000}/exit${eec}"
+            note "errors fetch attempt=$eattempt code=${ecode:-000} bytes=$(stat -c %s /tmp/errors.json 2>/dev/null || echo 0)"
+            if [ "$ecode" = "200" ] && [ "$(head -c 1 /tmp/errors.json 2>/dev/null || true)" = "{" ]; then break; fi
+            [ "$eattempt" -lt 4 ] && sleep 45
+          done
           if [ "${ecode:-000}" != "200" ] || [ "$(head -c 1 /tmp/errors.json 2>/dev/null || true)" != "{" ]; then
-            printf '{"refused":"%s"}' "${ecode:-000}" > /tmp/errors.json
+            printf '{"refused":"%s after %d attempts"}' "${ecode:-000}" "$eattempt" > /tmp/errors.json
           fi
           stage="digest"
           python3 - <<'PY' > /tmp/digest.md
