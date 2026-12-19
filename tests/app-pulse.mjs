@@ -1,0 +1,300 @@
+/**
+ * The pulse: a probe in every part of the app, down to the thin details.
+ *
+ * "Add probe on every part of the app to the thinnest details so that you
+ * literally live in the app and see every single thing that is happening."
+ *
+ * Five rounds of black video were cured by confessions the device wrote about
+ * ONE surface — the media stage. Everything else in the app was dark: a tap
+ * that went nowhere, a feed request that 500'd, a payment that never
+ * initialised, a service worker that served a stale shell. This suite pins the
+ * app-wide version of the same discipline:
+ *
+ *   - a ring buffer that never grows without bound and never loses a batch the
+ *     ledger refused (no silent loss, the standing law);
+ *   - generic capture installed ONCE: every tap, every window error and
+ *     unhandled rejection, visibility/online lifecycle, service-worker
+ *     messages, and a fetch wrapper that only observes;
+ *   - details that are paths, statuses and labels — never a body, never a
+ *     token, never a query string;
+ *   - named results at the moments money and memory change hands;
+ *   - a ledger with a 48-hour retention and a keyed courier door;
+ *   - a courier job that lifts a digest into an issue this sandbox can read,
+ *     because a probe nobody can read is a probe that does not exist.
+ *
+ * Run: npm run test:app-pulse   (no server needed)
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { register } from "node:module";
+
+register("./lib/tsx-loader.mjs", import.meta.url);
+
+const { createDom } = await import("./lib/dom.mjs");
+
+let passed = 0;
+let failed = 0;
+const check = async (label, fn) => {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${label}`);
+  } catch (err) {
+    failed++;
+    console.log(`  FAIL  ${label}`);
+    console.log(`        ${String(err && err.message).split("\n").slice(0, 6).join("\n        ")}`);
+  }
+};
+
+const dom = await createDom();
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.navigator = dom.window.navigator;
+globalThis.location = dom.window.location;
+globalThis.sessionStorage = dom.window.sessionStorage;
+
+const { pulse, pulseShip, pulseRing, installPulse, installFetchProbe } = await import("../src/lib/pulse.ts");
+
+const ships = () => dom.calls.filter((c) => String(c.url).includes("/api/diagnostics/pulse") && c.init?.method === "POST");
+const lastShip = () => {
+  const s = ships();
+  if (!s.length) return null;
+  return JSON.parse(s[s.length - 1].init.body);
+};
+/** Drain the ring so each check starts from silence. */
+const drain = async () => {
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true, kept: 1 } }));
+  while (pulseRing().length) await pulseShip();
+  dom.calls.length = 0;
+};
+
+await check("the bus ships on its own once a batch is full — no tap, no UI, no button", async () => {
+  await drain();
+  for (let i = 0; i < 40; i++) pulse("tap", `thing-${i}`);
+  await new Promise((r) => setTimeout(r, 10));
+  const s = ships();
+  assert.equal(s.length, 1, "forty events must leave as ONE request, not forty: a metered radio is not a telemetry budget");
+  const body = lastShip();
+  assert.equal(body.events.length, 40);
+  assert.equal(body.events[0].k, "tap");
+  assert.equal(body.events[0].d, "thing-0");
+  assert.ok(Number(body.events[0].at) > 0, "every event carries the moment it happened, or the diary has no order");
+  assert.equal(pulseRing().length, 0, "a shipped ring is an empty ring");
+});
+
+await check("a batch the ledger refused goes back to the head of the ring — never into a hole", async () => {
+  await drain();
+  dom.stubFetch(async () => ({ ok: false, status: 503, body: { error: "ledger down" } }));
+  pulse("feed", "for-home n=20");
+  const sent = await pulseShip();
+  assert.equal(sent, 1, "the ship must report what it tried");
+  const ring = pulseRing();
+  assert.equal(ring.length, 1, "no silent loss: a refused batch returns");
+  assert.equal(ring[0].d, "for-home n=20");
+  // and when the ledger comes back, the same event travels.
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  await pulseShip();
+  assert.equal(pulseRing().length, 0);
+  const body = lastShip();
+  assert.deepEqual(
+    body.events.map((e) => e.d),
+    ["for-home n=20"],
+    "the returned batch must ship intact on the next attempt"
+  );
+});
+
+await check("a dead network is not a lost batch either", async () => {
+  await drain();
+  dom.stubFetch(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  pulse("upload", "ok");
+  await pulseShip();
+  assert.equal(pulseRing().length, 1, "the promise is: whatever the app saw, the diary eventually sees");
+});
+
+await check("the ring is bounded: a day of taps cannot grow it without limit", async () => {
+  await drain();
+  dom.stubFetch(async () => ({ ok: false, status: 429, body: {} }));
+  for (let i = 0; i < 1000; i++) pulse("tap", `t${i}`);
+  const ring = pulseRing();
+  assert.ok(ring.length <= 240, `the ring held ${ring.length}; it must never exceed 240`);
+  assert.equal(ring[ring.length - 1].d, "t999", "and what it drops is the OLDEST, never the newest");
+});
+
+await check("details are clipped: the diary carries the thin shape of a thing, not the thing", async () => {
+  await drain();
+  const long = "x".repeat(4000);
+  pulse("e".repeat(200), long);
+  const [ev] = pulseRing();
+  assert.equal(ev.k.length, 40, "a kind is a word, not a paragraph");
+  assert.ok(ev.d.length <= 160, `a detail ran to ${ev.d.length}; it must be clipped to 160`);
+});
+
+await check("the fetch probe names a refusal by path and status — never by body, token or query", async () => {
+  await drain();
+  const win = {};
+  win.fetch = async () => ({ ok: false, status: 500 });
+  installFetchProbe(win);
+  const res = await win.fetch("https://elsku.com/api/posts?token=supersecret&page=2", { method: "POST" });
+  assert.equal(res.status, 500, "the probe observes: the response must pass through untouched");
+  const [ev] = pulseRing();
+  assert.equal(ev.k, "http");
+  assert.equal(ev.d, "POST /api/posts 500");
+  assert.ok(!ev.d.includes("supersecret"), "a query string is where tokens live: it must never reach the ledger");
+  assert.ok(!ev.d.includes("elsku.com"), "and no origin either — the path is the whole story");
+});
+
+await check("the fetch probe names a network death by the error's own name", async () => {
+  await drain();
+  const win = {};
+  win.fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  installFetchProbe(win);
+  await assert.rejects(() => win.fetch("/api/feed"), "the probe must rethrow: the caller's error handling is not the probe's business");
+  const [ev] = pulseRing();
+  assert.equal(ev.k, "net");
+  assert.equal(ev.d, "GET /api/feed TypeError");
+});
+
+await check("the fetch probe stays quiet about a request that worked, and slow is a named threshold", async () => {
+  await drain();
+  const win = {};
+  win.fetch = async () => ({ ok: true, status: 200 });
+  installFetchProbe(win);
+  await win.fetch("/api/feed");
+  assert.equal(pulseRing().length, 0, "success is not news: only refusals, deaths and slowness are");
+  const src = readFileSync("src/lib/pulse.ts", "utf8");
+  assert.match(src, /SLOW_MS = 8_000/, "slowness is eight seconds, pinned so nobody loosens it silently");
+  assert.match(src, /pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{Date\.now\(\) - t0\}ms`\)/, "and a slow request is named with its path and its cost");
+});
+
+await check("installing the capture once means installing it twice changes nothing", async () => {
+  await drain();
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  installPulse();
+  installPulse();
+  installPulse();
+  const boots = pulseRing().filter((e) => e.k === "boot");
+  assert.ok(boots.length <= 1, `boot was recorded ${boots.length} times; the capture must be idempotent`);
+  assert.match(boots[0].d, /^shell=(apk|web) saver=(true|false) cores=\d+$/, `the boot line must say what device woke up, got: ${boots[0].d}`);
+});
+
+await check("every tap on anything that acts is recorded, by the thinnest label it has", async () => {
+  await drain();
+  const doc = dom.window.document;
+  doc.body.innerHTML = `
+    <button data-pulse="composer:send">Send</button>
+    <a href="/settings">Settings and privacy</a>
+    <div id="plain">not actionable</div>`;
+  const click = (sel) => {
+    const el = doc.querySelector(sel);
+    el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  };
+  click("button");
+  click("a");
+  click("#plain");
+  const taps = pulseRing().filter((e) => e.k === "tap");
+  assert.deepEqual(
+    taps.map((e) => e.d),
+    ["composer:send", "Settings and privacy"],
+    "a data-pulse name wins, a link falls back to its own words, and a plain div is not a tap"
+  );
+});
+
+await check("a window error and an unhandled rejection land in the diary without any help", async () => {
+  await drain();
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event("error"), { message: "Cannot read properties of undefined", filename: "https://elsku.com/_next/static/chunks/app.js", lineno: 42 }));
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event("unhandledrejection"), { reason: { message: "play() failed: NotSupportedError" } }));
+  const kinds = pulseRing().map((e) => e.k);
+  assert.ok(kinds.includes("error"), "an uncaught error is the loudest thing an app can say");
+  assert.ok(kinds.includes("rejection"), "and so is a promise nobody caught");
+  const err = pulseRing().find((e) => e.k === "error");
+  assert.match(err.d, /Cannot read properties of undefined @app\.js:42/, `the error must carry its message, its file and its line, got: ${err.d}`);
+});
+
+await check("hiding the page ships what it holds: the last thing a dying tab saw must not die with it", async () => {
+  await drain();
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  pulse("tap", "video:fullscreen");
+  Object.defineProperty(dom.window.document, "visibilityState", { value: "hidden", configurable: true });
+  dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ships().length, 1, "a hide must trigger an immediate ship");
+  const sent = lastShip().events;
+  assert.ok(sent.some((e) => e.k === "tap" && e.d === "video:fullscreen"), "the tap that happened before the hide must be inside the batch");
+  assert.equal(sent.at(-1).k, "hide", "and the hide itself is the last word, so the diary shows where the session ended");
+  Object.defineProperty(dom.window.document, "visibilityState", { value: "visible", configurable: true });
+});
+
+await check("the service worker's own words are heard: a stale shell is a fact, not a mystery", async () => {
+  await drain();
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event("message"), { data: { type: "elsku-served-from-cache", url: "/app" } }));
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event("message"), { data: { type: "elsku-sw-update" } }));
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event("message"), { data: { type: "something-else" } }));
+  assert.deepEqual(
+    pulseRing().filter((e) => e.k === "sw").map((e) => e.d),
+    ["served-from-cache", "update-ready"],
+    "only the shell's two confessions are recorded; every other message is noise"
+  );
+});
+
+await check("the ledger grows the pulse table and the view tables, with the day-uniqueness that makes a view honest", async () => {
+  const src = readFileSync("src/lib/db.ts", "utf8");
+  assert.match(src, /CREATE TABLE IF NOT EXISTS pulse_events/, "pulse_events must be created by the same migration path as every other table");
+  assert.match(src, /idx_pulse_at/, "and indexed by moment, because the courier asks for everything since the last lift");
+  assert.match(src, /CREATE TABLE IF NOT EXISTS media_views/, "media_views is the people-days ledger behind the number the feed wears");
+  assert.match(src, /CREATE UNIQUE INDEX IF NOT EXISTS idx_media_views_once ON media_views\(media_id, viewer_id, day\)/, "one row per viewer per clip per day: this constraint IS the definition of a view");
+  assert.match(src, /ALTER TABLE posts ADD COLUMN video_views/, "posts carry the count so SELECT p.* feeds it to the card for free");
+  assert.match(src, /ALTER TABLE media_assets ADD COLUMN views/, "and the asset carries it so a clip's total survives its post");
+});
+
+await check("the inbox door rate-limits, clips, prunes, and its courier door demands the key", async () => {
+  const src = readFileSync("src/app/api/diagnostics/pulse/route.ts", "utf8");
+  assert.match(src, /rateLimit\(\s*`pulse:/, "the door is rate-limited per viewer, or one runaway phone could drown the diary");
+  assert.match(src, /120/, "120 batches an hour is generous to a real phone and fatal to a loop");
+  assert.match(src, /const MAX_EVENTS = 240/, "a batch bigger than the ring is capped…");
+  assert.match(src, /raw\.slice\(0, MAX_EVENTS\)/, "…and capped here, not trusted to the client's own clipping");
+  assert.match(src, /48/, "48 hours of retention: long enough for the courier, short enough to stay small");
+  assert.match(src, /DELETE FROM pulse_events/, "and it prunes itself — nobody has to remember to clean the diary");
+  assert.match(src, /7e094c3abbf8b68aea027ccaffd37908ad903939fc976b5a1bb506d6f79e0f6c/, "the GET door is the same keyed door the video-report courier already uses");
+  assert.match(src, /LIMIT 400/, "one lift is bounded, so a busy day cannot blow the 60 KB issue cap");
+  assert.match(src, /BUILD_ID/, "and every lift says which build it came from: a report without a build is a rumour");
+});
+
+await check("the app installs the capture at boot and names the results where money and memory change hands", async () => {
+  const src = readFileSync("src/components/ElskuApp.tsx", "utf8");
+  assert.match(src, /import \{ installPulse, pulse \} from "@\/lib\/pulse";/, "the shell imports the bus");
+  assert.match(src, /installPulse\(\);\s*\n\s*const registration = await navigator\.serviceWorker\.register/, "and installs it at boot, beside the service worker, so nothing loads unwatched");
+  assert.match(src, /pulse\("feed", `\$\{view\}\/\$\{feedTab\} n=\$\{fresh\.length\}`\)/, "a feed load is named with its view, its tab and how many posts arrived");
+  assert.match(src, /pulse\("post", res\.ok \? "ok" : `refused \$\{res\.status\}`\)/, "a post submit is named — the moment memory changes hands");
+  assert.match(src, /pulse\("upload", up\.ok \? "ok" : `refused \$\{up\.status\}`\)/, "an upload is named");
+  assert.match(src, /pulse\("pay", res\.ok && data\.link \? "init ok" : `refused \$\{res\.status\}`\)/, "a payment initialisation is named — money must never move in the dark");
+  assert.match(src, /pulse\("withdraw", res\.ok \? "ok" : `refused \$\{res\.status\}`\)/, "and so is a withdrawal");
+});
+
+await check("the media stage mirrors its autopsy into the same diary", async () => {
+  const src = readFileSync("src/components/PostMedia.tsx", "utf8");
+  assert.match(src, /import \{ pulse \} from "@\/lib\/pulse";/, "the stage imports the bus");
+  const mirrors = src.match(/pulse\("(media|view)",/g) || [];
+  assert.ok(mirrors.length >= 4, `the stage mirrors ${mirrors.length} moments; playing, error, presenter and step-down must all be there`);
+  assert.match(src, /pulse\("view", id\)/, "and a counted view is a pulse too, so the diary shows what the person actually watched");
+});
+
+await check("the courier lifts a pulse digest into an issue this sandbox can read", async () => {
+  const src = readFileSync(".github/workflows/diagnostics-inbox.yml", "utf8");
+  assert.match(src, /^ {2}pulse:/m, "the courier workflow must have a pulse job beside the autopsy lift");
+  assert.match(src, /App pulse diary \(auto-lifted\)/, "with its own diary issue");
+  assert.match(src, /api\/diagnostics\/pulse\?key=\$DIAG_KEY/, "lifting through the keyed door");
+  assert.match(src, /since=\$since_ms/, "asking only for what arrived since the last lift, so the diary never repeats itself");
+  assert.match(src, /collections\.Counter\(e\["kind"\] for e in ev\)/, "and digesting by kind — counts first, then the loud ones");
+  assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
+});
+
+console.log(
+  failed
+    ? `\n${passed}/${passed + failed} app-pulse checks passed\nAPP PULSE BROKEN`
+    : `\n${passed}/${passed + failed} app-pulse checks passed\nAPP PULSE VERIFIED`
+);
+process.exit(failed ? 1 : 0);

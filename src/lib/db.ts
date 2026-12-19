@@ -1257,6 +1257,36 @@ async function initSchema(db: DbClient) {
       codec_after TEXT NOT NULL DEFAULT '',
       at INTEGER NOT NULL DEFAULT 0
     )`,
+    // ── The pulse: probes in every part of the app ────────────────────────
+    // "Add probe on every part of the app to the thinnest details so that you
+    // literally live in the app." The client ring buffer ships batches here;
+    // the ledger keeps 48 hours of them and the courier lifts a digest into a
+    // diary issue. Kinds and clipped details only — never bodies, never
+    // tokens, never query strings.
+    `CREATE TABLE IF NOT EXISTS pulse_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      ua TEXT NOT NULL DEFAULT '',
+      at INTEGER NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS idx_pulse_at ON pulse_events(at)",
+    // ── Views: a video seen is a video counted ────────────────────────────
+    // One row per viewer per clip per day (anonymous viewers share the empty
+    // viewer id, so a signed-out phone counts once a day too); the counters on
+    // media_assets and posts are the cheap read the feed wears.
+    `CREATE TABLE IF NOT EXISTS media_views (
+      id TEXT PRIMARY KEY,
+      media_id TEXT NOT NULL,
+      post_id TEXT NOT NULL DEFAULT '',
+      viewer_id TEXT NOT NULL DEFAULT '',
+      day INTEGER NOT NULL,
+      at INTEGER NOT NULL
+    )`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_views_once ON media_views(media_id, viewer_id, day)",
+    "ALTER TABLE posts ADD COLUMN video_views INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE media_assets ADD COLUMN views INTEGER NOT NULL DEFAULT 0",
     // ── Moderation by quarantine, not by deletion ───────────────────────────
     // A moderator flags a post instead of removing it: the post leaves every
     // audience surface at once but stays visible to its author on their own

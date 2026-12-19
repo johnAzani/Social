@@ -21,6 +21,15 @@ import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
 import { autopsyNote, maybeAutopsy, probePaint, sniffCodec } from "@/lib/video-autopsy";
 import { inAppShell, noteOnce, presenterPreference, rememberPresenter } from "@/lib/app-shell";
+import { pulse } from "@/lib/pulse";
+
+/** 1,234 people-days reads "1.2K": the feed wears numbers a thumb can read. */
+export function formatViews(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
 
 /**
  * Codecs whose hardware paint path cannot be trusted in WebViews: they decode
@@ -275,6 +284,8 @@ export function PostMedia({
   playWindowMs = 15000,
   frameGraceMs = 5000,
   paintProbeMs = 700,
+  views = 0,
+  viewPostId = "",
   codec = "",
 }: {
   url: string;
@@ -349,6 +360,10 @@ export function PostMedia({
   frameGraceMs?: number;
   /** How often the presenter asks the pixels whether they are really there. */
   paintProbeMs?: number;
+  /** How many people-days have watched this clip, for the pill on the stage. */
+  views?: number;
+  /** The post this stage lives in, so a view is counted against it too. */
+  viewPostId?: string;
   /**
    * The video codec FourCC, when the ledger knows it (media_assets.codec).
    * Empty means "sniff once per session": the stage reads both ends of the
@@ -530,6 +545,37 @@ export function PostMedia({
     const r = mediaAspectRatio(w, h);
     setLiveRatio((prev) => (prev && Math.abs(prev - r) < 0.01 ? prev : r));
   }, []);
+  // A video seen is a video counted: two seconds of actual playback in front
+  // of a person, once per clip per session, and the ledger's per-viewer-per-day
+  // row does the rest. A scroll-past is not a view; a retry is not a second
+  // view; a metered radio never pays for telemetry it did not ask for.
+  const viewedRef = React.useRef(false);
+  const countView = React.useCallback(
+    (v: HTMLVideoElement) => {
+      if (viewedRef.current || !v || v.currentTime < 2) return;
+      const id = url.replace(/^\/api\/media\//, "");
+      let already = false;
+      const day = Math.floor(Date.now() / 86_400_000);
+      try {
+        already = !!sessionStorage.getItem(`elsku.view:${url}:${day}`);
+        if (!already) sessionStorage.setItem(`elsku.view:${url}:${day}`, "1");
+      } catch {
+        /* no store: this mount's word is enough */
+      }
+      viewedRef.current = true;
+      if (already) return;
+      pulse("view", id);
+      void fetch(`/api/media/${encodeURIComponent(id)}/view`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ post: viewPostId }),
+        keepalive: true,
+      }).catch(() => {
+        /* a view that cannot be counted today is still a view someone had */
+      });
+    },
+    [url, viewPostId]
+  );
   const provedRef = React.useRef(false);
   const proveLoaded = React.useCallback(() => {
     if (provedRef.current) return;
@@ -674,6 +720,7 @@ export function PostMedia({
         canvasModeRef.current = false;
         setCanvasMode(false);
         autopsyNote(url, "presenter: pixels are night, canvas stepped down");
+        pulse("media", "presenter stepped down: pixels are night");
         if (playingRef.current) {
           setBlind(true);
           void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
@@ -687,6 +734,7 @@ export function PostMedia({
       if (paint !== "painted" && paint !== "dark-varied") return;
       if (!noteOnce("elsku.presenter-noted")) return;
       autopsyNote(url, `presenter: canvas wearing the picture, paint=${paint}`);
+      pulse("media", `presenter canvas paint=${paint}`);
       void maybeAutopsy("canvas-presenting", { url, dataSaver, stage: stageRef.current });
     };
     probe();
@@ -853,7 +901,10 @@ export function PostMedia({
     onCanPlayThrough: () => proveLoaded(),
     onDurationChange: () => proveLoaded(),
     onProgress: () => proveLoaded(),
-    onTimeUpdate: () => proveLoaded(),
+    onTimeUpdate: (e) => {
+      proveLoaded();
+      countView(e.currentTarget);
+    },
     onPlay: (e) => {
       proveLoaded();
       if (startedRef.current) return;
@@ -870,6 +921,7 @@ export function PostMedia({
     onPlaying: (e) => {
       proveLoaded();
       playingRef.current = true;
+      pulse("media", `playing ${url.replace(/^\/api\/media\//, "")}`);
       // Playback has now been seen: from here a tap may pause it. Before this
       // point a tap can only mean "give me the picture".
       provedPlayRef.current = true;
@@ -931,6 +983,7 @@ export function PostMedia({
     onWaiting: () => autopsyNote(url, "waiting"),
     onError: () => {
       setVideoFailed(true);
+      pulse("media", `error ${url.replace(/^\/api\/media\//, "")}`);
       autopsyNote(url, "error");
       void maybeAutopsy("error", { url, dataSaver, stage: stageRef.current });
     },
@@ -1066,6 +1119,19 @@ export function PostMedia({
             aria-label={alt || "Video"}
             className={`pointer-events-none absolute inset-0 h-full w-full ${fitClass}`}
           />
+        )}
+        {isVideo && !videoFailed && views > 0 && (
+          <span
+            data-media-views
+            aria-label={`${views} views`}
+            className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-semibold text-white"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5 fill-none stroke-current stroke-2">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z" />
+              <circle cx="12" cy="12" r="2.5" />
+            </svg>
+            {formatViews(views)}
+          </span>
         )}
         {isVideo && shell && !videoFailed && (
           <button

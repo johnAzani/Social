@@ -17,6 +17,7 @@ import { BRAND_NAME, PUBLIC_ORIGIN } from "@/lib/brand";
 // Inlined by the compiler into this bundle; /api/build serves the same module
 // from the live worker. Equal = current tab, different = stale tab.
 import { BUILD_ID } from "@/generated/build-id";
+import { installPulse, pulse } from "@/lib/pulse";
 import { MAX_AD_AUDIO_SECONDS, MAX_AD_VIDEO_SECONDS, maxAdSecondsFor } from "@/lib/ad-limits";
 import {
   Gift,
@@ -1694,6 +1695,7 @@ function ElskuAppInner() {
         feedFailedKeyRef.current = null;
         setFeedFailure(null);
         const fresh: Post[] = data.posts || [];
+        pulse("feed", `${view}/${feedTab} n=${fresh.length}`);
         // Landing guarantee for the post this person just published: it waits
         // at the top until the feed next refreshes on its own. Only loadFeed
         // writes the list, so the seed cannot race a reload; it is consumed
@@ -2243,6 +2245,7 @@ function ElskuAppInner() {
         if (!res.ok) return;
         const { vapidPublicKey } = await res.json();
         if (!vapidPublicKey) return;
+        installPulse();
         const registration = await navigator.serviceWorker.register("/sw.js");
         await navigator.serviceWorker.ready;
         if (cancelled) return;
@@ -4315,6 +4318,7 @@ function ElskuAppInner() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      pulse("pay", res.ok && data.link ? "init ok" : `refused ${res.status}`);
       if (!res.ok || !data.link) {
         showToast(data.error || "Could not start Flutterwave checkout");
       } else {
@@ -5087,6 +5091,7 @@ function ElskuAppInner() {
         try {
           const up = await fetch("/api/media/upload", { method: "POST", body: fd });
           const ud = await up.json().catch(() => ({}));
+          pulse("upload", up.ok ? "ok" : `refused ${up.status}`);
           if (!up.ok) {
             setComposerUploadError(ud.error || "Upload failed — nothing left this sheet.");
             return;
@@ -5127,6 +5132,7 @@ function ElskuAppInner() {
           poll_options: showPollBuilder ? pollOptions : [],
         }),
       });
+      pulse("post", res.ok ? "ok" : `refused ${res.status}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.error || "Could not publish post");
@@ -5842,6 +5848,8 @@ function ElskuAppInner() {
               height={post.media_height}
               bgColor={post.media_bg_color}
               lqip={post.media_lqip}
+              views={Number(post.video_views) || 0}
+              viewPostId={post.id}
               heal={me?.id === post.author_id}
               dataSaver={dataSaver}
               onOpen={
@@ -7981,6 +7989,7 @@ function ElskuAppInner() {
                                   ),
                                 });
                                 const data = await res.json();
+                                pulse("withdraw", res.ok ? "ok" : `refused ${res.status}`);
                                 if (!res.ok) {
                                   // 502 means the attempt was resolved (refunded), so the
                                   // next try is a new intent. A 5xx that is not a refusal
