@@ -240,7 +240,14 @@ jobs:
           # timestamp side, still alive on the read side: a fallback that cannot
           # explain itself cannot be trusted.
           gh_err=""
-          read_body() { gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '.comments[-1].body // ""' 2>/tmp/gherr.txt; }
+          # `--json comments` ALONE. The sandbox's gh is 2.23.0 (2023) and
+          # happily accepts `--comments --json comments`; the runner's newer gh
+          # refuses the combination with "specify only one of --comments or
+          # --json", so the marker read had NEVER worked in CI and every lift
+          # fell back to twenty minutes. Only `body_bytes=0 gh_err=… exit=1
+          # specify only one of …` made that visible: a command verified on one
+          # toolchain is not verified on the one that runs it.
+          read_body() { gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json comments --jq '.comments[-1].body // ""' 2>/tmp/gherr.txt; }
           last_body=$(read_body) || { gh_err="exit=$? $(head -c 160 /tmp/gherr.txt 2>/dev/null | tr '\n' ' ')"; last_body=""; }
           if [ -z "$last_body" ]; then
             sleep 10
@@ -344,9 +351,24 @@ jobs:
           # Play gates STARTING a clip, never stopping one), so a digest without
           # these cannot say whether a cure reached the phones that need it.
           boots = ["%s %s" % ((e.get("build") or "?")[:7], e.get("detail", "")) for e in ev if e["kind"] == "boot" and e.get("detail")][:6]
+          known = ""
+          if not boots:
+              # A boot happens once per session, so a window that opens
+              # mid-session has none — and then the digest cannot say whether the
+              # phone was a data-saver phone, which is the fact the app forks on
+              # (§25). The door hands back the last known boot lines from the
+              # whole retention window; they are labelled, never passed off as
+              # this window's own.
+              seen = []
+              for e in (d.get("sessions") or []):
+                  line = "%s %s" % ((e.get("build") or "?")[:7], e.get("detail", ""))
+                  if line.strip() and line not in seen:
+                      seen.append(line)
+              boots = seen[:6]
+              known = " (last known — this window opened mid-session)"
           if boots:
               lines.append("")
-              lines.append("sessions:")
+              lines.append("sessions:" + known)
               lines.extend("- " + b for b in boots)
           for kind in ("error", "rejection", "net", "http", "slow"):
               det = ["%s %s" % ((e.get("build") or "?")[:7], e.get("detail", "")) for e in ev if e["kind"] == kind and e.get("detail")][:8]

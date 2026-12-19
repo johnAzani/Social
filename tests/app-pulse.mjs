@@ -385,7 +385,7 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   // The digest could not say WHAT KIND OF PHONE woke up, and that is the fact
   // the app forks on: dataSaver decides which half of the view manager runs
   // (§25), so a cure aimed at one fork is unverified without these lines.
-  assert.match(src, /lines\.append\("sessions:"\)/, "the digest prints a sessions section…");
+  assert.match(src, /lines\.append\("sessions:" \+ known\)/, "the digest prints a sessions section, with its provenance attached…");
   assert.match(src, /e\["kind"\] == "boot"/, "…made of the boot lines — shell, data saver, cores — each wearing the build that saw it");
   // The phone's timings say WHAT a refusal cost; the server's ledger says WHY.
   assert.match(src, /api\/diagnostics\/errors\?key=\$DIAG_KEY/, "and the courier opens the server's own error ledger through the same keyed door");
@@ -403,6 +403,27 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /sleep 10/, "and the read is retried once before the lift falls back to a shorter window");
   assert.match(src, /body_bytes=\$\{#last_body\}/, "with the body's size in the annotation, which tells a failed read (0) from a diary that genuinely lost its marker");
   assert.match(src, /timeout-minutes: 9/, "and the job is given room for both doors to wait out a deploy");
+  // The annotation that carried its own stderr found this on its first lift:
+  // `body_bytes=0 gh_err=retry exit=1 specify only one of --comments or --json`.
+  // The sandbox's gh is 2.23.0 (2023) and tolerates the combination; the
+  // runner's newer gh refuses it, so the marker read had NEVER worked in CI and
+  // every lift silently fell back to twenty minutes.
+  // Pin the command that RUNS, not the file: a whole-file grep matches the
+  // comment that explains why the other form is forbidden.
+  const readBody = (src.match(/read_body\(\) \{([^\n]*)\}/) || [])[1] || "";
+  assert.ok(readBody.includes("gh issue view"), "the marker is read through one function…");
+  assert.ok(readBody.includes("--json comments"), "…asking for the comments as JSON, the one form both toolchains accept");
+  assert.ok(!readBody.includes("--comments"), "and never with the --comments flag beside it: the runner's gh rejects that pair (" +
+    "specify only one of --comments or --json) even though the sandbox's gh 2.23.0 tolerates it — a command verified on one toolchain is not verified on the one that runs it");
+  assert.ok(!/^\s*#/.test(readBody), "and the pin reads the command line, not the prose above it");
+  // A boot happens once per session, so a window that opens mid-session carries
+  // no boot line — and the r227 lift proved the cost: eleven events, a build,
+  // and no way to say whether that phone was a data-saver phone (§25).
+  assert.match(src, /d\.get\("sessions"\)/, "so the digest falls back to the last known boot lines the door hands back…");
+  assert.match(src, /last known — this window opened mid-session/, "…and labels them as last known rather than passing them off as this window's own");
+  const route = readFileSync("src/app/api/diagnostics/pulse/route.ts", "utf8");
+  assert.match(route, /WHERE kind = 'boot' AND detail <> '' AND at > \? ORDER BY at DESC LIMIT 6/, "the door returns the six most recent boot lines from the whole retention window, bounded");
+  assert.match(route, /sessions: sessions \|\| \[\]/, "as an additive field, so an older courier reading the same door is unaffected");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a

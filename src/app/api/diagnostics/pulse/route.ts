@@ -102,5 +102,16 @@ export async function GET(req: Request) {
     "SELECT kind, detail, build, at FROM pulse_events WHERE at > ? ORDER BY at ASC LIMIT 400",
     since
   );
-  return NextResponse.json({ build: BUILD_ID, events: rows });
+  // The last known boot lines, from the whole retention window and not just this
+  // lift's slice. A boot happens once per session, so a window that opens
+  // mid-session carries no boot line at all — and the r227 lift proved the cost:
+  // eleven events, `seen by builds: 890f0e9=11`, and no way to say whether that
+  // phone was a data-saver phone, which is the fact the app forks on (§25). The
+  // digest marks these as last known rather than passing them off as this
+  // window's own.
+  const sessions = await db.all<{ detail: string; build: string; at: number }>(
+    "SELECT detail, build, at FROM pulse_events WHERE kind = 'boot' AND detail <> '' AND at > ? ORDER BY at DESC LIMIT 6",
+    Date.now() - KEEP_MS
+  );
+  return NextResponse.json({ build: BUILD_ID, events: rows, sessions: sessions || [] });
 }
