@@ -47,6 +47,12 @@ const javaSource = readFileSync(
   "utf8"
 );
 const probeSource = readFileSync(new URL("../src/app/diagnostics/pick/page.tsx", import.meta.url), "utf8");
+const serviceSource = readFileSync(
+  new URL("../android-apk/app/src/main/java/social/kora/app/ElskuMessagingService.java", import.meta.url),
+  "utf8"
+);
+const fcmSource = readFileSync(new URL("../src/lib/fcm.ts", import.meta.url), "utf8");
+const authSource = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
 
 let passed = 0;
 let failed = 0;
@@ -192,6 +198,80 @@ await check("the locked-in device knowledge lives in the repo, where the next ro
     assert.ok(doc.includes(marker), `the doc must carry "${marker}" — a reported round paid for that fact`);
   }
   assert.match(doc, /do not retry/i, "and it must keep the dead ends, so nobody pays for them twice");
+});
+
+// ── the tray the APK builds: a payload this rich must not be rendered poor ──
+//
+// The server sends the sender's face and the post's photo on every push it can
+// (src/lib/push-visuals.ts, proven on the wire in tests/push-delivery.mjs and
+// tests/fcm-delivery.mjs). On a browser the service worker hands them to Chrome.
+// On the APK, NOTHING renders them except ElskuMessagingService, and until this
+// round it read the title and the body and discarded the rest — a stock Android
+// info glyph, no face, no photo, no deep link, and an id from the clock so
+// unrelated alerts could not replace one another. The phone that reports
+// `shell=apk` in the pulse diary was getting the poorest push in the fleet.
+await check("the renderer reads the four things the server actually sends, by the same names", async () => {
+  // A cross-language contract with no compiler in common: rename a key on either
+  // side and the picture silently stops arriving, on every phone, for ever.
+  for (const key of ["icon", "image", "url", "tag"]) {
+    assert.ok(serviceSource.includes(`data.get("${key}")`), `the APK must read data.get("${key}")`);
+  }
+  // The server half: createNotification resolves the visuals once and hands both
+  // senders the same two keys, and fcm.ts puts them in the message's data map.
+  assert.match(authSource, /\.\.\.\(visuals\.icon \? \{ icon: visuals\.icon \} : \{\}\)/, "createNotification must send the face as `icon`");
+  assert.match(authSource, /\.\.\.\(visuals\.image \? \{ image: visuals\.image \} : \{\}\)/, "and the post's photo as `image`");
+  assert.match(fcmSource, /data: \{ url: "\/", tag: "elsku-push", \.\.\.data \}/, "fcm.ts must pass that data map through to the device");
+});
+
+await check("the face is the LARGE icon, because the small icon is flattened to a silhouette", async () => {
+  assert.match(serviceSource, /setLargeIcon\(face\)/, "the sender's face belongs in the large-icon slot");
+  assert.ok(!/setSmallIcon\(face\)|setSmallIcon\(.*[Bb]itmap/.test(serviceSource),
+    "and never the small one: the system reduces a small icon to a monochrome silhouette, so a photograph there is a grey blob — worse than the glyph it replaced");
+  assert.match(serviceSource, /setSmallIcon\(smallIcon\(\)\)/, "the small icon stays a resource, read from the installed application info");
+});
+
+await check("the post's photo is the big picture, and it does not compete with the face", async () => {
+  assert.match(serviceSource, /BigPictureStyle\(\)/, "a photo post expands into a big picture");
+  assert.match(serviceSource, /bigPicture\(picture\)/, "carrying the fetched bitmap");
+  assert.match(serviceSource, /bigLargeIcon\(\(Bitmap\) null\)/, "and dropping the large icon when expanded, so the photo is the picture");
+  assert.match(serviceSource, /BigTextStyle\(\)\.bigText\(body\)/, "with the words-only style kept for a push that has no photo to offer");
+});
+
+await check("a push tap lands on the thing it was about, in both of the two cases", async () => {
+  // Foreground: our builder runs, so the intent carries the deep link itself.
+  assert.match(serviceSource, /Intent intent = new Intent\(this, MainActivity\.class\)/, "the tap intent is explicit — it can never be answered by a browser or a chooser");
+  assert.match(serviceSource, /intent\.setData\(link\)/, "and carries the URL as intent data");
+  assert.match(serviceSource, /MainActivity\.APP_URL \+ url/, "a server path is glued onto the origin the WebView itself loads");
+  // Closed: FCM renders the notification and hands the tap over with the data
+  // payload in the intent EXTRAS, which no data-URI handler ever sees.
+  // The CALL, not the method's existence: a pin that matches the definition is
+  // satisfied by a handler nothing ever calls, which is exactly the shape this
+  // mutation test caught (removing the call from onCreate left the suite green).
+  assert.match(javaSource, /!handlePushExtrasIntent\(getIntent\(\)\)\)/,
+    "onCreate must route the launch intent through the push extras, or a tapped push while the app was closed still lands on the home feed");
+  assert.match(javaSource, /handlePushExtrasIntent\(intent\);/, "and onNewIntent must do the same for a tap on an already-open app");
+  assert.match(javaSource, /getStringExtra\("url"\)/, "by the same `url` key the server sends");
+  assert.match(javaSource, /host\.equals\("elsku\.com"\)/, "and only ever for our own host");
+});
+
+await check("decoration is bounded, and a picture that cannot be had costs only the picture", async () => {
+  // FCM gives a message handler a background thread, not unlimited time. Two
+  // radio fetches with no ceiling is how a notification arrives after the moment
+  // it was about has passed.
+  assert.match(serviceSource, /DECORATION_BUDGET_MS = 6000L/, "the whole decoration has a hard budget");
+  assert.match(serviceSource, /CONNECT_TIMEOUT_MS = 1500/, "so does the connect");
+  assert.match(serviceSource, /READ_TIMEOUT_MS = 2500/, "and the read");
+  assert.match(serviceSource, /MAX_IMAGE_BYTES = 6 \* 1024 \* 1024/, "and a payload bigger than a phone should decode is refused, not loaded");
+  assert.match(serviceSource, /catch \(Throwable t\) \{[\s\S]*?return null;[\s\S]*?\}\s*finally/, "every fetch failure returns nothing rather than throwing");
+  assert.ok(!/throw /.test(serviceSource.split("private static Bitmap fetchBitmap")[1] || ""), "the fetcher never throws into the message handler");
+  assert.match(serviceSource, /A push that arrives plain is a push that arrived/, "and the reason is written down where the next reader finds it");
+});
+
+await check("the tray's replacement key is the server's per-event tag, not the clock", async () => {
+  assert.match(serviceSource, /nm\.notify\(notifyTag\(tag\), notifyId\(tag\), builder\.build\(\)\)/, "both the tag and the id come from the event");
+  assert.match(serviceSource, /return tag\.hashCode\(\);/, "so a second alert about the same event replaces the first");
+  assert.ok(!/nm\.notify\(\(int\) \(System\.currentTimeMillis\(\) % 100000\), notification\)/.test(serviceSource),
+    "and the old id-only notify is gone: it made every alert new, and collided by accident");
 });
 
 console.log(

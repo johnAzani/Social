@@ -214,6 +214,18 @@ try {
   assert.equal(subRes.status, 200, `subscribe failed: ${JSON.stringify(subRes.data)}`);
   check("subscription stored", () => assert.equal(countSubscriptions(recipient.id), 1));
 
+  // 2½. The sender gets a face. A notification that arrives wearing the brand
+  //     logo cannot say who knocked without being read, which is the whole job
+  //     of a notification — so the avatar is stored here and asserted in the
+  //     decrypted bytes below, not in a unit test of a helper.
+  const senderAvatar = `/api/media/med_${crypto.randomBytes(9).toString("hex")}`;
+  {
+    const db = openTestDb();
+    db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(senderAvatar, sender.id);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+
   // 3. A real chat message from another account — this is the actual trigger.
   const conv = await api(
     "/api/conversations",
@@ -270,6 +282,14 @@ try {
   check("payload deep-links the tap into the conversation", () => {
     assert.equal(payload.url, `/?chat=${convId}`, `url was ${JSON.stringify(payload.url)}`);
   });
+  check("payload wears the sender's face, absolutely addressed", () => {
+    const icon = String(payload.icon || "");
+    assert.ok(icon.endsWith(senderAvatar), `icon was ${JSON.stringify(payload.icon)} — the tray must show WHO knocked, not our logo`);
+    assert.ok(icon.startsWith("https://"),
+      `and it must be absolute (${icon}): the service worker asks Chrome to fetch it, and FCM's own fetcher asks too, and neither knows our origin`);
+    assert.equal(payload.badge, "/icons/badge-96.png", "the monochrome status-bar badge stays the brand's, which is what a badge is for");
+    assert.ok(!payload.image, "and a chat push carries no big picture: a chat photo is a gated asset, so offering one would render as a hole");
+  });
 
   // 6½. Social pushes: deep link to the post, and a per-EVENT tag. A per-type
   //     tag (`elsku-act-like`) used to make consecutive likes replace each
@@ -277,6 +297,18 @@ try {
   //     activity poll alerts with — so one like rang twice.
   const post = await api("/api/posts", { method: "POST", body: { content: "Push suite post" } }, recipient.cookie);
   assert.equal(post.status, 201, `post create failed: ${JSON.stringify(post.data)}`);
+  // A photo on that post, so the like push has a picture to carry. Written
+  // straight into post_media: the shape is what the feed writes at compose time.
+  const postImage = `/api/media/med_${crypto.randomBytes(9).toString("hex")}`;
+  const postMediaId = `pm_${crypto.randomBytes(6).toString("hex")}`;
+  {
+    const db = openTestDb();
+    db.prepare(
+      "INSERT INTO post_media (id, post_id, position, media_url, mime, width, height, bg_color, lqip) VALUES (?,?,?,?,?,?,?,?,?)"
+    ).run(postMediaId, post.data.id, 0, postImage, "image/jpeg", 640, 480, "", "");
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
   const beforeLike = deliveries.length;
   const like = await api(
     `/api/posts/${post.data.id}/interact`,
@@ -290,6 +322,41 @@ try {
     assert.equal(likePayload.url, `/?post=${post.data.id}`, `url was ${JSON.stringify(likePayload.url)}`));
   check("like push tag is per event, not per type", () =>
     assert.match(likePayload.tag, /^elsku-act-ntf_/));
+  check("like push carries the post's own picture, and still the liker's face", () => {
+    const image = String(likePayload.image || "");
+    assert.ok(image.endsWith(postImage), `image was ${JSON.stringify(likePayload.image)} — the post's photo must ride along`);
+    assert.ok(image.startsWith("https://"), `absolute (${image}), because the phone fetches it with no session`);
+    assert.ok(String(likePayload.icon || "").endsWith(senderAvatar), "and the icon is the person who acted, not the post's author");
+  });
+
+  // 6¾. A video post: there is no server-side poster frame in this repo (no image
+  //     library, thumbnails are made on the phone at pick time), and handing
+  //     Chrome an MP4 URL as `image` decodes to nothing — a hole where the
+  //     picture should be. So a video push wears the face and says what it is,
+  //     and offers no picture it cannot deliver.
+  const videoPostId = `pst_${crypto.randomBytes(9).toString("hex")}`;
+  {
+    const db = openTestDb();
+    db.prepare(
+      "INSERT INTO posts (id, author_id, content, post_type, media_url, media_mime, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)"
+    ).run(videoPostId, recipient.id, "Push suite video", "video", `/api/media/med_${crypto.randomBytes(9).toString("hex")}`, "video/mp4", Date.now(), Date.now());
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  const beforeVideoLike = deliveries.length;
+  const videoLike = await api(
+    `/api/posts/${videoPostId}/interact`,
+    { method: "POST", body: { action: "like" } },
+    sender.cookie
+  );
+  assert.equal(videoLike.status, 200, `liking the video post failed: ${JSON.stringify(videoLike.data)}`);
+  assert.equal(deliveries.length, beforeVideoLike + 1, "a like on a video post pushes too");
+  const videoPayload = JSON.parse(await decryptAes128gcm(deliveries[deliveries.length - 1].body, subscriber));
+  check("a video post's push offers no picture it cannot deliver, but still wears the face", () => {
+    assert.ok(!videoPayload.image, `image was ${JSON.stringify(videoPayload.image)} — a video URL is not a picture, and a blurred placeholder would promise a preview and deliver fog`);
+    assert.ok(String(videoPayload.icon || "").endsWith(senderAvatar), "the sender's face is still there, which is the half that always works");
+    assert.equal(videoPayload.url, `/?post=${videoPostId}`, "and the tap still lands on the post");
+  });
 
   // 5. The server-side diagnostics must agree that an attempt happened.
   const status1 = await api("/api/push/status", {}, recipient.cookie);
@@ -329,6 +396,8 @@ try {
   // 7. Conversations/messages are cleaned here; the users themselves go in the
   //    finally block below, so an earlier failure still tidies up.
   const db = openTestDb();
+  db.prepare("DELETE FROM post_media WHERE id = ?").run(postMediaId);
+  db.prepare("DELETE FROM posts WHERE id = ?").run(videoPostId);
   db.prepare("DELETE FROM conversation_members WHERE conversation_id = ?").run(convId);
   db.prepare("DELETE FROM messages WHERE conversation_id = ?").run(convId);
   db.prepare("DELETE FROM conversations WHERE id = ?").run(convId);

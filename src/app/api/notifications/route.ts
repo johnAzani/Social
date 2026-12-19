@@ -14,7 +14,22 @@ export async function GET() {
   const notifications = await db.all(
     `SELECT n.id, n.user_id, n.actor_id, n.type, n.entity_id, n.message, n.is_read, n.created_at,
             COALESCE(n.request_status, '') as request_status,
-            u.username as actor_username, u.display_name as actor_name, u.avatar_url as actor_avatar
+            u.username as actor_username, u.display_name as actor_name, u.avatar_url as actor_avatar,
+            -- The picture that belongs with this bell row, so the phone alert the
+            -- client raises for it can wear the same face and the same photo the
+            -- server push does. Post-shaped rows only, images only: a video URL
+            -- is not a picture, and a chat or store asset is gated on purpose
+            -- (see push-visuals.ts). Correlated and bounded by the existing
+            -- idx_post_media_post index; 50 rows, one index seek each.
+            CASE WHEN n.type IN ('like','repost','comment','post_flagged','comeback_follow','comeback_trending')
+                 THEN COALESCE(
+                   (SELECT pm.media_url FROM post_media pm
+                     WHERE pm.post_id = n.entity_id AND pm.mime LIKE 'image/%'
+                     ORDER BY pm.position ASC LIMIT 1),
+                   (SELECT CASE WHEN p.media_mime LIKE 'image/%' THEN p.media_url ELSE NULL END
+                      FROM posts p WHERE p.id = n.entity_id)
+                 )
+                 ELSE NULL END as entity_image
      FROM notifications n
      LEFT JOIN users u ON u.id = n.actor_id
      WHERE n.user_id = ? AND n.type != 'message'

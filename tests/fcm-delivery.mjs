@@ -191,6 +191,17 @@ try {
 
   const recipient = recipientProbe;
   const sender = makeUser("sndr2");
+  // The sender gets a face BEFORE anything is sent, so the pushes below have an
+  // avatar to carry. FCM fetches that URL from Google's own servers with no
+  // session and no idea of our origin, so it has to be absolute — which is the
+  // reason this is asserted on the wire rather than in a helper's unit test.
+  const senderAvatar = `/api/media/med_${crypto.randomBytes(9).toString("hex")}`;
+  {
+    const db = openTestDb();
+    db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(senderAvatar, sender.id);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
 
   // 1. Store an APK registration token for the recipient.
   const deviceToken = `devTOKEN_${crypto.randomBytes(8).toString("hex")}`;
@@ -245,6 +256,53 @@ try {
     assert.equal(payload.data.url, `/?chat=${convId}`));
   check("android tray tag is the per-message tag", () =>
     assert.match(String(payload.android.notification.tag || ""), new RegExp(`^elsku-chat-${convId}-`)));
+  // WHERE the face rides, and why not where a first guess would put it:
+  // FCM's `notification.icon` / `android.notification.icon` are the name of a
+  // DRAWABLE RESOURCE inside the APK, not a URL — a URL there resolves to
+  // nothing and the tray falls back to the app icon. So the sender's face
+  // travels in `data.icon` (absolute, because Google's fetcher and our own
+  // service both ask for it with no session and no idea of our origin) and the
+  // APK's notification builder is what wears it as the large icon. That is
+  // pinned in tests/apk-bridge.mjs, against the Java that reads it.
+  check("data carries the sender's face, absolutely addressed, and never in the drawable-name fields", () => {
+    const icon = String(payload.data.icon || "");
+    assert.ok(icon.endsWith(senderAvatar), `data.icon was ${JSON.stringify(payload.data.icon)} — the tray must say WHO knocked`);
+    assert.ok(icon.startsWith("https://"), `and it must be absolute (${icon}): Google's fetcher and the phone's own renderer have no session and no origin of ours`);
+    assert.ok(!payload.notification.icon && !payload.android.notification.icon,
+      "notification.icon must stay empty: FCM resolves it as a drawable RESOURCE NAME, so a URL there silently renders nothing");
+    assert.ok(!payload.notification.image, "a chat push carries no big picture: chat photos are gated assets, so a URL we cannot honour is worse than none");
+  });
+
+  // 4½. A photo post liked by this sender: the Android tray gets the post's own
+  //     picture in BOTH places FCM reads it from (`notification.image` for iOS/
+  //     web, `android.notification.image` for the Android tray).
+  const photoPost = await api("/api/posts", { method: "POST", body: { content: "FCM suite photo post" } }, recipient.cookie);
+  assert.equal(photoPost.status, 201, `photo post failed: ${JSON.stringify(photoPost.data)}`);
+  const postImage = `/api/media/med_${crypto.randomBytes(9).toString("hex")}`;
+  const postMediaId = `pm_${crypto.randomBytes(6).toString("hex")}`;
+  {
+    const db = openTestDb();
+    db.prepare(
+      "INSERT INTO post_media (id, post_id, position, media_url, mime, width, height, bg_color, lqip) VALUES (?,?,?,?,?,?,?,?,?)"
+    ).run(postMediaId, photoPost.data.id, 0, postImage, "image/jpeg", 640, 480, "", "");
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.close();
+  }
+  const like = await api(
+    `/api/posts/${photoPost.data.id}/interact`,
+    { method: "POST", body: { action: "like" } },
+    sender.cookie
+  );
+  assert.equal(like.status, 200, `like failed: ${JSON.stringify(like.data)}`);
+  assert.equal(calls.sends.length, 2, `expected a second FCM send for the like, got ${calls.sends.length}`);
+  const likePayload = JSON.parse(calls.sends[1].body).message;
+  check("a like on a photo post puts the post's picture in the android tray", () => {
+    for (const place of [likePayload.notification.image, likePayload.android.notification.image]) {
+      assert.ok(String(place || "").endsWith(postImage), `image was ${JSON.stringify(place)} — expected ${postImage}`);
+      assert.ok(String(place).startsWith("https://"), `and absolute (${place}): Google's fetcher has no session and no origin of ours`);
+    }
+    assert.equal(likePayload.data.url, `/?post=${photoPost.data.id}`, "the tap still lands on the post");
+  });
 
   // 5. Server-side diagnostics must record a successful attempt.
   const status1 = await api("/api/push/status", {}, recipient.cookie);
@@ -272,6 +330,7 @@ try {
   });
 
   const db = openTestDb();
+  db.prepare("DELETE FROM post_media WHERE id = ?").run(postMediaId);
   db.prepare("DELETE FROM conversation_members WHERE conversation_id = ?").run(convId);
   db.prepare("DELETE FROM messages WHERE conversation_id = ?").run(convId);
   db.prepare("DELETE FROM conversations WHERE id = ?").run(convId);

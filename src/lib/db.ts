@@ -573,6 +573,23 @@ const SCHEMA_STATEMENTS = [
     platform TEXT NOT NULL DEFAULT 'android',
     created_at INTEGER NOT NULL
   )`,
+  // Browser Web Push subscriptions. This table used to be created lazily, inside
+  // /api/push/subscribe, which meant it did not EXIST until somebody subscribed
+  // — and every other reader of it was one fresh database away from "no such
+  // table": `sendWebPush` swallowed the error and silently delivered nothing,
+  // `getPushSelfDiagnostics` had nothing to diagnose, and the re-engagement
+  // candidate query (which asks "can this person even be reached?") would have
+  // failed outright on a new deploy. A table any two modules read belongs in the
+  // schema, not in whichever route happened to write it first.
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id)",
   `CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_community ON posts(community_id, created_at DESC)`,

@@ -2473,7 +2473,13 @@ function ElskuAppInner() {
             actor ? `Elsku · ${actor}` : "Elsku Activity",
             `${social.length} new notifications · ${newest.message}`,
             `elsku-act-${newest.id}`,
-            { senderAvatar: newest.actor_avatar || undefined, url: deepLinkForNotify(newest) }
+            {
+              senderAvatar: newest.actor_avatar || undefined,
+              // The bell row carries its own picture now, so the alert this poll
+              // raises wears the same photo the server push would have.
+              image: newest.entity_image || undefined,
+              url: deepLinkForNotify(newest),
+            }
           );
         } else {
           // Oldest first so the tray reads in the order things happened, and
@@ -2483,6 +2489,7 @@ function ElskuAppInner() {
             const actor = n.actor_name || n.actor_username || "";
             sendPhoneNotification(actor ? `Elsku · ${actor}` : "Elsku Activity", n.message, `elsku-act-${n.id}`, {
               senderAvatar: n.actor_avatar || undefined,
+              image: n.entity_image || undefined,
               url: deepLinkForNotify(n),
             });
           }
