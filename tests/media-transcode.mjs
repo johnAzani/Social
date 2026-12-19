@@ -117,6 +117,23 @@ await check("no silent loss: the original is kept before it is overwritten", asy
   assert.match(src, /refusing to overwrite the original/, "and a refused backup leaves the clip alone");
 });
 
+await check("the R2 calls are remote, and ffmpeg is really there", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  const r2calls = src.match(/wrangler r2 object (get|put)[^\n]*/g) || [];
+  assert.ok(r2calls.length >= 3, "get, backup-put and overwrite-put are all in the script");
+  for (const call of r2calls) {
+    assert.match(call, /--remote/, `wrangler defaults to an empty LOCAL bucket: ${call.slice(0, 60)} must say --remote`);
+  }
+  assert.match(src, /apt-get install -y ffmpeg|command -v ffmpeg/, "the runner image proved it has no ffmpeg; install it and say so");
+  assert.match(src, /ffmpeg -version/, "and prove the binary answers before a clip is blamed on it");
+});
+
+await check("the bytes that arrive are described before they are converted", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  assert.match(src, /od -An -tx1|xxd/, "the magic bytes are annotated, so a page served in a video's place is never mistaken for a video");
+  assert.match(src, /codec_tag_string/, "and ffprobe names the FourCC tag, not just the codec family");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} media-transcode checks passed\nMEDIA TRANSCODE BROKEN`
