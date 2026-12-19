@@ -4137,3 +4137,34 @@ double-speaking and now guards it). Battery 66/66: 51 live against a seeded
 production next start, 15 free. tsc clean. New src/lib/app-shell.ts.
 docs/DEVICE-KNOWLEDGE.md §18. The merge also lifts the diagnostics inbox, so
 anything the phones have sent since 04:14Z lands where I can read it.
+## r221 — the stage was fighting the person's own tap
+
+The courier lift after r220 brought two confessions that had nothing to do with
+paint. CPH2217 on build f43c249: `tap: play with sound`, `waiting`,
+`tap: pause`, then `play() REFUSED AbortError: interrupted by a call to
+pause()` — ending paused at currentTime 0, frames total=0. SM-N960U1 on
+03971ba: twenty-five events of in-view autoplay → playing → left-view paused →
+autoplay again, ending in the same AbortError at opacity "0".
+
+A person taps a black rectangle, the tap toggles play, the next toggles pause,
+the third is aborted by our own pause, and the stage ends where it started. The
+view manager runs the same fight automatically, and restarts a hand-started
+clip MUTED — undoing the person's choice behind their back. And the AbortError
+we reported as `autoplay-refused` was ours, not the phone's: the instrument was
+blaming the device for the app.
+
+Cures, all pinned: a tap means play until playback has actually been proved, so
+a black rectangle can never be toggled into silence; play and pause are
+serialized behind one intent and our own interruption retries once instead of
+stranding the person at zero; autoplay refused twice backs off and the stage
+says "tap the picture to play" in words rather than spending the radio a third
+time; once the person takes control the automatic manager steps out — it does
+not pause their clip and never restarts it silent. The presenter now judges
+pixels only while a clip is actually running, because both confessions measured
+`paint: "black"` on a paused element at zero, which measures nothing at all.
+And a refusal caused by our own pause is bookkeeping, not an accusation, so it
+no longer crowds the six-an-hour inbox.
+
+tests: video-instant 34 (five new pins), video-autopsy 13. Battery 66/66: 51
+live against a seeded production next start, 15 free. tsc clean.
+docs/DEVICE-KNOWLEDGE.md §19. The merge lifts the inbox again.

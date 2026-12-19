@@ -972,6 +972,201 @@ await check("the person can hand the picture back to their phone's player", asyn
   });
 });
 
+// ── The tap is a promise ────────────────────────────────────────────────────
+// Build f43c249, CPH2217, ElskuApp/1.5.0, measured itself:
+//   events: tap: play with sound, waiting, loadedmetadata rs=1, tap: pause,
+//           tap play REFUSED AbortError: interrupted by a call to pause()
+//   readyState 1, currentTime 0, paused true, frames total=0
+// Three taps from a person watching a black rectangle, each one toggling
+// play/pause, the last aborted by our own pause — and the stage ending where it
+// began. The view manager adds its own fight: "left view: paused" then
+// "in view: muted autoplay attempt", so a clip the person started by hand, with
+// sound, is paused behind their back and restarted silent.
+const withIO = async (fn) => {
+  const orig = dom.window.IntersectionObserver;
+  let cb = null;
+  class StubIO {
+    constructor(callback) {
+      cb = callback;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  dom.window.IntersectionObserver = StubIO;
+  const fire = (isIntersecting, ratio = isIntersecting ? 1 : 0) =>
+    dom.act(async () => {
+      cb([{ isIntersecting, intersectionRatio: ratio }]);
+    });
+  try {
+    await fn({ fire });
+  } finally {
+    if (orig) dom.window.IntersectionObserver = orig;
+    else delete dom.window.IntersectionObserver;
+  }
+};
+
+await check("a tap on a stage that has not proved playback asks for play, never pause", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origPause = dom.window.HTMLMediaElement.prototype.pause;
+  let plays = 0;
+  let pauses = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays += 1;
+    return new Promise(() => {}); // in flight, the way a starving radio leaves it
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function () {
+    pauses += 1;
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, { url: "/api/media/tap-fight", mime: "video/mp4", width: 1280, height: 720 })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.tap(stage);
+    await dom.tap(stage);
+    await dom.tap(stage);
+    assert.equal(pauses, 0, "a person tapping a black rectangle is asking for the picture, not for silence");
+    assert.ok(plays >= 1, "and every one of those taps keeps asking for play");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    dom.window.HTMLMediaElement.prototype.pause = origPause;
+  }
+});
+
+await check("a clip the person started by hand is not paused when it scrolls out of view", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origPause = dom.window.HTMLMediaElement.prototype.pause;
+  let pauses = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    Object.defineProperty(this, "paused", { configurable: true, value: false });
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function () {
+    pauses += 1;
+  };
+  try {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/hand-started", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      await dom.tap(view.container.querySelector("[data-post-media]"));
+      await fire(false); // scrolled out of view
+      assert.equal(pauses, 0, "the person's own play is theirs: the view manager only manages what it started");
+      await view.unmount();
+    });
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    dom.window.HTMLMediaElement.prototype.pause = origPause;
+  }
+});
+
+await check("autoplay that is refused twice stops asking and says so on the stage", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  let plays = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays += 1;
+    return Promise.reject(Object.assign(new Error("play() not allowed"), { name: "NotAllowedError" }));
+  };
+  try {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/backoff", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      await fire(true, 1);
+      await fire(false);
+      await fire(true, 1);
+      await fire(false);
+      await fire(true, 1);
+      const before = plays;
+      await fire(false);
+      await fire(true, 1);
+      assert.equal(plays, before, "a radio is not spent asking a WebView that has already said no twice");
+      const ask = view.container.querySelector("[data-media-tap-to-play]");
+      assert.ok(ask, "and the stage says, in words, that a tap is what it needs now");
+      await view.unmount();
+    });
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+await check("our own pause is not blamed on the WebView", async () => {
+  const posts = [];
+  dom.stubFetch(async (url, init) => {
+    if (String(init && init.method) === "POST") posts.push(String(url));
+    return { ok: true, status: 200, body: { ok: true } };
+  });
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.reject(
+      Object.assign(new Error("The play() request was interrupted by a call to pause()"), { name: "AbortError" })
+    );
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, { url: "/api/media/own-pause", mime: "video/mp4", width: 1280, height: 720 })
+    );
+    await dom.tap(view.container.querySelector("[data-post-media]"));
+    await dom.act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    assert.equal(
+      posts.filter((u) => u.includes("/api/diagnostics/video-report")).length,
+      0,
+      "an interruption we caused is our own bookkeeping, not an accusation against the phone"
+    );
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+await check("the presenter judges pixels only while there is something to judge", async () => {
+  const origCtx = installPaintCanvas(dom.window, 0);
+  try {
+    await withShellUa(async () => {
+      dom.window.localStorage.clear();
+      const view = await dom.mount(
+        React.createElement(PostMedia, {
+          url: "/api/media/judge-when-playing",
+          mime: "video/mp4",
+          width: 1280,
+          height: 720,
+          codec: "avc1",
+          paintProbeMs: 20,
+          frameGraceMs: 20,
+        })
+      );
+      const v = await readyVideo(view);
+      Object.defineProperty(v, "currentTime", { configurable: true, value: 0 });
+      await dom.act(async () => {
+        await new Promise((r) => setTimeout(r, 70));
+      });
+      assert.ok(
+        view.container.querySelector("[data-media-canvas]"),
+        "a paused element at zero has no frame to judge: calling that night is measuring nothing"
+      );
+      assert.ok(!view.container.querySelector("[data-media-blind]"), "and it is not an accusation either");
+      Object.defineProperty(v, "paused", { configurable: true, value: false });
+      Object.defineProperty(v, "currentTime", { configurable: true, value: 6.5 });
+      await dom.act(async () => {
+        v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 90));
+      });
+      assert.ok(
+        !view.container.querySelector("[data-media-canvas]"),
+        "playing, with time advancing and the pixels still night: now the canvas steps down"
+      );
+      assert.ok(view.container.querySelector("[data-media-blind]"), "and the person is told, with doors out");
+      await view.unmount();
+    });
+  } finally {
+    dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
+  }
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

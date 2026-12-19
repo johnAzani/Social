@@ -545,6 +545,75 @@ export function PostMedia({
     canvasModeRef.current = canvasMode;
   }, [canvasMode]);
 
+  // ── The tap is a promise ─────────────────────────────────────────────────
+  // Build f43c249 on a CPH2217 measured itself: `tap: play with sound`,
+  // `waiting`, `tap: pause`, then `play REFUSED AbortError: interrupted by a
+  // call to pause()` — three taps from a person watching a black rectangle,
+  // each one toggling, the last aborted by our own pause, and the stage ending
+  // paused at currentTime 0 with frames total=0. So: a tap means "play" until
+  // playback has actually been proved; an interruption we caused is our own
+  // bookkeeping rather than an accusation against the phone; autoplay that is
+  // refused twice stops spending the radio and asks for a finger instead; and
+  // once the person takes control the automatic manager steps out entirely —
+  // it never pauses their clip and never restarts it silent behind their back.
+  const manualRef = React.useRef(false);
+  const provedPlayRef = React.useRef(false);
+  const intentRef = React.useRef<"play" | "pause" | "">("");
+  const autoplayRefusalsRef = React.useRef(0);
+  const needsTapRef = React.useRef(false);
+  const [needsTap, setNeedsTap] = useState(false);
+  const askPlay = React.useCallback(
+    (withSound: boolean, who: "tap" | "view") => {
+      const v = videoRef.current;
+      if (!v) return;
+      intentRef.current = "play";
+      v.muted = !withSound;
+      const retry = (el: HTMLVideoElement) => {
+        const q = el.play() as unknown as Promise<void> | undefined;
+        if (q && typeof q.catch === "function") {
+          q.catch(() => {
+            /* one retry is a promise; two is a fight with the person's own phone */
+          });
+        }
+      };
+      const p = v.play() as unknown as Promise<void> | undefined;
+      if (!p || typeof p.catch !== "function") return;
+      p.catch((err: unknown) => {
+        const e = err as { name?: string; message?: string };
+        const name = e?.name || "unknown";
+        const message = e?.message || "";
+        if (name === "AbortError" || /interrupted by a call to pause/i.test(message)) {
+          // Our own pause landed inside our own play. Not the phone's refusal,
+          // so it is not reported as one — and the intent still stands.
+          autopsyNote(url, `${who}: play interrupted by our own pause, asking again`);
+          if (intentRef.current !== "play") return;
+          setTimeout(() => {
+            const el = videoRef.current;
+            if (!el || !el.paused || intentRef.current !== "play") return;
+            retry(el);
+          }, 120);
+          return;
+        }
+        autopsyNote(url, `${who} play REFUSED ${name}: ${message}`);
+        if (who === "view") {
+          autoplayRefusalsRef.current += 1;
+          if (autoplayRefusalsRef.current >= 2 && !needsTapRef.current) {
+            needsTapRef.current = true;
+            setNeedsTap(true);
+            autopsyNote(url, "autoplay backed off: the stage asks for a tap now");
+          }
+        }
+        void maybeAutopsy(who === "tap" ? "tapped-no-play" : "autoplay-refused", {
+          url,
+          dataSaver,
+          stage: stageRef.current,
+          refusal: `play() REFUSED ${name}: ${message}`,
+        });
+      });
+    },
+    [url, dataSaver]
+  );
+
   // ── The shell presenter ──────────────────────────────────────────────────
   // Two phones, both wearing ElskuApp/1.5.0, measured the same thing in their
   // own words: the video element visible (opacity 1), ready (readyState 4),
@@ -580,6 +649,11 @@ export function PostMedia({
     const probe = () => {
       const v = videoRef.current;
       if (!v) return;
+      // A paused element that has not started has no frame to judge: a canvas
+      // read-back of "black" there measures nothing at all, and both device
+      // confessions were taken in exactly that state (currentTime 0, frames
+      // total=0). Judge only a clip that is actually running.
+      if (v.paused || v.readyState < 2) return;
       const paint = probePaint(v);
       setPaintVerdict(paint);
       if (paint === "black") {
@@ -625,24 +699,23 @@ export function PostMedia({
         for (const en of entries) {
           if (en.isIntersecting && en.intersectionRatio >= 0.6) {
             if (!v.paused) continue;
-            v.muted = true;
-            autopsyNote(url, "in view: muted autoplay attempt");
-            const p = v.play() as unknown as Promise<void> | undefined;
-            if (p && typeof p.catch === "function") {
-              p.catch((err: unknown) => {
-                const e = err as { name?: string; message?: string };
-                const name = e?.name || "unknown";
-                autopsyNote(url, `autoplay REFUSED ${name}: ${e?.message || ""}`);
-                void maybeAutopsy("autoplay-refused", {
-                  url,
-                  dataSaver,
-                  stage: el,
-                  refusal: `autoplay REFUSED ${name}: ${e?.message || ""}`,
-                });
-              });
-            }
+            // Backed off: this WebView has already refused twice, and asking a
+            // third time spends the radio for nothing. The stage says so and
+            // waits for a finger.
+            if (needsTapRef.current) continue;
+            autopsyNote(url, manualRef.current ? "in view: resuming the person's own clip" : "in view: muted autoplay attempt");
+            askPlay(manualRef.current, "view");
           } else if (!en.isIntersecting && !v.paused) {
+            // A clip the person started is theirs: the manager that started the
+            // autoplay may stop the autoplay, and nothing else. Pausing behind
+            // their back — and restarting it silent — is what the two phones
+            // measured, over and over, in a loop neither of them could win.
+            if (manualRef.current) {
+              autopsyNote(url, "left view: the person's own playback stays");
+              continue;
+            }
             autopsyNote(url, "left view: paused");
+            intentRef.current = "pause";
             v.pause();
           }
         }
@@ -697,35 +770,27 @@ export function PostMedia({
   const onTapVideo = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) {
-      v.muted = false;
-      setMuted(false);
-      autopsyNote(url, "tap: play with sound");
-      const p = v.play() as unknown as Promise<void> | undefined;
-      if (p && typeof p.catch === "function") {
-        p.catch((err: unknown) => {
-          const e = err as { name?: string; message?: string };
-          const name = e?.name || "unknown";
-          autopsyNote(url, `tap play REFUSED ${name}: ${e?.message || ""}`);
-          void maybeAutopsy("tapped-no-play", {
-            url,
-            dataSaver,
-            stage: stageRef.current,
-            refusal: `play() REFUSED ${name}: ${e?.message || ""}`,
-          });
-        });
-      }
-      // The backstop: even a play() that "succeeds" but never fires playing
-      // is the old silence, and it still reports.
-      setTimeout(() => {
-        if (!playingRef.current) {
-          void maybeAutopsy("tapped-no-play", { url, dataSaver, stage: stageRef.current });
-        }
-      }, playWindowMs);
-    } else {
+    // Pause only a playback that was actually seen. Three taps on a black
+    // rectangle are three requests for the picture, and answering the second
+    // one with pause() is how a person ends up at currentTime 0 with an
+    // AbortError in the ledger and nothing on the glass.
+    if (provedPlayRef.current && !v.paused) {
       autopsyNote(url, "tap: pause");
+      intentRef.current = "pause";
       v.pause();
+      return;
     }
+    manualRef.current = true;
+    setMuted(false);
+    autopsyNote(url, "tap: play with sound");
+    askPlay(true, "tap");
+    // The backstop: even a play() that "succeeds" but never fires playing
+    // is the old silence, and it still reports.
+    setTimeout(() => {
+      if (!playingRef.current) {
+        void maybeAutopsy("tapped-no-play", { url, dataSaver, stage: stageRef.current });
+      }
+    }, playWindowMs);
   };
   const videoProps: VideoStageProps = {
     src: url,
@@ -784,6 +849,13 @@ export function PostMedia({
     onPlaying: (e) => {
       proveLoaded();
       playingRef.current = true;
+      // Playback has now been seen: from here a tap may pause it. Before this
+      // point a tap can only mean "give me the picture".
+      provedPlayRef.current = true;
+      if (needsTapRef.current) {
+        needsTapRef.current = false;
+        setNeedsTap(false);
+      }
       autopsyNote(url, "playing");
       // "I hear the video playing but the black is covering it." Audio runs,
       // the element says playing, and a black sheet sits over the picture.
@@ -1016,6 +1088,14 @@ export function PostMedia({
           >
             {muted ? "🔇" : "🔊"}
           </button>
+        )}
+        {isVideo && needsTap && !blind && !videoFailed && (
+          <div
+            data-media-tap-to-play
+            className="absolute inset-x-2 bottom-12 z-10 flex items-center justify-center rounded-full bg-zinc-950/85 px-3 py-1.5 text-center text-[11px] font-semibold text-zinc-100"
+          >
+            This phone refused to start it by itself — tap the picture to play
+          </div>
         )}
         {isVideo && blind && (
           // Sound without picture is not a spinner's job: the stage says what
