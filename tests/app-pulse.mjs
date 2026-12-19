@@ -290,6 +290,13 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /since=\$since_ms/, "asking only for what arrived since the last lift, so the diary never repeats itself");
   assert.match(src, /collections\.Counter\(e\["kind"\] for e in ev\)/, "and digesting by kind — counts first, then the loud ones");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
+  // A push-triggered lift starts the instant the merge lands — BEFORE the new
+  // build is serving. The first run of this job fetched a 404 HTML page from a
+  // deployment that did not have the route yet, so the door must be asked more
+  // than once, and a refusal that survives every attempt must still be loud.
+  assert.match(src, /while \[ "\$attempt" -lt 3 \]/, "the pulse door is asked three times, with a wait between: a deploy race must not look like a dead probe");
+  assert.match(src, /sleep 45/, "and the wait is long enough for a build to finish serving");
+  assert.match(src, /refused after 3 attempts/, "a refusal that survives all three says so, with the codes and a per-host probe — never a silent zero");
 });
 
 console.log(
