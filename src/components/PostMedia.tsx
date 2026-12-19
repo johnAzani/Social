@@ -19,7 +19,15 @@
 import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
-import { autopsyNote, maybeAutopsy, probePaint } from "@/lib/video-autopsy";
+import { autopsyNote, maybeAutopsy, probePaint, sniffCodec } from "@/lib/video-autopsy";
+
+/**
+ * Codecs whose hardware paint path cannot be trusted in WebViews: they decode
+ * for the canvas and for the ears, and composite as a black sheet. H.264 is
+ * the codec every paint path trusts; these are presented through a canvas
+ * until the server-side conversion retires them.
+ */
+const UNTRUSTED_PAINT_CODECS = ["hvc1", "hev1", "av01", "vp09"];
 
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
@@ -265,6 +273,7 @@ export function PostMedia({
   stallMs = VIDEO_STALL_MS,
   playWindowMs = 15000,
   frameGraceMs = 5000,
+  codec = "",
 }: {
   url: string;
   mime: string;
@@ -336,6 +345,12 @@ export function PostMedia({
    * it.
    */
   frameGraceMs?: number;
+  /**
+   * The video codec FourCC, when the ledger knows it (media_assets.codec).
+   * Empty means "sniff once per session": the stage reads both ends of the
+   * file itself and caches the answer, because the radio is not a perfume.
+   */
+  codec?: string;
 }) {
   const [loaded, setLoaded] = useState(false);
   // A thumbnail that cannot decode must step down quietly, not sit there
@@ -386,6 +401,83 @@ export function PostMedia({
     }, stallMs);
     return () => clearTimeout(t);
   }, [isVideo, loaded, videoFailed, stallMs, url, dataSaver]);
+
+  // The canvas painter: when the clip's format is one whose hardware paint
+  // path refuses (HEVC and friends — sound yes, picture no, five rounds
+  // running), the stage presents the decoder's frames through a canvas, the
+  // one surface that composites honestly everywhere. The video element keeps
+  // decoding, heard but not seen; the canvas wears the picture.
+  const [canvasMode, setCanvasMode] = useState(false);
+  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  React.useEffect(() => {
+    if (!isVideo) return;
+    if (UNTRUSTED_PAINT_CODECS.includes(codec)) {
+      setCanvasMode(true);
+      return;
+    }
+    if (codec) return; // the ledger names a trusted codec: native layer stands
+    let live = true;
+    let cached = "";
+    try {
+      cached = sessionStorage.getItem(`elsku.codec:${url}`) || "";
+    } catch {
+      /* a session store that refuses is a session store that misses the cache */
+    }
+    if (cached) {
+      if (UNTRUSTED_PAINT_CODECS.includes(cached)) setCanvasMode(true);
+      return;
+    }
+    void sniffCodec(url).then((c) => {
+      try {
+        sessionStorage.setItem(`elsku.codec:${url}`, c);
+      } catch {
+        /* the cache is a kindness, not a promise */
+      }
+      if (live && UNTRUSTED_PAINT_CODECS.includes(c)) setCanvasMode(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [isVideo, codec, url]);
+  React.useEffect(() => {
+    if (!canvasMode) return;
+    let stop = false;
+    let handle = 0;
+    const draw = () => {
+      if (stop) return;
+      const v = videoRef.current;
+      const c = canvasRef.current;
+      if (v && c && v.videoWidth) {
+        if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
+          c.width = v.videoWidth;
+          c.height = v.videoHeight;
+        }
+        const ctx = c.getContext("2d");
+        if (ctx) ctx.drawImage(v, 0, 0, c.width, c.height);
+      }
+      const rvfc = (
+        v as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }) | null
+      )?.requestVideoFrameCallback;
+      if (v && typeof rvfc === "function") {
+        handle = rvfc.call(v, draw) as unknown as number;
+      } else if (typeof requestAnimationFrame === "function") {
+        handle = requestAnimationFrame(draw);
+      }
+    };
+    draw();
+    return () => {
+      stop = true;
+      const v = videoRef.current;
+      try {
+        (
+          v as (HTMLVideoElement & { cancelVideoFrameCallback?: (h: number) => void }) | null
+        )?.cancelVideoFrameCallback?.(handle);
+      } catch {
+        /* the loop is already stopped; the handle is a formality */
+      }
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
+    };
+  }, [canvasMode]);
 
   // The feed plays like the big apps: a video that enters the view starts
   // muted, by itself, no tap asked — muted playback needs no permission
@@ -589,7 +681,9 @@ export function PostMedia({
       autopsyNote(url, "error");
       void maybeAutopsy("error", { url, dataSaver, stage: stageRef.current });
     },
-    className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${loaded ? "" : "opacity-0"}`,
+    className: `absolute inset-0 w-full h-full ${fitClass} bg-black ${
+      loaded && !canvasMode ? "" : "opacity-0"
+    }`,
   };
 
   return (
@@ -702,6 +796,14 @@ export function PostMedia({
           videoFrame(videoProps)
         ) : videoFailed ? null : (
           <video key={retryKey} {...videoProps} />
+        )}
+        {isVideo && canvasMode && !videoFailed && (
+          <canvas
+            ref={canvasRef}
+            data-media-canvas
+            aria-label={alt || "Video"}
+            className={`absolute inset-0 h-full w-full ${fitClass}`}
+          />
         )}
         {isVideo && !videoFailed && (
           // The speaker: a muted feed is every big feed's default, but silence

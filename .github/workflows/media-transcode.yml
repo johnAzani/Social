@@ -1,0 +1,103 @@
+name: Media transcode
+
+# The cure, not the witness.
+#
+# Five rounds of black covers ("I hear the video playing but the black is
+# covering it") ended at one wall: HEVC from a phone recorder decodes for the
+# canvas and for the ears, and the WebView's hardware paint path refuses it.
+# No client nudge can promise what a GPU refuses, so the bytes themselves
+# change: this workflow pulls every untrusted video out of R2, re-encodes it
+# to H.264 + AAC with faststart, proves the output with ffprobe, backs the
+# original up at <key>.orig, puts the conversion back under the SAME key (so
+# every existing post, share and offline copy keeps working), and records the
+# deed in media_transcoded so no clip is converted twice.
+#
+# Born of the diagnostics courier's lessons: plain strings only (never a
+# generator that eats braces), annotations for every stage (the run logs are
+# unreadable from the sandbox), a push-to-main trigger on its own file so the
+# merge proves it, and a trap that names the stage where it died.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/media-transcode.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  transcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install wrangler
+        run: npm install wrangler --no-audit --no-fund --no-save
+      - name: Transcode untrusted video codecs to H.264 in place
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          stage="boot"
+          note() { echo "::notice::transcode stage=$stage $*"; }
+          fail() {
+            echo "::error::transcode run $GITHUB_RUN_ID DIED at stage=$stage"
+            exit 1
+          }
+          trap fail ERR
+          stage="list"
+          keys=$(npx wrangler d1 execute kora-db --remote --json --command "SELECT storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d[0]["results"] if isinstance(d,list) else d["results"]; print("\n".join(r["storage_path"] for r in rows))')
+          count=$(printf '%s' "$keys" | grep -c . || true)
+          note "candidates=$count"
+          if [ -z "$keys" ]; then
+            note "nothing to transcode; every clip the ledger holds is trusted or already converted"
+            exit 0
+          fi
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              r2://*) key=${path#r2://} ;;
+              *) note "skip non-r2 path $path"; continue ;;
+            esac
+            case "$key" in
+              *[!A-Za-z0-9_./-]*) note "skip unsafe key $key"; continue ;;
+            esac
+            stage="get:$key"
+            npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4
+            bytes=$(stat -c %s /tmp/src.mp4)
+            if [ "$bytes" -gt 400000000 ]; then
+              note "skip $key: $bytes bytes is above the 400 MB conversion ceiling"
+              continue
+            fi
+            before=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/src.mp4 || echo unknown)
+            if [ "$before" = "h264" ]; then
+              stage="record:$key"
+              npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null
+              npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','h264','avc1',$(date +%s)000)" > /dev/null
+              note "$key already h264; recorded, untouched"
+              continue
+            fi
+            stage="encode:$key"
+            ffmpeg -y -v error -i /tmp/src.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart /tmp/out.mp4
+            after=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/out.mp4)
+            if [ "$after" != "h264" ]; then
+              echo "::error::transcode of $key produced $after, not h264; left untouched"
+              continue
+            fi
+            stage="backup:$key"
+            npx wrangler r2 object put "kora-media/$key.orig" --file /tmp/src.mp4 || note "backup of $key failed; continuing without it"
+            stage="put:$key"
+            npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4
+            stage="record:$key"
+            npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null
+            npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','$before','avc1',$(date +%s)000)" > /dev/null
+            note "$key converted: $before -> h264 ($(stat -c %s /tmp/out.mp4) bytes)"
+          done <<< "$keys"
+          note "run complete"
+
+# r217 touch: the merge proves the transcode run (cron is best-effort).

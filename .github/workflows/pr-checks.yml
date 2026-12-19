@@ -221,6 +221,8 @@ jobs:
       # Zero taps, zero screenshots, forever.
       - name: Video autopsy suite
         run: npm run test:video-autopsy
+      - name: Media transcode pipeline pins
+        run: npm run test:media-transcode
 
       # The report that ended four rounds of browser-side theory: "I am trying
       # from the Android apk." A WebView shell ferries file picks through

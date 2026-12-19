@@ -1242,6 +1242,21 @@ async function initSchema(db: DbClient) {
       payload TEXT NOT NULL,
       created_at INTEGER NOT NULL
     )`,
+    // ── The cure, not the witness ─────────────────────────────────────────
+    // Five rounds of black covers ended at one wall: HEVC from a phone
+    // recorder decodes for the canvas and the ears, and the WebView's
+    // hardware paint path refuses it. The codec is named at upload so the
+    // ledger knows what it holds, and a scheduled workflow converts every
+    // untrusted clip to H.264 in place.
+    "ALTER TABLE media_assets ADD COLUMN codec TEXT NOT NULL DEFAULT ''",
+    // The deed record: no clip is converted twice, and the original's codec
+    // is never forgotten (the backup lives at <key>.orig in the bucket).
+    `CREATE TABLE IF NOT EXISTS media_transcoded (
+      key TEXT PRIMARY KEY,
+      codec_before TEXT NOT NULL DEFAULT '',
+      codec_after TEXT NOT NULL DEFAULT '',
+      at INTEGER NOT NULL DEFAULT 0
+    )`,
     // ── Moderation by quarantine, not by deletion ───────────────────────────
     // A moderator flags a post instead of removing it: the post leaves every
     // audience surface at once but stays visible to its author on their own

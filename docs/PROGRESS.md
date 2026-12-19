@@ -4013,3 +4013,30 @@ tests/video-autopsy.mjs (13 checks) and tests/video-instant.mjs (19).
 The courier's cron went quiet for hours under GitHub load after one revival;
 its push-to-main trigger is the promise now, so this merge lifts by itself.
 Battery 65/65. docs/DEVICE-KNOWLEDGE.md §§13–14.
+## r217 — the cure: every clip becomes H.264; the canvas paints what GPUs refuse
+
+"Same as before." The 04:10 session sent no report either, and that silence
+was the last clue: r216's detector stays quiet exactly when the decoder
+presents frames the canvas can draw and only the hardware paint path refuses
+— the HEVC class. Witnesses are spent; this round changes the bytes.
+
+A scheduled workflow (hourly cron, push-on-own-file proof trigger) now lists
+every video the ledger holds whose codec is not avc1 and whose key is not in
+the new media_transcoded deed table, pulls it from R2 through wrangler,
+re-encodes with ffmpeg to H.264 + AAC faststart, proves the output with
+ffprobe, backs the original at <key>.orig, and puts the conversion back under
+the same key — so every existing post, share and offline copy keeps working,
+and even an old APK shell paints it, because H.264 is the codec every paint
+path trusts. Ten clips a run, 400 MB ceiling, idempotent by table, every
+stage annotated (run logs remain unreadable from the sandbox).
+
+Until a clip is converted, the stage presents untrusted codecs (hvc1, hev1,
+av01, vp09) through a canvas drawn on the frame callback — the one surface
+that composites honestly everywhere — while the video element decodes
+heard-but-not-seen. The codec comes from the ledger when upload sniffing has
+named it (media_assets.codec, from bytes already in hand at the door), else
+from a once-per-session ranged sniff cached in sessionStorage.
+
+tests: media-transcode 6 (new suite, wired into pr-checks and the free
+battery), video-instant 21 (canvas painter pins). Battery 66. tsc clean.
+docs/DEVICE-KNOWLEDGE.md §15.

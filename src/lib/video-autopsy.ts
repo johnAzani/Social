@@ -82,20 +82,38 @@ export function probePaint(video: HTMLVideoElement): string {
   }
 }
 
-async function sniffCodec(url: string): Promise<string> {
-  // The FourCC lives in the moov box, which a phone may park at either end of
-  // the file: sniff both ends with ranged reads and name the first video
-  // codec mark found. A sniff that fails says "unknown", never a lie.
+/**
+ * Name the first video codec FourCC in a byte window. The moov box sits where
+ * the phone parked it, so callers sniff both ends. Pure bytes, no lies: no
+ * mark found means "unknown".
+ */
+export function sniffCodecBytes(bytes: Uint8Array, from: number, to: number): string {
   const marks = ["hvc1", "hev1", "av01", "avc1", "mp4v", "vp09"];
+  const start = Math.max(0, from);
+  const end = Math.min(bytes.length, to);
+  let s = "";
+  for (let i = start; i < end; i++) s += String.fromCharCode(bytes[i]);
+  return marks.find((m) => s.includes(m)) || "unknown";
+}
+
+export function sniffCodecBuffer(buffer: Uint8Array): string {
+  const win = 262144;
+  const head = sniffCodecBytes(buffer, 0, win);
+  if (head !== "unknown") return head;
+  return sniffCodecBytes(buffer, Math.max(0, buffer.length - win), buffer.length);
+}
+
+export async function sniffCodec(url: string): Promise<string> {
+  // Ranged reads of both ends: the FourCC lives in the moov box, which a
+  // phone may park at either end of the file. A sniff that fails says
+  // "unknown", never a lie.
   try {
     for (const range of ["bytes=0-32767", "bytes=-32768"]) {
       const r = await fetch(url, { headers: { Range: range }, cache: "no-store" });
       if (!r.ok || typeof r.arrayBuffer !== "function") continue;
       const buf = new Uint8Array(await r.arrayBuffer());
-      let s = "";
-      for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
-      const hit = marks.find((m) => s.includes(m));
-      if (hit) return hit;
+      const hit = sniffCodecBytes(buf, 0, buf.length);
+      if (hit !== "unknown") return hit;
     }
   } catch {
     /* silence here is not a reason to stay silent elsewhere */

@@ -600,6 +600,42 @@ await check("the sound is one tap away: the speaker glyph unmutes without pausin
   await view.unmount();
 });
 
+await check("a clip the ledger names hvc1 is presented by canvas, not by the layer that lies", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/av6",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      codec: "hvc1",
+    })
+  );
+  const canvas = view.container.querySelector("[data-media-canvas]");
+  const v = view.container.querySelector("video");
+  assert.ok(canvas, "an untrusted paint codec must be presented through the canvas, which composites honestly");
+  assert.match(v.className, /opacity-0/, "while the video element keeps decoding, heard but not seen");
+  await view.unmount();
+});
+
+await check("a clip named avc1 keeps the native layer", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/av7",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      codec: "avc1",
+    })
+  );
+  assert.ok(!view.container.querySelector("[data-media-canvas]"), "H.264 is the codec every paint path trusts; no painter over it");
+  const v = view.container.querySelector("video");
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("loadedmetadata", { bubbles: true }));
+  });
+  assert.ok(!/opacity-0/.test(v.className), "and the native layer stays visible once metadata lands");
+  await view.unmount();
+});
+
 await check("a blind stage offers a repaint that re-hangs the video layer", async () => {
   const origPlay = dom.window.HTMLMediaElement.prototype.play;
   dom.window.HTMLMediaElement.prototype.play = function () {
