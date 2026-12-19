@@ -40,6 +40,14 @@ const RING = 240;
 const BATCH = 40;
 const DETAIL_MAX = 160;
 const SHIP_MS = 45_000;
+/**
+ * One early ship, ~12 s after the probe installs. An Android WebView is often
+ * killed outright — no `pagehide`, no `visibilitychange`, no `freeze` — and a
+ * 45 s cadence (120 s under data saver) can be longer than the whole session.
+ * The boot line and the first taps are the most diagnostic events there are,
+ * so they leave before the session can be taken away.
+ */
+const FIRST_SHIP_MS = 12_000;
 const SHIP_MS_SAVER = 120_000;
 const SLOW_MS = 8_000;
 
@@ -142,7 +150,7 @@ export function installFetchProbe(win: { fetch?: FetchSlot; __pulseFetch?: boole
  * Install the generic capture. Idempotent, client-only, and silent about its
  * own failures: a probe that breaks the app is worse than no probe.
  */
-export function installPulse(): void {
+export function installPulse(opts?: { firstShipMs?: number }): void {
   if (installed || typeof window === "undefined" || typeof document === "undefined") return;
   installed = true;
   try {
@@ -185,6 +193,12 @@ export function installPulse(): void {
     });
     window.addEventListener("online", () => pulse("online"));
     window.addEventListener("offline", () => pulse("offline"));
+    // The Page Lifecycle signal a WebView gives before it is frozen or killed:
+    // the last honest moment to ship what the session saw.
+    window.addEventListener("freeze", () => {
+      pulse("freeze");
+      void pulseShip();
+    });
     window.addEventListener("message", (e) => {
       const t = (e.data as { type?: string } | null)?.type;
       if (t === "elsku-served-from-cache") pulse("sw", "served-from-cache");
@@ -194,6 +208,7 @@ export function installPulse(): void {
     // The fetch wrapper: observes, never interferes.
     installFetchProbe(window);
 
+    window.setTimeout(() => void pulseShip(), opts?.firstShipMs ?? FIRST_SHIP_MS);
     window.setInterval(() => {
       const saver = saverNow();
       if (!saver || ring.length >= RING - BATCH) void pulseShip();

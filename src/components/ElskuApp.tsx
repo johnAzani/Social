@@ -2225,6 +2225,22 @@ function ElskuAppInner() {
     notifPromptedRef.current = false;
   }, [me?.id]);
 
+  // ── The eyes open first, and they open for everybody ─────────────────────
+  // r225, read out of the inbox the way every round must: the pulse diary
+  // (#357) was EMPTY at 08:53 while video autopsies kept arriving from a
+  // CPH2217 running that same build. The probe was installed inside the
+  // Web Push effect, four gates deep — signed in, serviceWorker AND
+  // PushManager present, /api/push/subscribe answering ok, and a VAPID key
+  // configured. Any one of them, and the app went on being used with no
+  // witness at all: a signed-out phone, a WebView without PushManager, a
+  // subscribe that 401s, a deploy with no VAPID key. Eyes that only open for
+  // signed-in push-capable browsers are not eyes in the app.
+  // So the probe installs at boot, ungated, once. It is idempotent and
+  // client-guarded inside, and it never throws: there is nothing to gate.
+  useEffect(() => {
+    installPulse();
+  }, []);
+
   // Subscribe the browser to Web Push (VAPID) so Chrome can notify even when Elsku is closed
   useEffect(() => {
     if (!me || typeof window === "undefined") return;
@@ -2245,7 +2261,6 @@ function ElskuAppInner() {
         if (!res.ok) return;
         const { vapidPublicKey } = await res.json();
         if (!vapidPublicKey) return;
-        installPulse();
         const registration = await navigator.serviceWorker.register("/sw.js");
         await navigator.serviceWorker.ready;
         if (cancelled) return;
