@@ -4310,3 +4310,59 @@ or reversed pins failing, the rest untouched. Battery 69/69: 64 live against a
 seeded production `next start`, 5 that need the port to themselves;
 `test:backnav:legacy` still 22/26 exactly as at base. tsc clean, build clean.
 DEVICE-KNOWLEDGE.md §22, and §19 law 4 now points at it.
+## r225 — the eyes open first, every round; and they were nearly closed
+
+"Always look at the report from the inbox, your eyes in the app, on every ping.
+Lock it in, never forget."
+
+So this round began the way every round now must: by opening the inbox. And the
+first honest look found a disease. The pulse diary (#357) had **zero** comments
+and the courier's annotation read `fetch attempt=1 code=200 bytes=64` — a 200
+carrying an empty `events` array — while the video inbox (#341) kept receiving
+autopsies from a CPH2217 running the very build the pulse shipped in (`84ce3ae`,
+dataSaver True, inside the APK shell). Phones were using the app. The probe was
+not watching.
+
+The cause was one line in the wrong place: `installPulse()` had been put beside
+the service-worker registration, which lives inside the Web Push effect, so the
+witness inherited four gates it was never meant to have — signed in,
+`serviceWorker` AND `PushManager` present, `/api/push/subscribe` answering ok,
+and a VAPID key configured. Any one of them closes the eyes completely: a
+signed-out phone on the feed, a WebView without PushManager, a subscribe that
+401s, a deploy with no key. Placing a witness next to a feature makes the
+witness conditional on that feature.
+
+Cures, all pinned:
+
+1. **The probe installs at boot, ungated** — its own `useEffect(() => {
+   installPulse(); }, [])`, no deps, no gates. It is idempotent and
+   client-guarded inside and it never throws, so there is nothing to gate. The
+   service worker stays where it was; *it* legitimately needs those gates.
+2. **A session that dies early still leaves its boot line.** An Android WebView
+   is often killed outright — no `pagehide`, no `visibilitychange`, sometimes
+   no `freeze` — and 45 s (120 s under data saver) can be longer than the whole
+   session. The probe now ships once ~12 s after install (`FIRST_SHIP_MS`) and
+   treats `freeze` as the last honest moment, recording it as its own kind so a
+   truncated trail is explained rather than mysterious.
+3. **Every round lifts.** The courier's push trigger now watches
+   `docs/PROGRESS.md`, which every round appends to before merging, so each
+   merge lifts the inbox whether or not GitHub's cron fires. The last scheduled
+   lift before this round was `03971ba` at 04:14 — four hours and six merges
+   earlier. A timer that is load-skipped is not a promise.
+4. **The ritual is law, and law is pinned.** `docs/DEVICE-KNOWLEDGE.md` §0
+   "The eyes open first — every round, before anything else", in the person's
+   own words, with the exact commands (both issues plus the courier's
+   annotations) and three consequences: a report outranks a theory; silence is
+   a finding, not a shrug; every round lifts. §23 records what the ritual found
+   on its first honest run. `tests/app-pulse.mjs` pins §0's existence, its
+   commands, its three laws, the ungated boot install, the early ship, the
+   freeze listener and the every-round trigger path — deleting any of them
+   fails CI, which is what "never forget" means in a repository.
+
+tests: app-pulse 20 (five pins new or changed: the early ship carries the boot
+line; freeze ships and is named; the boot install is ungated and provably not
+inside the push effect; the courier watches PROGRESS.md; §0 exists with its
+commands and laws). Fail-first proven at `44c2fff`: 15/20 there, exactly those
+five failing. Battery 69/69: 64 live against a seeded production `next start`,
+5 that need the port to themselves; `test:backnav:legacy` still 22/26 as at
+base. tsc clean, build clean.

@@ -11,6 +11,53 @@ rules and pins the existence of this document; deleting either fails CI.
 
 ---
 
+## 0. The eyes open first — every round, before anything else
+
+> "Always look at the report from the inbox, your eyes in the app, on every
+> ping. Lock it in, never forget." — the user, 2026-12-19.
+
+The app writes down what happens to it on real phones, and GitHub is the one
+channel this sandbox can read. So **no round begins with a theory**. It begins
+by opening the eyes, in this order:
+
+```bash
+gh issue view 341 --json comments --jq '.comments[-1].body'   # video autopsies
+gh issue view 357 --json comments --jq '.comments[-1].body'   # app pulse digest
+gh run list --workflow=diagnostics-inbox.yml --limit 3 \
+  --json databaseId,event,status,conclusion,headSha,createdAt
+gh api repos/johnAzani/Social/check-runs/<job-id>/annotations  # what the courier saw
+```
+
+- **#341 "Device diagnostics inbox"** — the media stage's own confessions:
+  every stall, error, refused play, blind paint and tap that never became
+  playback, with the clip, the build id, the UA, the range checks and the
+  event trail. This is where five rounds of black video were diagnosed.
+- **#357 "App pulse diary (auto-lifted)"** — the app-wide digest: counts by
+  kind, then the loud ones (`error`, `rejection`, `net`, `http`, `slow`), then
+  the moments (feed, post, upload, pay, withdraw, media, view).
+- **The courier's annotations** — what the lift itself saw, including
+  `reports=N`, `fetch attempt=N code=…` and `nothing new in the pulse since
+  the last lift`. An empty diary is itself a finding: it means no phone has
+  shipped a batch, which is a statement about the probe, not about the app.
+
+Then, and only then, decide the round. Three laws follow from this:
+
+1. **A report outranks a theory.** If the inbox names a disease, that disease
+   is the round's target — no speculative fix first (r204).
+2. **Silence is a finding, not a shrug.** An inbox that stops speaking while
+   phones keep using the app means the eyes closed. Find out why before
+   anything else. That is exactly how §23 was found.
+3. **Every round lifts.** Every merge appends to `docs/PROGRESS.md`, and the
+   courier watches that path, so each round's merge triggers a fresh lift —
+   the cron is load-skipped by GitHub often enough that the timer alone left
+   the diary hours stale. A round that edits the workflow lifts twice.
+
+`tests/app-pulse.mjs` pins the ritual: this section, the two issue numbers, the
+every-round trigger path, and the probe's ungated install. Deleting any of
+them fails CI, which is what "never forget" means in a repository.
+
+---
+
 ## 1. The device truth
 
 - The reporting device runs the **Android APK WebView shell**, not a plain
@@ -723,3 +770,55 @@ watched and false of a clip being left, and the pin that encoded it was
 **reversed, not deleted** — `tests/video-instant.mjs` now pins the pause, the
 60% gate, the sound on the way back, the surviving finger-pause, and the
 manager's unchanged ownership of its own autoplay. §19 law 4 points here.
+
+## 23. The eyes were open only for signed-in, push-capable browsers
+
+2026-12-19, found by doing §0 properly: the pulse diary (#357) had **zero**
+comments and the courier's annotation said `fetch attempt=1 code=200 bytes=64`
+— a 200 carrying an empty `events` array — while #341 kept receiving video
+autopsies from a CPH2217 running the very build the pulse shipped in
+(`84ce3ae`, `dataSaver: True`, inside the APK shell). Phones were using the
+app. The probe was not watching.
+
+The cause was one line in the wrong place. `installPulse()` had been put
+beside the service-worker registration, which lives inside the Web Push
+effect — so the probe inherited four gates it was never meant to have:
+
+```ts
+useEffect(() => {
+  if (!me || typeof window === "undefined") return;                    // signed in
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;  // push-capable
+  …
+  const res = await fetch("/api/push/subscribe", …);
+  if (!res.ok) return;                                                 // subscribe answered ok
+  const { vapidPublicKey } = await res.json();
+  if (!vapidPublicKey) return;                                         // VAPID configured
+  installPulse();                                                      // ← the eyes, four gates deep
+```
+
+Any one of them closes the eyes completely: a signed-out phone browsing the
+feed, a WebView without `PushManager`, a subscribe that 401s, a deploy with no
+VAPID key. Placing a witness next to a feature makes the witness conditional
+on that feature — and the whole promise of the pulse is that it watches
+*everything*, especially the paths nobody thought to instrument.
+
+Two cures, both pinned:
+
+1. **The probe installs at boot, ungated**, in its own `useEffect(() => {
+   installPulse(); }, [])`. It is idempotent and client-guarded inside, it
+   never throws, and it has no business depending on push, on a session, or on
+   a key. The service worker stays where it was: *it* legitimately needs those
+   gates.
+2. **A session that dies early still leaves its boot line.** An Android WebView
+   is often killed outright — no `pagehide`, no `visibilitychange`, sometimes
+   no `freeze` — and 45 s (120 s under data saver) can be longer than the whole
+   session. So the probe ships once ~12 s after it installs
+   (`FIRST_SHIP_MS`), and listens for `freeze` as the last honest moment. The
+   boot line and the first taps are the most diagnostic events there are; they
+   must not be the ones a short session loses.
+
+And the channel itself was made per-round: the courier's push trigger now
+watches `docs/PROGRESS.md`, which every round appends to before merging, so
+every merge lifts the inbox whether or not GitHub's cron fires. The last
+scheduled lift before this was `03971ba` at 04:14 — four hours and six merges
+earlier. A timer that is load-skipped is not a promise.

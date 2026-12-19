@@ -173,12 +173,34 @@ await check("the fetch probe stays quiet about a request that worked, and slow i
 await check("installing the capture once means installing it twice changes nothing", async () => {
   await drain();
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
-  installPulse();
-  installPulse();
-  installPulse();
+  installPulse({ firstShipMs: 25 });
+  installPulse({ firstShipMs: 25 });
+  installPulse({ firstShipMs: 25 });
   const boots = pulseRing().filter((e) => e.k === "boot");
   assert.ok(boots.length <= 1, `boot was recorded ${boots.length} times; the capture must be idempotent`);
   assert.match(boots[0].d, /^shell=(apk|web) saver=(true|false) cores=\d+$/, `the boot line must say what device woke up, got: ${boots[0].d}`);
+  // …and the boot line must LEAVE before a short session is taken away.
+  await new Promise((r) => setTimeout(r, 70));
+  const early = ships();
+  assert.ok(early.length >= 1, "the probe ships once early: an Android WebView is killed outright, with no pagehide and no visibilitychange, and 45 s can be the whole session");
+  assert.ok(
+    early.some((c) => (JSON.parse(c.init.body).events || []).some((e) => e.k === "boot")),
+    "and the early ship carries the boot line — the most diagnostic event there is"
+  );
+});
+
+await check("a frozen page ships what it holds: the last honest moment before a WebView is killed", async () => {
+  await drain();
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  pulse("tap", "video:mute");
+  dom.window.dispatchEvent(new dom.window.Event("freeze"));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ships().length, 1, "freeze must ship immediately");
+  const kinds = lastShip().events.map((e) => e.k);
+  assert.ok(kinds.includes("freeze"), "and the diary says the session froze, so a truncated trail is explained rather than mysterious");
+  assert.ok(kinds.includes("tap"), "with everything that happened before it");
+  const src = readFileSync("src/lib/pulse.ts", "utf8");
+  assert.match(src, /FIRST_SHIP_MS = 12_000/, "the early ship is twelve seconds, pinned so nobody lengthens it past a real session");
 });
 
 await check("every tap on anything that acts is recorded, by the thinnest label it has", async () => {
@@ -266,7 +288,15 @@ await check("the inbox door rate-limits, clips, prunes, and its courier door dem
 await check("the app installs the capture at boot and names the results where money and memory change hands", async () => {
   const src = readFileSync("src/components/ElskuApp.tsx", "utf8");
   assert.match(src, /import \{ installPulse, pulse \} from "@\/lib\/pulse";/, "the shell imports the bus");
-  assert.match(src, /installPulse\(\);\s*\n\s*const registration = await navigator\.serviceWorker\.register/, "and installs it at boot, beside the service worker, so nothing loads unwatched");
+  // r225: the diary was EMPTY while autopsies kept arriving from a phone
+  // running the build the pulse shipped in. The probe had been installed
+  // inside the Web Push effect, so it inherited four gates: signed in,
+  // serviceWorker AND PushManager present, /api/push/subscribe ok, VAPID
+  // configured. Eyes that only open for signed-in push-capable browsers are
+  // not eyes in the app.
+  assert.match(src, /useEffect\(\(\) => \{\s*\n\s*installPulse\(\);\s*\n\s*\}, \[\]\);/, "the probe installs at boot, in its own effect, with no deps and no gates");
+  const pushEffect = src.slice(src.indexOf("// Subscribe the browser to Web Push"), src.indexOf("navigator.serviceWorker.register"));
+  assert.ok(!pushEffect.includes("installPulse"), "and it is NOT inside the push-subscription effect, where a signed-out phone or a WebView without PushManager would leave the app unwatched");
   assert.match(src, /pulse\("feed", `\$\{view\}\/\$\{feedTab\} n=\$\{fresh\.length\}`\)/, "a feed load is named with its view, its tab and how many posts arrived");
   assert.match(src, /pulse\("post", res\.ok \? "ok" : `refused \$\{res\.status\}`\)/, "a post submit is named — the moment memory changes hands");
   assert.match(src, /pulse\("upload", up\.ok \? "ok" : `refused \$\{up\.status\}`\)/, "an upload is named");
@@ -297,6 +327,23 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /while \[ "\$attempt" -lt 3 \]/, "the pulse door is asked three times, with a wait between: a deploy race must not look like a dead probe");
   assert.match(src, /sleep 45/, "and the wait is long enough for a build to finish serving");
   assert.match(src, /refused after 3 attempts/, "a refusal that survives all three says so, with the codes and a per-host probe — never a silent zero");
+  // "on every ping": the cron is load-skipped by GitHub often enough that the
+  // last scheduled lift was four hours and six merges old.
+  assert.match(src, /- "docs\/PROGRESS\.md"/, "the courier watches the file every round appends to, so every merge lifts the inbox whether or not the timer fires");
+});
+
+await check("the ritual is written down where deleting it fails CI: the eyes open first, every round", async () => {
+  const src = readFileSync("docs/DEVICE-KNOWLEDGE.md", "utf8");
+  assert.match(src, /^## 0\. The eyes open first — every round, before anything else$/m, "the ritual is §0, before the device truth, because it is what makes every other section knowable");
+  assert.match(src, /Always look at the report from the inbox/, "in the person's own words, so nobody paraphrases it away");
+  assert.match(src, /gh issue view 341/, "with the command that opens the video inbox");
+  assert.match(src, /gh issue view 357/, "and the one that opens the pulse diary");
+  assert.match(src, /check-runs\/<job-id>\/annotations/, "and the courier's own annotations, where an empty diary explains itself");
+  assert.match(src, /A report outranks a theory\./, "law one: no speculative fix while unread reports exist");
+  assert.match(src, /Silence is a finding, not a shrug\./, "law two: an inbox that stops speaking while phones keep using the app means the eyes closed");
+  assert.match(src, /Every round lifts\./, "law three: every merge triggers a lift");
+  const twentyThree = readFileSync("docs/DEVICE-KNOWLEDGE.md", "utf8");
+  assert.match(twentyThree, /^## 23\. The eyes were open only for signed-in, push-capable browsers$/m, "and §23 records what the ritual found on its first honest run");
 });
 
 console.log(

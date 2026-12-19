@@ -24,6 +24,12 @@ on:
       - main
     paths:
       - ".github/workflows/diagnostics-inbox.yml"
+      # r225, "on every ping": the cron is load-skipped by GitHub often enough
+      # that the last scheduled lift was hours old while phones kept using the
+      # app. Every round appends to docs/PROGRESS.md before it merges, so
+      # watching that path means every single merge lifts the inbox — the eyes
+      # open once per round whether or not the timer fires.
+      - "docs/PROGRESS.md"
 
 permissions:
   issues: write
