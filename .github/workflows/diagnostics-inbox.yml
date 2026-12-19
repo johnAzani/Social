@@ -188,3 +188,71 @@ jobs:
 # r221 touch: the merge lifts the inbox (cron is best-effort, a push is a promise).
 
 # r222 touch: the merge lifts the inbox, so the success session reports itself.
+
+  pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Lift the app pulse digest into its diary issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIAG_KEY: cfb4286e7aa95b8aafe2152a86a874241e138c563ddbf2552138902ac1f43b5c
+        run: |
+          set -e
+          stage="boot"
+          note() { echo "::notice::pulse $GITHUB_RUN_ID stage=$stage $*"; }
+          fail() { echo "::error::pulse $GITHUB_RUN_ID DIED at stage=$stage"; exit 1; }
+          trap fail ERR
+          stage="diary"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title=="App pulse diary (auto-lifted)") | .number' | head -1 || true)
+          if [ -z "$num" ]; then
+            num=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "App pulse diary (auto-lifted)" --body "Digests of the app-wide pulse (src/lib/pulse.ts), lifted from production by the diagnostics-inbox workflow: counts by kind, the loudest errors, and the moments money and memory changed hands. Read only." | grep -oE '[0-9]+$' | head -1 || true)
+          fi
+          note "diary num=${num:-none}"
+          if [ -z "$num" ]; then
+            echo "::error::pulse no diary issue exists and none could be created"
+            exit 1
+          fi
+          stage="since"
+          last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '[.comments[].createdAt] | last // ""' 2>/dev/null || true)
+          since_ms=0
+          if [ -n "$last" ]; then since_ms=$(date -u -d "$last" +%s000 2>/dev/null || echo 0); fi
+          note "since=$since_ms"
+          stage="fetch"
+          code=$(curl -s -o /tmp/pulse.json -w '%{http_code}' --max-time 60 "https://elsku.com/api/diagnostics/pulse?key=$DIAG_KEY&since=$since_ms" || true)
+          note "fetch code=$code bytes=$(stat -c %s /tmp/pulse.json 2>/dev/null || echo 0)"
+          if [ "$code" != "200" ]; then
+            echo "::error::pulse fetch refused: code=$code head=$(head -c 200 /tmp/pulse.json | tr '\n' ' ')"
+            exit 1
+          fi
+          stage="digest"
+          python3 - <<'PY' > /tmp/digest.md
+          import json, collections
+          d = json.load(open("/tmp/pulse.json"))
+          ev = d.get("events", [])
+          if not ev:
+              print("")
+              raise SystemExit(0)
+          kinds = collections.Counter(e["kind"] for e in ev)
+          lines = ["pulse digest: %d events since the last lift, build %s" % (len(ev), str(d.get("build", "?"))[:7]), ""]
+          lines.append("kinds: " + ", ".join("%s=%d" % (k, n) for k, n in kinds.most_common(24)))
+          for kind in ("error", "rejection", "net", "http", "slow"):
+              det = [e.get("detail", "") for e in ev if e["kind"] == kind and e.get("detail")][:8]
+              if det:
+                  lines.append("")
+                  lines.append(kind + ":")
+                  lines.extend("- " + t for t in det)
+          tail = [e for e in ev if e["kind"] in ("media", "view", "feed", "post", "upload", "pay", "withdraw")][-10:]
+          if tail:
+              lines.append("")
+              lines.append("moments:")
+              lines.extend("- %s: %s" % (e["kind"], e.get("detail", "")) for e in tail)
+          print("\n".join(lines))
+          PY
+          if [ ! -s /tmp/digest.md ] || ! grep -q '[^[:space:]]' /tmp/digest.md; then
+            note "nothing new in the pulse since the last lift"
+            exit 0
+          fi
+          stage="comment"
+          gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body-file /tmp/digest.md
+          note "commented on diary $num"

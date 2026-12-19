@@ -4202,3 +4202,52 @@ inside it, and the sweep's codec filter skipped exactly those liars. The sweep
 now lists every video the deed table has not verified yet, whatever the ledger
 claims: h264 ones are recorded untouched, liars are converted. Ten an hour,
 once each, gated by media_transcoded. tests: media-transcode 13.
+## r223 — a probe on every part of the app, and views on feed video
+
+"Add probe on every part of the app to the thinnest details so that you
+literally live in the app and see every single thing that is happening — lock
+it in." Plus: "I want you to add views to videos in feed."
+
+Five rounds of black video were cured because one surface wrote down what it
+saw. Everything else was dark, so the discipline went app-wide: `src/lib/pulse.ts`
+keeps a bounded ring (240) of typed events and ships batches (40) to
+`/api/diagnostics/pulse` every 45 s — 120 s and a fuller batch under data
+saver, immediately on hide/pagehide, because the last thing a dying tab saw is
+the most interesting thing it saw. `installPulse()` is called once at boot
+beside the service-worker registration and captures everything without any
+surface opting in: delegated taps labelled by `data-pulse`/`aria-label`/their
+own clipped words, window errors and unhandled rejections, visibility and
+online/offline, the shell's two service-worker messages, and a `window.fetch`
+wrapper that only observes (`http` on a refusal with its path and status,
+`slow` past eight seconds, `net` on a death). Mirrors sit beside the media
+stage's existing confessions, and named results mark the moments money and
+memory change hands: feed load with its count, post submit, upload, payment
+init, withdrawal — each `ok` or `refused <status>`.
+
+The probe obeys the house laws: it never throws and never blocks a render; a
+ship the ledger refused returns its batch to the head of the ring rather than
+into a hole; details are paths, statuses and labels — never a body, a token or
+a query string; the read door keeps `user_id` in the ledger and publishes only
+kind, detail and moment; the door rate-limits (120 batches/hour), caps at 240
+events, re-clips what a forgetful client sent, and prunes everything older
+than 48 h on the next POST. The courier workflow grew a `pulse` job that lifts
+a digest — counts by kind, then the loud ones, then the moments — into its own
+diary issue, with the build id on every lift.
+
+A view was defined before it was built, because the easy version is a lie:
+two seconds of actual playback in front of a person, once per viewer per clip
+per day. The client counts at `currentTime >= 2`, once per mount, remembering
+the day in sessionStorage; `media_views` carries `UNIQUE(media_id, viewer_id,
+day)` and signed-out phones share the empty viewer id; `media_assets.views`
+and `posts.video_views` move only when a new row lands; the door 404s an
+unknown clip and an id that is not an id, and rate-limits 30 claims an hour
+per viewer per clip. The feed already selects `p.*`, so the column arrives
+with no query changes, and the card wears it as 1.2K / 12K / 1.2M with the
+exact count in `aria-label`. A fresh clip wears no lonely zero.
+
+tests: app-pulse 18, media-views 11, pulse-live 11 (all three new, and all
+three die at the base commit — `src/lib/pulse.ts` does not exist there).
+Battery 69/69: 64 live against a seeded production `next start`, 5 that need
+the port to themselves. `test:backnav:legacy` still fails 22/26 exactly as it
+does at `31f4db2` — pre-existing, the legacy guard variant, untouched here.
+tsc clean. docs/DEVICE-KNOWLEDGE.md §21.

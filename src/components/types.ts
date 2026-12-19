@@ -116,6 +116,8 @@ export interface Post {
   media_bg_color?: string;
   /** A ~1 KB blurred thumbnail of the photo, shown until it decodes. */
   media_lqip?: string;
+  /** People-days that watched this post's video: one row per viewer per day. */
+  video_views?: number;
   /** Carousel slides, in the author's order. Always present from the feed:
    *  a pre-carousel post is a one-slide carousel, never a special case. */
   media?: PostSlideView[];

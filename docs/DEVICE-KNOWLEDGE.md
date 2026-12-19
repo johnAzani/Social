@@ -583,3 +583,91 @@ So the sweep no longer filters by codec at all: it lists every video the deed
 table has not verified yet, ffprobes each one, records the h264 ones untouched
 and converts the liars. Ten clips an hour, once each, forever gated by
 media_transcoded.
+
+## 21. Living in the app: a probe on every surface, and a view that means something
+
+2026-12-19, two asks in one breath: "add probe on every part of the app to the
+thinnest details so that you literally live in the app and see every single
+thing that is happening", and "I want you to add views to videos in feed".
+They are the same ask twice. Five rounds of black video were cured because ONE
+surface — the media stage — wrote down what it saw. Everything else was dark:
+a tap that went nowhere, a feed request that 500'd, a payment that never
+initialised, a service worker that served a stale shell. The second ask is the
+first one pointed at a number: a view counter is a probe whose verdict a person
+can see.
+
+### 21.1 What a probe may cost
+
+Coverage was bought cheapest-first, and the order matters more than the code:
+
+1. **Generic capture, installed once** (`src/lib/pulse.ts`, `installPulse()`
+   beside the service-worker registration). A delegated `click` listener names
+   every tap on `button, a, [role=button], input[type=submit], label` by
+   `data-pulse`, then `aria-label`, then its own clipped words; `error` and
+   `unhandledrejection`; visibility, `pagehide`, online/offline; the shell's
+   two service-worker messages; and a wrapper around `window.fetch` that only
+   observes. No surface has to opt in, so no surface can be forgotten.
+2. **Mirrors where confessions already exist.** The media stage's autopsy
+   moments (playing, error, presenter wearing the picture, step-down) pulse
+   too, so one diary carries both the app and the clip.
+3. **Named results where money and memory change hands.** Feed load
+   (`view/tab n=count`), post submit, upload, payment init, withdrawal: each
+   says `ok` or `refused <status>`.
+
+The laws that keep a probe from becoming the disease it reports:
+
+- **Never throw, never block a render.** Every listener body is wrapped; a
+  failed ship returns its batch to the head of the ring (`ring = batch.concat(ring)`)
+  rather than into a hole — no silent loss, the standing rule, applied to
+  telemetry itself.
+- **Bounded by construction.** Ring 240, batch 40, kind 40 chars, detail 160.
+  A day of taps cannot grow the buffer, and a runaway client cannot grow the
+  ledger: the door re-clips and caps at 240 events, because a client that
+  forgot to clip must not become a storage bill.
+- **Kinds and clipped details only.** A path, a status, a label. Never a body,
+  never a token, never a query string — `pathOf()` keeps `u.pathname`, and the
+  read door selects `kind, detail, at` and leaves `user_id` in the ledger. A
+  diary lifted into a public issue must not name its witnesses.
+- **A metered radio is not a telemetry budget.** 45 s ships normally, 120 s
+  under `navigator.connection.saveData`, with a fuller batch; a hide or a
+  `pagehide` ships immediately, because the last thing a dying tab saw is the
+  most interesting thing it saw.
+- **Retention prunes itself.** 48 hours, deleted by the next POST that lands.
+  No cron, no janitor, no table that grows forever.
+- **A probe nobody can read does not exist.** The courier workflow grew a
+  second job: it asks the keyed door for everything since its last comment,
+  digests by kind (counts, then the loud ones — `error`, `rejection`, `net`,
+  `http`, `slow`, then the moments), and posts to its own diary issue. The
+  build id travels with every lift; a report without a build is a rumour.
+
+TypeScript note for whoever widens the next wrapper: a probe that accepts a
+synthetic window must also accept the real one. `(input: unknown) => …` is NOT
+assignable from `window.fetch` — parameter positions are contravariant under
+`strictFunctionTypes`. Declare the slot as `(...args: never[]) => unknown` and
+cast inside.
+
+### 21.2 A view is two seconds of playback in front of a person
+
+The easy way to build this feature is the lie: count impressions, or count
+`play()` calls, or count requests. A phone that autoplays a clip nobody
+watched would inflate it; a retry after a stall would double it; a loop would
+own it. So the definition was written first and the code made to obey it:
+
+- **the client** counts at `currentTime >= 2` inside `onTimeUpdate`, once per
+  mount (`viewedRef`), and remembers the day in `sessionStorage` under
+  `elsku.view:<url>:<day>` so a second visit in the same session asks nothing;
+- **the ledger** keeps `media_views` with `UNIQUE(media_id, viewer_id, day)` —
+  signed-out phones share the empty viewer id, so they count once a day like
+  everybody else — and increments `media_assets.views` and
+  `posts.video_views` only when a NEW row lands;
+- **the door** rate-limits 30 claims an hour per viewer per clip (429, which
+  the stage swallows silently), 404s an id that is not an id, and 404s a clip
+  it has never heard of, so nothing reaches a query;
+- **the number** rides home for free: the feed already does `SELECT p.*`, so a
+  new post column arrives without touching a single query, and the card wears
+  it as `1.2K` / `12K` / `1.2M` (`formatViews`), with the exact count in
+  `aria-label`. A fresh clip wears no lonely zero — zero views is not
+  information, it is an empty slot.
+
+The count is people-days, not requests. That is the whole design, and it is
+why the number can be shown to a person without apologising for it.
