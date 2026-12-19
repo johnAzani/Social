@@ -1591,6 +1591,17 @@ a check in `tests/reengage-live.mjs`.
    look in production answers "who would this have interrupted, and about what?"
    before anybody is interrupted.
 
+**One thing the sandbox cannot do:** trigger it by hand. `gh workflow run
+reengagement.yml --ref main -f dry=1` answers
+`HTTP 403: Resource not accessible by integration` — the same wall
+`diagnostics-inbox.yml` dispatches hit, because the token here has no
+`actions:write`. So the job's first production run is the scheduled one, and a
+dry run before it needs a human token: **Actions → Re-engagement → Run workflow →
+`dry` = 1**. GitHub also registers a new cron lazily and load-skips often, so the
+first entry in the diary issue may be a day late; that is survivable here and
+would not be for a deadline, because candidates are chosen by how long a person
+has been away rather than by "today" (§30.2).
+
 ## 31. A deploy that died on an expected answer, and one that cried wolf on a green run
 
 Merging r229 bumped the APK version, which is what exposed both of these. They
@@ -1642,6 +1653,35 @@ the bucket step against created / 10004 / auth failure. `tests/deploy-hygiene.mj
 pins both, and four mutations against it were each caught — including two pins
 that first failed for the wrong reason, one satisfied by the *prose* explaining
 `continue-on-error` and one by an unbounded string split (§28.6).
+
+### 31.1 What the next deploy said
+
+The proof of a workflow fix is the next run of it, and it arrived ten minutes
+later on `7974c23`:
+
+```
+1  success  Set up job            6  success  Generate build id
+2  success  Checkout              7  success  Type-check
+3  success  Bake APK availability canary      8  success  Build for Cloudflare
+4  success  Set up Node           9  success  Ensure R2 media bucket exists
+5  success  Install dependencies 10  success  Deploy to Cloudflare Workers
+annotations on the green deploy: (none)
+```
+
+One push, one deploy, no re-deploy needed — the canary found `android-v1.6.0`
+because the release now exists — and **zero annotations** where every green deploy
+before it carried three red ones.
+
+The courier that ran behind it confirmed two older laws without being asked. The
+errors door answered `code=000` on attempts 1 and 2 and `code=200 bytes=90` on
+attempt 3: the deploy race §28.2 describes, absorbed by the retry ladder that was
+built for it, with the attempt count in the annotation so a reader can see the
+race happened rather than infer it. And the pulse lift found nothing new
+(`stage=since src=marker marker=1797691571118 gh_err=none`, then
+`stage=digest nothing new in the pulse since the last lift`) and posted **no
+comment at all** rather than repeating yesterday's digest — labelled silence in
+the annotations, which is what §0's "silence is a finding, not a shrug" looks like
+when it is implemented rather than intended.
 
 ## 32. What the 272-event lift said: refusals no route in this app can emit
 
