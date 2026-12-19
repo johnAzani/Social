@@ -5075,3 +5075,18 @@ defect's exact shape — left every check green. The counter was blind to the ve
 the bug used. Both verbs are counted now (§35).
 
 Docs: DEVICE-KNOWLEDGE.md §35; this entry.
+
+### r231 addendum — the deploy's own report
+
+Merged at main `94ac6cc`: **Deploy to Cloudflare Workers** steps 1–10 all success
+(canary, node, install, build-id, type-check, build, R2 ensure, deploy), and the
+annotations list is **empty** — the third consecutive deploy without a single red
+annotation, which is what §31.1 bought and what every green deploy before it used
+to spend on three.
+
+The courier, same minute: `nothing new since the last lift; the inbox already
+carries it all`, `dedup skipped=20 of 20`, errors door answered on the first
+attempt. Labelled silence, not a shrug (§0 law two): the diary's newest comment is
+still the 213-event stamped lift, and the next one is the first that can show
+whether the list's new constant round trips moved the `slow:` lines off
+`/api/conversations` — the measurement this round exists to change.
