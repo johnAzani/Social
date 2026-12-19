@@ -343,3 +343,33 @@ Upload sniffing lives in saveUploadedMedia (sniffCodecBuffer over the first
 and last 256 KB); the FourCC mark list lives in video-autopsy.ts beside the
 confession that reports it. media_transcoded(key, codec_before, codec_after,
 at) is the deed record; the codec column rides on media_assets.
+## 16. A workflow that cannot read its own logs must speak through annotations
+
+The transcode run's first death taught the last lesson of the series:
+`stage=list` was all the sandbox could see, because the Actions log receiver
+is unreachable from here (results-receiver.actions.githubusercontent.com
+answers EOF). So every Cloudflare call in that workflow now writes its own
+stderr to a file and repeats the first bytes of it in an `::error::`
+annotation, and refusals are counted — a run that converted nothing exits 1,
+because a green tick is read as "your videos are fixed".
+
+Three instruments came out of it:
+
+1. `npx wrangler whoami` runs first and its scope lines are annotated. A
+   token that can only edit Workers says so in words, before any R2 or D1
+   call can be misread as a syntax bug. The token value is never printed.
+2. The workflow lays down its own table and column (`media_transcoded`,
+   `media_assets.codec`) and proves it by reading `PRAGMA table_info` back.
+   It never assumes the app happened to migrate the ledger first.
+3. `workflow_dispatch` takes a `clip` media id. Posted media is public, so
+   the runner reads that clip's first 64 KB over
+   `$origin/api/media/<id>` and names its FourCC marks — evidence that needs
+   no Cloudflare scope at all. With D1 reachable it then resolves the clip's
+   real R2 key from the ledger (never guessing an extension) and converts
+   just that clip.
+
+Ordering law for destructive steps: the `.orig` backup is put before the
+overwrite, and a refused backup skips the clip — no silent loss, even when
+the refusal comes from a permission rather than a bug. Reading has a
+fallback (public route); writing does not, because there is no honest way to
+write into somebody's bucket without being allowed to.

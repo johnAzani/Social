@@ -15,11 +15,19 @@ name: Media transcode
 # Born of the diagnostics courier's lessons: plain strings only (never a
 # generator that eats braces), annotations for every stage (the run logs are
 # unreadable from the sandbox), a push-to-main trigger on its own file so the
-# merge proves it, and a trap that names the stage where it died.
+# merge proves it, and a trap that names the stage where it died. Every
+# Cloudflare call speaks its own error in readable words, and the workflow
+# lays its own table and column down before it lists: it never assumes the
+# app happened to migrate the ledger first.
 on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      clip:
+        description: "Optional media id (med_...): probe its true format from the public route, then convert just that clip"
+        required: false
+        default: ""
   push:
     branches:
       - main
@@ -41,24 +49,105 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KORA_PUBLIC_ORIGIN: ${{ vars.KORA_PUBLIC_ORIGIN }}
+          CLIP: ${{ github.event.inputs.clip }}
         run: |
           set -e
           stage="boot"
           note() { echo "::notice::transcode stage=$stage $*"; }
+          # A refusal is counted as well as spoken: a run that converted
+          # nothing must never wear a green tick, because green is read as
+          # "your videos are fixed".
+          errs=0
+          # The Cloudflare token's own words about what it may touch. The token
+          # value is never printed: wrangler whoami names it and lists scopes.
+          err() { errs=$((errs + 1)); echo "::error::transcode stage=$stage $*"; }
           fail() {
             echo "::error::transcode run $GITHUB_RUN_ID DIED at stage=$stage"
             exit 1
           }
           trap fail ERR
+          # One reader for wrangler's --json output: it can carry a banner line
+          # before the JSON, so decode from the first bracket and stop at the
+          # end of the first value.
+          cat > /tmp/d1rows.py <<'PYEOF'
+          import json, re, sys
+          raw = sys.stdin.read()
+          m = re.search(r"[\[{]", raw)
+          if not m:
+              sys.exit(0)
+          try:
+              value, _ = json.JSONDecoder().raw_decode(raw[m.start():])
+          except Exception as exc:
+              sys.stderr.write("json: %s head=%r" % (exc, raw[:200]))
+              sys.exit(3)
+          rows = value[0].get("results", []) if isinstance(value, list) else value.get("results", [])
+          for row in rows:
+              print("\t".join(str(v) for v in row.values()))
+          PYEOF
+          stage="whoami"
+          npx wrangler whoami > /tmp/who.txt 2>&1 || true
+          grep -iE "scope|token name|account name|associated|logged in" /tmp/who.txt | head -12 | while IFS= read -r line; do
+            note "whoami: $(printf '%s' "$line" | tr -s ' ' | head -c 200)"
+          done
+          if [ ! -s /tmp/who.txt ]; then
+            err "wrangler whoami printed nothing: is CLOUDFLARE_API_TOKEN set?"
+          else
+            note "whoami head: $(head -c 600 /tmp/who.txt | tr '\n' ' ' | tr -s ' ')"
+          fi
+          stage="probe"
+          # Evidence that needs no Cloudflare scope at all: posted media is
+          # public, so the runner can read a clip's own bytes over HTTPS and
+          # name the format from the marks inside it. One clip id in, its true
+          # format out, in words I can read from the sandbox.
+          origin=${KORA_PUBLIC_ORIGIN:-https://elsku.com}
+          clip=$(printf '%s' "$CLIP" | tr -cd 'A-Za-z0-9_-' | head -c 64)
+          if [ -n "$clip" ]; then
+            if curl -sfL --max-time 180 -r 0-65535 -o /tmp/head.bin "$origin/api/media/$clip" 2>/tmp/probe.err || curl -sfL --max-time 180 -o /tmp/head.bin "$origin/api/media/$clip" 2>/tmp/probe.err; then
+              marks=$(python3 -c 'import re; d=open("/tmp/head.bin","rb").read(); m=[x.group().decode() for x in re.finditer(rb"hvc1|hev1|avc1|av01|vp09|mp4v|isom|M4V ", d)]; print(",".join(dict.fromkeys(m)) or "none")')
+              note "clip $clip over the public route: bytes=$(stat -c %s /tmp/head.bin) marks=$marks"
+            else
+              err "clip $clip could not be read from $origin/api/media/$clip: $(head -c 200 /tmp/probe.err | tr '\n' ' ')"
+            fi
+          fi
+          stage="ddl"
+          npx wrangler d1 execute kora-db --remote --json --command "CREATE TABLE IF NOT EXISTS media_transcoded (key TEXT PRIMARY KEY, codec_before TEXT NOT NULL DEFAULT '', codec_after TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL DEFAULT 0)" > /tmp/ddl.json 2>/tmp/ddl.err || err "create media_transcoded refused: $(head -c 400 /tmp/ddl.err | tr '\n' ' ')"
+          npx wrangler d1 execute kora-db --remote --json --command "ALTER TABLE media_assets ADD COLUMN codec TEXT NOT NULL DEFAULT ''" > /tmp/ddl2.json 2>/tmp/ddl2.err || note "codec column add refused (already present is the good case): $(head -c 200 /tmp/ddl2.err | tr '\n' ' ')"
+          npx wrangler d1 execute kora-db --remote --json --command "PRAGMA table_info(media_assets)" 2>/tmp/ddl3.err | python3 /tmp/d1rows.py > /tmp/cols.tsv 2>/dev/null || true
+          if grep -q "codec" /tmp/cols.tsv 2>/dev/null; then
+            note "media_assets carries a codec column"
+          else
+            err "media_assets has no codec column after ddl: $(head -c 300 /tmp/ddl3.err | tr '\n' ' ') cols=$(head -c 200 /tmp/cols.tsv | tr '\n' ' ')"
+            exit 1
+          fi
           stage="list"
-          keys=$(npx wrangler d1 execute kora-db --remote --json --command "SELECT storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d[0]["results"] if isinstance(d,list) else d["results"]; print("\n".join(r["storage_path"] for r in rows))')
-          count=$(printf '%s' "$keys" | grep -c . || true)
+          if [ -n "$clip" ]; then
+            # A dispatched clip is the only candidate: resolve its real key from
+            # the ledger rather than guessing an extension, so the backup and the
+            # overwrite always land on the same object the post points at.
+            npx wrangler d1 execute kora-db --remote --json --command "SELECT id, storage_path FROM media_assets WHERE id='$clip'" > /tmp/list.json 2>/tmp/d1.err || true
+          else
+            npx wrangler d1 execute kora-db --remote --json --command "SELECT id, storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" > /tmp/list.json 2>/tmp/d1.err || true
+          fi
+          if [ -s /tmp/d1.err ]; then
+            err "d1 list refused: $(head -c 500 /tmp/d1.err | tr '\n' ' ')"
+            exit 1
+          fi
+          if ! python3 /tmp/d1rows.py < /tmp/list.json > /tmp/list.tsv 2>/tmp/parse.err; then
+            err "d1 list unreadable: $(head -c 300 /tmp/parse.err | tr '\n' ' ') body=$(head -c 300 /tmp/list.json | tr '\n' ' ')"
+            exit 1
+          fi
+          count=$(grep -c . /tmp/list.tsv || true)
           note "candidates=$count"
-          if [ -z "$keys" ]; then
-            note "nothing to transcode; every clip the ledger holds is trusted or already converted"
+          if [ "$count" = "0" ]; then
+            if [ -n "$clip" ]; then
+              err "clip $clip is not in the ledger, or the ledger refused the question; the probe evidence above still stands"
+              exit 1
+            fi
+            note "nothing to transcode: every clip the ledger holds is trusted or already converted"
             exit 0
           fi
-          while IFS= read -r path; do
+          while IFS="$(printf '\t')" read -r id path; do
             [ -z "$path" ] && continue
             case "$path" in
               r2://*) key=${path#r2://} ;;
@@ -68,36 +157,63 @@ jobs:
               *[!A-Za-z0-9_./-]*) note "skip unsafe key $key"; continue ;;
             esac
             stage="get:$key"
-            npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4
+            if ! npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4 2>/tmp/r2.err; then
+              note "r2 get $key refused ($(head -c 200 /tmp/r2.err | tr '\n' ' ')); trying the public media route"
+              origin=${KORA_PUBLIC_ORIGIN:-https://elsku.com}
+              if ! curl -sfL --max-time 600 -o /tmp/src.mp4 "$origin/api/media/$id" 2>/tmp/curl.err; then
+                err "cannot read $key from R2 or $origin/api/media/$id: $(head -c 300 /tmp/r2.err | tr '\n' ' ') / $(head -c 200 /tmp/curl.err | tr '\n' ' ')"
+                continue
+              fi
+            fi
             bytes=$(stat -c %s /tmp/src.mp4)
+            if [ "$bytes" -lt 1024 ]; then
+              err "$key came back as $bytes bytes: not a video, left untouched"
+              continue
+            fi
             if [ "$bytes" -gt 400000000 ]; then
               note "skip $key: $bytes bytes is above the 400 MB conversion ceiling"
               continue
             fi
-            before=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/src.mp4 || echo unknown)
+            before=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/src.mp4 2>/dev/null || echo unknown)
             if [ "$before" = "h264" ]; then
               stage="record:$key"
-              npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null
-              npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','h264','avc1',$(date +%s)000)" > /dev/null
+              npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null 2>/tmp/u1.err || note "codec update refused for $key: $(head -c 200 /tmp/u1.err | tr '\n' ' ')"
+              npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','h264','avc1',$(date +%s)000)" > /dev/null 2>/tmp/u2.err || note "deed refused for $key: $(head -c 200 /tmp/u2.err | tr '\n' ' ')"
               note "$key already h264; recorded, untouched"
               continue
             fi
             stage="encode:$key"
-            ffmpeg -y -v error -i /tmp/src.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart /tmp/out.mp4
-            after=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/out.mp4)
+            if ! ffmpeg -y -v error -i /tmp/src.mp4 -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart /tmp/out.mp4 2>/tmp/ff.err; then
+              err "ffmpeg refused $key (codec $before): $(head -c 400 /tmp/ff.err | tr '\n' ' ')"
+              continue
+            fi
+            after=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/out.mp4 2>/dev/null || echo none)
             if [ "$after" != "h264" ]; then
-              echo "::error::transcode of $key produced $after, not h264; left untouched"
+              err "conversion of $key produced $after, not h264; original left untouched"
               continue
             fi
             stage="backup:$key"
-            npx wrangler r2 object put "kora-media/$key.orig" --file /tmp/src.mp4 || note "backup of $key failed; continuing without it"
+            # No silent loss: if the original cannot be kept, the original is
+            # not overwritten. The clip stays unconverted and the next run tries
+            # the backup again.
+            if ! npx wrangler r2 object put "kora-media/$key.orig" --file /tmp/src.mp4 2>/tmp/r2b.err; then
+              err "backup of $key refused ($(head -c 300 /tmp/r2b.err | tr '\n' ' ')); refusing to overwrite the original"
+              continue
+            fi
             stage="put:$key"
-            npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4
+            if ! npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4 2>/tmp/r2p.err; then
+              err "r2 put $key refused: $(head -c 400 /tmp/r2p.err | tr '\n' ' ') — original safe at $key.orig, deed unrecorded, next run retries"
+              continue
+            fi
             stage="record:$key"
-            npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null
-            npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','$before','avc1',$(date +%s)000)" > /dev/null
+            npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null 2>/tmp/u1.err || note "codec update refused for $key: $(head -c 200 /tmp/u1.err | tr '\n' ' ')"
+            npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','$before','avc1',$(date +%s)000)" > /dev/null 2>/tmp/u2.err || note "deed refused for $key: $(head -c 200 /tmp/u2.err | tr '\n' ' ')"
             note "$key converted: $before -> h264 ($(stat -c %s /tmp/out.mp4) bytes)"
-          done <<< "$keys"
-          note "run complete"
+          done < /tmp/list.tsv
+          stage="done"
+          note "run complete: $count candidate(s) examined, $errs refusal(s)"
+          [ "$errs" = "0" ] || exit 1
 
 # r217 touch: the merge proves the transcode run (cron is best-effort).
+# r218 touch: every Cloudflare call speaks its own error, and the deed table
+# and codec column are laid down here rather than assumed.

@@ -4040,3 +4040,31 @@ from a once-per-session ranged sniff cached in sessionStorage.
 tests: media-transcode 6 (new suite, wired into pr-checks and the free
 battery), video-instant 21 (canvas painter pins). Battery 66. tsc clean.
 docs/DEVICE-KNOWLEDGE.md §15.
+## r218 — the converter speaks: scopes by name, its own DDL, and a clip probe needing no key
+
+The r217 converter died at its first step and the reason landed in a log the
+sandbox cannot read (the Actions log receiver answers EOF), so all that
+surfaced was `stage=list`. This round makes the run impossible to misread.
+
+Every Cloudflare call writes its stderr to a file and repeats the first bytes
+in an ::error:: annotation; refusals are counted and a run that converted
+nothing exits 1 — a green tick reads as "your videos are fixed" and must never
+lie. `wrangler whoami` runs first with its scope lines annotated (never the
+token value), so a Workers-only key names itself before any R2 or D1 refusal
+can be mistaken for a syntax bug. The workflow lays down its own
+media_transcoded table and media_assets.codec column and proves it by reading
+PRAGMA table_info back rather than assuming the app migrated first.
+
+New instrument: `workflow_dispatch` takes a `clip` media id. Posted media is
+public, so the runner reads the clip's first 64 KB over the public route and
+names its FourCC marks — evidence with no Cloudflare scope involved. With D1
+reachable it resolves the clip's real R2 key from the ledger (never guessing
+an extension) and converts just that clip. Reading has a fallback for every
+candidate (R2 refused → public route); writing does not, and a refused .orig
+backup skips the clip instead of overwriting the original.
+
+Proven by dry-running the extracted step script against stubbed
+wrangler/curl/ffmpeg/ffprobe in five scenarios: happy clip dispatch, happy
+sweep, D1 denied (dies loud with the scope text), R2 read denied (falls back
+to the public route and still converts), backup refused (skips both clips,
+exits 1). tests: media-transcode 10 (was 6). docs/DEVICE-KNOWLEDGE.md §16.
