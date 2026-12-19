@@ -4929,3 +4929,81 @@ next run and the per-person cooldown lives in the query.
 
 Docs only: DEVICE-KNOWLEDGE.md §30 (the dispatch wall), §31.1 (the next deploy's
 report).
+
+### r230 — the reader's position is a fact, and every response now says whose it is
+
+"Make sure this page is working as expected even better like big brands like
+whatsapp … make sure you live in this page big brands like whatsapp do not know
+what is coming." The screenshot was the APK's chat view: Pastor BM 0, quoted
+replies, "last seen today at 14:21", the mic composer. Nothing in it was missing a
+feature. What it had instead was a page that treated the reader's position as a
+suggestion, in four places that did not know about each other (§33).
+
+The thread polls every 3.5s and the follow scroll fired on "the count changed", so
+a reader up in last week's history was dragged to the bottom by somebody else's
+message — mid-sentence, every few seconds, with no way to hold your place. A
+`ResizeObserver` pinned on *any* reflow, which means an image decoding three
+screens above a reading reader moved them. The keyboard lock pinned on every
+viewport resize. And the oldest one: the landing is a layout effect and the
+per-conversation reset was passive, so on mount the chat landed and then nullled
+the record of having landed — and the *first poll*, bringing nothing at all,
+landed it again, 3.5s after the reader had settled.
+
+All four are gone. Position is measured once in the scroller's `onScroll` and read
+through one threshold by the follow decision, the reflow pin, the keyboard pin and
+the pill, so a pill that is showing is exactly a reader who will not be moved. What
+you missed becomes a count on the pill — bounded at `99+`, named for a screen
+reader, spent by the tap *and* by scrolling home by hand — and the pill is the only
+thing that moves you. Your own message still takes you to the bottom. Membership
+notices are not counted, because "3 new" that turns out to be two joins is a lie.
+
+The policy is `src/lib/chatScroll.ts`, pure, because `react-dom/server` cannot lay
+out a scroller and a source regex proves only that the words are in the file — both
+were true of the follow scroll while it yanked. `tests/chat-follow.mjs` is 33
+checks: half driving the policy, half mounting the real component in jsdom with a
+scroller whose geometry is handed to it, recording every `scrollIntoView` and every
+write to `scrollTop`. The DOM half found the double-landing, which no policy test
+and no render suite could see — it showed up as one number, `top: 3000`, after a
+render that had no business moving anything. Fourteen mutations run, all fourteen
+caught, two of them only after a check was caught passing when it should have
+failed: a test that hands the component the same array tests nothing (a poll parses
+a fresh one every 3.5s), and a pin on a badge's strings does not prove the badge
+renders (`{false && (<span data-new-arrivals=…>` contains every string a loose pin
+looks for).
+
+The deferred `x-elsku-build` stamp shipped with it, because §32's eight `503`s on
+`/api/conversations` — a status no chat route here can emit, beside an empty error
+ledger — were unanswerable from the client side, and a witness inside the house
+cannot testify to somebody turned away at the gate. Every response our code
+produces now wears its build; the probe copies it into `http`/`slow` as
+`srv=<build>`, appended last so the courier's `parts[2]` still reads the status,
+and `-` when a header cannot be read rather than an exception in the caller's
+fetch. Verified live on a built server: stamped on `/api/conversations`, unstamped
+on `/icons/icon-192.png`, matching the generated build id.
+
+Two things were built, measured and then **deleted** rather than shipped. A
+`x-elsku-ms` handling-time header read `1` while the route it forwarded to slept
+250ms — `NextResponse.next()` returns before the handler runs, so it was middleware
+overhead wearing the name "server time"; awaiting the downstream fetch to fix it
+would buffer bodies on an app that polls every 3.5s. And an `icons/` matcher clause
+changed nothing when removed, because a dotted path is already excluded by the
+extension clause: a clause no test can fail is a clause lying about being needed.
+Both deletions are recorded in §34 with the measurement that decided them.
+
+Read state was deliberately left alone: the plain `GET` advances `last_read_at`, so
+a poll marks an arrival read while the reader is three screens away and the peer's
+ticks turn blue for a message nobody has seen. That is a server-contract change
+with consequences for unread counts, receipts and notifications, and it deserves
+its own round rather than a ride along with a scroll fix (§33).
+
+app-pulse 22 → 25; chat-follow 33 new; pr-checks 78 → 79 steps; one chat-list pin
+moved to the new call site and now backed by a behavioural proof instead of a shape
+check; the tsx loader resolves bare `next/server` the way Next's own build does.
+tsc clean, build clean. Battery with a live seeded server: **70/77**, the five
+"failures" being the self-hosting money/push suites refusing to run while port 3000
+is held — run with the server down, all five verify (fcm, payment, withdraw,
+settle, money) — plus `test:all`, which chains them, and `backnav:legacy` at its
+known 22/26.
+
+Docs: DEVICE-KNOWLEDGE.md §33 (the reader's position) and §34 (provenance, and the
+two things measured and deleted).

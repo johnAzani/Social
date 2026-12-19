@@ -45,6 +45,7 @@
     "test:theme": "node tests/first-paint.mjs",
     "test:streamed-shell": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/streamed-shell.mjs",
     "test:load-states": "node tests/load-states.mjs",
+    "test:chat-follow": "node tests/chat-follow.mjs",
     "test:chat-list": "node tests/chat-list.mjs",
     "test:bottomnav": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/bottom-nav.mjs",
     "test:search": "node tests/search-surface.mjs",

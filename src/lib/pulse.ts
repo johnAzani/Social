@@ -110,6 +110,28 @@ const pathOf = (url: string): string => {
   }
 };
 
+/**
+ * Whose response is this? `src/middleware.ts` stamps every response our code
+ * produced with `x-elsku-build`. Reading it here turns the diary's oldest
+ * unanswerable argument — eight `503`s on `/api/conversations`, a status no chat
+ * route in this repo can emit, and an empty error ledger beside them — into a
+ * fact: a line carrying `srv=<build>` came from us, a line carrying `srv=-` did
+ * not, and only the first kind is worth reading our source for.
+ *
+ * A refusal that never reaches us can still be proved not-ours by its silence,
+ * which is why this half was worth building before any server-side timing.
+ * Never throws: an unreadable header (opaque, cross-origin, a body-less error)
+ * is simply `-`, and a probe that breaks the app is worse than no probe.
+ */
+const stampOf = (res: { headers?: { get?: (n: string) => string | null } } | undefined | null): string => {
+  try {
+    const v = res?.headers?.get?.("x-elsku-build");
+    return v ? clip(v).slice(0, 48) : "-";
+  } catch {
+    return "-";
+  }
+};
+
 export function pulseRing(): PulseEvent[] {
   return ring.slice();
 }
@@ -155,7 +177,17 @@ const saverNow = (): boolean => {
   }
 };
 
-type Fetchish = (input: unknown, init?: unknown) => Promise<{ ok: boolean; status?: number }>;
+/**
+ * The shape the probe relies on. `headers` joined it when the probe started
+ * reading the build stamp (§34): a real `Response` has always had them, and a
+ * type that hid them would have forced a cast where a declaration was honest.
+ * Still optional, because a stub fetch in a test — and a body-less error — may
+ * carry none, and `-` is the answer for both.
+ */
+type Fetchish = (
+  input: unknown,
+  init?: unknown
+) => Promise<{ ok: boolean; status?: number; headers?: { get?: (n: string) => string | null } }>;
 /** Any window-like object that can fetch: the real `window.fetch` included. */
 type FetchSlot = (...args: never[]) => unknown;
 
@@ -183,8 +215,11 @@ export function installFetchProbe(win: { fetch?: FetchSlot; __pulseFetch?: boole
         // a twenty-minute one, and the slowness test is applied to the same
         // number the reader is shown, so the two can never disagree.
         const s = spent(t0, h0);
-        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status} ${s.text}`);
-        else if (s.awake > SLOW_MS) pulse("slow", `${method} ${pathOf(url)} ${s.text}`);
+        // `srv=` goes LAST, always: the courier splits this detail and reads
+        // parts[2] as the status, so a 500 with no server note is still matched
+        // to its sentence no matter what the stamp says.
+        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status} ${s.text} srv=${stampOf(res)}`);
+        else if (s.awake > SLOW_MS) pulse("slow", `${method} ${pathOf(url)} ${s.text} srv=${stampOf(res)}`);
         return res;
       },
       (err: unknown) => {

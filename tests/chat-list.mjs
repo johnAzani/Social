@@ -435,7 +435,15 @@ check("an entering reader never WATCHES the thread scroll: landing happens befor
     "the one-time landing is no longer pre-paint"
   );
   assert.match(WHATSAPP, /skipFollowScrollRef\.current = true;/, "the landing commit must arm the follow-skip");
-  assert.match(WHATSAPP, /if \(skipFollowScrollRef\.current\) \{/, "the follow-scroll must skip the landing commit");
+  // The skip used to be an inline `if (flag) { flag = false; return; }` in the
+  // follow effect. The decision it served now lives in src/lib/chatScroll.ts,
+  // where a test can drive it, so the pin follows it to the call site: the flag
+  // is read, and handed to the policy that decides whether anybody moves. That
+  // the policy then moves nobody on a landing commit is proven behaviourally in
+  // tests/chat-follow.mjs ("the landing commit moves nobody, even with messages
+  // in it"), which is a stronger claim than this shape check ever made.
+  assert.match(WHATSAPP, /const isLandingCommit = skipFollowScrollRef\.current;/, "the follow-scroll must read the landing flag");
+  assert.match(WHATSAPP, /isLandingCommit,\n\s*\}\);/, "and hand it to the policy, which must not animate over the landing it just watched happen");
 });
 
 check("typing arrives on the poll and leaves on the switch", () => {

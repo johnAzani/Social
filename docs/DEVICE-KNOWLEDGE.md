@@ -1758,3 +1758,133 @@ One defect in the autopsy's own output: `tapAudit` printed
 actually under the finger* degrades exactly on the taps that hit an icon. The fix
 is one attribute read (`getAttribute("class")`), and it belongs with the next
 instrument round, not smuggled into a feature one.
+
+## 33. The reader's position is a fact, and a poll must not overrule it
+
+Asked for the chat page to behave "even better like big brands like whatsapp",
+the first instinct is to look for a missing feature. There wasn't one. What was
+there is a page that took the reader's position as a suggestion — three separate
+places, each written for a good reason, each deciding on its own that the newest
+message is more important than whatever the reader was doing.
+
+The thread polls every 3.5s. The follow scroll fired on "the message count
+changed", so a reader who had scrolled up into last week's history was dragged to
+the bottom by somebody else's message — mid-sentence, every few seconds, with no
+way to hold your place. A `ResizeObserver` pinned to the bottom on *any* reflow,
+which means an image decoding three screens above a reading reader moved them.
+The mobile keyboard lock pinned on every viewport resize. None of the three knew
+the others existed, and none of them asked where the reader was.
+
+The fourth was the quietest and the oldest. The one-time landing is a layout
+effect — it runs before paint, which is what cured "it scrolls when I come in".
+The per-conversation reset was a passive effect, so on mount the order was: land,
+then null the record of having landed. The next commit found no landing on record
+and landed *again*. That commit is the first poll, three and a half seconds after
+the reader opened the chat and settled wherever they were reading, and it brought
+them to the bottom whether or not anything had arrived. `initialScrollDoneFor`
+already stores *which* conversation landed, so the reset never added anything and
+only ever cost a yank. A record that names its own subject does not need clearing
+when the subject is unchanged.
+
+**The rule that follows.** Position is measured once, in the scroller's `onScroll`,
+and every consumer reads that one number through one threshold: the follow
+decision, the reflow pin, the keyboard pin and the pill's visibility. Two
+thresholds here produce a reader who is simultaneously "away" (pill showing) and
+"near" (being followed), which is the yank with extra steps. `NEAR_BOTTOM_PX = 240`
+is the pill's old number, promoted rather than reinvented.
+
+**Measure before the commit, never during it.** The gap a follow decision reads is
+the one taken *before* the arriving messages were appended. Measuring inside the
+effect counts the new content, so a reader parked at the bottom looks 300px away
+and gets badged for the message they were already waiting for. This is why the
+number lives in a ref and not in the effect.
+
+**What an arrival may do** (`src/lib/chatScroll.ts`): the landing outranks
+everything; your own message outranks your position, because watching your send
+land off-screen is worse than losing your place and you know exactly why you
+moved; your position outranks somebody else's message. What you missed becomes a
+count on the pill, and the pill is the only thing that moves you. Membership
+notices are not counted — "3 new" that turns out to be two joins is a lie.
+
+**Why the policy is a module and not a component branch.** `react-dom/server`
+cannot lay out a scroller, so a rendered-component test can only ever prove JSX
+exists; and a jsdom test that asserts on source regexes proves the words are in
+the file. Both were true of the follow scroll while it yanked. The decision is
+pure, so a test can drive it, and the DOM half of `tests/chat-follow.mjs` mounts
+the real component with a scroller whose geometry is handed to it and records
+every `scrollIntoView` and every write to `scrollTop`.
+
+That DOM half paid for itself immediately. The double-landing in the fourth
+paragraph was invisible to the policy tests — the policy was correct and the
+component was landing twice around it — and it was invisible to every render suite
+in the repo. It showed up as one number in one assertion: `top: 3000` after a
+render that had no business moving anything.
+
+Two lessons about writing that half, both learned by watching a check pass when it
+should have failed:
+
+- A test that hands the component *the same array* tests nothing. A poll parses a
+  fresh array every 3.5s whether or not anything changed, and it is that new
+  identity which re-ran the landing. The regression check passed under the very
+  mutation it was written for until it was made faithful (`chatProps([...THREAD])`).
+- A pin on a badge's *strings* does not prove the badge renders. `{false && (<span
+  data-new-arrivals=…>)` contains every string a loose pin looks for. The condition
+  has to be pinned to the element it guards.
+
+Fourteen mutations were run against the suite; all fourteen are caught, including
+the two that escaped until the checks above were fixed.
+
+**Not changed this round, deliberately.** The plain `GET` on a conversation's
+messages advances `last_read_at` as a side effect, so a poll marks an arrival read
+while the reader is still three screens away — the peer's ticks turn blue for a
+message nobody has seen. Making read state follow the reader's *eyes* rather than
+the open pane is a server-contract change with consequences for unread counts,
+receipts and notifications, and it deserves its own round and its own proof rather
+than a ride along with a scroll fix.
+
+## 34. Whose response is this: the stamp that ends an unanswerable argument
+
+§32 recorded eight `503`s on `/api/conversations` — a status no chat route in this
+repo can emit — beside an empty error ledger for the same window, and 29 requests
+at 8.1–8.8s across six unrelated routes with zero errors. Neither could be
+argued, because the only witness was the client, and a witness inside the house
+cannot testify to somebody being turned away at the gate.
+
+Every response this application produces now wears `x-elsku-build`
+(`src/middleware.ts`), and the fetch probe copies it into its `http` and `slow`
+lines as `srv=<build>`. A diary row carrying a build id came from our code and can
+be argued about in our code; a row carrying `srv=-` did not come from us at all.
+Provenance went first because it is the half that is always knowable: a refusal
+that never reaches us can still be proved not-ours by its silence.
+
+Three details that are the difference between a stamp and a decoration:
+
+- **Appended last, always.** The courier splits the detail and reads `parts[2]` as
+  the status, which is how a 500 is matched against the server's own note about
+  it. A stamp inserted earlier would have silently broken that matching and turned
+  the loudest line in the diary quiet.
+- **An unreadable header is `-`, not an exception.** Opaque responses, cross-origin
+  reads and body-less errors all fail `headers.get()`. A probe that throws inside
+  the caller's `fetch` is worse than no probe.
+- **The matcher's clauses must each be able to fail a test.** An `icons/` clause
+  was written first and then deleted: removing it changed nothing, because
+  `/icons/icon-192.png` is already excluded by carrying a dot. Both surviving
+  clauses now have a path that only they exclude (`/_next/image` for `_next/`, the
+  dotted files for the extension clause). A clause no test can fail is a clause
+  lying about being needed.
+
+**What this deliberately does not ship: handling time.** A header named
+`x-elsku-ms` was written, built, deployed to a local server and measured — and it
+said `1` while the route it forwarded to slept 250ms. `NextResponse.next()`
+returns before the handler runs, so a number taken in middleware is middleware
+overhead wearing the name "server time". The only way to see the handler's cost
+from there is to `await fetch()` it downstream, which re-enters the chain and
+buffers the body — a real cost on an app whose chat page polls every 3.5s. The
+header was deleted rather than renamed, because §28.4 is not about avoiding a
+wrong number, it is about not shipping one that reads like a right one. The
+~8.5s wall stays measured end-to-end by the client, which is the number the reader
+actually waits for.
+
+The `Fetchish` response type grew an optional `headers` member rather than the
+stamp being reached through a cast: a real `Response` has always had headers, and
+a type that hides them forces a lie at every call site to work around it.

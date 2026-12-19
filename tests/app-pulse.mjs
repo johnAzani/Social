@@ -141,7 +141,7 @@ await check("the fetch probe names a refusal by path and status — never by bod
   assert.equal(res.status, 500, "the probe observes: the response must pass through untouched");
   const [ev] = pulseRing();
   assert.equal(ev.k, "http");
-  assert.match(ev.d, /^POST \/api\/posts 500 \d+ms$/, `a refusal carries its cost — 500 after 3ms is a thrown exception, 500 after 8200ms is a dependency that hung; got "${ev.d}"`);
+  assert.match(ev.d, /^POST \/api\/posts 500 \d+ms srv=-$/, `a refusal carries its cost — 500 after 3ms is a thrown exception, 500 after 8200ms is a dependency that hung — and its provenance: no stamp means our code never answered; got "${ev.d}"`);
   assert.ok(!ev.d.includes("supersecret"), "a query string is where tokens live: it must never reach the ledger");
   assert.ok(!ev.d.includes("elsku.com"), "and no origin either — the path is the whole story");
 });
@@ -168,7 +168,7 @@ await check("the fetch probe stays quiet about a request that worked, and slow i
   assert.equal(pulseRing().length, 0, "success is not news: only refusals, deaths and slowness are");
   const src = readFileSync("src/lib/pulse.ts", "utf8");
   assert.match(src, /SLOW_MS = 8_000/, "slowness is eight seconds, pinned so nobody loosens it silently");
-  assert.match(src, /else if \(s\.awake > SLOW_MS\) pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{s\.text\}`\)/,
+  assert.match(src, /else if \(s\.awake > SLOW_MS\) pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{s\.text\} srv=\$\{stampOf\(res\)\}`\)/,
     "and a slow request is named with its path and its AWAKE cost — the threshold is applied to the same number the reader is shown, so the two can never disagree");
   assert.ok(!/pulse\("slow", `\$\{method\} \$\{pathOf\(url\)\} \$\{Date\.now\(\) - t0\}ms`\)/.test(src),
     "wall clock is never printed as a cost: the first digest that carried costs said `GET /api/notifications 1248687ms` — twenty minutes, which was a parked page, not a hung dependency");
@@ -288,7 +288,7 @@ await check("a request measured across a parked page reports the awake time, and
   await inflight;
   const ev = pulseRing().find((e) => e.k === "http");
   assert.ok(ev, "the refusal is still recorded — discounting the park must not discount the finding");
-  assert.match(ev.d, /^GET \/api\/notifications 500 \d+ms \(page away \d+ms\)$/, `a reconstructed number names itself; got "${ev.d}"`);
+  assert.match(ev.d, /^GET \/api\/notifications 500 \d+ms \(page away \d+ms\) srv=-$/, `a reconstructed number names itself, and the stamp still lands last so the courier reading parts[2] still finds the status; got "${ev.d}"`);
   const awake = Number(/500 (\d+)ms/.exec(ev.d)[1]);
   const away = Number(/page away (\d+)ms/.exec(ev.d)[1]);
   assert.ok(away >= 120, `the parked span is reported honestly (expected >=120ms, got ${away}ms)`);
@@ -488,6 +488,83 @@ await check("the ritual is written down where deleting it fails CI: the eyes ope
   assert.match(src, /Every round lifts\./, "law three: every merge triggers a lift");
   const twentyThree = readFileSync("docs/DEVICE-KNOWLEDGE.md", "utf8");
   assert.match(twentyThree, /^## 23\. The eyes were open only for signed-in, push-capable browsers$/m, "and §23 records what the ritual found on its first honest run");
+});
+
+// ---- provenance: whose response is this? (docs/DEVICE-KNOWLEDGE.md §34)
+// The diary's oldest unanswerable argument was eight `503`s on
+// `/api/conversations` — a status no chat route in this repo can emit — beside
+// an empty error ledger for the same window. These pins make it answerable:
+// every response our code produced wears the build that produced it, and the
+// probe copies that into the line the courier lifts.
+await check("every response this app lets through wears the build that produced it", async () => {
+  const src = readFileSync("src/middleware.ts", "utf8");
+  const { middleware } = await import("../src/middleware.ts");
+  const { BUILD_ID } = await import("../src/generated/build-id.ts");
+  const res = middleware({});
+  assert.equal(res.headers.get("x-elsku-build"), BUILD_ID,
+    "the stamp is the real build id, read at runtime — not a string pasted into the source, so a stale deploy cannot print a fresh id");
+  // Not a string pin: the matcher is lifted out of the source and run as the
+  // regex it is, against real paths. Each remaining clause has a path here that
+  // only IT excludes, so taking either one out fails this check — the only kind
+  // of pin worth having (§28.6). An `icons/` clause was written first and
+  // deleted: removing it changed nothing, because `/icons/icon-192.png` is
+  // already excluded by carrying a dot, and a clause no test can fail is a
+  // clause lying about being needed.
+  const line = src.split("\n").find((l) => l.includes("matcher:"));
+  assert.ok(line, "the middleware declares a matcher: unbounded, it would stamp the framework's own static chunks");
+  const patterns = JSON.parse(line.slice(line.indexOf("[")).replace(/,\s*$/, ""));
+  assert.equal(patterns.length, 1, "one pattern, lifted verbatim");
+  const re = new RegExp("^" + patterns[0]);
+  assert.ok(re.test("/api/conversations"), "a chat request is stamped, so the diary can say whether the 503s on this exact path were ours");
+  assert.ok(re.test("/api/diagnostics/pulse"), "and the courier's own door is stamped");
+  assert.ok(re.test("/chat"), "an extension-less page route is stamped too: the stamp marks responses our code produced, not URLs of a certain shape");
+  // The `_next/` clause earns its place here and nowhere else: this path has no
+  // dot, so the extension clause would let it through and stamp it.
+  assert.ok(!re.test("/_next/image"), "the framework's own extension-less route is skipped — this is the path that makes the `_next/` clause load-bearing");
+  assert.ok(!re.test("/_next/static/chunks/main.js"), "and so are its chunks: a stamp there would claim a response our code produced");
+  assert.ok(!re.test("/icons/icon-192.png"), "static files never reach a handler, and the extension clause is what says so");
+  assert.ok(!/x-elsku-ms/.test(src),
+    "no handling-time header ships from here: measured live, NextResponse.next() returned in ~1ms while the route it forwarded to slept 250ms, so a number taken in middleware is middleware overhead wearing the name 'server time' (§28.4)");
+});
+
+await check("a refusal the app produced says so, and one it did not says `-`", async () => {
+  await drain();
+  const win = {};
+  win.fetch = async () => ({ ok: false, status: 503, headers: { get: (n) => (n === "x-elsku-build" ? "72839b4-aaaa" : null) } });
+  installFetchProbe(win);
+  await win.fetch("https://elsku.com/api/conversations", { method: "GET" });
+  const [ev] = pulseRing();
+  assert.equal(ev.k, "http");
+  assert.match(ev.d, /srv=72839b4-aaaa$/,
+    `a 503 carrying our stamp came from our code and can be argued about in our code; got "${ev.d}"`);
+  const parts = ev.d.split(" ");
+  assert.equal(parts[2], "503",
+    "and the stamp is appended, never inserted: the courier splits the detail and reads parts[2] as the status, so a 500 with no server note is still matched to its sentence");
+
+  await drain();
+  const bare = {};
+  bare.fetch = async () => ({ ok: false, status: 503 });
+  installFetchProbe(bare);
+  await bare.fetch("/api/conversations");
+  const [plain] = pulseRing();
+  assert.match(plain.d, /srv=-$/,
+    `an unstamped 503 is proved NOT ours — the platform refused at the gate and our code never ran; got "${plain.d}"`);
+});
+
+await check("a header that cannot be read is `-`, never a probe that breaks the app", async () => {
+  await drain();
+  const win = {};
+  win.fetch = async () => ({
+    ok: false,
+    status: 502,
+    headers: { get: () => { throw new TypeError("body already used"); } },
+  });
+  installFetchProbe(win);
+  const res = await win.fetch("/api/feed");
+  assert.equal(res.status, 502, "the response still passes through untouched: the probe observes, it never interferes");
+  const [ev] = pulseRing();
+  assert.match(ev.d, /^GET \/api\/feed 502 \d+ms srv=-$/,
+    `an unreadable stamp is absence, not an exception in the caller's fetch; got "${ev.d}"`);
 });
 
 console.log(
