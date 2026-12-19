@@ -670,6 +670,142 @@ await check("a blind stage offers a repaint that re-hangs the video layer", asyn
   }
 });
 
+await check("a video that plays without ever announcing metadata is still shown", async () => {
+  // The reported disease, measured: "I hear the video playing but the black is
+  // covering it." The clip is H.264 (the converter's own ffprobe named it avc1
+  // on the runner), so nothing about the format explains a black sheet. What
+  // does: `loaded` was the child of ONE event, and a WebView that drops
+  // loadedmetadata leaves the picture at opacity-0 under its own placeholder
+  // while the audio runs and the speaker glyph smiles on top.
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/dropped-event",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      codec: "avc1",
+    })
+  );
+  const v = view.container.querySelector("video");
+  Object.defineProperty(v, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(v, "videoWidth", { configurable: true, value: 1280 });
+  Object.defineProperty(v, "videoHeight", { configurable: true, value: 720 });
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+  });
+  assert.ok(!/opacity-0/.test(v.className), "an audible, playing video must never stay invisible");
+  const stage = view.container.querySelector("[data-post-media]");
+  assert.equal(
+    stage.getAttribute("data-media-loaded"),
+    "true",
+    "the stage believes its own element, not one event a WebView can drop"
+  );
+  assert.ok(!view.container.querySelector("[data-media-skeleton]"), "and the placeholder steps off the picture");
+  await view.unmount();
+});
+
+await check("readiness is proved on a poll, not only when an event happens to arrive", async () => {
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/poll-proof",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      codec: "avc1",
+    })
+  );
+  const v = view.container.querySelector("video");
+  Object.defineProperty(v, "readyState", { configurable: true, value: 2 });
+  Object.defineProperty(v, "videoWidth", { configurable: true, value: 1280 });
+  // No event at all: the element simply becomes ready, the way a real one does
+  // when its metadata landed before React hung the listener.
+  await dom.act(async () => {
+    await new Promise((r) => setTimeout(r, 400));
+  });
+  assert.equal(
+    view.container.querySelector("[data-post-media]").getAttribute("data-media-loaded"),
+    "true",
+    "a stage that never stops asking its element cannot sit a placeholder over a ready picture"
+  );
+  await view.unmount();
+});
+
+await check("blindness is repainted through the canvas whatever the ledger says", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/blind-avc1",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        codec: "avc1",
+        frameGraceMs: 20,
+      })
+    );
+    const v = view.container.querySelector("video");
+    Object.defineProperty(v, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    assert.ok(
+      view.container.querySelector("[data-media-canvas]"),
+      "the ledger's codec was wrong once already: what the stage can see decides, and sound without picture is repainted on the surface that composites honestly"
+    );
+    assert.match(v.className, /opacity-0/, "the lying layer keeps decoding, heard but not seen");
+    await dom.act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    assert.ok(
+      view.container.querySelector("[data-media-blind]"),
+      "and when the remedy cannot prove pixels either, the person is told in words and given doors"
+    );
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+await check("a frame callback that answers synchronously cannot take the stack down", async () => {
+  // Found by the autopsy suite blowing up: a requestVideoFrameCallback that
+  // invokes its callback before returning (a stub, or a WebView in a mood)
+  // turned the painter's chain into unbounded recursion. The painter now
+  // notices the answer arriving while its own request is still on the stack
+  // and hands the driving to a timer, which is always async.
+  const proto = dom.window.HTMLMediaElement.prototype;
+  const orig = proto.requestVideoFrameCallback;
+  let calls = 0;
+  proto.requestVideoFrameCallback = function (cb) {
+    calls += 1;
+    cb(0, {});
+    return calls;
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/sync-rvfc",
+        mime: "video/mp4",
+        width: 640,
+        height: 360,
+        codec: "hvc1",
+      })
+    );
+    await dom.act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+    });
+    assert.ok(view.container.querySelector("[data-media-canvas]"), "the painter is still on the stage");
+    assert.ok(calls < 50, `the loop must hand over to a timer instead of recursing (calls=${calls})`);
+    await view.unmount();
+  } finally {
+    if (orig) proto.requestVideoFrameCallback = orig;
+    else delete proto.requestVideoFrameCallback;
+  }
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

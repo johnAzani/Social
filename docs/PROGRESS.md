@@ -4068,3 +4068,37 @@ wrangler/curl/ffmpeg/ffprobe in five scenarios: happy clip dispatch, happy
 sweep, D1 denied (dies loud with the scope text), R2 read denied (falls back
 to the public route and still converts), backup refused (skips both clips,
 exits 1). tests: media-transcode 10 (was 6). docs/DEVICE-KNOWLEDGE.md §16.
+## r219 — the black cover was one dropped event, not a codec
+
+The converter earned its keep by disproving the theory that sent it out. Its
+own ffprobe, on the runner, named the Drum line clip: 1,648,543 bytes,
+`ftyp isom/iso2`, `codec=h264`, `tag=avc1`. H.264 — the format every paint path
+trusts. It recorded the deed and left the clip untouched, exactly as designed.
+
+So the black cover had a plainer cause. `loaded` was the child of ONE event
+(`onLoadedMetadata`), and `loaded` decided both whether the video wore
+`opacity-0` and whether the placeholder stood in front of it. A WebView that
+drops that event, or delivers it before React hangs the listener, leaves the
+stage exactly as reported: audio running, frames decoded, element invisible,
+placeholder on top, speaker glyph over the dark. It also explains why the
+blindness detector stayed silent — frames were presented and the canvas
+read-back was not black, so there was nothing to accuse.
+
+Cures:
+- `proveLoaded()` believes the element instead of the rumour: readyState >= 3,
+  or readyState >= 2 with a frame size, or playback running. Called from every
+  media event the stage hangs and from a 250 ms poll that lives only while the
+  proof is missing, so a page that delivers no events still uncovers itself.
+- Blindness is remedied before it is reported: the canvas painter engages on
+  what the stage can SEE, whatever the ledger says the codec is; the amber
+  words and three doors come only when the canvas cannot prove pixels either.
+- A synchronously-answering requestVideoFrameCallback used to recurse the
+  painter to death (caught by the autopsy suite as "Maximum call stack size
+  exceeded"); the painter now detects the answer landing inside its own request
+  and hands the driving to a timer.
+
+tests: video-instant 25 (three new pins: dropped metadata still shows, poll
+proof with no events at all, blindness repainted whatever the codec; plus the
+synchronous-callback regression pin), video-autopsy 13, media-transcode 12.
+Battery 66/66 (51 live on a seeded production next start, 15 free). tsc clean.
+docs/DEVICE-KNOWLEDGE.md §17.
