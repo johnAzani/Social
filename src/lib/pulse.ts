@@ -61,6 +61,40 @@ let ring: PulseEvent[] = [];
 let installed = false;
 let shipping = false;
 
+/**
+ * Wall clock lies on a phone, and the first digest that carried costs proved it:
+ * `slow: GET /api/notifications 1248687ms` — twenty minutes for a notifications
+ * call. That is not a dependency that hung; it is a request opened before the
+ * page was backgrounded or frozen, measured across the suspension. Beside it sat
+ * `GET /api/feed 500 7562ms`, which IS believable, and one unbelievable number in
+ * a report costs the belief of every believable one next to it.
+ *
+ * So the probe keeps its own tally of the time the page was away, subtracts it,
+ * and says that it did: `1240ms (page away 1247447ms)`. A reconstructed number
+ * that names itself is evidence; a wall-clock number that does not is a guess
+ * with units on it.
+ */
+let hiddenTotal = 0;
+let hiddenSince = 0;
+/** Total milliseconds the page has been away, including a suspension still running. */
+const hiddenNow = (): number => hiddenTotal + (hiddenSince ? Date.now() - hiddenSince : 0);
+const markAway = (): void => {
+  if (!hiddenSince) hiddenSince = Date.now();
+};
+const markBack = (): void => {
+  if (hiddenSince) {
+    hiddenTotal += Date.now() - hiddenSince;
+    hiddenSince = 0;
+  }
+};
+/** What a request that started at `t0` (with the page away for `h0` so far) really cost. */
+function spent(t0: number, h0: number): { awake: number; text: string } {
+  const wall = Date.now() - t0;
+  const away = Math.max(0, hiddenNow() - h0);
+  const awake = Math.max(0, wall - away);
+  return { awake, text: away > 0 ? `${awake}ms (page away ${away}ms)` : `${awake}ms` };
+}
+
 const clip = (s: unknown): string => {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
   return t.length > DETAIL_MAX ? `${t.slice(0, DETAIL_MAX - 1)}…` : t;
@@ -138,18 +172,23 @@ export function installFetchProbe(win: { fetch?: FetchSlot; __pulseFetch?: boole
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : String((input as { url?: string })?.url || "");
     const method = String(init?.method || (typeof input !== "string" ? (input as { method?: string })?.method : "") || "GET").toUpperCase();
     const t0 = Date.now();
+    const h0 = hiddenNow();
     return orig(input, init).then(
       (res) => {
         // A refusal carries its cost: `500` after 3ms is a thrown exception,
         // `500` after 8200ms is a dependency that hung and then gave up. The
         // first real digest measured eight requests at 8124–8347ms across seven
         // unrelated routes and could not say which of those two it was.
-        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status} ${Date.now() - t0}ms`);
-        else if (Date.now() - t0 > SLOW_MS) pulse("slow", `${method} ${pathOf(url)} ${Date.now() - t0}ms`);
+        // The cost is AWAKE time: a parked page must not turn a fast answer into
+        // a twenty-minute one, and the slowness test is applied to the same
+        // number the reader is shown, so the two can never disagree.
+        const s = spent(t0, h0);
+        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status} ${s.text}`);
+        else if (s.awake > SLOW_MS) pulse("slow", `${method} ${pathOf(url)} ${s.text}`);
         return res;
       },
       (err: unknown) => {
-        pulse("net", `${method} ${pathOf(url)} ${clip((err as { name?: string })?.name || "error")} ${Date.now() - t0}ms`);
+        pulse("net", `${method} ${pathOf(url)} ${clip((err as { name?: string })?.name || "error")} ${spent(t0, h0).text}`);
         throw err;
       }
     );
@@ -195,6 +234,10 @@ export function installPulse(opts?: { firstShipMs?: number }): void {
       pulse("rejection", clip(r?.message ?? String((e as PromiseRejectionEvent).reason)));
     });
     document.addEventListener("visibilitychange", () => {
+      // The tally is updated before the event is written, so a fetch that
+      // resolves while the page is away is discounted from its first moment.
+      if (document.visibilityState === "hidden") markAway();
+      else markBack();
       pulse(document.visibilityState === "hidden" ? "hide" : "show");
       if (document.visibilityState === "hidden") void pulseShip();
     });
@@ -206,8 +249,16 @@ export function installPulse(opts?: { firstShipMs?: number }): void {
     // The Page Lifecycle signal a WebView gives before it is frozen or killed:
     // the last honest moment to ship what the session saw.
     window.addEventListener("freeze", () => {
+      markAway();
       pulse("freeze");
       void pulseShip();
+    });
+    // `resume` is the other half of the Page Lifecycle pair: a WebView that was
+    // frozen and came back must stop discounting, or every later request looks
+    // impossibly fast — the mirror image of the lie this fixes.
+    window.addEventListener("resume", () => {
+      markBack();
+      pulse("resume");
     });
     window.addEventListener("message", (e) => {
       const t = (e.data as { type?: string } | null)?.type;

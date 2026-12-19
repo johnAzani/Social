@@ -1163,3 +1163,90 @@ a theory, and the report is one lift away.
 
 Measured on `35dbd67`/`890f0e9`, 2026-12-19, one phone (SM-N960U1, Android 10,
 `dataSaver: False`, `ElskuApp/1.5.0`), 166 events.
+
+## 28. Three defects the instruments found in themselves
+
+r227's first lift posted a digest, and reading it was worth more than writing
+it: three of the numbers in it were wrong in ways that only another instrument
+could catch. All three are the same species — **a measurement that does not say
+what it measured** — and §0 law 2 applies to our own tools exactly as it applies
+to the app.
+
+### 28.1 Wall clock lies on a phone
+
+```
+slow:
+- 890f0e9 GET /api/notifications 1248687ms
+```
+
+Twenty minutes for a notifications call. That is not a dependency that hung —
+it is a request opened before the person locked the screen, measured across the
+suspension. `Date.now() - t0` counts parked time as network time.
+
+The damage is not the wrong number; it is the numbers beside it. The same digest
+said `GET /api/feed 500 7562ms`, which is believable and matters. **One
+unbelievable number in a report costs the belief of every believable one next to
+it**, and a diary nobody trusts is a diary nobody reads.
+
+So the probe keeps its own tally of the time the page was away — fed by
+`visibilitychange`, `freeze` and `resume` — subtracts it, and *says that it did*:
+
+```
+GET /api/notifications 1240ms (page away 1247447ms)
+```
+
+Three rules inside that one line:
+
+1. the slowness threshold is applied to the **same number the reader is shown**
+   (`s.awake > SLOW_MS`), so the test and the report can never disagree;
+2. a reconstructed number **names itself** — `(page away …)` — because a
+   reconstructed number that looks measured is a guess with units on it;
+3. `resume` is the other half of the pair. Discounting a park that never ends
+   would make every later request look impossibly fast, which is the same lie
+   wearing the opposite sign.
+
+Two suites had to learn the same lesson: the freeze check and the hide check
+each left the probe believing the page was still parked, which from r227 on
+would have discounted every request measured by every check after them. **A
+test that leaves shared state dirty does not fail — it corrupts its
+neighbours**, so both now close their own suspension.
+
+### 28.2 A door added by this merge 404s until this merge deploys
+
+```
+notice|pulse stage=errors errors fetch code=404 bytes=12133
+```
+
+The pulse door is asked three times with waits between, because a
+push-triggered lift starts before the new build is serving. The errors door —
+added by that very merge — was asked **once**, so the instrument built to read
+the server's own words was blind on the first lift it ever existed for. The
+asymmetry is the trap: the old door answers from the *old* build, so its retry
+loop never fires, and the new door looks like the only one that needs patience
+right up to the moment it does not get any. Four attempts, 45 s apart (measured:
+the deploy landed 128 s after the courier started), and a refusal that survives
+them reports `%s after %d attempts` so a lost race with a deploy is
+distinguishable from a broken door.
+
+### 28.3 A fallback that cannot explain itself cannot be trusted
+
+```
+notice|pulse stage=since since=1797680810000 src=fallback-20min marker=none
+```
+
+`marker=none` — but the previous comment carried
+`<!-- pulse-since: 1797679777797 -->`, and the same pipeline run by hand found
+it. The `gh` read must have failed once, and `2>/dev/null || true` threw the
+reason away, so a transient API hiccup and a genuinely lost marker printed the
+same two words. That is precisely the disease §26.1 cured on the timestamp side,
+still alive on the read side.
+
+Now the read is one function, retried once, and the annotation carries
+`body_bytes` and `gh_err`: **0 bytes means the read failed; a real number with
+no marker means the diary genuinely lost it.** Those are different findings and
+they must not share a word.
+
+The general law, worth more than any of the three: **every fallback must report
+which branch it took and why.** A silent default does not merely hide a failure,
+it launders one into a plausible-looking number — and the round that trusts that
+number is the round that fixes the wrong thing.

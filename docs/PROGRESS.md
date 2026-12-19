@@ -4586,3 +4586,62 @@ clean; workflow YAML parses and the extracted shell passes `bash -n`.
 The next digest is the first that can answer the wall: it will carry the
 server's own sentence for each 500 — or its absence, which is the louder answer.
 DEVICE-KNOWLEDGE.md §26.2, §27.
+
+### r227 addendum — three defects the instruments found in themselves
+
+r227's first lift posted a digest, and reading it was worth more than writing
+it: three numbers in it were wrong in ways only another instrument could catch.
+
+**1. `slow: GET /api/notifications 1248687ms`** — twenty minutes for a
+notifications call. Not a hung dependency: a request opened before the person
+locked the screen, measured across the suspension, because `Date.now() - t0`
+counts parked time as network time. The damage is not the wrong number but the
+believable ones beside it (`GET /api/feed 500 7562ms`): one unbelievable number
+costs the belief of every believable one next to it. The probe now keeps its own
+tally of the time the page was away (fed by `visibilitychange`, `freeze` and
+`resume`), subtracts it, and says that it did — `1240ms (page away 1247447ms)`.
+The slowness threshold is applied to the same number the reader is shown, so the
+test and the report cannot disagree; and `resume` closes the park, because
+discounting a suspension that never ends would make every later request look
+impossibly fast, which is the same lie with the opposite sign.
+
+Two checks had to learn the same lesson: the freeze and hide checks each left
+the probe believing the page was still parked, which from now on would have
+discounted every request measured by every check after them. Both close their
+own suspension — a test that leaves shared state dirty does not fail, it
+corrupts its neighbours.
+
+**2. `stage=errors errors fetch code=404`** — the errors door, added by that very
+merge, was asked once, so the instrument built to read the server's own words
+was blind on the first lift it existed for. The pulse door answers from the OLD
+build (it already existed), so its three-attempt loop never fired and the new
+door looked like the only one needing patience right up to the moment it got
+none. Now four attempts, 45 s apart (measured: the deploy landed 128 s after the
+courier started), with a surviving refusal reporting `404 after 4 attempts` so a
+lost race is distinguishable from a broken door. Job timeout 6 → 9 minutes to
+give both doors room to wait.
+
+**3. `src=fallback-20min marker=none`** — while the previous comment carried
+`<!-- pulse-since: 1797679777797 -->` and the same pipeline run by hand found it.
+The `gh` read failed once and `2>/dev/null || true` threw the reason away, so a
+transient hiccup and a genuinely lost marker printed the same two words: the
+disease §26.1 cured on the timestamp side, still alive on the read side. The
+read is now one function, retried once, and the annotation carries `body_bytes`
+and `gh_err` — 0 bytes means the read failed, a real number with no marker means
+the diary lost it. Different findings must not share a word.
+
+The digest's embedded Python was extracted and run against five payloads again
+(refused-after-4-attempts, answered-with-a-note, answered-nothing-logged,
+missing file, empty batch), and a behavioural pin now parks the dom mid-request
+and asserts the reported cost is the awake time, that the parked span is named,
+and that the number is believable.
+
+tests: app-pulse **22/22** (one new behavioural check, the slow pin rewritten to
+the awake number, nine pins for the three defects, two checks taught to close
+their own suspensions), pulse-live **14/14** unchanged. **Fail-first at base
+`f1d3cbb`: app-pulse 19/22** — the awake-cost pin, the parked-page check
+(`got "GET /api/notifications 500 141ms"`, with no `(page away …)`) and the
+courier pins all fail, in a throwaway worktree with the new tests copied onto
+base source. Battery **70/70**;
+`test:backnav:legacy` 22/26 unchanged; `tsc` + `build` clean; YAML parses and the
+extracted shell passes `bash -n`. DEVICE-KNOWLEDGE.md §28.
