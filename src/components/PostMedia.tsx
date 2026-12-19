@@ -443,28 +443,52 @@ export function PostMedia({
     if (!canvasMode) return;
     let stop = false;
     let handle = 0;
-    const draw = () => {
-      if (stop) return;
+    // A frame callback that answers *before* the request returns — a stub, or a
+    // WebView in a mood — would recurse until the stack dies, taking the page
+    // with it. So the loop watches for it: if the callback fires while the arm
+    // is still on the stack, the painter distrusts requestVideoFrameCallback
+    // from then on and drives itself from a timer, which is always async.
+    let armed = false;
+    let syncSuspect = false;
+    const paint = () => {
       const v = videoRef.current;
       const c = canvasRef.current;
-      if (v && c && v.videoWidth) {
-        if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
-          c.width = v.videoWidth;
-          c.height = v.videoHeight;
-        }
-        const ctx = c.getContext("2d");
-        if (ctx) ctx.drawImage(v, 0, 0, c.width, c.height);
+      if (!v || !c || !v.videoWidth) return;
+      if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
       }
+      const ctx = c.getContext("2d");
+      if (ctx) ctx.drawImage(v, 0, 0, c.width, c.height);
+    };
+    const arm = () => {
+      if (stop) return;
+      const v = videoRef.current;
       const rvfc = (
         v as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }) | null
       )?.requestVideoFrameCallback;
-      if (v && typeof rvfc === "function") {
-        handle = rvfc.call(v, draw) as unknown as number;
-      } else if (typeof requestAnimationFrame === "function") {
-        handle = requestAnimationFrame(draw);
+      const tick = () => {
+        if (stop) return;
+        armed = false;
+        paint();
+        arm();
+      };
+      if (v && typeof rvfc === "function" && !syncSuspect) {
+        armed = false;
+        handle = rvfc.call(v, () => {
+          if (stop) return;
+          // Answered while the request was still on the stack: this callback
+          // never yields, so the timer takes over the driving.
+          if (!armed) syncSuspect = true;
+          tick();
+        }) as unknown as number;
+        armed = true;
+        return;
       }
+      if (typeof requestAnimationFrame === "function") handle = requestAnimationFrame(tick);
+      else handle = setTimeout(tick, 16) as unknown as number;
     };
-    draw();
+    arm();
     return () => {
       stop = true;
       const v = videoRef.current;
@@ -476,7 +500,45 @@ export function PostMedia({
         /* the loop is already stopped; the handle is a formality */
       }
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
+      clearTimeout(handle);
     };
+  }, [canvasMode]);
+
+  // ── The stage believes its own element, not one event ────────────────────
+  // "I hear the video playing but the black is covering it." The clip turned
+  // out to be H.264 — the converter's own ffprobe named it avc1 on the runner —
+  // so no picture format explains a black sheet. What does: `loaded` used to be
+  // the child of loadedmetadata alone, and a WebView that drops that event
+  // leaves the picture at opacity-0 under its own placeholder while the audio
+  // runs and the speaker glyph sits on top of the dark. Readiness is therefore
+  // proved from the element's own state, on every media event and on a short
+  // poll while the proof is still missing: a stage that never stops asking its
+  // element cannot sit a cover over a picture that is ready.
+  const provedRef = React.useRef(false);
+  const proveLoaded = React.useCallback(() => {
+    if (provedRef.current) return;
+    const v = videoRef.current;
+    if (!v) return;
+    // HAVE_FUTURE_DATA, or HAVE_CURRENT_DATA with a frame size, or playback
+    // already running: each means there is a picture to show, so showing it can
+    // never trade the placeholder for a black box.
+    const proven = v.readyState >= 3 || (v.readyState >= 2 && v.videoWidth > 0) || !v.paused;
+    if (!proven) return;
+    provedRef.current = true;
+    autopsyNote(url, `load proved rs=${v.readyState} vw=${v.videoWidth} paused=${v.paused}`);
+    setLoaded(true);
+  }, [url]);
+  React.useEffect(() => {
+    if (!isVideo || loaded || videoFailed) return;
+    proveLoaded();
+    const poll = setInterval(proveLoaded, 250);
+    return () => clearInterval(poll);
+  }, [isVideo, loaded, videoFailed, proveLoaded]);
+  // The canvas painter's own mirror, so the blindness check that runs seconds
+  // later reads today's answer rather than the one captured at mount.
+  const canvasModeRef = React.useRef(false);
+  React.useEffect(() => {
+    canvasModeRef.current = canvasMode;
   }, [canvasMode]);
 
   // The feed plays like the big apps: a video that enters the view starts
@@ -620,6 +682,7 @@ export function PostMedia({
     preload: "metadata",
     onLoadedMetadata: (e) => {
       autopsyNote(url, `loadedmetadata rs=${e.currentTarget.readyState}`);
+      provedRef.current = true;
       setLoaded(true);
       // Park the paused still on the clip's face, not its title page: the
       // middle frame. A video element left at zero paints the intro card —
@@ -632,7 +695,15 @@ export function PostMedia({
         // A browser that refuses the seek paints what it has; nothing else changes.
       }
     },
+    // Every one of these is a chance to ask the element what it already knows:
+    // whichever of them a given WebView bothers to deliver, the picture shows.
+    onCanPlay: () => proveLoaded(),
+    onCanPlayThrough: () => proveLoaded(),
+    onDurationChange: () => proveLoaded(),
+    onProgress: () => proveLoaded(),
+    onTimeUpdate: () => proveLoaded(),
     onPlay: (e) => {
+      proveLoaded();
       if (startedRef.current) return;
       startedRef.current = true;
       // The first play rewinds to the top: playback begins where the person
@@ -641,9 +712,11 @@ export function PostMedia({
     },
     onLoadedData: (e) => {
       autopsyNote(url, `loadeddata rs=${e.currentTarget.readyState}`);
+      proveLoaded();
       healOnFirstFrame(e);
     },
     onPlaying: (e) => {
+      proveLoaded();
       playingRef.current = true;
       autopsyNote(url, "playing");
       // "I hear the video playing but the black is covering it." Audio runs,
@@ -665,11 +738,32 @@ export function PostMedia({
           autopsyNote(url, "frame presented");
         });
       }
+      const stillBlind = () => !frameSeenRef.current || probePaint(v) === "black";
       setTimeout(() => {
         if (!playingRef.current || v.paused) return;
-        const blindNow = !frameSeenRef.current || probePaint(v) === "black";
-        if (!blindNow) return;
+        if (!stillBlind()) return;
         autopsyNote(url, "blind: sound without picture");
+        if (!canvasModeRef.current) {
+          // The remedy before the words. A codec gate would have skipped this
+          // clip — the ledger and the runner's ffprobe both call it avc1 — so
+          // what the stage can SEE decides: repaint through the canvas, the one
+          // surface that composites honestly, and give it a grace of its own.
+          canvasModeRef.current = true;
+          setCanvasMode(true);
+          setTimeout(() => {
+            if (!playingRef.current) return;
+            if (!stillBlind()) {
+              autopsyNote(url, "canvas remedy painted");
+              return;
+            }
+            // The canvas cannot prove pixels either: now the person is told, in
+            // their own language, with three doors out.
+            autopsyNote(url, "blind after the canvas remedy");
+            setBlind(true);
+            void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
+          }, frameGraceMs);
+          return;
+        }
         setBlind(true);
         void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
       }, frameGraceMs);

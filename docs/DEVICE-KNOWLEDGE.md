@@ -395,3 +395,45 @@ Hence the rule now pinned: describe the bytes that arrive (size, magic hex,
 ffprobe codec_name and codec_tag_string) before converting them, and refuse to
 feed ffmpeg anything ffprobe cannot read — a page served in a video's place
 must be named as a page.
+## 17. The black cover was never the codec: it was one dropped event
+
+The converter's own ffprobe settled it on the runner, in bytes nobody could
+argue with: the Drum line clip `med_02f76d8f502f1c7827fb.mp4` is 1,648,543
+bytes of `ftyp isom/iso2` with `codec=h264 tag=avc1`. H.264 is the format every
+paint path trusts. So five rounds of "this phone cannot paint this clip's
+picture format" were wrong, and the black cover had a much plainer cause:
+
+`loaded` was the child of ONE event. `onLoadedMetadata` set it, and `loaded`
+decided two things at once — whether the video wore `opacity-0`, and whether
+the placeholder (blur-up or skeleton over the dominant-colour wash) stood in
+front of the picture. A WebView that delivers `loadedmetadata` before React
+hangs its listener, or drops it, leaves the stage in this exact state: audio
+running, frames decoded, element invisible, placeholder on top, speaker glyph
+smiling over the dark. "I hear the video playing but the black is covering it."
+
+It also explains the silence that confused r216/r217: the blindness detector
+found frames presented and a canvas read-back that was not black, so it had
+nothing to accuse. The picture was fine; the stage just did not believe it.
+
+The cure is to stop believing events and start believing the element:
+
+- `proveLoaded()` reads `readyState`/`videoWidth`/`paused` and shows the
+  picture when any of them proves one exists — HAVE_FUTURE_DATA, or
+  HAVE_CURRENT_DATA with a frame size, or playback already running. It is
+  called from every media event the stage hangs (canplay, canplaythrough,
+  durationchange, progress, timeupdate, play, playing, loadeddata) and from a
+  250 ms poll that runs only while the proof is still missing, so a page that
+  delivers no events at all still uncovers its own picture.
+- Blindness is now remedied before it is reported: the canvas painter engages
+  on what the stage can SEE, not on what the ledger says the codec is (the
+  ledger was wrong once already). The amber words and their three doors come
+  only if the canvas cannot prove pixels either.
+- A `requestVideoFrameCallback` that answers synchronously — a stub, or a
+  WebView in a mood — used to recurse the painter to death ("Maximum call stack
+  size exceeded", caught by the autopsy suite). The painter now notices the
+  answer arriving while its own request is still on the stack and hands the
+  driving to a timer, which is always async.
+
+Law: an element's own state is evidence; an event is a rumour. Anything that
+decides whether a person can SEE their media must be provable from the element,
+with the events as a shortcut, never as the only door.
