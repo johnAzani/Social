@@ -56,6 +56,8 @@ const useBeforePaint = typeof window === "undefined" ? useEffect : useLayoutEffe
 import { compressImageFile, makeCompressTracker, type CompressTracker } from "@/lib/compress";
 import { emptyPickMessage, sniffMime } from "@/lib/pick-speech";
 import {
+  cacheGet,
+  cacheSet,
   drainableItems,
   queueOfflineMessage,
   getOfflineOutbox,
@@ -284,6 +286,33 @@ export default function WhatsAppChat({
   const [filter, setFilter] = useState("");
   const [chatFilter, setChatFilter] = useState<"all" | "unread">("all");
   const [msgText, setMsgText] = useState("");
+  /**
+   * Per-conversation drafts. WhatsApp keeps what you were writing when you
+   * switch chats and says "Draft:" on that row. This composer used to carry the
+   * text straight into the NEXT chat's input instead — a half-written message
+   * to one person sitting in another person's composer, one mis-tap from being
+   * sent. The map holds this session's drafts; the cache holds them across a
+   * restart, scoped per reader like the outbox, for shared phones.
+   */
+  const msgTextRef = useRef("");
+  const draftsRef = useRef<Map<string, string>>(new Map());
+  /** The conversation whose draft the composer is currently holding. */
+  const draftHolderRef = useRef<string | null>(null);
+  const draftKey = (convId: string) => `chatdraft_${me?.id || "anonymous"}_${convId}`;
+  const readDraft = (convId: string): string => (me?.id ? String(cacheGet(draftKey(convId), "") || "") : "");
+  const writeDraft = (convId: string, text: string) => {
+    if (!me?.id) return;
+    cacheSet(draftKey(convId), text.trim() ? text : "");
+  };
+  /** What a row owes the reader about an unwritten message in that chat. */
+  const draftTextFor = (convId: string): string => {
+    if (convId === activeConvId) return msgText.trim() ? msgText : "";
+    const held = draftsRef.current.get(convId);
+    if (held !== undefined) return held.trim() ? held : "";
+    const stored = readDraft(convId);
+    if (stored) draftsRef.current.set(convId, stored);
+    return stored.trim() ? stored : "";
+  };
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
   const [deleteTargetMsg, setDeleteTargetMsg] = useState<Message | null>(null);
@@ -483,6 +512,43 @@ export default function WhatsAppChat({
     // reset when c1 is still open, and is already stale the moment another
     // conversation is.
   }, [activeConvId]);
+
+  useEffect(() => {
+    msgTextRef.current = msgText;
+  }, [msgText]);
+
+  // Keep the leaving chat's draft, restore the entering chat's. Without this
+  // the composer's text followed the reader into the next conversation — a
+  // message to one person waiting in another person's input box — and with it,
+  // switching chats costs nothing and the row says what is waiting.
+  useEffect(() => {
+    const prev = draftHolderRef.current;
+    if (prev && prev !== activeConvId) {
+      const t = msgTextRef.current;
+      if (t.trim()) draftsRef.current.set(prev, t);
+      else draftsRef.current.delete(prev);
+      writeDraft(prev, t);
+    }
+    draftHolderRef.current = activeConvId;
+    if (!activeConvId) {
+      setMsgText("");
+      return;
+    }
+    const held = draftsRef.current.get(activeConvId);
+    setMsgText(held !== undefined ? held : readDraft(activeConvId));
+    // writeDraft/readDraft are identities over refs and props; the only input
+    // that matters here is which conversation is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConvId]);
+
+  // The cache trails the composer by a beat so a draft survives the app being
+  // killed, not only a switch; the switch itself writes immediately.
+  useEffect(() => {
+    if (!activeConvId) return;
+    const t = window.setTimeout(() => writeDraft(activeConvId, msgTextRef.current), 600);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgText, activeConvId]);
 
   const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current;
@@ -2078,6 +2144,16 @@ export default function WhatsAppChat({
                           {receipt}
                           {!listTyping && mediaIcon}
                           <span className="truncate" data-typing-row={listTyping ? "1" : undefined}>
+                            {/* WhatsApp's red word for an unwritten message, on
+                                the row that owns it: the list is where you look
+                                to remember which chat still owes somebody a
+                                reply. Typing wins while it lasts — a live person
+                                outranks your own unsent text. */}
+                            {!listTyping && draftTextFor(c.id) && (
+                              <span className="text-rose-500 font-semibold" data-draft-row="1">
+                                Draft:{" "}
+                              </span>
+                            )}
                             {listTyping || preview}
                           </span>
                         </span>

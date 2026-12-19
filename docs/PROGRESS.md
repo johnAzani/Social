@@ -5035,3 +5035,43 @@ built to name why a picture did *not* start has no vocabulary for one that did.
 
 Docs: DEVICE-KNOWLEDGE.md §34.1 (the baseline the next lift is measured against,
 and the one question to ask it).
+
+### r231 — the stamp answered, the list stopped paying 2N, and drafts went home
+
+The first stamped lift (213 events, 19:16 UTC) carried `srv=73af12f…` on every
+`http:` and `slow:` line — §34.1's question, answered on the whole window — and
+the slowest lines were the chat list's own routes on its 4-second poll:
+`GET /api/conversations 15487ms`, `12523ms`, `…/messages 12129ms`,
+`POST …/typing 19884ms`. Provenance said our code spent the time; the route's
+shape said how: two queries per 1:1 conversation inside a map, `1+2N` round trips
+per poll. SQLite hides that in microseconds per query, which is why every local
+suite was always green; D1 charges a hop per query, which is why a phone waited
+fifteen seconds for a list. The enrichment is now `src/lib/conversationRows.ts`:
+two batched queries whatever N is, contract unchanged field for field, and a
+counting querier pins the round trips constant in N — the honest local proxy for
+a latency defect whose cost lives in a remote database (§35).
+
+The same page had a second defect, visible in the screenshot's own composer: one
+piece of draft text for the whole app, so switching chats carried your
+half-written message into the next chat's input box — a mis-send waiting for a
+mis-tap. Now every chat keeps its draft, the composer restores it on return, the
+cache holds it across a restart scoped per reader, and the row says `Draft:` in
+WhatsApp's red. Sending spends it; a live typer outranks it on the row.
+
+Numbers: conversation-rows **10** new checks (counting querier, contract,
+call-site pins); chat-drafts **6** new checks in a real DOM, including the
+mis-send case and restart survival; five chat-list pins moved to the library
+they followed (§28.6); pulse-live's flood check isolated its window and
+went 16/16 **twice consecutively**, having failed on its own residue before.
+Battery with a live seeded server **72/79** — the seven being `backnav:legacy`
+at its known 22/26, the five self-hosting suites that refuse to run while port
+3000 is held (all five verify with the server down: fcm, payment, withdraw,
+settle, money), and `test:all` which chains them. pr-checks 70 test steps. tsc
+and build clean.
+
+One instrument lesson earned the hard way: the first counting fake counted only
+`all`, and mutating the library to add a `db.get` per row — the original
+defect's exact shape — left every check green. The counter was blind to the verb
+the bug used. Both verbs are counted now (§35).
+
+Docs: DEVICE-KNOWLEDGE.md §35; this entry.

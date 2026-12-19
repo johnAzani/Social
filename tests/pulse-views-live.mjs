@@ -181,6 +181,20 @@ await check("a window too wide for one lift is cut, measured, and says so", asyn
   // That is the right shape for a diary — and it is only honest if the door knows
   // whether it overflowed and the digest says so. "400 events since the last lift"
   // printed over a 900-event window is a report that reads as complete (§28.5).
+  //
+  // Isolate the window from everything else in the ledger first, INCLUDING this
+  // suite's own earlier runs. The door hands back the oldest 400 candidates, so a
+  // flood left behind minutes ago — or the boot/tap events the checks above wrote
+  // a few seconds before this flood starts — shifts the window by exactly their
+  // count, and the assertions then measure the wrong flood: newest returned came
+  // back one event short of the 400th because one older candidate sat in front of
+  // it. This check passed on a clean ledger and failed on its own residue, twice
+  // in a row, worse each time (1440 flood rows deep). A check that can only run
+  // once is not a check.
+  const iso = openTestDb();
+  iso.exec("DELETE FROM pulse_events");
+  iso.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  iso.close();
   const base = Date.now();
   for (let batch = 0; batch < 2; batch++) {
     const events = Array.from({ length: 240 }, (_, i) => ({
