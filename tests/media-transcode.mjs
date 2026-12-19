@@ -86,6 +86,37 @@ await check("an untrusted codec is presented through the canvas painter", async 
   assert.match(src, /hvc1/, "and the untrusted list names HEVC first");
 });
 
+await check("every Cloudflare refusal speaks in words the sandbox can read", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  assert.match(src, /::error::/, "the run logs are unreadable from the sandbox; annotations are the only mouth");
+  assert.match(src, /wrangler whoami/, "and the token's own scopes are asked for by name, so a denial is never a mystery");
+  assert.match(src, /head -c/, "the refusal text is carried, trimmed, never swallowed");
+  assert.match(src, /errs/, "refusals are counted");
+  assert.match(src, /\[ "\$errs" = "0" \] \|\| exit 1/, "and a run that converted nothing is never painted green");
+});
+
+await check("the workflow lays its own table and column down", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  assert.match(src, /CREATE TABLE IF NOT EXISTS media_transcoded/, "it never assumes the app happened to migrate the ledger first");
+  assert.match(src, /ALTER TABLE media_assets ADD COLUMN codec/, "and the codec column is its own business too");
+  assert.match(src, /PRAGMA table_info/, "proved by reading the table back, not by trusting the command");
+});
+
+await check("a clip can be read over the public route when R2 says no", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  assert.match(src, /\/api\/media\/\$id/, "posted media is public, so the bytes need no Cloudflare scope at all");
+  assert.match(src, /inputs:\n\s+clip:/, "and one clip id can be dispatched in for evidence on its own");
+});
+
+await check("no silent loss: the original is kept before it is overwritten", async () => {
+  const src = readFileSync(new URL("../.github/workflows/media-transcode.yml", import.meta.url), "utf8");
+  const backup = src.indexOf('r2 object put "kora-media/$key.orig"');
+  const overwrite = src.indexOf('r2 object put "kora-media/$key"');
+  assert.ok(backup > 0 && overwrite > 0, "both the backup and the overwrite are in the script");
+  assert.ok(backup < overwrite, "the backup lands first");
+  assert.match(src, /refusing to overwrite the original/, "and a refused backup leaves the clip alone");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} media-transcode checks passed\nMEDIA TRANSCODE BROKEN`
