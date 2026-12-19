@@ -1003,3 +1003,40 @@ known: which dependency hangs (D1 waking? R2? a cold worker? the radio
 itself?), whether it correlates with a cold start after idle, and whether the
 500s arrive fast or slow — which is exactly what the milliseconds now record.
 The next digest answers it. No speculative fix before then.
+
+### 26.1 A diary that repeats itself is noise, and noise is where findings hide
+
+The second lift of the same day posted the **same 76 events again**. The
+annotation said why: `since=0`. The pulse job derived its window from the
+diary's newest comment timestamp —
+
+```sh
+last=$(gh issue view … --jq '[.comments[].createdAt] | last // ""')
+since_ms=$(date -u -d "$last" +%s000 2>/dev/null || echo 0)
+```
+
+— and in the runner that came back empty, so `since_ms` fell to `0`, and `0`
+means "everything in the 48-hour ledger". One failed timestamp parse silently
+widened the window to the whole diary. Nobody would have noticed except by
+reading the same wall of 500s twice and wondering whether it was a new wall.
+
+Two rules came out of it, both pinned:
+
+1. **A lift's memory lives in the lift's own output.** Each digest ends with
+   `<!-- pulse-since: <newest event's at> -->`, and the next lift greps that
+   marker out of the newest comment. Reading our own marker needs no timestamp
+   conversion, no second API shape, and no trust in a runner's `date`. The
+   marker is the newest event's own moment, so nothing is lifted twice and
+   nothing is skipped.
+2. **A failed extraction must fail SMALL.** With no marker, the window falls
+   back to twenty minutes — the cron's own cadence — never to the whole
+   ledger, and the annotation says which path it took (`src=marker` or
+   `src=fallback-20min`). A default that widens on error turns one hiccup into
+   a duplicate of everything; a default that narrows on error costs at most
+   one lift's worth of detail, and the ledger still holds it for 48 hours.
+
+The general shape, worth more than this job: **when a machine reads its own
+history to decide what to do next, the history it reads should be the history
+it wrote** — a marker in its own comment, not a field somebody else's API
+happens to expose in a format somebody else chose. And every fallback must be
+chosen by asking which direction is safe: here, narrower.
