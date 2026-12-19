@@ -1040,3 +1040,126 @@ history to decide what to do next, the history it reads should be the history
 it wrote** — a marker in its own comment, not a field somebody else's API
 happens to expose in a format somebody else chose. And every fallback must be
 chosen by asking which direction is safe: here, narrower.
+
+### 26.2 A digest must say what kind of phone woke up
+
+The attributed digest answered the build question on its first run —
+`seen by builds: 35dbd67=158, unattri=8`: one hundred and fifty-eight events
+from the build deployed eleven minutes earlier, eight from an older cached
+shell (which also proved the route tolerates a payload with no `build` at all —
+`clip(body.build, 40)` → `""` → `unattri` — so old shells were not broken by the
+new column). Then it exposed the next gap: it could not say **what kind of
+phone** those events came from.
+
+That matters because the app forks on device facts. `dataSaver` decides which
+half of the view manager runs (§25: Manual Play gates *starting* a clip, never
+*stopping* one). `inAppShell()` decides whether the canvas presenter wears the
+picture (§18). Cores and connection type decide how much work is polite. A cure
+aimed at one fork is unverified until the diary can say which fork the events
+came from.
+
+So the digest prints a `sessions:` section — the boot lines, each wearing the
+build that saw it:
+
+```
+sessions:
+- 35dbd67 shell=apk saver=true cores=8
+- 35dbd67 shell=apk saver=false cores=4
+```
+
+Two lines that turn "the pause fired on a phone" into "the pause fired on a
+**data-saver** phone" — the phone that reported the disease.
+
+The rule: **a report must carry the facts that decide which code ran.** A build
+id says which code was shipped; the boot line says which branch of it executed.
+Either one alone leaves the reader guessing, and guessing is what §0 exists to
+prevent.
+
+## 27. The wall, timed — and the server's own words
+
+The attributed digest (§26) closed both holes it was built for, and immediately
+showed what was still missing.
+
+**What a refusal cost.** The 500s are *slow*:
+
+```
+http:
+- 35dbd67 GET /api/feed 500 7562ms
+- 35dbd67 POST /api/push/subscribe 500 7566ms
+- 35dbd67 GET /api/stories 500 7679ms
+- 35dbd67 GET /api/media/med_8e9d1912f61f5aad2fa4 500 7574ms
+- 35dbd67 GET /api/ads/serve 500 7571ms
+- 35dbd67 GET /api/auth/me 500 7693ms
+- 35dbd67 GET /api/ads/serve 500 7589ms
+- 35dbd67 GET /api/users/me 500 7548ms
+slow:
+- 35dbd67 GET /api/ads/serve 9123ms   …up to 9319ms
+- 35dbd67 GET /api/notifications 9229ms
+- 35dbd67 GET /api/conversations 9252ms
+```
+
+Ten unrelated routes, one phone, one session, all refusing at **7548–7693 ms**,
+all slow ones landing at **8156–9319 ms**. That spread is the diagnosis the
+instrument was built for: a thrown exception answers in single-digit
+milliseconds. Seven and a half seconds is something **waiting on a dependency
+that never answered** — and when the dependency is shared, every route fails at
+once, which is exactly this shape. Nothing in this repo has a 7.5 s ceiling
+(`src/lib/net.ts` is `NET_TIMEOUT_MS = 25_000`), so it is upstream. The
+client-side `AbortError`s on `/api/feed` (144–342 ms) are our own retry logic
+giving up *before* the wall, not the wall itself.
+
+**What was still missing: the server's own words.** `src/instrumentation.ts`
+`onRequestError` fires for *every* unhandled error thrown while serving a
+request — these 500s included — and writes the message plus a stack head into
+`error_events` via `logError`. So the sentence "which dependency hung" was
+almost certainly already recorded. But its only readers were `/api/admin/errors`
+and `/api/admin/overview`, both admin-gated: the courier cannot sign in. The
+eyes could read what the phone saw and never what the server said, and a report
+with one side of the conversation missing invites a theory where a sentence
+should be.
+
+So r227 opened that door: `GET /api/diagnostics/errors?key=…&since=…`, the same
+SHA-256 key check as the pulse and video doors (one cleartext key, three
+hash-checked readers), and the courier now lifts a `server said:` section into
+the diary beside the timings:
+
+```
+server said:
+- server GET /api/feed hits=9 open :: D1_ERROR: the query timed out
+      stack: at GET (/api/feed/route.ts:88:12) | at handle
+- no server note for: GET /api/stories
+      (the failure and the failure to record it are the same failure: logError writes through getDb())
+```
+
+Four rules it was built under, all pinned:
+
+1. **Absence is printed, never skipped** (§0 law 2). A 500 with no matching
+   server note is named — because `logError` writes through `getDb()`, so if the
+   database is the dependency that hung, the failure to answer and the failure
+   to record are the *same* failure. That silence is the strongest evidence
+   available, and skipping it would hide the answer.
+2. **But the inference is drawn only when the door answered.** If the read door
+   itself refused, the digest prints `the error door refused (503)` and stops
+   there: blaming the server for a note that a closed read door could not have
+   delivered would be a theory wearing a report's clothes.
+3. **`hits` and `last_seen_at` travel.** `error_events` collapses repeats by
+   fingerprint into one row with a counter, so one row saying `hits=9` *is* the
+   wall; nine rows saying `hits=1` would be a different disease. And the window
+   filters on `last_seen_at`, not `created_at` — a group opened twenty hours ago
+   whose hits climbed inside this window belongs to this window.
+4. **Identity never travels.** `user_id` is not selected; `detail` is a stack
+   *head* (two frames, clipped at 220 chars); the path loses its query string so
+   the digest can match a 500 to its sentence.
+
+Proven fail-first at base `890f0e9`: `app-pulse` **19/21** (the sessions pin and
+the whole errors-door check fail), `pulse-live` **11/14** (all three door checks
+fail — at base the path 404s, so 403/403/200 cannot be reached). After the
+round: 21/21 and 14/14, battery 70/70.
+
+Still unknown, and now answerable by the next digest rather than by a guess:
+*which* shared dependency hangs for 7.5 s, and whether the server managed to
+write its own note while it hung. No fix attempted — §0 law 1: a report outranks
+a theory, and the report is one lift away.
+
+Measured on `35dbd67`/`890f0e9`, 2026-12-19, one phone (SM-N960U1, Android 10,
+`dataSaver: False`, `ElskuApp/1.5.0`), 166 events.

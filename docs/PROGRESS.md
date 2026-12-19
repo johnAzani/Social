@@ -4516,3 +4516,73 @@ fallback, the `src=` annotation and the newest-event computation). No app code
 touched: workflow, tests and docs only, so the production build is unchanged
 from `35dbd67`. Battery 70/70 re-run against a seeded `next start`.
 DEVICE-KNOWLEDGE.md §26.1.
+
+### r227 — the server's own words, and what kind of phone woke up
+
+The inbox said the r226 cure is real. The pulse diary carried
+`media: left view: paused med_02f76d8f…` and `left view: paused med_8e9d1912…`
+from a phone in the wild, and the video autopsy's newest trail (SM-N960U1,
+Android 10, `dataSaver: False`) shows the whole sequence end to end:
+`in view: muted autoplay attempt` → `left view: paused` → `view: play
+interrupted by our own pause, asking again` → `loadedmetadata` → `loadeddata` →
+`playing` → `frame presented` → `paint=painted`, `frames total=17 dropped=0`,
+`rVFC yes`, all three range probes `206` with honest `Content-Range`. Scrolling
+away stops the clip, and the clip that comes back still paints. The person
+confirmed it in their own words: *"the scroll part when watching a video when I
+scroll away it stops is working perfectly fine now."*
+
+So this round went after what the diary still could not say — two gaps, both
+proved by the attributed digest's first real run.
+
+**1. The digest could not say what kind of phone woke up.** It could attribute
+every event to a build (`seen by builds: 35dbd67=158, unattri=8`) but not to a
+*device*, and the app forks on device facts: `dataSaver` decides which half of
+the view manager runs (§25), `inAppShell()` decides whether the presenter wears
+the picture (§18). A cure aimed at one fork is unverified without the other. The
+digest now prints a `sessions:` section — the boot lines, each wearing its
+build — so "the pause fired on a phone" becomes "the pause fired on a
+**data-saver** phone", the phone that reported the disease.
+
+**2. The 500s were timed, and the timing said "hung", but nobody could ask the
+server why.** Ten unrelated routes refusing at **7548–7693 ms** with slow ones at
+**8156–9319 ms** — a thrown exception answers in single-digit milliseconds, so
+this is a shared dependency that never answered (nothing in the repo has a 7.5 s
+ceiling; `net.ts` is 25 s). Meanwhile `onRequestError` had been writing every
+unhandled 500's message and stack head into `error_events` all along, where only
+admin-gated routes could read it: the eyes saw one side of every conversation.
+
+New: `GET /api/diagnostics/errors?key=…&since=…` — same SHA-256 key check as the
+pulse and video doors, `user_id` never selected, `detail` clipped to a
+two-frame stack head, paths stripped of query strings — and the courier lifts a
+`server said:` section beside the timings, carrying `hits` and `status` and
+filtering on `last_seen_at` so a group that climbed inside the window belongs to
+it.
+
+Two rules about silence, both pinned:
+
+- **absence is printed**: a 500 with no server note is named, because `logError`
+  writes through `getDb()` — if the database hung, the failure to answer and the
+  failure to record are the same failure, and that is the answer, not a gap;
+- **but only when the door answered**: if the read door refused, the digest says
+  `the error door refused (503)` and draws no inference, because blaming the
+  server for a note a closed door could not deliver would be a theory in a
+  report's clothes.
+
+The digest's embedded Python was extracted from the YAML and run against five
+synthetic payloads (partial notes, refused door, quiet server, missing file,
+empty batch) before shipping — a syntax error in there only surfaces in CI, and
+the first version of the absence rule drew its inference even when the door had
+refused, which the probe caught.
+
+tests: app-pulse **21/21** (a new check for the door + nine courier pins),
+pulse-live **14/14** (three behavioural checks: the key gate, a logged crash
+coming back out with path/stack head/`hits=2`/no identity, and the
+`last_seen_at` window). **Fail-first at base `890f0e9`: app-pulse 19/21,
+pulse-live 11/14.** Battery **70/70** (65 live against a seeded production
+`next start`, 5 that need the port to themselves); `test:backnav:legacy` 22/26,
+the same four pre-existing failures. `npx tsc --noEmit` and `npm run build`
+clean; workflow YAML parses and the extracted shell passes `bash -n`.
+
+The next digest is the first that can answer the wall: it will carry the
+server's own sentence for each 500 — or its absence, which is the louder answer.
+DEVICE-KNOWLEDGE.md §26.2, §27.

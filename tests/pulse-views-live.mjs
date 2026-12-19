@@ -8,6 +8,11 @@
  * counts exactly one view for that viewer today, and the post the clip belongs
  * to wears the number the feed will show.
  *
+ * Since r227 it also pins the door on the server's OWN error ledger: the pulse
+ * says what a phone saw (`GET /api/feed 500 7562ms`) and this says what the
+ * server thought while it failed — because a report with one side of the
+ * conversation missing invites a theory where a sentence should be.
+ *
  * Run against a dev/production server with a database:
  *   npm run test:pulse-live
  */
@@ -237,6 +242,74 @@ await check("the ledger keeps the diary small: a pulse older than 48 hours is pr
   const gone = after.prepare("SELECT COUNT(*) AS c FROM pulse_events WHERE id = ?").get(old);
   after.close();
   assert.equal(Number(gone.c), 0, "the next ship prunes what aged out — no cron, no janitor, no growing table");
+});
+
+// ---------------------------------------------------------------------------
+// The server's own words. `onRequestError` already wrote every unhandled 500
+// into error_events with a stack head; only admin-gated routes could read it,
+// so the courier could never see it. These pin the door that changed that.
+// ---------------------------------------------------------------------------
+await check("the server's error ledger has a keyed door, and the courier's key opens it", async () => {
+  const noKey = await fetch(`${BASE}/api/diagnostics/errors`);
+  assert.equal(noKey.status, 403, "no key, no ledger");
+  const wrong = await fetch(`${BASE}/api/diagnostics/errors?key=not-the-key`);
+  assert.equal(wrong.status, 403, "a wrong key is refused exactly like the pulse door refuses it");
+  const ok = await fetch(`${BASE}/api/diagnostics/errors?key=${READ_KEY}`);
+  assert.equal(ok.status, 200, "the same cleartext key the courier already carries opens this door too");
+  const body = await ok.json();
+  assert.ok(typeof body.build === "string" && body.build.length > 0, "and the answer says which build is speaking");
+  assert.ok(Array.isArray(body.errors), "with the rows the digest will read");
+});
+
+await check("a crash the server logged comes back out wearing its path, its stack head and its hit count", async () => {
+  const msg = `live test failure ${sfx}: the ledger hung`;
+  const report = () =>
+    fetch(`${BASE}/api/client-errors`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: msg,
+        detail: "at GET (/api/feed/route.ts:88:12)\nat handle\nat third frame\nat fourth frame",
+        path: "/api/feed?cursor=abc",
+        method: "GET",
+      }),
+    });
+  assert.equal((await report()).status, 200, "an unauthenticated crash report is accepted");
+  assert.equal((await report()).status, 200, "and so is the same one again");
+
+  const r = await fetch(`${BASE}/api/diagnostics/errors?key=${READ_KEY}&since=${Date.now() - 60_000}`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  const row = body.errors.find((e) => String(e.message).includes(sfx));
+  assert.ok(row, "the sentence the server wrote about the failure is readable — this is what the diary was missing");
+  assert.equal(row.path, "/api/feed", "wearing the path it died on, with the caller's query string stripped");
+  assert.equal(row.method, "GET", "and the method, so the digest can match a 500 to its sentence");
+  assert.equal(Number(row.hits), 2, "the SAME failure twice is ONE row with hits=2: a wall reads as a wall, not as nine unrelated lines");
+  assert.ok(row.stack && row.stack.split("|").length <= 2, "the detail is a stack head — two frames, because the first says where it died");
+  assert.ok(!("user_id" in row), "and no identity travels out of the ledger into a public issue");
+});
+
+await check("the window is last_seen_at: a group opened long ago but hit inside it is lifted, and never twice", async () => {
+  const db = openTestDb();
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO error_events
+       (id, source, message, detail, method, path, user_id, hits, fingerprint, status, last_seen_at, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+  ).run(`err_live_${sfx}`, "server", `old group ${sfx}`, "at GET (/api/stories/route.ts:10:1)", "GET", "/api/stories", "", 7, `fp_${sfx}`, "open", now, now - 20 * 3600 * 1000);
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+
+  const body = await (await fetch(`${BASE}/api/diagnostics/errors?key=${READ_KEY}&since=${now - 3_600_000}`)).json();
+  const row = body.errors.find((e) => String(e.message).includes(`old group ${sfx}`));
+  assert.ok(row, "a group created twenty hours ago but hit inside this window belongs to this window");
+  assert.equal(Number(row.hits), 7, "and its hit count travels, because hits=7 IS the wall the digest must name");
+
+  const later = await (await fetch(`${BASE}/api/diagnostics/errors?key=${READ_KEY}&since=${now + 60_000}`)).json();
+  assert.ok(
+    !later.errors.some((e) => String(e.message).includes(`old group ${sfx}`)),
+    "a window that starts after the last hit lifts nothing — the diary never repeats itself"
+  );
 });
 
 console.log(
