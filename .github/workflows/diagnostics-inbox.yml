@@ -107,13 +107,33 @@ jobs:
           note "reports=$count codes=$CODES"
           echo "reports lifted: $count ($CODES)"
           if [ "$count" = "0" ]; then exit 0; fi
+          stage="issue"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' 2>/tmp/ghlist.err | head -1 || true)
+          note "issue-list num=${num:-none} err=$(head -c 200 /tmp/ghlist.err 2>/dev/null | tr '\n' ' ')"
+          if [ -z "$num" ]; then
+            num=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Device diagnostics inbox" --body "Automated inbox for device video autopsies lifted from production by the diagnostics-inbox workflow. Read only; the courier comments below." | grep -oE '[0-9]+$' | head -1 2>/tmp/ghcreate.err || true)
+            note "issue-create num=${num:-failed} err=$(head -c 300 /tmp/ghcreate.err 2>/dev/null | tr '\n' ' ')"
+          fi
+          stage="dedup"
+          # The ledger answers with the whole 48-hour window, so without this
+          # the courier re-comments yesterday's testimony every tick. The
+          # inbox's own comments are the memory of what it already carries.
+          if [ -n "$num" ]; then
+            already=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '[.comments[].body] | join(" ")' 2>/dev/null || true)
+          else
+            already=""
+          fi
           stage="format"
           export BODY="$body"
+          export ALREADY="$already"
           python3 <<'PY' > /tmp/inbox.md || true
           import json, os, datetime
           d = json.loads(os.environ["BODY"])
+          already = os.environ.get("ALREADY", "")
           out = []
           for r in d.get("reports", []):
+              if str(r["id"]) in already:
+                  continue
               p = r["payload"]
               if isinstance(p, str):
                   try:
@@ -133,24 +153,17 @@ jobs:
           print("\n".join(out))
           PY
           if [ ! -s /tmp/inbox.md ]; then
-            echo "format produced nothing; nothing to lift"
+            note "nothing new since the last lift; the inbox already carries it all"
             exit 0
           fi
           # A comment is capped at 64 KB by GitHub; twenty 8 KB confessions
           # would blow it. The ledger keeps the whole truth; the inbox carries
           # what fits.
           head -c 60000 /tmp/inbox.md > /tmp/inbox.cut && mv /tmp/inbox.cut /tmp/inbox.md
-          stage="issue"
-          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' 2>/tmp/ghlist.err | head -1 || true)
-          note "issue-list num=${num:-none} err=$(head -c 200 /tmp/ghlist.err 2>/dev/null | tr '\n' ' ')"
-          if [ -z "$num" ]; then
-            num=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Device diagnostics inbox" --body "Automated inbox for device video autopsies lifted from production by the diagnostics-inbox workflow. Read only; the courier comments below." | grep -oE '[0-9]+$' | head -1 2>/tmp/ghcreate.err || true)
-            note "issue-create num=${num:-failed} err=$(head -c 300 /tmp/ghcreate.err 2>/dev/null | tr '\n' ' ')"
-          fi
           if [ -z "$num" ]; then
             # The testimony must never be hostage to the issue API: publish
-            # the whole lifted body as a multi-line annotation, the channel
-            # that has never failed.
+            # the whole lifted body as a single-line percent-encoded notice,
+            # the channel that has never failed.
             lifted=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/$/%0A/' /tmp/inbox.md | tr -d '\n')
             echo "::notice title=lifted-reports::$lifted"
             echo "::error::courier could neither find nor create the inbox issue"
