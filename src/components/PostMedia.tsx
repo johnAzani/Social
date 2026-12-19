@@ -518,6 +518,18 @@ export function PostMedia({
   // proved from the element's own state, on every media event and on a short
   // poll while the proof is still missing: a stage that never stops asking its
   // element cannot sit a cover over a picture that is ready.
+  // The cure's own screenshot: the picture painted at last, and around it two
+  // black bands as tall as the picture. That clip's ledger row predates
+  // dimension measurement, so the stage reserved a portrait-ish box for a
+  // landscape clip and letterboxed the truth inside it. The stage therefore
+  // adopts the clip's own ratio the moment it learns one — this scroll, every
+  // surface — while the owner's device heals the ledger for every next paint.
+  const [liveRatio, setLiveRatio] = useState<number | null>(null);
+  const adoptRatio = React.useCallback((w: number, h: number) => {
+    if (!w || !h) return;
+    const r = mediaAspectRatio(w, h);
+    setLiveRatio((prev) => (prev && Math.abs(prev - r) < 0.01 ? prev : r));
+  }, []);
   const provedRef = React.useRef(false);
   const proveLoaded = React.useCallback(() => {
     if (provedRef.current) return;
@@ -528,6 +540,7 @@ export function PostMedia({
     // never trade the placeholder for a black box.
     const proven = v.readyState >= 3 || (v.readyState >= 2 && v.videoWidth > 0) || !v.paused;
     if (!proven) return;
+    adoptRatio(v.videoWidth, v.videoHeight);
     provedRef.current = true;
     autopsyNote(url, `load proved rs=${v.readyState} vw=${v.videoWidth} paused=${v.paused}`);
     setLoaded(true);
@@ -747,18 +760,25 @@ export function PostMedia({
   // OF the video in its first render. Viewers offer nothing; the endpoint
   // refuses them, and a stage already clothed never asks.
   const healOnFirstFrame = (e: React.SyntheticEvent<HTMLVideoElement>) => {
-    if (!heal || blur || healedRef.current) return;
-    healedRef.current = true;
+    if (!heal || healedRef.current) return;
+    // Clothed AND shaped: nothing is missing, so nothing travels — a heal is a
+    // kindness, not a rewrite, and a viewer's radio is not a migration tool.
+    const ledgerSized = (Math.round(Number(width)) || 0) > 0 && (Math.round(Number(height)) || 0) > 0;
+    if (blur && ledgerSized) return;
     const v = e.currentTarget;
     const w = v.videoWidth || 0;
     const h = v.videoHeight || 0;
     if (!w || !h || typeof document === "undefined") return;
-    const m = measureCanvas(v, w, h);
-    if (!m.lqip) return; // no pixels to heal with (tainted, no encoder): silence
+    healedRef.current = true;
+    adoptRatio(w, h);
+    // Pixels only when the stage is bare; the SHAPE travels either way, because
+    // a stage that is already clothed can still be the wrong shape — the
+    // black bands around the cured picture were exactly that.
+    const m = blur ? null : measureCanvas(v, w, h);
     void fetch("/api/media/placeholder", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url, bg: m.bg, lqip: m.lqip }),
+      body: JSON.stringify({ url, bg: m?.bg || "", lqip: m?.lqip || "", width: w, height: h }),
     }).catch(() => {
       // A heal that cannot land today is not a loss: the next view retries.
     });
@@ -814,6 +834,7 @@ export function PostMedia({
     onLoadedMetadata: (e) => {
       autopsyNote(url, `loadedmetadata rs=${e.currentTarget.readyState}`);
       provedRef.current = true;
+      adoptRatio(e.currentTarget.videoWidth, e.currentTarget.videoHeight);
       setLoaded(true);
       // Park the paused still on the clip's face, not its title page: the
       // middle frame. A video element left at zero paints the intro card —
@@ -929,7 +950,10 @@ export function PostMedia({
         data-media-paint={paintVerdict}
         data-media-wash={wash ? "true" : "false"}
         data-media-lqip={blur ? "true" : "false"}
-        style={{ aspectRatio: String(ratio), ...(wash ? { backgroundColor: wash } : null) }}
+        style={{
+          aspectRatio: String(liveRatio ?? ratio),
+          ...(wash ? { backgroundColor: wash } : null),
+        }}
         className={`${stageClassName ?? "relative w-full overflow-hidden bg-zinc-900/70"} ${
           isImage && onOpen ? "cursor-zoom-in" : ""
         }`}
@@ -1022,7 +1046,10 @@ export function PostMedia({
             alt={alt || "Post media"}
             loading="lazy"
             decoding="async"
-            onLoad={() => setLoaded(true)}
+            onLoad={(e) => {
+              adoptRatio(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+              setLoaded(true);
+            }}
             className={`absolute inset-0 w-full h-full ${fitClass} transition-opacity duration-300 ${
               loaded ? "opacity-100" : "opacity-0"
             }`}

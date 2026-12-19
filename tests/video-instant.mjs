@@ -1167,6 +1167,70 @@ await check("the presenter judges pixels only while there is something to judge"
   }
 });
 
+await check("a clip the ledger never measured gets a box shaped like the clip", async () => {
+  // The cure's own screenshot: the picture painted at last — and around it,
+  // two black bands as tall as the picture itself. The ledger row predates
+  // dimension measurement, so the stage reserved a portrait-ish box for a
+  // landscape clip and the canvas letterboxed the truth inside it. The stage
+  // now adopts the clip's own ratio the moment it learns one.
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/unmeasured",
+      mime: "video/mp4",
+      width: 0,
+      height: 0,
+    })
+  );
+  const v = await readyVideo(view);
+  const stage = view.container.querySelector("[data-post-media]");
+  // CSS serialises aspect-ratio as "1.77778 / 1"; read the number before the slash.
+  const ar = String(stage.style.aspectRatio || "");
+  const n = Number(ar.split("/")[0]);
+  assert.ok(Number.isFinite(n) && Math.abs(n - 1280 / 720) < 0.02, `the box must wear the clip's own ratio, got ${ar}`);
+  assert.ok(v, "and the picture is inside it");
+  await view.unmount();
+});
+
+await check("the owner's device offers the true dimensions even when the stage is already clothed", async () => {
+  const posts = [];
+  dom.stubFetch(async (url, init) => {
+    if (String(init && init.method) === "POST") posts.push({ url: String(url), body: String(init.body || "") });
+    return { ok: true, status: 200, body: { healed: true } };
+  });
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/clothed-nodims",
+      mime: "video/mp4",
+      width: 0,
+      height: 0,
+      lqip: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+      heal: true,
+    })
+  );
+  const v = view.container.querySelector("video");
+  Object.defineProperty(v, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(v, "videoWidth", { configurable: true, value: 1280 });
+  Object.defineProperty(v, "videoHeight", { configurable: true, value: 720 });
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("loadeddata", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  const heal = posts.find((p) => p.url.includes("/api/media/placeholder"));
+  assert.ok(heal, "a clothed stage with no dimensions must still offer the dimensions");
+  const body = JSON.parse(heal.body);
+  assert.equal(body.width, 1280, "the width travels");
+  assert.equal(body.height, 720, "and the height, so every future box is shaped before a byte arrives");
+  await view.unmount();
+});
+
+await check("the heal fills dimensions only where they are still empty", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/app/api/media/placeholder/route.ts", import.meta.url), "utf8");
+  assert.match(src, /media_width/, "the posts copy of the shape is filled too");
+  assert.match(src, /width = 0 OR width IS NULL/, "and only where it is still empty: a heal is a kindness, not a rewrite");
+  assert.match(src, /uploader_id !== user\.id/, "the owner guard still stands over both halves of the heal");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

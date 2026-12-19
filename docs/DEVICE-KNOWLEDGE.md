@@ -538,3 +538,34 @@ The laws now pinned in the stage:
    entirely: it does not pause their clip when it scrolls out of view, and it
    never restarts it silent. Resuming a hand-started clip keeps the sound they
    chose.
+## 20. The picture painted — and the bands around it
+
+2026-12-19 08:14, the person's own screenshot, five words: "Yes it is working
+now." The Drum line frame is on the glass — drummer mid-stroke, cymbals, the
+clip's own watermark — inside the app shell, and the stage wears the door
+("Use my phone's player"), which only renders when the canvas presenter is
+wearing the picture. So the cure that landed is the one designed for a layer
+that lies: the shell's hardware overlay was refused, and a canvas that proves
+its own pixels took the job. The presenter's own report (`canvas-presenting`,
+with `data-media-presenter` and `data-media-paint` on the stage) travels with
+zero taps on the next lift.
+
+The same screenshot carries the last cosmetic wound: two black bands as tall as
+the picture. That clip's ledger row predates dimension measurement, so the
+stage reserved a box from the fallback ratio and letterboxed a landscape frame
+inside a portrait hole. Two cures, both pinned:
+
+- the stage adopts the clip's own ratio the moment it learns one
+  (`videoWidth/videoHeight` at metadata, at the proof poll, at the first
+  decoded frame; `naturalWidth/naturalHeight` for photos), clamped through the
+  same `mediaAspectRatio` gate every known dimension already passes — so the
+  box is right on THIS scroll, on every surface, before any ledger write lands;
+- the owner's device heals the ledger's shape the way it heals the blur-up: the
+  first decoded frame offers `width`/`height` to `/api/media/placeholder`, and
+  the route fills ONLY rows whose width is still empty, in media_assets, posts
+  and post_media, behind the same owner guard. A dims-only heal is a heal: a
+  stage can be clothed and still be the wrong shape. Clothed AND shaped sends
+  nothing at all — a heal is a kindness, not a rewrite.
+
+CSS note for whoever reads the assertion next: `style.aspectRatio` serialises a
+bare number as `"1.77778 / 1"`. Parse before the slash.
