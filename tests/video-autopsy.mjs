@@ -168,6 +168,7 @@ await check("the courier workflow lifts reports into the inbox I can read", asyn
   assert.match(src, /api\/diagnostics\/video-report/, "lifting from the endpoint");
   assert.match(src, /Device diagnostics inbox/, "into the inbox issue, creating it if it sleeps");
   assert.match(src, /workers\.dev/, "with the fallback hostname, because a custom domain can have a bad day");
+  assert.match(src, /ALREADY/, "and it must remember what the inbox already carries, or every tick re-comments yesterday");
 });
 
 await check("the stage is wired to the autopsy, not merely near it", async () => {
