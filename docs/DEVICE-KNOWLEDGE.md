@@ -1250,3 +1250,77 @@ The general law, worth more than any of the three: **every fallback must report
 which branch it took and why.** A silent default does not merely hide a failure,
 it launders one into a plausible-looking number — and the round that trusts that
 number is the round that fixes the wrong thing.
+
+### 28.4 A command verified on one toolchain is not verified on the one that runs it
+
+§28.3's fix — make the fallback carry its own reason — found the real cause on
+the very next lift, and the cause was not a transient hiccup:
+
+```
+notice|pulse stage=since since=1797681931000 src=fallback-20min marker=none
+        body_bytes=0 gh_err=retry exit=1 specify only one of --comments or --json
+```
+
+`body_bytes=0` says the read returned nothing; `gh_err` says why. The marker
+read was written as
+
+```sh
+gh issue view "$num" --comments --json comments --jq '.comments[-1].body // ""'
+```
+
+and the runner's `gh` **rejects that flag combination**. The sandbox's `gh` is
+2.23.0 (2023, Debian) and accepts it happily — which is why the command was
+"verified" twice by hand and never worked once in CI. Every lift since §26.1
+silently fell back to twenty minutes, and the diary looked incremental anyway,
+because a twenty-minute window usually contains roughly what a marker window
+would have.
+
+The fix is one flag: `--json comments` alone, the form both toolchains accept.
+
+Three laws came out of it, in descending order of how much they cost:
+
+1. **A command verified on one toolchain is not verified on the one that runs
+   it.** The sandbox and the runner disagree about `gh` versions, Python
+   versions, `date` flags and shell builtins. Where a shape matters, prefer the
+   form that does not depend on the version — or make the failure carry its
+   stderr, which is what turned an invisible two-month-old bug into one line of
+   annotation.
+2. **Pin the command that runs, not the file it lives in.** The first version of
+   the new pin grepped the whole workflow for `--comments --json` and failed on
+   the *comment explaining why that form is forbidden*. A source-shape pin must
+   extract the executable line (`read_body() { … }`) and assert on that.
+3. **A fallback that works "well enough" hides its own failure.** The
+   twenty-minute window was never empty, so nothing looked broken. The only
+   reason this surfaced is that §28.3 made the fallback print `body_bytes=0` —
+   a number that cannot be argued with.
+
+### 28.5 A window that opens mid-session must still say what kind of phone it was
+
+The same lift posted eleven events and no `sessions:` section at all:
+
+```
+pulse digest: 11 events since the last lift
+seen by builds: 890f0e9=11
+kinds: media=8, tap=1, feed=1, hide=1
+```
+
+Not a bug in §26.2 — a gap in it. A boot line is written **once per session**,
+so any window that opens after the boot carries none, and the digest could say
+which build the events came from but not whether that phone was a data-saver
+phone, which is the fact the app forks on (§25). The section that was added to
+answer exactly that question answered it only for the one window in twenty that
+happens to contain a boot.
+
+So the pulse door now returns the six most recent boot lines from the whole
+48-hour retention window as an additive `sessions` field, and the digest falls
+back to them **and says so**:
+
+```
+sessions: (last known — this window opened mid-session)
+- 890f0e9 shell=apk saver=true cores=8
+```
+
+Labelled, never passed off as this window's own — because a device fact from an
+hour ago is still a device fact, but a reader who believes it describes *these*
+events will draw the wrong conclusion from a correct sentence. An old door
+without the field is handled too: no section, no crash.

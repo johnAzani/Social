@@ -4645,3 +4645,56 @@ courier pins all fail, in a throwaway worktree with the new tests copied onto
 base source. Battery **70/70**;
 `test:backnav:legacy` 22/26 unchanged; `tsc` + `build` clean; YAML parses and the
 extracted shell passes `bash -n`. DEVICE-KNOWLEDGE.md §28.
+
+### r227 addendum II — the reason the fallback printed, and a sessions section that answers more than one window in twenty
+
+§28.3's fix paid for itself on the very next lift. The annotation that now
+carries its own stderr said:
+
+```
+stage=since since=1797681931000 src=fallback-20min marker=none body_bytes=0
+  gh_err=retry exit=1 specify only one of --comments or --json
+```
+
+`body_bytes=0` — the read returned nothing — and `gh_err` said why: the runner's
+`gh` **rejects** `--comments --json comments`. The sandbox's `gh` is 2.23.0
+(2023, Debian) and accepts that combination happily, which is why the command
+was verified twice by hand and never worked once in CI. Every lift since §26.1
+silently fell back to twenty minutes and looked incremental anyway, because a
+twenty-minute window usually holds roughly what a marker window would have. One
+flag fixes it: `--json comments` alone.
+
+Two laws out of that, both pinned. **A command verified on one toolchain is not
+verified on the one that runs it** — sandbox and runner disagree about `gh`,
+Python, `date` and shell builtins, so prefer the version-independent form or
+make the failure carry its stderr. And **pin the command that runs, not the file
+it lives in**: the first draft of the new pin grepped the whole workflow for
+`--comments --json` and failed on the comment explaining why that form is
+forbidden, so it now extracts `read_body() { … }` and asserts on that line.
+
+The same lift exposed a gap in r227's own sessions section: eleven events,
+`seen by builds: 890f0e9=11`, and **no `sessions:` line at all**. A boot is
+written once per session, so any window opening after the boot carries none —
+the section added to say what kind of phone woke up answered only the one window
+in twenty that happens to contain a boot. The pulse door now returns the six
+most recent boot lines from the whole 48-hour retention window as an additive
+`sessions` field, and the digest falls back to them **and labels them**
+`(last known — this window opened mid-session)`: a device fact from an hour ago
+is still a device fact, but a reader who takes it as describing *these* events
+will draw a wrong conclusion from a correct sentence. An older door without the
+field yields no section and no crash.
+
+The digest's embedded Python was extracted and run against four payloads (window
+with its own boot, mid-session window with last-known boots, no boot anywhere,
+old door with no `sessions` field). The `gh` form was run locally in both shapes
+to confirm which one this toolchain accepts.
+
+tests: app-pulse **22/22** (the sessions pin follows the shape it pins, five new
+pins for the gh form and the last-known fallback), pulse-live **15/15** (a new
+check posts a boot, then asks for a window starting after it and finds the boot
+in `sessions` and not in `events`). **Fail-first at base `38f0aa8`: app-pulse
+21/22, pulse-live 14/15**, both in a throwaway worktree with its own build and
+seeded server, removed and pruned afterwards. Battery **70/70** (65 live + 5
+self-hosting); `test:backnav:legacy` 22/26 unchanged; `tsc` + `build` clean;
+YAML parses and the extracted shell passes `bash -n`.
+DEVICE-KNOWLEDGE.md §28.4, §28.5.

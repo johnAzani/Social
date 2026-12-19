@@ -312,6 +312,26 @@ await check("the window is last_seen_at: a group opened long ago but hit inside 
   );
 });
 
+await check("a window that opens mid-session still says what kind of phone it was", async () => {
+  const mark = `shell=apk saver=true cores=8 mark-${sfx}`;
+  const bootAt = Date.now();
+  const posted = await fetch(`${BASE}/api/diagnostics/pulse`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: owner.cookie },
+    body: JSON.stringify({ build: `livetest-${sfx}`, events: [{ k: "boot", d: mark, at: bootAt }] }),
+  });
+  assert.equal(posted.status, 200, "a boot line is accepted like any other event");
+
+  // Ask for a window that starts AFTER the boot: the events slice cannot contain
+  // it, which is exactly the shape of a lift that opens mid-session.
+  const body = await (await fetch(`${BASE}/api/diagnostics/pulse?key=${READ_KEY}&since=${bootAt + 1000}`)).json();
+  assert.ok(!body.events.some((e) => String(e.detail).includes(mark)), "the window's own events do not reach back before it opened");
+  const known = (body.sessions || []).find((e) => String(e.detail).includes(mark));
+  assert.ok(known, "but the door hands back the last known boot line, so the digest can still say whether this was a data-saver phone");
+  assert.equal(known.build, `livetest-${sfx}`, "wearing the build that saw it");
+  assert.ok(Array.isArray(body.sessions) && body.sessions.length <= 6, "and it is a bounded list, not the whole ledger");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} pulse-live checks passed\nPULSE LIVE BROKEN`
