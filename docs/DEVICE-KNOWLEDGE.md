@@ -880,3 +880,68 @@ The general law: **every status a route can answer is a sentence, and 500 is
 the one that says "this is my fault, permanently".** An upstream that blinked
 is 503. A thing that is not there is 404. A range that cannot be satisfied is
 416. Anything thrown out of a handler is a status nobody chose.
+
+## 25. "Manual Play" governs starting a clip, never stopping one
+
+2026-12-19, the person's words: **"It is not pausing on its own as I scroll
+away from the video."** — one round after §22 made scrolling away stop the
+clip, on the same feature, from the same phone.
+
+§0 first. No new lift had run since 10:24, so the freshest device evidence was
+the inbox's last comment: three reports from the CPH2217 (Android 13, APK
+shell) on build `44c2fff` — which already carried the r224 cure — and every
+one of them carrying `dataSaver: True`. Read the trail of the 09:54 report:
+
+```
+events: loadedmetadata rs=1, loadeddata rs=4, tap: play with sound, playing,
+        waiting, frame presented, playing,
+        presenter: canvas wearing the picture, paint=painted,
+        playProbe accepted, presenter: handed back to the phone's player
+```
+
+The diagnosis is an **absence**: there is no `left view:` line anywhere in it,
+on a phone whose person was scrolling a feed. The stage writes a note for
+every transition it makes, so a missing note means the code that would have
+written it never ran.
+
+It never ran because of one gate at the top of the effect:
+
+```ts
+React.useEffect(() => {
+  if (!isVideo || dataSaver || videoFailed) return;   // ← both halves, silenced
+```
+
+The whole view manager — the autoplay half *and* the pause half — was gated on
+the data-saver setting. The autoplay half was gated on purpose: Settings says
+**"Data Saver: Manual Play"** in words, and a saver phone must never be
+auto-started (pinned since r215). But a gate at the top of an effect does not
+ask which half it is silencing. A data-saver phone therefore had no manager at
+all: nothing started by itself (correct) and nothing stopped when the person
+scrolled away (the disease), so a tapped clip kept playing — with sound — to
+nobody, all the way down the feed.
+
+The law, written where the gate now lives:
+
+> **A setting that says "Manual Play" governs *starting* playback. Stopping is
+> the half that saves the radio.** A pause is never a spend; sound from an
+> off-screen card is.
+
+So the manager now installs for every video that has not failed, and the saver
+gate sits **inside the start half** of the callback, one line above the
+autoplay-backoff gate. Manual Play still holds in both directions — a saver
+phone is never auto-started on the way in and never auto-resumed on the way
+back; the person taps and the clip continues from the frame it paused on
+(`currentTime` is untouched). What a saver phone now also gets is the pause.
+
+Two lessons worth more than the fix:
+
+1. **An event trail can convict by omission, but only if every transition is
+   written down.** The stage notes `left view: paused`, `left view: paused the
+   person's own clip`, `in view: …`, `tap: …`. If it only recorded what
+   happened and never what it decided to skip, this round would have needed a
+   screenshot and a guess instead of one missing line.
+2. **A law pinned only on the default path is pinned on one path.** All five
+   r224 pins mounted `PostMedia` without `dataSaver`, so the suite was green
+   while the reporting phone — whose every report says `dataSaver: True` — was
+   running a different code path entirely. From here, every playback law gets
+   pinned under data saver too, and the pins say so in their names.

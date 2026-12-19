@@ -585,6 +585,108 @@ await check("data saver keeps its Manual Play promise: seen, never auto-started"
   }
 });
 
+// ── r226: the same complaint, on the phone that actually reported it ────────
+// "It is not pausing on its own as I scroll away from the video." Every report
+// from the CPH2217 in the inbox carries `dataSaver: True`, and its trails run
+// `tap: play with sound` → `playing` → `presenter: canvas wearing the picture`
+// with NO `left view:` entry at all: the whole view-manager effect used to
+// `return` on dataSaver, so a data-saver phone had no manager whatsoever.
+// Manual Play is a promise about STARTING playback. It was never a promise to
+// keep playing to nobody — stopping is the half that saves the radio.
+await check("a data-saver phone's own clip stops on its own when they scroll away", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origPause = dom.window.HTMLMediaElement.prototype.pause;
+  const plays = [];
+  let pauses = 0;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays.push({ muted: this.muted });
+    Object.defineProperty(this, "paused", { configurable: true, value: false });
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function () {
+    pauses += 1;
+    Object.defineProperty(this, "paused", { configurable: true, value: true });
+  };
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/saver-scroll-away",
+        mime: "video/mp4",
+        width: 720,
+        height: 1280,
+        dataSaver: true,
+      })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    const v = view.container.querySelector("video");
+    await dom.tap(stage); // the person starts it themselves, which is what Manual Play means
+    assert.equal(plays.length, 1, "their tap plays it");
+    await dom.act(async () => {
+      fireIO(cbs, stage, 0); // scrolled away
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.equal(pauses, 1, `a data-saver phone must get the pause too, got ${pauses}`);
+    assert.equal(v.paused, true, "and the element really is paused, not merely asked to be");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    dom.window.HTMLMediaElement.prototype.pause = origPause;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("and scrolling back never auto-starts it: Manual Play holds in both directions", async () => {
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origPause = dom.window.HTMLMediaElement.prototype.pause;
+  const plays = [];
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    plays.push({ muted: this.muted });
+    Object.defineProperty(this, "paused", { configurable: true, value: false });
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function () {
+    Object.defineProperty(this, "paused", { configurable: true, value: true });
+  };
+  const cbs = installIO();
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/saver-no-resume",
+        mime: "video/mp4",
+        width: 720,
+        height: 1280,
+        dataSaver: true,
+      })
+    );
+    const stage = view.container.querySelector("[data-post-media]");
+    await dom.tap(stage);
+    await dom.act(async () => {
+      fireIO(cbs, stage, 0);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const before = plays.length;
+    await dom.act(async () => {
+      fireIO(cbs, stage, 1); // scrolled back
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    assert.equal(plays.length, before, "a data-saver phone is never auto-started — not on the way in, and not on the way back");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    dom.window.HTMLMediaElement.prototype.pause = origPause;
+    delete dom.window.IntersectionObserver;
+  }
+});
+
+await check("the data-saver gate sits on the START, not on the whole view manager", async () => {
+  const src = readFileSync("src/components/PostMedia.tsx", "utf8");
+  assert.ok(!/if \(!isVideo \|\| dataSaver \|\| videoFailed\) return;/.test(src), "the effect must not bail out on dataSaver: that is how a saver phone lost its pause");
+  assert.match(src, /if \(!isVideo \|\| videoFailed\) return;/, "the manager installs for every video that has not failed");
+  assert.match(src, /if \(dataSaver\) continue;\s*\n\s*\/\/ Backed off/, "and the saver gate lives in the start half of the callback, one line above the backoff gate");
+  assert.match(src, /Manual Play is a promise the setting makes in words/, "with the reason written where the next reader will hit it");
+});
+
 await check("the sound is one tap away: the speaker glyph unmutes without pausing", async () => {
   const view = await dom.mount(
     React.createElement(PostMedia, { url: "/api/media/av4", mime: "video/mp4", width: 1280, height: 720 })

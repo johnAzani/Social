@@ -4404,3 +4404,46 @@ even import `src/lib/r2-read.ts` there. Battery 70/70: 65 live against a
 seeded production `next start`, 5 that need the port to themselves. tsc clean.
 DEVICE-KNOWLEDGE.md §24, and the general law: every status is a sentence, and
 500 is the one that says "my fault, permanently".
+## r226 — the pause was gated behind "Manual Play", so the saver phone never got it
+
+"It is not pausing on its own as I scroll away from the video" — one round
+after r224 made scrolling away stop the clip, from the same phone.
+
+§0 first: the inbox's freshest comment carried three CPH2217 reports on build
+`44c2fff`, which already had the r224 cure, and every one of them said
+`dataSaver: True`. The 09:54 trail runs `tap: play with sound` → `playing` →
+`presenter: canvas wearing the picture` → `handed back to the phone's player`
+with **no `left view:` line at all** — and the stage writes a note for every
+transition, so the absence was the diagnosis: the code that pauses on scroll
+away never ran on that phone.
+
+It never ran because of one gate at the top of the view-manager effect:
+`if (!isVideo || dataSaver || videoFailed) return;`. The autoplay half was
+gated on data saver on purpose (Settings says "Data Saver: Manual Play" in
+words, pinned since r215), but a gate at the top of an effect does not ask
+which half it silences — so a saver phone had no manager at all: nothing
+started by itself, and nothing stopped when the person scrolled away. A tapped
+clip kept playing, with sound, to nobody, all the way down the feed.
+
+The law now lives where the gate lives: a setting that says "Manual Play"
+governs STARTING playback; stopping is the half that saves the radio. The
+manager installs for every video that has not failed, and `if (dataSaver)
+continue;` sits inside the START half of the callback, one line above the
+autoplay-backoff gate. Manual Play still holds both ways — never auto-started
+on the way in, never auto-resumed on the way back, and the person's tap
+continues the clip from the frame it paused on.
+
+tests: video-instant 45 (three new pins, sitting beside the r215 saver pin so
+both halves of the law are in one place: a data-saver phone's own clip stops on
+scroll away and the element really is paused; scrolling back never auto-starts
+it; and a source pin that the saver gate is on the start, not on the effect).
+Fail-first at `903cfb6`: 43/45 — the pause pin and the gate pin fail there; the
+no-auto-resume pin passes at base too, because under the old code nothing
+happened at all under saver, so it stands as the guard that keeps the fix
+honest. Battery 70/70. tsc clean.
+
+Two lessons recorded in §25: an event trail can convict by omission, but only
+if every transition is written down; and a law pinned only on the default path
+is pinned on one path — all five r224 pins mounted without `dataSaver`, so the
+suite was green while the reporting phone ran a different path entirely.
+DEVICE-KNOWLEDGE.md §25.
