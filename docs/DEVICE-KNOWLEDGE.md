@@ -822,3 +822,61 @@ watches `docs/PROGRESS.md`, which every round appends to before merging, so
 every merge lifts the inbox whether or not GitHub's cron fires. The last
 scheduled lift before this was `03971ba` at 04:14 — four hours and six merges
 earlier. A timer that is load-skipped is not a promise.
+
+## 24. A 500 on a range request was a thrown exception, not a verdict
+
+Found by §0 on its first honest round. A CPH2217 (Android 13, APK shell,
+`dataSaver: True`) on build `44c2fff`, 2026-12-19 09:53:42, measured its own
+clip and wrote this into the autopsy:
+
+```
+ranges: head:500 cr=null ar=null, tail:500 cr=null ar=null,
+        nocache:206 cr=bytes 0-99/1648543 ar=bytes
+```
+
+Two ranged reads of `med_02f76d8f…` answered **500** with no `Content-Range`
+and no `Accept-Ranges`, while a cache-busted range of the same clip answered
+206 — and the next report from the same phone, thirty seconds later, measured
+206/206/206. The clip still painted (`frames total=24 dropped=0`), so this
+phone recovered. The reason it matters anyway: `bytes=0-99` and the tail range
+are the **first two requests a video player makes**, the ones that fetch the
+`ftyp` and the `moov` atom. A phone on a worse radio does not recover from
+those; it gets a clip that never starts, and the stage says nothing more
+specific than "the video could not load".
+
+The cause was one unguarded line in `src/app/api/media/[id]/route.ts`:
+
+```ts
+const obj = range ? await bucket.get(key, { range: … }) : await bucket.get(key);
+…
+return new NextResponse(await obj.arrayBuffer(), { status, headers });
+```
+
+No `try` anywhere near it. A transient R2 or subrequest blip escaped the
+handler, and Next answered a bare **500** — the one status that tells a client
+*do not ask again*, for a failure that means *ask again in a moment*. The
+range contract spent three rounds learning to speak 206 and 416 correctly and
+had no word at all for "storage blinked".
+
+The cure, in `src/lib/r2-read.ts`:
+
+- **one retry** after ~120 ms, inside `readR2Object`, because a transient
+  upstream is the textbook case for exactly one more ask — and two more is a
+  stall the person can feel;
+- **the helper never throws out**: it returns `{ok:false, error, attempts}`,
+  so the caller decides what the person sees;
+- **a missing object is an answer, not a failure** — `missing:true`, one
+  attempt, still a 404. Retrying a thing that is not there only spends radio;
+- **attempts are capped at four** whatever a caller asks, so no future caller
+  can turn a blip into a hang;
+- the route answers **503 with `Retry-After: 1`** and keeps
+  `Accept-Ranges: bytes` on that answer, because the range contract is not a
+  fair-weather promise; and it writes the failure to the error ledger
+  (`logError`, `source: "request"`) with the attempt count and the error's own
+  name, so the next reader learns the cause from a row rather than from a
+  status code.
+
+The general law: **every status a route can answer is a sentence, and 500 is
+the one that says "this is my fault, permanently".** An upstream that blinked
+is 503. A thing that is not there is 404. A range that cannot be satisfied is
+416. Anything thrown out of a handler is a status nobody chose.

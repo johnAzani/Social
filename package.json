@@ -78,7 +78,8 @@
     "test:media-transcode": "node tests/media-transcode.mjs",
     "test:app-pulse": "node tests/app-pulse.mjs",
     "test:media-views": "node tests/media-views.mjs",
-    "test:pulse-live": "node tests/pulse-views-live.mjs"
+    "test:pulse-live": "node tests/pulse-views-live.mjs",
+    "test:media-resilience": "node tests/media-resilience.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

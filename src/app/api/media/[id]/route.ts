@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getCloudflareBindings, getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
+import { logError } from "@/lib/error-log";
+import { readR2Object, type R2ishBucket } from "@/lib/r2-read";
 
 /**
  * Serves an uploaded asset.
@@ -174,17 +176,30 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     // as this route always has — a stream body would go out chunked and lose the
     // Content-Length this contract promises, and the old behaviour is the ceiling,
     // not the floor: nothing allocates more than it did before ranges existed.
-    const bucket = MEDIA_BUCKET as unknown as {
-      get: (
-        key: string,
-        opts?: { range?: { offset: number; length: number } }
-      ) => Promise<null | { arrayBuffer: () => Promise<ArrayBuffer> }>;
-    };
-    const obj = range
-      ? await bucket.get(key, { range: { offset: range.start, length: range.end - range.start + 1 } })
-      : await bucket.get(key);
-    if (!obj) return NextResponse.json({ error: "Media not found" }, { status: 404 });
-    return new NextResponse(await obj.arrayBuffer(), { status, headers });
+    const read = await readR2Object(MEDIA_BUCKET as unknown as R2ishBucket, key, range ?? undefined);
+    if (read.ok === false && read.missing) {
+      return NextResponse.json({ error: "Media not found" }, { status: 404 });
+    }
+    if (read.ok === false) {
+      // Measured in production: `head:500 cr=null ar=null, tail:500 cr=null
+      // ar=null, nocache:206` for one clip, and 206/206/206 for the same clip
+      // thirty seconds later. A transient upstream read used to escape this
+      // handler as a bare 500 — the one status that tells a player "do not ask
+      // again", on the two requests a player makes first. So: one retry inside
+      // readR2Object, then 503 with Retry-After (an honest "ask again"), the
+      // range contract's own header still on the answer, and the failure
+      // written to the error ledger instead of vanishing.
+      void logError({
+        source: "request",
+        message: `media read failed after ${read.attempts} attempt(s) for ${id}: ${read.error}`,
+        path: `/api/media/${id}`,
+      });
+      return NextResponse.json(
+        { error: "Media storage is busy — ask again" },
+        { status: 503, headers: { ...headers, "Retry-After": "1" } }
+      );
+    }
+    return new NextResponse(read.data, { status, headers });
   }
 
   const fs = await import("node:fs");

@@ -4366,3 +4366,41 @@ commands and laws). Fail-first proven at `44c2fff`: 15/20 there, exactly those
 five failing. Battery 69/69: 64 live against a seeded production `next start`,
 5 that need the port to themselves; `test:backnav:legacy` still 22/26 as at
 base. tsc clean, build clean.
+
+### r225 addendum — the inbox's newest report: a 500 on a range was a thrown exception
+
+§0's ritual earned its keep in the same hour it was written. The cron lift at
+10:08 carried three fresh reports from the CPH2217, and one of them measured
+something nobody had reported before:
+
+    ranges: head:500 cr=null ar=null, tail:500 cr=null ar=null,
+            nocache:206 cr=bytes 0-99/1648543 ar=bytes
+
+Two ranged reads of one clip answered 500 with no Content-Range and no
+Accept-Ranges, while a cache-busted range of the same clip answered 206 — and
+the next report from the same phone, thirty seconds later, measured
+206/206/206. The clip still painted (24 frames, 0 dropped), so this phone
+recovered; but `bytes=0-99` and the tail range are the first two requests a
+player makes, so a worse radio gets a clip that never starts.
+
+The cause was an unguarded `await bucket.get(…)` in the media route: a
+transient R2 blip escaped the handler and Next answered a bare 500 — the one
+status that tells a client "do not ask again", for a failure that means "ask
+again in a moment". Three rounds taught the route to speak 206 and 416; it had
+no word for "storage blinked".
+
+So `src/lib/r2-read.ts` now owns the read: one retry after ~120 ms, never
+throws out, a missing object is an answer (`missing:true`, one attempt, still
+404) rather than a failure, attempts capped at four whatever the caller asks.
+The route answers 503 + `Retry-After: 1` with `Accept-Ranges: bytes` still on
+the answer, and writes the failure to the error ledger with its attempt count
+and the error's own name.
+
+tests: media-resilience 7 (new suite — the retry is real; exhaustion is
+honest and never throws; a missing object costs no retry; the slice is
+byte-exact; attempts are bounded; the route answers 503 and logs; the
+measurement is recorded in §24). Fail-first at `09ddb04`: the suite cannot
+even import `src/lib/r2-read.ts` there. Battery 70/70: 65 live against a
+seeded production `next start`, 5 that need the port to themselves. tsc clean.
+DEVICE-KNOWLEDGE.md §24, and the general law: every status is a sentence, and
+500 is the one that says "my fault, permanently".
