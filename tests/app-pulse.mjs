@@ -327,6 +327,16 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /since=\$since_ms/, "asking only for what arrived since the last lift, so the diary never repeats itself");
   assert.match(src, /collections\.Counter\(e\["kind"\] for e in ev\)/, "and digesting by kind — counts first, then the loud ones");
   assert.match(src, /seen by builds: /, "with every digest attributed to the build that saw it, so a new deploy is never blamed for an old shell's failures");
+  // The first two lifts posted the SAME 76 events twice, because the window's
+  // start came from parsing a comment's createdAt with `date -d` in the runner
+  // and that parse came back empty (annotation: `since=0`) — which silently
+  // widened the window to the whole 48 h ledger. A diary that repeats itself
+  // is noise, and noise is where the next finding hides.
+  assert.match(src, /pulse-since: %d/, "each digest carries the moment its eyes stopped, as a marker in its own body");
+  assert.match(src, /grep -oE 'pulse-since: \[0-9\]\+'/, "and the next lift reads that marker back instead of parsing a timestamp API shape");
+  assert.match(src, /since_ms=\$\(\( now_ms - 1200000 \)\)/, "a missing marker falls back to twenty minutes — the cron's own cadence — never to the whole ledger");
+  assert.match(src, /src=\$src/, "and the annotation says which of the two it used, so a widening is visible rather than silent");
+  assert.match(src, /newest = max\(int\(e\.get\("at"\) or 0\) for e in ev\)/, "the marker is the newest event's own moment, so nothing is lifted twice and nothing is skipped");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a

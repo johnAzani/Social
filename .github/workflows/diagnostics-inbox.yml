@@ -220,10 +220,21 @@ jobs:
             exit 1
           fi
           stage="since"
-          last=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '[.comments[].createdAt] | last // ""' 2>/dev/null || true)
-          since_ms=0
-          if [ -n "$last" ]; then since_ms=$(date -u -d "$last" +%s000 2>/dev/null || echo 0); fi
-          note "since=$since_ms"
+          # Where the last lift stopped travels INSIDE the diary, as a marker in
+          # its newest comment. Reading our own marker needs no timestamp
+          # conversion and no second API shape — the first version of this job
+          # parsed `createdAt` with `date -d`, that parse came back empty in the
+          # runner (`since=0`), and the "window" silently became the whole 48 h
+          # ledger: the same 76 events were lifted twice, and a diary that
+          # repeats itself is noise that hides the next finding.
+          # And a missing marker falls back to a SHORT window (the cron's own
+          # cadence), never to everything: a failed extraction must not dump the
+          # ledger again.
+          last_body=$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --comments --json comments --jq '.comments[-1].body // ""' 2>/dev/null || true)
+          marker=$(printf '%s' "$last_body" | grep -oE 'pulse-since: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
+          now_ms=$(date -u +%s000)
+          if [ -n "$marker" ]; then since_ms=$marker; src="marker"; else since_ms=$(( now_ms - 1200000 )); src="fallback-20min"; fi
+          note "since=$since_ms src=$src marker=${marker:-none}"
           stage="fetch"
           # A push-triggered lift starts the moment the merge lands, which is
           # BEFORE the new build is serving: the first run of this job fetched a
@@ -284,6 +295,11 @@ jobs:
               lines.append("")
               lines.append("moments:")
               lines.extend("- %s: %s" % (e["kind"], e.get("detail", "")) for e in tail)
+          # The next lift starts strictly after the newest event in this one:
+          # the marker is the diary's own memory of where its eyes stopped.
+          newest = max(int(e.get("at") or 0) for e in ev)
+          lines.append("")
+          lines.append("<!-- pulse-since: %d -->" % newest)
           print("\n".join(lines))
           PY
           if [ ! -s /tmp/digest.md ] || ! grep -q '[^[:space:]]' /tmp/digest.md; then

@@ -4487,3 +4487,32 @@ build this run sent). The digest's own embedded Python was extracted from the
 YAML and run against a synthetic payload before shipping, because a syntax
 error there only surfaces in CI. Battery 70/70. tsc + build clean.
 DEVICE-KNOWLEDGE.md §26.
+
+### r226 addendum II — the diary stopped repeating itself
+
+The second lift of the day posted the same 76 events again. Its own annotation
+said why: `since=0`. The window came from parsing the diary's newest comment
+timestamp with `date -u -d "$(gh … createdAt)"`, that parse came back empty in
+the runner, and `0` means "the whole 48-hour ledger" — one failed timestamp
+conversion silently widened the window to everything. A diary that repeats
+itself is noise, and noise is where the next finding hides: nobody notices the
+second wall of 500s is the first wall again.
+
+So a lift's memory now lives in the lift's own output: every digest ends with
+`<!-- pulse-since: <newest event's at> -->`, and the next lift greps that
+marker out of the newest comment — no timestamp conversion, no second API
+shape, nothing to drift. The marker is the newest event's own moment, so
+nothing is lifted twice and nothing is skipped. And a missing marker falls back
+to **twenty minutes**, the cron's own cadence, never to the whole ledger, with
+the annotation naming the path it took (`src=marker` / `src=fallback-20min`):
+a fallback must fail in the safe direction, and here safe is narrower.
+
+The digest's embedded Python was extracted from the YAML and run against a
+synthetic payload again — marker printed, empty batch prints nothing — and the
+marker grep was run through the same pipe the runner uses.
+
+tests: app-pulse 20 (five pins added for the marker, its grep, the twenty-minute
+fallback, the `src=` annotation and the newest-event computation). No app code
+touched: workflow, tests and docs only, so the production build is unchanged
+from `35dbd67`. Battery 70/70 re-run against a seeded `next start`.
+DEVICE-KNOWLEDGE.md §26.1.
