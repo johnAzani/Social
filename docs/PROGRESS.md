@@ -5123,6 +5123,20 @@ Mutations, all caught: rail gate back to `hasStories` (2 failures), stories
 state not initialised from cache (1), a per-row poll `get` back in `enrichRow`
 (route pin), options fetched per poll in a loop (2 count failures).
 
+Then the courier landed rep__c5239978 mid-verification: a data-saver phone
+whose feed clip latched a source error after one dropped fetch and answered
+three taps with three refusals, while the panel's "Try again" remounted an
+element the APK shell does not own — the retry cleared the panel and left the
+corpse. `load()` at three doors now: askPlay reloads a latched element before
+asking, the panel reloads the living element beside its remount, and playing
+clears a panel playback has contradicted. tests/video-recovery.mjs 3/3 in its
+own jsdom (the combined document outgrew the runner), mutations caught at all
+three doors — the third by pin, its DOM proof being the one that cannot report
+its own verdict in jsdom. Battery re-run with the recovery in the build:
+**74/79** live, the five self-hosting verified with the server down, media-polish
+19/19 and carousel-viewer green once the server they need is up (their red was
+`fetch failed` against a stopped server, never a regression).
+
 Left deliberately, with reasons in §36: capping portrait feed media (a design
 argument, and the cap would land inside the video presenter r224–r226 settled),
 and the media route's `node:fs` fallback (guarding it changes the error, not the
