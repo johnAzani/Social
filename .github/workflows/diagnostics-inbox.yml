@@ -266,10 +266,15 @@ jobs:
               print("")
               raise SystemExit(0)
           kinds = collections.Counter(e["kind"] for e in ev)
-          lines = ["pulse digest: %d events since the last lift, build %s" % (len(ev), str(d.get("build", "?"))[:7]), ""]
+          # Every line is attributed: the build that SAW the event, not the
+          # build serving the lift. Without this a new deploy looks guilty of
+          # an old shell's failures.
+          builds = collections.Counter((e.get("build") or "unattributed")[:7] for e in ev)
+          lines = ["pulse digest: %d events since the last lift" % len(ev), ""]
+          lines.append("seen by builds: " + ", ".join("%s=%d" % (b, n) for b, n in builds.most_common(6)))
           lines.append("kinds: " + ", ".join("%s=%d" % (k, n) for k, n in kinds.most_common(24)))
           for kind in ("error", "rejection", "net", "http", "slow"):
-              det = [e.get("detail", "") for e in ev if e["kind"] == kind and e.get("detail")][:8]
+              det = ["%s %s" % ((e.get("build") or "?")[:7], e.get("detail", "")) for e in ev if e["kind"] == kind and e.get("detail")][:8]
               if det:
                   lines.append("")
                   lines.append(kind + ":")

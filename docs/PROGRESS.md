@@ -4447,3 +4447,43 @@ if every transition is written down; and a law pinned only on the default path
 is pinned on one path — all five r224 pins mounted without `dataSaver`, so the
 suite was green while the reporting phone ran a different path entirely.
 DEVICE-KNOWLEDGE.md §25.
+
+### r226 addendum — the eyes say which build saw it, and what a refusal cost
+
+Eleven minutes after the ungated probe went live, the first real pulse digest
+landed: 76 events from a working phone, and it immediately named a disease
+nobody had reported — **seven unrelated routes answering 500** (`/api/feed`,
+`/api/ads/serve` ×3, `/api/users/me`, `/api/media/med_02f76d8f…`,
+`/api/notifications`, `/api/stories`), **eight requests all costing
+8124–8347ms**, and three `/api/feed` AbortErrors. That is not eight bugs; it is
+one shared dependency hanging for about eight seconds and then failing, with
+every route that touches it in that window dying alongside. Nothing in this
+repo has an 8-second timeout (`src/lib/net.ts` says 25 000), so the ceiling is
+upstream of us.
+
+The same digest showed two holes in the instrument, and both are closed here:
+
+1. it printed `build 903cfb6` — the build **serving the lift**, not the build
+   that saw the events — so the wall of 500s could not be attributed. The repo
+   already has the law (every screenshot identifies its own build, r199–r204);
+   a pulse batch is a report like any other. The batch now carries `BUILD_ID`,
+   `pulse_events` grows a `build` column (additive, default ''), the keyed door
+   returns it, and the digest opens with `seen by builds: …` and prefixes every
+   loud line. An unattributed event is worse than none: it invites blaming the
+   wrong deploy.
+2. a refusal carried no cost, and `500` after 3ms (a thrown exception) is a
+   different disease from `500` after 8192ms (a dependency that hung). `http`
+   and `net` details now end with the elapsed milliseconds — which is exactly
+   the question the wall of 500s asks.
+
+The wall itself is named in §26 as the next target with its evidence and
+without a guess: instrument first, then the next digest says whether the 500s
+arrive fast or slow and which build they came from.
+
+tests: app-pulse 20 (five pins updated or added: the batch carries a build; a
+refusal carries its ms; the ledger stores and returns the build; the digest
+attributes by build), pulse-live 11 (the marked events come back wearing the
+build this run sent). The digest's own embedded Python was extracted from the
+YAML and run against a synthetic payload before shipping, because a syntax
+error there only surfaces in CI. Battery 70/70. tsc + build clean.
+DEVICE-KNOWLEDGE.md §26.

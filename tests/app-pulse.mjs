@@ -76,6 +76,7 @@ await check("the bus ships on its own once a batch is full — no tap, no UI, no
   assert.equal(s.length, 1, "forty events must leave as ONE request, not forty: a metered radio is not a telemetry budget");
   const body = lastShip();
   assert.equal(body.events.length, 40);
+  assert.ok(typeof body.build === "string" && body.build.length > 0, `the batch carries the build that saw it, got ${JSON.stringify(body.build)}`);
   assert.equal(body.events[0].k, "tap");
   assert.equal(body.events[0].d, "thing-0");
   assert.ok(Number(body.events[0].at) > 0, "every event carries the moment it happened, or the diary has no order");
@@ -140,7 +141,7 @@ await check("the fetch probe names a refusal by path and status — never by bod
   assert.equal(res.status, 500, "the probe observes: the response must pass through untouched");
   const [ev] = pulseRing();
   assert.equal(ev.k, "http");
-  assert.equal(ev.d, "POST /api/posts 500");
+  assert.match(ev.d, /^POST \/api\/posts 500 \d+ms$/, `a refusal carries its cost — 500 after 3ms is a thrown exception, 500 after 8200ms is a dependency that hung; got "${ev.d}"`);
   assert.ok(!ev.d.includes("supersecret"), "a query string is where tokens live: it must never reach the ledger");
   assert.ok(!ev.d.includes("elsku.com"), "and no origin either — the path is the whole story");
 });
@@ -155,7 +156,7 @@ await check("the fetch probe names a network death by the error's own name", asy
   await assert.rejects(() => win.fetch("/api/feed"), "the probe must rethrow: the caller's error handling is not the probe's business");
   const [ev] = pulseRing();
   assert.equal(ev.k, "net");
-  assert.equal(ev.d, "GET /api/feed TypeError");
+  assert.match(ev.d, /^GET \/api\/feed TypeError \d+ms$/, `a network death carries its cost too; got "${ev.d}"`);
 });
 
 await check("the fetch probe stays quiet about a request that worked, and slow is a named threshold", async () => {
@@ -283,6 +284,12 @@ await check("the inbox door rate-limits, clips, prunes, and its courier door dem
   assert.match(src, /7e094c3abbf8b68aea027ccaffd37908ad903939fc976b5a1bb506d6f79e0f6c/, "the GET door is the same keyed door the video-report courier already uses");
   assert.match(src, /LIMIT 400/, "one lift is bounded, so a busy day cannot blow the 60 KB issue cap");
   assert.match(src, /BUILD_ID/, "and every lift says which build it came from: a report without a build is a rumour");
+  // The first real digest printed the SERVER's build over events from phones
+  // running something else, so a wall of 500s could not be attributed to the
+  // build that produced it. Every line must carry the build that SAW it.
+  assert.match(src, /INSERT INTO pulse_events \(id, user_id, kind, detail, ua, build, at\)/, "the ledger stores the build that saw each event");
+  assert.match(src, /SELECT kind, detail, build, at FROM pulse_events/, "and the courier door hands it back");
+  assert.match(src, /const build = clip\(body\.build, 40\);/, "clipped like everything else: a build id is 40 characters, not a paragraph");
 });
 
 await check("the app installs the capture at boot and names the results where money and memory change hands", async () => {
@@ -319,6 +326,7 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /api\/diagnostics\/pulse\?key=\$DIAG_KEY/, "lifting through the keyed door");
   assert.match(src, /since=\$since_ms/, "asking only for what arrived since the last lift, so the diary never repeats itself");
   assert.match(src, /collections\.Counter\(e\["kind"\] for e in ev\)/, "and digesting by kind — counts first, then the loud ones");
+  assert.match(src, /seen by builds: /, "with every digest attributed to the build that saw it, so a new deploy is never blamed for an old shell's failures");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a

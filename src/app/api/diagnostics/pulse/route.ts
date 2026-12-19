@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     );
   }
 
-  let body: { events?: unknown } = {};
+  let body: { events?: unknown; build?: unknown } = {};
   try {
     body = await req.json();
   } catch {
@@ -64,15 +64,21 @@ export async function POST(req: Request) {
   });
 
   const ua = clip(req.headers.get("user-agent") || "", 200);
+  // The build that SAW these events, not the build serving this request: the
+  // digest is only evidence if every line can be attributed. An old shell
+  // serving a cached bundle reports old behaviour, and without this column a
+  // new deploy looks guilty of an old phone's failures.
+  const build = clip(body.build, 40);
   const db = await getDb();
   for (const ev of events) {
     await db.run(
-      "INSERT INTO pulse_events (id, user_id, kind, detail, ua, at) VALUES (?,?,?,?,?,?)",
+      "INSERT INTO pulse_events (id, user_id, kind, detail, ua, build, at) VALUES (?,?,?,?,?,?,?)",
       newId("pul_"),
       user?.id || "",
       ev.k,
       ev.d,
       ua,
+      build,
       ev.at
     );
   }
@@ -92,8 +98,8 @@ export async function GET(req: Request) {
   // Identity stays in the ledger and never travels: the digest counts kinds and
   // reads details, and a diary that named its witnesses would be a liability
   // the moment it was lifted into a public issue.
-  const rows = await db.all<{ kind: string; detail: string; at: number }>(
-    "SELECT kind, detail, at FROM pulse_events WHERE at > ? ORDER BY at ASC LIMIT 400",
+  const rows = await db.all<{ kind: string; detail: string; build: string; at: number }>(
+    "SELECT kind, detail, build, at FROM pulse_events WHERE at > ? ORDER BY at ASC LIMIT 400",
     since
   );
   return NextResponse.json({ build: BUILD_ID, events: rows });
