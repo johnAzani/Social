@@ -337,6 +337,19 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /since_ms=\$\(\( now_ms - 1200000 \)\)/, "a missing marker falls back to twenty minutes — the cron's own cadence — never to the whole ledger");
   assert.match(src, /src=\$src/, "and the annotation says which of the two it used, so a widening is visible rather than silent");
   assert.match(src, /newest = max\(int\(e\.get\("at"\) or 0\) for e in ev\)/, "the marker is the newest event's own moment, so nothing is lifted twice and nothing is skipped");
+  // The digest could not say WHAT KIND OF PHONE woke up, and that is the fact
+  // the app forks on: dataSaver decides which half of the view manager runs
+  // (§25), so a cure aimed at one fork is unverified without these lines.
+  assert.match(src, /lines\.append\("sessions:"\)/, "the digest prints a sessions section…");
+  assert.match(src, /e\["kind"\] == "boot"/, "…made of the boot lines — shell, data saver, cores — each wearing the build that saw it");
+  // The phone's timings say WHAT a refusal cost; the server's ledger says WHY.
+  assert.match(src, /api\/diagnostics\/errors\?key=\$DIAG_KEY/, "and the courier opens the server's own error ledger through the same keyed door");
+  assert.match(src, /since=\$since_ms/, "asking it for the same window as the pulse, so the two sides of one conversation line up");
+  assert.match(src, /lines\.append\("server said:"\)/, "printing the server's sentence next to the phone's timings");
+  assert.match(src, /hits=%s/, "with the hit count: a wall of nine identical failures is ONE grouped row, and nine rows of hits=1 would be a different disease");
+  assert.match(src, /the error door refused \(%s\)/, "a refusal on the read side is printed as a refusal — never as a quiet server");
+  assert.match(src, /no server note for: /, "and a 500 with no server note names itself, because the failure to answer and the failure to record are the same failure");
+  assert.match(src, /if missing and not doc\.get\("refused"\):/, "but that inference is drawn only when the door ANSWERED: a closed read door must not be dressed up as the server's own silence");
   assert.match(src, /gh issue comment/, "posted as a comment, which is the one thing the sandbox can read back");
   // A push-triggered lift starts the instant the merge lands — BEFORE the new
   // build is serving. The first run of this job fetched a 404 HTML page from a
@@ -348,6 +361,35 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   // "on every ping": the cron is load-skipped by GitHub often enough that the
   // last scheduled lift was four hours and six merges old.
   assert.match(src, /- "docs\/PROGRESS\.md"/, "the courier watches the file every round appends to, so every merge lifts the inbox whether or not the timer fires");
+});
+
+await check("the server's own words have a door the courier can open", async () => {
+  const src = readFileSync("src/app/api/diagnostics/errors/route.ts", "utf8");
+  const pulse = readFileSync("src/app/api/diagnostics/pulse/route.ts", "utf8");
+  const instr = readFileSync("src/instrumentation.ts", "utf8");
+  // The sentence already existed: onRequestError writes every unhandled 500 —
+  // message plus a stack head — into error_events. Its only readers were
+  // admin-gated, so the eyes saw what the phone saw and never what the server
+  // said. Half a conversation invites a theory where a sentence should be.
+  assert.match(instr, /export async function onRequestError/, "every unhandled error thrown while serving a request is already caught…");
+  assert.match(instr, /source: "server"/, "…and written down as the server's own, with the path and method it died on");
+  assert.match(src, /FROM error_events/, "the new door reads the same ledger that write lands in");
+  const hash = (src.match(/READ_KEY_HASH = "([0-9a-f]{64})"/) || [])[1];
+  const pulseHash = (pulse.match(/READ_KEY_HASH = "([0-9a-f]{64})"/) || [])[1];
+  assert.ok(hash && hash === pulseHash, "one cleartext key opens both doors: the hash is the pulse door's, so nothing new is invented to leak");
+  assert.match(src, /\{ status: 403 \}/, "a wrong or missing key is refused, exactly like the pulse door");
+  const selectSql = (src.match(/SELECT([\s\S]*?)FROM error_events/) || [])[1] || "";
+  assert.ok(selectSql.includes("hits") && selectSql.includes("message"), "the door selects what the digest needs: the message and the hit count");
+  // The prose in the header is allowed to name the column — that is what makes
+  // the omission deliberate. The CODE that runs is not.
+  const payload = src.slice(src.indexOf("return NextResponse.json({"));
+  assert.ok(payload.length > 100, "the door answers with a JSON payload");
+  assert.ok(!/user_id/.test(selectSql), "identity stays in the ledger: the SELECT never asks for user_id");
+  assert.ok(!/user_id/.test(payload), "and the payload the courier lifts never carries it either, so a public diary cannot name a witness");
+  assert.match(src, /WHERE last_seen_at > \?/, "the window is last_seen_at, not created_at: a grouped row whose hits climbed inside this window belongs to this window");
+  assert.match(src, /hits: Number\(r\.hits\)/, "and the hit count travels, because one row with hits=9 IS the wall");
+  assert.match(src, /STACK_LINES = 2/, "the detail is a stack head — two frames, clipped — not a stack: the first says where it died");
+  assert.match(src, /split\("\?"\)\[0\]/, "and the path travels without its query string, so the digest can match a 500 to its sentence");
 });
 
 await check("the ritual is written down where deleting it fails CI: the eyes open first, every round", async () => {

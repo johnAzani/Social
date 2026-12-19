@@ -268,6 +268,21 @@ jobs:
             echo "::error::pulse fetch refused after 3 attempts:$CODES probe=$(tr '\n' ' ' < /tmp/probe.txt 2>/dev/null) head=$(head -c 200 /tmp/pulse.json | tr '\n' ' ')"
             exit 1
           fi
+          stage="errors"
+          # The phone's timings say WHAT a refusal cost; the server's ledger says
+          # WHY. onRequestError already writes every unhandled 500 into
+          # error_events with a stack head, but its only readers are admin-gated,
+          # so the courier could never see it. Best effort on purpose — a refusal
+          # here must not kill the lift — but it is recorded into the digest as a
+          # refusal, because "no server notes" means either a quiet server or a
+          # closed door, and those are different findings (§0 law 2: silence is a
+          # finding, not a shrug).
+          ecode="000"
+          ecode=$(curl -s -o /tmp/errors.json -w '%{http_code}' --max-time 45 "https://elsku.com/api/diagnostics/errors?key=$DIAG_KEY&since=$since_ms") || ecode="000"
+          note "errors fetch code=${ecode:-000} bytes=$(stat -c %s /tmp/errors.json 2>/dev/null || echo 0)"
+          if [ "${ecode:-000}" != "200" ] || [ "$(head -c 1 /tmp/errors.json 2>/dev/null || true)" != "{" ]; then
+            printf '{"refused":"%s"}' "${ecode:-000}" > /tmp/errors.json
+          fi
           stage="digest"
           python3 - <<'PY' > /tmp/digest.md
           import json, collections
@@ -284,12 +299,66 @@ jobs:
           lines = ["pulse digest: %d events since the last lift" % len(ev), ""]
           lines.append("seen by builds: " + ", ".join("%s=%d" % (b, n) for b, n in builds.most_common(6)))
           lines.append("kinds: " + ", ".join("%s=%d" % (k, n) for k, n in kinds.most_common(24)))
+          # The boot lines are the only place the diary says WHAT woke up: the
+          # shell (apk or web), whether data saver is on, and how many cores.
+          # Data saver decides which half of the view manager runs (§25: Manual
+          # Play gates STARTING a clip, never stopping one), so a digest without
+          # these cannot say whether a cure reached the phones that need it.
+          boots = ["%s %s" % ((e.get("build") or "?")[:7], e.get("detail", "")) for e in ev if e["kind"] == "boot" and e.get("detail")][:6]
+          if boots:
+              lines.append("")
+              lines.append("sessions:")
+              lines.extend("- " + b for b in boots)
           for kind in ("error", "rejection", "net", "http", "slow"):
               det = ["%s %s" % ((e.get("build") or "?")[:7], e.get("detail", "")) for e in ev if e["kind"] == kind and e.get("detail")][:8]
               if det:
                   lines.append("")
                   lines.append(kind + ":")
                   lines.extend("- " + t for t in det)
+          # ---- the server's own words, printed next to the phone's timings
+          doc = {}
+          try:
+              doc = json.load(open("/tmp/errors.json"))
+          except Exception:
+              doc = {"refused": "unreadable"}
+          errs = doc.get("errors") or []
+          lines.append("")
+          lines.append("server said:")
+          if doc.get("refused"):
+              lines.append("- the error door refused (%s): no server notes this lift" % doc["refused"])
+          elif not errs:
+              lines.append("- the server logged nothing in this window")
+          else:
+              for e in errs[:12]:
+                  lines.append("- %s %s %s hits=%s %s :: %s" % (
+                      e.get("source") or "?", (e.get("method") or "?").upper(), e.get("path") or "?",
+                      e.get("hits", 1), e.get("status") or "", (e.get("message") or "")[:200]))
+                  if e.get("stack"):
+                      lines.append("      stack: %s" % e["stack"])
+          # A 500 with no server note is the loudest line in the diary: the thing
+          # that failed to answer also failed to record itself, and logError
+          # writes through the same getDb() the request needed. The absence is
+          # printed, never skipped.
+          served = set()
+          for e in errs:
+              served.add(((e.get("method") or "").upper() + " " + (e.get("path") or "")).strip())
+          asked = []
+          for e in ev:
+              if e["kind"] != "http" or not e.get("detail"):
+                  continue
+              parts = e["detail"].split()
+              if len(parts) >= 3 and parts[2] == "500":
+                  pair = parts[0].upper() + " " + parts[1]
+                  if pair not in asked:
+                      asked.append(pair)
+          missing = [p for p in asked if p not in served]
+          # Only drawn when the door ANSWERED. If it refused, the missing notes
+          # are explained by the closed door, and inferring "the server failed to
+          # record its own failure" from a 503 on the read side would be a theory
+          # wearing a report's clothes.
+          if missing and not doc.get("refused"):
+              lines.append("- no server note for: " + ", ".join(missing[:10]))
+              lines.append("      (the failure and the failure to record it are the same failure: logError writes through getDb())")
           tail = [e for e in ev if e["kind"] in ("media", "view", "feed", "post", "upload", "pay", "withdraw")][-10:]
           if tail:
               lines.append("")
