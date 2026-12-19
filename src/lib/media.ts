@@ -4,6 +4,7 @@ import { normalizeHexColor } from "./dominant-color";
 import { getCloudflareBindings, getDb, newId } from "./db";
 import { durationBreach, durationUnreadableMessage } from "./ad-policy";
 import { probeDurationMs } from "./media-duration";
+import { sniffCodecBuffer } from "./video-autopsy";
 import { MEDIA_TYPES, mediaKindForMime, sizeRefusal, type MediaKind } from "./media-limits";
 
 // Re-exported so the server-side callers keep importing the kind lookup from
@@ -135,6 +136,11 @@ export async function saveUploadedMedia(
   // policy limit rather than a detail.
   const timed = spec.kind === "video" || spec.kind === "audio";
   const durationMs = timed ? probeDurationMs(buffer, file.type) : null;
+  // The FourCC, named from the bytes already in hand: the ledger learns what
+  // it holds at the door, so a scheduled conversion can find every clip whose
+  // format some phone's paint path will refuse, and the feed can one day
+  // carry the answer instead of the stage sniffing it.
+  const codec = spec.kind === "video" ? sniffCodecBuffer(new Uint8Array(arrayBuffer)) : "";
   const surface = purpose.trim().toLowerCase();
   if (surface === "ad" && timed) {
     // Fail closed. An unreadable duration is not evidence that a file is short,
@@ -168,8 +174,8 @@ export async function saveUploadedMedia(
 
   const db = await getDb();
   await db.run(
-    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, lqip, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, lqip, codec, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     uploaderId,
     filename,
@@ -192,6 +198,7 @@ export async function saveUploadedMedia(
     // for an <img src>, so anything that is not a small raster image is stored
     // as empty and the wash / skeleton takes over.
     normalizeLqip(dims.lqip),
+    codec,
     Date.now()
   );
 

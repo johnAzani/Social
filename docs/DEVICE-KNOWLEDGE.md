@@ -315,3 +315,31 @@ touching the workflow comment on rounds that ship device-side changes. Run
 logs remain unreadable from the sandbox (results-receiver outside the
 allowlist); annotations (single-line, percent-encoded) and the inbox issue are
 the only diaries.
+## 15. The cure: every clip becomes H.264, and the canvas paints what GPUs refuse
+
+The black cover's final form: HEVC (hvc1/hev1, the phone recorder's "high
+efficiency" format) decodes for the canvas and the ears, and the WebView's
+hardware paint path composites a black sheet. Two cures, shipped together:
+
+1. **Server-side conversion** (.github/workflows/media-transcode.yml, hourly
+   cron + push-on-own-file): lists video assets whose codec is not avc1 and
+   whose key is not in media_transcoded, pulls each from R2 through wrangler,
+   re-encodes with `ffmpeg -c:v libx264 -preset veryfast -crf 23 -pix_fmt
+   yuv420p -c:a aac -movflags +faststart`, proves the output with ffprobe,
+   backs the original at `<key>.orig`, puts the conversion back under the
+   SAME key (every existing post, share and offline copy keeps working), and
+   records the deed. Idempotent by table; 10 clips per run; 400 MB ceiling;
+   non-r2 and unsafe keys skipped; every stage annotated because run logs
+   are unreadable from the sandbox. The conversion is shell-independent:
+   even an old APK paints H.264.
+2. **Client canvas painter** (PostMedia): codecs in hvc1/hev1/av01/vp09 are
+   presented through a <canvas> drawn on requestVideoFrameCallback (rAF
+   fallback) while the video element decodes heard-but-not-seen. The codec
+   comes from the ledger when it has it (media_assets.codec, sniffed at
+   upload from bytes already in hand) and otherwise from a once-per-session
+   ranged sniff cached in sessionStorage. H.264 keeps the native layer.
+
+Upload sniffing lives in saveUploadedMedia (sniffCodecBuffer over the first
+and last 256 KB); the FourCC mark list lives in video-autopsy.ts beside the
+confession that reports it. media_transcoded(key, codec_before, codec_after,
+at) is the deed record; the codec column rides on media_assets.
