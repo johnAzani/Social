@@ -39,6 +39,13 @@ export function formatViews(n: number): string {
  */
 const UNTRUSTED_PAINT_CODECS = ["hvc1", "hev1", "av01", "vp09"];
 
+/**
+ * How much of the stage must be on screen to count as "being watched": the
+ * same 60% the big apps use to decide which card owns the screen. Below it the
+ * person has scrolled away, and a scrolled-away clip stops on its own.
+ */
+export const VIEW_RESUME_RATIO = 0.6;
+
 /** 4:5 portrait — the Instagram feed box; the tallest a reserved stage gets. */
 export const MEDIA_RATIO_MIN = 0.8;
 /** 1.91:1 — the landscape window Facebook clamps feed media to. */
@@ -613,9 +620,21 @@ export function PostMedia({
   // playback has actually been proved; an interruption we caused is our own
   // bookkeeping rather than an accusation against the phone; autoplay that is
   // refused twice stops spending the radio and asks for a finger instead; and
-  // once the person takes control the automatic manager steps out entirely —
-  // it never pauses their clip and never restarts it silent behind their back.
+  // once the person takes control the automatic manager stops treating the clip
+  // as its own — it never restarts it silent behind their back, and (r224) it
+  // only ever resumes a playback it was itself the one to stop.
   const manualRef = React.useRef(false);
+  // r224, the person's own words: "When I scroll away from a video that is
+  // playing it is supposed to stop on its own." r221 made the manager step out
+  // of a hand-started clip entirely, and that cured a real fight — the manager
+  // pausing a clip the person was WATCHING and restarting it silent. But
+  // scrolling away is not watching: an off-screen card playing sound to nobody
+  // is the radio being spent behind the person's back, which is the one thing
+  // every round has agreed on. So leaving the view pauses even a hand-started
+  // clip, and this ref records that WE did it — because the only playback the
+  // manager may resume is the playback the manager stopped. A clip the person
+  // paused with their own finger stays paused when they scroll back.
+  const leftPausedRef = React.useRef(false);
   const provedPlayRef = React.useRef(false);
   const intentRef = React.useRef<"play" | "pause" | "">("");
   const autoplayRefusalsRef = React.useRef(0);
@@ -758,24 +777,30 @@ export function PostMedia({
         const v = videoRef.current;
         if (!v) return;
         for (const en of entries) {
-          if (en.isIntersecting && en.intersectionRatio >= 0.6) {
-            if (!v.paused) continue;
+          // One line decides both directions: 60% of the stage on screen is
+          // "watching it", and less than that is "scrolled away". The same
+          // gate that starts a clip is the gate that stops it.
+          const here = en.isIntersecting && en.intersectionRatio >= VIEW_RESUME_RATIO;
+          if (here) {
+            if (!v.paused) {
+              leftPausedRef.current = false;
+              continue;
+            }
             // Backed off: this WebView has already refused twice, and asking a
             // third time spends the radio for nothing. The stage says so and
             // waits for a finger.
             if (needsTapRef.current) continue;
+            // A hand-started clip comes back only if WE paused it on the way
+            // out — and it comes back WITH SOUND, never restarted silent,
+            // which is the other half of what the two phones measured.
+            if (manualRef.current && !leftPausedRef.current) continue;
+            leftPausedRef.current = false;
             autopsyNote(url, manualRef.current ? "in view: resuming the person's own clip" : "in view: muted autoplay attempt");
             askPlay(manualRef.current, "view");
-          } else if (!en.isIntersecting && !v.paused) {
-            // A clip the person started is theirs: the manager that started the
-            // autoplay may stop the autoplay, and nothing else. Pausing behind
-            // their back — and restarting it silent — is what the two phones
-            // measured, over and over, in a loop neither of them could win.
-            if (manualRef.current) {
-              autopsyNote(url, "left view: the person's own playback stays");
-              continue;
-            }
-            autopsyNote(url, "left view: paused");
+          } else if (!v.paused) {
+            leftPausedRef.current = true;
+            autopsyNote(url, manualRef.current ? "left view: paused the person's own clip" : "left view: paused");
+            pulse("media", `left view: paused ${url.replace(/^\/api\/media\//, "")}`);
             intentRef.current = "pause";
             v.pause();
           }
@@ -849,6 +874,7 @@ export function PostMedia({
       return;
     }
     manualRef.current = true;
+    leftPausedRef.current = false;
     setMuted(false);
     autopsyNote(url, "tap: play with sound");
     askPlay(true, "tap");

@@ -4270,3 +4270,43 @@ the one part of that run that went right.
 
 tests: app-pulse 18 (three pins added for the retry, the wait and the loud
 refusal).
+## r224 — scrolling away stops the video on its own
+
+"When I scroll away from a video that is playing it is supposed to stop on its
+own."
+
+§19 law 4 said the opposite, and it was an over-general cure rather than a
+mistake: a phone had measured the manager pausing a clip the person was
+WATCHING and restarting it silent, so the manager was told to step out of a
+hand-started clip entirely. That ended the fight and started this complaint —
+sound from a card nobody can see is the radio spent for nobody.
+
+The distinction the old law missed is who is being served: pausing a clip the
+person is watching is a fight and stays forbidden; pausing a clip the person
+has LEFT is a kindness and is now required. One gate decides both directions —
+`VIEW_RESUME_RATIO = 0.6`, the same 60% of the stage on screen that already
+decides whether a clip may start. Above it the person is watching; at or below
+it they have scrolled away and a playing clip stops, hand-started or not.
+
+Two promises from r221 survive because they were the part actually about the
+person: a hand-started clip comes back WITH SOUND (`askPlay(manualRef.current,
+"view")`), and the manager only ever resumes what the manager stopped —
+`leftPausedRef` records our own scroll-away pause, so a clip the person paused
+with their own finger stays paused when they scroll back. Without that ref the
+cure would have re-created its own disease: our pause, then our unrequested
+play.
+
+Both diaries hear it: the autopsy now distinguishes `left view: paused` from
+`left view: paused the person's own clip`, and the r223 pulse mirrors every
+scroll-stop, so the diary will show how often this fires on real phones and
+whether any device loops around the 60% line.
+
+tests: video-instant 42 (the pin that encoded the reversed law was reversed,
+not deleted, and five pins were added: the hand-started clip stops on scroll
+away; under 60% counts as away; it comes back with sound; a finger's pause
+survives the scroll; the manager still owns its own autoplay in both
+directions). Fail-first proven at `641c9f0`: 37/42 there, exactly the five new
+or reversed pins failing, the rest untouched. Battery 69/69: 64 live against a
+seeded production `next start`, 5 that need the port to themselves;
+`test:backnav:legacy` still 22/26 exactly as at base. tsc clean, build clean.
+DEVICE-KNOWLEDGE.md §22, and §19 law 4 now points at it.
