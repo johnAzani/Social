@@ -4897,3 +4897,35 @@ wore, which failed the moment the query got more honest (§28.7, §28.6).
 missing `window`. After: **16/16**, including a live flood of 480
 strictly-increasing events that proves `returned: 400`, `truncated: true`, the
 head present and the tail carried rather than dropped; app-pulse **22/22**.
+
+### r229 addendum II — the next deploy's own report, and the door the sandbox cannot open
+
+A workflow fix is proved by the next run of it, not by the diff. On `7974c23`, ten
+minutes after the addendum merged: one push, **one** deploy, no re-deploy needed —
+the canary found `android-v1.6.0` because the release now exists — all ten steps
+green, and **zero annotations** where every green deploy before it carried three
+red ones (§31.1).
+
+The courier behind it confirmed two older laws unasked. The errors door answered
+`code=000` on attempts 1 and 2 and `code=200 bytes=90` on attempt 3 — the deploy
+race §28.2 describes, absorbed by the retry ladder built for it, with the attempt
+count in the annotation so the race is *visible* rather than inferred. And the
+pulse lift read its marker cleanly (`src=marker marker=1797691571118
+gh_err=none`, the r227 `--json comments` fix still holding), found nothing new,
+and posted **no comment at all** instead of repeating the 272-event digest —
+labelled silence in the annotations, which is §0's "silence is a finding, not a
+shrug" implemented rather than intended. The video courier agreed:
+`reports=20`, `dedup skipped=20 of 20`, "the inbox already carries it all".
+
+The re-engagement job could not be hand-started from here:
+`gh workflow run reengagement.yml --ref main -f dry=1` answers
+`HTTP 403: Resource not accessible by integration`, the same wall the
+diagnostics-inbox dispatch hits, because this token has no `actions:write`. So its
+first production run is the 09:00 UTC cron, and a dry run before that needs a
+human token — **Actions → Re-engagement → Run workflow → `dry` = 1**. Recorded in
+§30 with the reason it is survivable: candidates are chosen by how long a person
+has been away, not by "today", so a load-skipped first day is picked up by the
+next run and the per-person cooldown lives in the query.
+
+Docs only: DEVICE-KNOWLEDGE.md §30 (the dispatch wall), §31.1 (the next deploy's
+report).
