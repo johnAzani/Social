@@ -354,6 +354,11 @@ say("Wiring: the list fields are computed where the data lives (source assertion
 const { readFileSync: readRoute } = await import("node:fs");
 const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.meta.url), "utf8");
 const MSGS_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/messages/route.ts", import.meta.url), "utf8");
+// The row enrichment (receipts, ring, presence, group branch) moved out of the
+// list route into src/lib/conversationRows.ts so a counting querier could prove
+// its round trips constant in N — the pins below moved with it, because a pin
+// that keeps reading the old address proves nothing (§28.6).
+const ROWS_LIB = readRoute(new URL("../src/lib/conversationRows.ts", import.meta.url), "utf8");
 const WHATSAPP = readRoute(new URL("../src/components/WhatsAppChat.tsx", import.meta.url), "utf8");
 const ELSKU = readRoute(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const PRESENCE = readRoute(new URL("../src/lib/presence.ts", import.meta.url), "utf8");
@@ -366,13 +371,14 @@ check("the conversations query reports whose message heads the row", () => {
 
 check("read means every other member's cursor has passed the message", () => {
   assert.match(ROUTE, /MIN\(cm2\.last_read_at\)/, "a group message is 'read' before the slowest member read it");
-  assert.match(ROUTE, /last_message_mine: mine \? 1 : 0/, "the mine/read pair is not computed for the row");
+  assert.match(ROWS_LIB, /last_message_mine: mine \? 1 : 0/, "the mine/read pair is not computed for the row");
+  assert.match(ROUTE, /enrichConversationRows\(db, convs, user\.id, now\)/, "and the list route delegates to the module that computes it, rather than keeping a second copy");
   assert.match(MSGS_ROUTE, /MIN\(cm\.last_read_at\) as others_read_at/, "the pane must use the same all-members rule");
 });
 
 check("delivered is the other side's heartbeat, in the list and the pane alike", () => {
   assert.match(ROUTE, /MAX\(u2\.last_seen_at\)/, "no heartbeat is selected for the list");
-  assert.match(ROUTE, /last_message_delivered: delivered \? 1 : 0/);
+  assert.match(ROWS_LIB, /last_message_delivered: delivered \? 1 : 0/);
   assert.match(MSGS_ROUTE, /MAX\(u\.last_seen_at\) as max_seen_at/, "the pane's delivered proxy moved");
 });
 
@@ -391,8 +397,8 @@ check("presence has one window and one decider: the server", () => {
   // drifting phone could disagree with the list's dot. Now the list route
   // stamps peer_online with the server clock — the same clock that ages the
   // heartbeat — and the client only renders what it was told.
-  assert.match(ROUTE, /import \{ isOnlineAt, ONLINE_WINDOW_MS[^}]*\} from "@\/lib\/presence"/, "the list route does not ask the shared presence module");
-  assert.match(ROUTE, /peer_online: isOnlineAt\(/, "peer presence is not server-decided");
+  assert.match(ROWS_LIB, /import \{ isOnlineAt \} from "@\/lib\/presence"/, "the row enrichment does not ask the shared presence module");
+  assert.match(ROWS_LIB, /peer_online: isOnlineAt\(/, "peer presence is not server-decided");
   assert.doesNotMatch(WHATSAPP, /diffMs < 2 \* 60 \* 1000/, "a second, private definition of online");
   assert.doesNotMatch(WHATSAPP, /isOnlineAt\(/, "the client still decides 'online' from its own clock");
   assert.match(MSGS_ROUTE, /Date\.now\(\) - ONLINE_WINDOW_MS/, "the count does not use the shared window");
@@ -457,8 +463,8 @@ check("typing arrives on the poll and leaves on the switch", () => {
 });
 
 check("the ring is an unviewed live status, asked per peer", () => {
-  assert.match(ROUTE, /NOT EXISTS \(SELECT 1 FROM story_views sv WHERE sv\.story_id = s\.id AND sv\.viewer_id = \?\)/);
-  assert.match(ROUTE, /peer_status_unviewed: Number\(unviewed\?\.n \|\| 0\) > 0 \? 1 : 0/);
+  assert.match(ROWS_LIB, /NOT EXISTS \(SELECT 1 FROM story_views sv WHERE sv\.story_id = s\.id AND sv\.viewer_id = \?\)/);
+  assert.match(ROWS_LIB, /peer_status_unviewed: \(rings\.get\(peer\?\.id \|\| ""\) \|\| 0\) > 0 \? 1 : 0/, "the ring is a grouped count read from memory, not a second query per face");
 });
 
 check("today's row stamps a clock time, older rows a date — on the row itself", () => {
@@ -474,7 +480,7 @@ say("presence: the list shows who is here right now");
 check("the list asks the server, not the phone's clock, who is online", () => {
   assert.match(ROUTE, /as others_online/, "the group headcount never reaches the list");
   assert.match(ROUTE, /cm4\.user_id != \?/, "the headcount must not count the reader");
-  assert.match(ROUTE, /peer_online: isOnlineAt\(/, "the peer's presence is not server-decided");
+  assert.match(ROWS_LIB, /peer_online: isOnlineAt\(/, "the peer's presence is not server-decided");
   assert.match(ROUTE, /now - ONLINE_WINDOW_MS/, "the headcount must age on the same window as the header");
 });
 

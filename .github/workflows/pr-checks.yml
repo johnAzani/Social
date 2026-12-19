@@ -362,6 +362,22 @@ jobs:
       - name: chat follow scroll
         run: npm run test:chat-follow
 
+      # The chat list's rows in a constant number of round trips. The first
+      # stamped pulse window put `GET /api/conversations` at 12-15s on a phone:
+      # enrichment cost 1+2N D1 hops per poll while SQLite hid the same code in
+      # microseconds. A counting querier proves the count is constant in N, which
+      # is the half of a remote-database latency defect a local clock cannot show.
+      - name: conversation rows round trips
+        run: npm run test:conversation-rows
+
+      # Drafts belong to the chat they were written in. The composer used to
+      # carry one piece of text across every conversation — a half-written
+      # message to one person sitting in another person's input box. Real DOM:
+      # the defect is a composition across a prop change, which no render suite
+      # can see.
+      - name: chat drafts
+        run: npm run test:chat-drafts
+
       - name: Web push delivery suite
         run: npm run test:push
 

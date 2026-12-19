@@ -3,7 +3,8 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { requestGroupAdd } from "@/lib/requests";
 import { insertSystemMessage, actorName } from "@/lib/system-messages";
-import { isOnlineAt, ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
+import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
+import { enrichConversationRows, type ListRow } from "@/lib/conversationRows";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -27,27 +28,7 @@ export async function GET() {
   await db
     .run("UPDATE users SET last_seen_at = ? WHERE id = ? AND COALESCE(last_seen_at, 0) < ?", now, user.id, now - 20_000)
     .catch(() => {});
-  const convs = await db.all<{
-    id: string;
-    is_group: number;
-    title: string;
-    updated_at: number;
-    last_read_at: number;
-    member_count: number;
-    last_message: string | null;
-    last_message_mime: string | null;
-    last_message_at: number | null;
-    last_message_sender: string | null;
-    others_read_at: number | null;
-    others_seen_at: number | null;
-    others_online: number;
-    typing_names: string | null;
-    last_message_duration_ms: number | null;
-    unread_count: number;
-    store_id?: string;
-    store_handle?: string | null;
-    store_name?: string | null;
-  }>(
+  const convs = await db.all<ListRow>(
     `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
             COALESCE(c.only_admins_send, 0) as only_admins_send,
             COALESCE(cm_me.is_admin, 0) as i_am_admin,
@@ -125,73 +106,14 @@ export async function GET() {
     user.id
   );
 
-  const enriched = await Promise.all(
-    convs.map(async (c) => {
-      // Receipts for the message heading the row. "Read" is the other side's read
-      // cursor having passed it; delivery is not tracked anywhere in this schema,
-      // so the list offers two truths (sent, read) and never a third it cannot keep.
-      const mine = Boolean(c.last_message_sender) && c.last_message_sender === user.id && c.last_message_at != null;
-      const read = mine && c.others_read_at != null && Number(c.others_read_at) >= Number(c.last_message_at);
-      const delivered =
-        mine && !read && c.others_seen_at != null && Number(c.others_seen_at) >= Number(c.last_message_at);
-      const receipts = {
-        last_message_mine: mine ? 1 : 0,
-        last_message_read: read ? 1 : 0,
-        last_message_delivered: delivered ? 1 : 0,
-      };
-      if (c.is_group) {
-        return {
-          ...c,
-          ...receipts,
-          peer_status_unviewed: 0,
-          store_handle: c.store_handle || "",
-          store_name: c.store_name || "",
-          peer_id: "",
-          peer_username: "",
-          peer_name: c.title || "Group Chat",
-          peer_avatar: "",
-        };
-      }
-      const peer = await db.get<{ id: string; username: string; display_name: string; avatar_url: string; last_seen_at?: number }>(
-        `SELECT u.id, u.username, u.display_name, u.avatar_url, u.last_seen_at
-         FROM conversation_members cm
-         JOIN users u ON u.id = cm.user_id
-         WHERE cm.conversation_id = ? AND cm.user_id != ?
-         LIMIT 1`,
-        c.id,
-        user.id
-      );
-      // A ring around the peer's face when they have a live status I have not
-      // seen yet — the same nudge the status rail's green rings give, brought to
-      // the list. Viewed statuses ring nothing here: the rail is where history
-      // lives, the list only says "there is something new".
-      const unviewed = peer
-        ? await db.get<{ n: number }>(
-            `SELECT COUNT(*) as n FROM stories s
-              WHERE s.author_id = ? AND s.expires_at > ?
-                AND NOT EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?)`,
-            peer.id,
-            Date.now(),
-            user.id
-          )
-        : null;
-      return {
-        ...c,
-        ...receipts,
-        peer_status_unviewed: Number(unviewed?.n || 0) > 0 ? 1 : 0,
-        peer_id: peer?.id || "",
-        peer_username: peer?.username || "",
-        peer_name: peer?.display_name || "Chat",
-        peer_avatar: peer?.avatar_url || "",
-        peer_last_seen: Number(peer?.last_seen_at || 0),
-        // Computed server-side on purpose: "online" compares a heartbeat against
-        // the server's clock, so a phone whose clock drifts cannot make itself
-        // see peers as online (or hide them) — the list and the open-chat header
-        // read the same truth.
-        peer_online: isOnlineAt(peer?.last_seen_at, now) ? 1 : 0,
-      };
-    })
-  );
+  // Two batched round trips, however many chats are open. This used to cost
+  // 1+2N: a peer row and an unviewed-status count PER 1:1 conversation, inside a
+  // map. SQLite hides that cost in microseconds per query, which is why no local
+  // test ever flinched; D1 charges a network hop per query, which is why the
+  // first stamped production window measured this page's poll in seconds
+  // (§34.1). The batching and its contract live in src/lib/conversationRows.ts,
+  // where a counting fake can prove the round trips are constant in N.
+  const enriched = await enrichConversationRows(db, convs, user.id, now);
 
   return NextResponse.json({ conversations: enriched });
 }
