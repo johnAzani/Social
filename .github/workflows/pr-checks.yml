@@ -353,6 +353,15 @@ jobs:
       - name: Chat list suite
         run: npm run test:chat-list
 
+      # Where a chat reader is, and what an arriving message may do about it: the
+      # thread follows at the bottom, leaves a reading reader alone, and counts
+      # what they missed on the jump pill. Half pure policy, half a real DOM with
+      # a scroller whose geometry is handed to it — because the two live defects
+      # this pins (a poll yanking a reader to the bottom, and the chat re-landing
+      # itself on the first poll) are compositions no render suite can see.
+      - name: chat follow scroll
+        run: npm run test:chat-follow
+
       - name: Web push delivery suite
         run: npm run test:push
 

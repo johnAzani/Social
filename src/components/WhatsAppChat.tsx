@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { PostMedia, readMediaGeometry } from "./PostMedia";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
+import { bottomGap, decideFollow, isNearBottom, mayPinOnResize } from "@/lib/chatScroll";
 import type { NetFailure } from "@/lib/net";
 import {
   ArrowLeft,
@@ -450,27 +451,64 @@ export default function WhatsAppChat({
   const skipFollowScrollRef = useRef(false);
   const jumpVisibleRef = useRef(false);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
+  /**
+   * The reader's distance from the newest message, measured at the last moment
+   * they moved — never during a commit that is appending messages. Everything
+   * that decides whether the reader may be moved reads this one number through
+   * `isNearBottom`, so the pill showing and the thread following are the same
+   * fact seen twice and cannot contradict each other (src/lib/chatScroll.ts).
+   */
+  const bottomGapRef = useRef(0);
+  /** Message count per conversation, so "what arrived" is a diff, not a guess. */
+  const seenCountRef = useRef<{ convId: string; n: number } | null>(null);
+  /** Arrivals the reader has not been taken to: the count on the jump pill. */
+  const [newArrivals, setNewArrivals] = useState(0);
+  const newArrivalsRef = useRef(0);
 
   useEffect(() => {
-    initialScrollDoneFor.current = null;
+    // A new conversation is a new reader position: the old thread's gap and its
+    // uncounted arrivals belong to somebody else's screen now.
+    seenCountRef.current = null;
+    bottomGapRef.current = 0;
+    newArrivalsRef.current = 0;
+    setNewArrivals(0);
+    // `initialScrollDoneFor` is deliberately NOT cleared here, and clearing it
+    // was a live yank. It already stores WHICH conversation landed, so nulling it
+    // adds nothing — but this effect is passive and the landing is a layout
+    // effect, so on mount the order was: land, then null the record of having
+    // landed. The next commit (the first 3.5s poll) found no landing on record
+    // and landed AGAIN, scrolling the reader to the bottom — or back to the first
+    // unread — three and a half seconds after they had opened the chat and
+    // settled wherever they were. A record that says "landed for c1" needs no
+    // reset when c1 is still open, and is already stale the moment another
+    // conversation is.
   }, [activeConvId]);
 
   const scrollToBottom = useCallback(() => {
     const el = messagesContainerRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
+      // Synchronously, because the scroll event lands a frame later and a poll
+      // arriving in between must not find a stale "scrolled up" gap here.
+      bottomGapRef.current = 0;
     } else {
       bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      bottomGapRef.current = 0;
     }
   }, []);
 
-  // Keep the last message visible whenever the thread resizes (Android keyboard opening/closing)
+  // Keep the last message visible whenever the thread resizes (Android keyboard
+  // opening/closing) — but ONLY while the reader is already at the bottom.
+  // Unguarded, this was a second yank: an image decoding three screens above a
+  // reading reader resized the thread and dragged them to the newest message.
   useEffect(() => {
     const el = messagesContainerRef.current;
     if (!el || !activeConvId || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       if (initialScrollDoneFor.current !== activeConvId) return;
+      if (!mayPinOnResize(bottomGapRef.current)) return;
       el.scrollTop = el.scrollHeight;
+      bottomGapRef.current = 0;
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -490,6 +528,11 @@ export default function WhatsAppChat({
     const vv = window.visualViewport;
     const onViewportChange = () => {
       if (initialScrollDoneFor.current !== activeConvId) return;
+      // The keyboard opening is a resize, and a reader parked in history must
+      // survive it where they are. The gap in hand was measured before the
+      // viewport shrank, so it says where the reader CHOSE to be — which is the
+      // question, rather than the geometry the keyboard just created.
+      if (!mayPinOnResize(bottomGapRef.current)) return;
       scrollToBottom();
     };
     vv?.addEventListener("resize", onViewportChange);
@@ -814,18 +857,67 @@ export default function WhatsAppChat({
     setEventOpen(true);
   };
 
+  // What an arriving message may do to the reader's position. The policy is not
+  // here: it lives in src/lib/chatScroll.ts where a test can drive it, because
+  // `react-dom/server` cannot lay out a scroller and a component test could only
+  // ever prove the JSX exists.
+  //
+  // Before this, the effect followed "the message count changed" unconditionally,
+  // so the 3.5s poll dragged a reader out of last Tuesday's history to the newest
+  // message every few seconds — mid-sentence, with no way to hold your place.
   useEffect(() => {
-    if (initialScrollDoneFor.current !== activeConvId) return;
-    // The commit that LANDED this chat already placed the scroll where the
-    // reader should start; following "the length changed" on that same commit
-    // would smooth-scroll over the landing (first-unread included) and be
-    // exactly the entry scroll people hate.
-    if (skipFollowScrollRef.current) {
-      skipFollowScrollRef.current = false;
-      return;
+    // No open conversation, no reader to place. The landing cannot have happened
+    // without one either, so nothing is owed when this returns early.
+    if (!activeConvId) return;
+    // The commit that LANDED this chat already placed the reader where they
+    // should start (first unread, else the bottom); following on that same commit
+    // would smooth-scroll over the landing — exactly the entry scroll people hate.
+    // Consumed on EVERY run, including one where nothing arrived: the landing
+    // commit usually adds no messages, and a flag left set would swallow the
+    // first real arrival — no follow, no pill, a message nobody can see.
+    const isLandingCommit = skipFollowScrollRef.current;
+    if (isLandingCommit) skipFollowScrollRef.current = false;
+
+    // Diff, not a guess: how many messages this commit added, and whose they are.
+    // A thread that shrank (a deletion) rebaselines and does nothing.
+    const prev = seenCountRef.current;
+    const baseline = prev && prev.convId === activeConvId ? prev.n : messages.length;
+    seenCountRef.current = { convId: activeConvId, n: messages.length };
+    const addedCount = messages.length - baseline;
+    if (addedCount <= 0) return;
+    const added = messages.slice(baseline).map((m) => ({
+      mine: Boolean(me?.id) && m.sender_id === me?.id,
+      system: Number(m.is_system) === 1,
+    }));
+
+    const decision = decideFollow({
+      // Measured before these messages were appended: measuring now would count
+      // the new content and badge a reader who was parked at the bottom.
+      gapBefore: bottomGapRef.current,
+      added,
+      landed: initialScrollDoneFor.current === activeConvId,
+      isLandingCommit,
+    });
+
+    if (decision.follow) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      bottomGapRef.current = 0;
+      if (newArrivalsRef.current !== 0) {
+        newArrivalsRef.current = 0;
+        setNewArrivals(0);
+      }
     }
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, activeConvId]);
+    if (decision.badge > 0) {
+      newArrivalsRef.current += decision.badge;
+      setNewArrivals(newArrivalsRef.current);
+      // The pill is the reader's only way back, and arrivals are exactly the case
+      // where it must be on screen even if their last scroll was a small one.
+      if (!jumpVisibleRef.current) {
+        jumpVisibleRef.current = true;
+        setShowJumpBottom(true);
+      }
+    }
+  }, [messages, activeConvId, me]);
 
   // One-time landing per opened chat: first unread message (WhatsApp behaviour),
   // otherwise the bottom of the thread. Runs BEFORE PAINT (useLayoutEffect on a
@@ -856,6 +948,10 @@ export default function WhatsAppChat({
         if (el && container) {
           const elTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
           container.scrollTop = Math.max(0, elTop - 48);
+          // Recorded here, synchronously: the scroll event lands a frame later,
+          // and a poll arriving in between would otherwise find gap=0 and follow
+          // the reader straight off the first-unread message they were shown.
+          bottomGapRef.current = bottomGap(container);
           return;
         }
       }
@@ -2232,10 +2328,23 @@ export default function WhatsAppChat({
                 ref={messagesContainerRef}
                 onScroll={(e) => {
                   const el = e.currentTarget;
-                  const away = el.scrollHeight - el.scrollTop - el.clientHeight > 240;
+                  // One measurement, four consumers: the pill, the follow
+                  // decision, the reflow pin and the keyboard pin all read this
+                  // same number, so a pill that is showing is exactly a reader
+                  // who will not be moved (src/lib/chatScroll.ts).
+                  const gap = bottomGap(el);
+                  bottomGapRef.current = gap;
+                  const away = !isNearBottom(gap);
                   if (away !== jumpVisibleRef.current) {
                     jumpVisibleRef.current = away;
                     setShowJumpBottom(away);
+                  }
+                  // Scrolling home is the reader saying they have caught up, so
+                  // the count is spent — silently keeping it would badge messages
+                  // they have just read.
+                  if (!away && newArrivalsRef.current !== 0) {
+                    newArrivalsRef.current = 0;
+                    setNewArrivals(0);
                   }
                 }}
                 style={{
@@ -2694,12 +2803,33 @@ export default function WhatsAppChat({
                         scrollToBottom();
                         jumpVisibleRef.current = false;
                         setShowJumpBottom(false);
+                        // The tap IS the reader catching up: the count is spent
+                        // the moment it is used, not left to badge messages they
+                        // are now looking at.
+                        newArrivalsRef.current = 0;
+                        setNewArrivals(0);
                       }}
-                      aria-label="Jump to latest messages"
-                      title="Jump to latest"
-                      className="pointer-events-auto mr-1 w-10 h-10 rounded-full bg-zinc-800/95 border border-zinc-700 text-zinc-200 shadow-lg flex items-center justify-center active:scale-95 transition"
+                      aria-label={
+                        newArrivals > 0
+                          ? `Jump to ${newArrivals} new ${newArrivals === 1 ? "message" : "messages"}`
+                          : "Jump to latest messages"
+                      }
+                      title={newArrivals > 0 ? `${newArrivals} new` : "Jump to latest"}
+                      className="pointer-events-auto mr-1 w-10 h-10 rounded-full bg-zinc-800/95 border border-zinc-700 text-zinc-200 shadow-lg flex items-center justify-center active:scale-95 transition relative"
                     >
                       <ArrowDown className="w-4 h-4" />
+                      {/* What arrived while you were reading. An arrow alone says
+                          "there is more down there"; it does not say how much you
+                          missed, which is the only thing that tells a reader
+                          whether the trip back is worth it. */}
+                      {newArrivals > 0 && (
+                        <span
+                          data-new-arrivals={newArrivals}
+                          className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-[10px] font-bold text-white flex items-center justify-center shadow border border-zinc-900/40"
+                        >
+                          {newArrivals > 99 ? "99+" : newArrivals}
+                        </span>
+                      )}
                     </button>
                   </div>
                 )}
