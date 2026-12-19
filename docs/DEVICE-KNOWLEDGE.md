@@ -1988,3 +1988,56 @@ own residue and calling it the door's behaviour. The fix is one `DELETE` before
 the flood: a suite that leaves the ledger where it found it can fail for the
 reason it was written for, every time, which is the only kind of failure a check
 is allowed to have.
+
+## 36. The home feed: grey boxes over a known answer, and three hops per poll
+
+The round's screenshot was the home page: the statuses tray showing the
+reader's own "Add status" tile and then **two blank grey cards**, the For You /
+Trending switch, and a post whose portrait poster ran past the fold. Two of
+those are defects with mechanisms; the third is a design question this round
+deliberately did not touch (below).
+
+**The grey boxes were placeholders for a question the phone had already
+answered.** The rail's gate was `storiesLoading && !hasStories` — placeholders
+whenever a load was in flight over an empty tray. But an empty tray is very
+often the SETTLED answer: statuses expire after a day, so most mornings nobody
+in the reader's world has a live one, and the previous fetch had already written
+that empty list to the cache. `cacheGet` reads a stored empty list and a missing
+key back identically, and the old warm-paint (`if (cached.length > 0)
+setStories(cached)`) threw the negative cache away — so every cold start repainted
+four grey boxes promising rings the phone's own storage knew were not coming,
+for the whole round trip. Two fixes, both small, both pinned: `cacheHas(key)`
+— presence, not content, is what separates "known empty" from "never asked" —
+and state initialisers that paint the cached answer on the FIRST frame, because
+an effect runs after the frame it was meant to save. The rail's placeholder gate
+is now `storiesLoading && !storiesKnown`: true ignorance still gets placeholders
+(a first-run reader staring at a bare tile is worse), known emptiness refreshes
+in silence. A non-empty tray implies knowledge, which is why every old rail
+check's props stayed honest without editing them.
+
+**The feed paid three round trips per poll post, per page, twice.** The home
+page's enrichment ran, for every served row of type `poll`, three queries inside
+`Promise.all(rows.map(enrichRow))`: the poll row, its options with per-option
+vote counts, and the reader's own vote. The same family as the chat list's 1+2N
+(§35) on the page the reader opens first — and the home page prefetches BOTH
+ranked tabs shortly after paint, doubling whatever a page costs. Now
+`src/lib/feedPolls.ts` loads every poll on a page in three queries whatever P
+is (the per-option vote count stays a correlated subquery INSIDE the options
+statement, where the database answers it without a hop), two when nobody is
+signed in, zero when the page carries no poll; the discovery blend gets its own
+batch only when it actually runs. A counting querier pins the count constant in
+P — and counts `get` as well as `all`, because this family's original defect
+lived in per-row `get`s and a counter blind to `get` is a counter that watches
+the bug walk past and prints a clean number.
+
+**Considered and left, with reasons.** The portrait poster running past the
+fold (so a post's like/comment row sits below a thousand pixels of image) is
+real, but capping feed media means changing the aspect reservation inside the
+most battle-scarred component in the app — the video presenter whose pause,
+canvas and data-saver behaviour took rounds r224–r226 to settle — and the big
+brands do not agree with each other on the cap (Instagram crops at 4:5, X and
+Facebook differ again). A design argument is not a defect proof; it waits for
+its own round. Likewise the media route's `node:fs` fallback, which the previous
+window stamped as two production 500s on post media: on Workers the disk it
+reads does not exist, so guarding the fallback changes the error, not the
+outcome — the fix is in how uploads are stored, which is an architecture round.

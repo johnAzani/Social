@@ -7,6 +7,7 @@ import { computeFeedScore } from "@/lib/ranking";
 import { kickFlagPurge } from "@/lib/moderation-flags";
 import { kickReachRefresh } from "@/lib/feed-reach";
 import { attachMediaLists } from "@/lib/post-media";
+import { loadPollsForPosts } from "@/lib/feedPolls";
 
 /**
  * How long your newest post is guaranteed the top of your own feed.
@@ -803,37 +804,15 @@ export async function GET(req: Request) {
   // One row shape, one enrichment path. The discovery source below runs its rows
   // through this SAME function, so a post cannot reach the client half-described
   // depending on which retrieval found it.
-  const enrichRow = async (row: Record<string, unknown>) => {
+  // Poll payloads arrive in ONE batched pre-pass per enriched page
+  // (loadPollsForPosts: three queries whatever P is, zero when the page
+  // carries no poll) instead of three round trips per poll row. The map is
+  // the only poll reader left in this route; §36 records what the per-row
+  // shape cost on a phone.
+  const enrichRow = (row: Record<string, unknown>, pollsByPost: Map<string, import("@/lib/feedPolls").FeedPoll>) => {
       const postId = String(row.id);
       const authorId = String(row.author_id);
-      let poll = null;
-
-      if (row.post_type === "poll") {
-        const pRow = await db.get<{ id: string; question: string; expires_at: number }>(
-          "SELECT * FROM polls WHERE post_id = ?",
-          postId
-        );
-        if (pRow) {
-          const opts = await db.all<{ id: string; label: string; position: number; votes: number }>(
-            `SELECT po.id, po.label, po.position,
-                    (SELECT COUNT(*) FROM poll_votes pv WHERE pv.option_id = po.id) as votes
-             FROM poll_options po WHERE po.poll_id = ? ORDER BY po.position ASC`,
-            pRow.id
-          );
-          const myVote = me
-            ? (await db.get<{ option_id: string }>("SELECT option_id FROM poll_votes WHERE poll_id = ? AND user_id = ?", pRow.id, me.id))
-                ?.option_id || null
-            : null;
-          poll = {
-            id: pRow.id,
-            question: pRow.question,
-            expires_at: pRow.expires_at,
-            options: opts,
-            my_vote: myVote,
-            total_votes: opts.reduce((acc, o) => acc + Number(o.votes), 0),
-          };
-        }
-      }
+      const poll = row.post_type === "poll" ? pollsByPost.get(postId) ?? null : null;
 
       const isFollowingAuthor = Number(row.following_author || 0);
       const seenPenalty = seenIds.has(postId) ? 0.12 : 1;
@@ -910,7 +889,8 @@ export async function GET(req: Request) {
   // Typed as an index-signature record on purpose: the row shape is whatever the
   // candidate SELECT produced plus the enrichment fields, and both the trending
   // scorer and the discovery blend read and annotate it by name.
-  const enriched: Array<Record<string, unknown>> = await Promise.all(rows.map(enrichRow));
+  const pollsByPost = await loadPollsForPosts(db, rows, me?.id);
+  const enriched: Array<Record<string, unknown>> = rows.map((r) => enrichRow(r, pollsByPost));
 
   // Ranked tabs: sort by score, then re-order greedily so no single author
   // dominates a run (divide by 1.7^timesAlreadyPicked). A slight random jitter
@@ -1279,7 +1259,8 @@ export async function GET(req: Request) {
     const byId = new Map(discoveryRows.map((r) => [String(r.id), r]));
     const orderedRows = pickedIds.map((id) => byId.get(id)).filter((r): r is Record<string, unknown> => !!r);
 
-    const discoveryEnriched: Array<Record<string, unknown>> = await Promise.all(orderedRows.map(enrichRow));
+    const discoveryPolls = await loadPollsForPosts(db, orderedRows, me?.id);
+    const discoveryEnriched: Array<Record<string, unknown>> = orderedRows.map((r) => enrichRow(r, discoveryPolls));
     const chosen: typeof enriched = [];
     for (const row of discoveryEnriched) {
       // The chip tells the truth about why this row is here. "New on Elsku" on a

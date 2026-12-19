@@ -104,7 +104,7 @@ import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
-import { cacheGet, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
+import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
 import {
   OFFLINE_POSTS_EVENT,
   flushOfflinePosts,
@@ -556,8 +556,20 @@ function ElskuAppInner() {
   const feedFailedKeyRef = useRef<string | null>(null);
   // Mirror of `me` so callbacks read the latest user without re-creating themselves.
   const meRef = useRef<User | null>(null);
-  const [stories, setStories] = useState<Story[]>([]);
-  const [storiesLoading, setStoriesLoading] = useState(true);
+  // The tray's first paint must be an ANSWER, not a question, whenever this
+  // device already holds one — including the answer "nobody in your world has
+  // a live status", which is the settled state every morning after statuses
+  // expire. Initialising from the cache (rather than from an effect, which
+  // runs after first paint) is what puts that answer on the first frame; a
+  // warm tray that flashes grey boxes for one frame is still flashing them.
+  const [stories, setStories] = useState<Story[]>(() => cacheGet<Story[]>("stories", []));
+  /**
+   * True once this phone has ever fetched the tray: a cache entry at first
+   * paint, or any fetch that has since resolved. Gates the rail's
+   * placeholders — a known-empty tray refreshes silently (§36).
+   */
+  const [storiesKnown, setStoriesKnown] = useState<boolean>(() => cacheHas("stories"));
+  const [storiesLoading, setStoriesLoading] = useState(() => !cacheHas("stories"));
   const [storiesFailure, setStoriesFailure] = useState<NetFailure | null>(null);
   const [storyFeed, setStoryFeed] = useState<Story[]>([]);
   const [storyIndex, setStoryIndex] = useState(0);
@@ -1856,8 +1868,9 @@ function ElskuAppInner() {
   }, [view, feedTab, trendRange, trendCountry, activeHashtag, prefetchFeeds]);
 
   const loadStories = useCallback(async () => {
-    const cached = cacheGet<Story[]>("stories", []);
-    if (cached.length > 0) setStories(cached);
+    // The warm paint already happened in the state initialiser; this is the
+    // revalidate half of stale-while-revalidate, and it runs even over a warm
+    // tray because expiry is server-side and the cache cannot know it.
     setStoriesLoading(true);
     try {
       const res = await fetchWithTimeout("/api/stories");
@@ -1866,6 +1879,9 @@ function ElskuAppInner() {
         const fresh = data.stories || [];
         setStories(fresh);
         cacheSet("stories", fresh);
+        // An empty list is an answer too: from here on the tray is known, so
+        // the next cold start paints the empty tray instead of grey boxes.
+        setStoriesKnown(true);
         setStoriesFailure(null);
       } else {
         const failure = httpFailure(res.status);
@@ -6405,6 +6421,7 @@ function ElskuAppInner() {
                   cardBg={cardBg}
                   storiesLoading={storiesLoading}
                   hasStories={stories.length > 0}
+                  storiesKnown={storiesKnown}
                   storiesFailure={storiesFailure}
                   myStories={myStories}
                   storyGroups={storyGroups}

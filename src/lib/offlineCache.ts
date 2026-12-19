@@ -26,6 +26,28 @@ export function cacheGet<T>(key: string, fallback: T): T {
   }
 }
 
+/**
+ * Whether this device has EVER fetched this key — including a fetch whose
+ * answer was empty.
+ *
+ * `cacheGet` cannot tell "nobody has posted a status in your world" from "this
+ * phone has never asked": both read back as the fallback. The difference is
+ * what a loading frame may claim. A device that already knows the answer is
+ * empty paints that answer instantly — an empty tray — while it refreshes in
+ * the background; a device that has never asked paints placeholders, because
+ * it genuinely does not know yet. Treating a cached empty list as no cache
+ * made every morning-after cold start (statuses expire daily, so empty IS the
+ * settled answer for most readers) show grey boxes for the whole round trip.
+ */
+export function cacheHas(key: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(`elsku_cache_${key}`) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export type OutboxStatus = "pending" | "failed";
 
 export interface QueuedMessage {
