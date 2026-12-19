@@ -2030,6 +2030,29 @@ P — and counts `get` as well as `all`, because this family's original defect
 lived in per-row `get`s and a counter blind to `get` is a counter that watches
 the bug walk past and prints a clean number.
 
+**A latched source error was a verdict, not a retry.** The courier lift of
+21:15 UTC carried rep__c5239978: a CPH2217 on data saver, trigger `stall`,
+whose trail runs `error` → readyState 0, networkState 3 → and then THREE taps,
+each answered `play REFUSED NotSupportedError: The element has no supported
+sources` — while the same report's byte-range probes answered 206 and the same
+clip played fine eight seconds later on the same model with the saver off. One
+dropped fetch mid-preload latches a media element's error, and nothing in the
+app ran the media load algorithm again: every later finger fall met a corpse.
+Worse, the failure panel's "Try again" recovered by remounting via
+`key={retryKey}` — a remount the APK shell never sees, because there the
+presenter owns the element, so on exactly the phones that report, the retry
+cleared the panel and left the dead element exactly as dead. The fix is one
+verb at three doors: `load()` re-runs resource selection and clears the latch.
+`askPlay` reloads before asking when `v.error` is set (a tap on a dead clip IS
+a retry, in the person's own words); the panel's button reloads the living
+element beside its remount; and `onPlaying` clears a failure panel that
+playback has contradicted. Two doors carry DOM proof in tests/video-recovery.mjs
+(own suite, own jsdom — joined to the autopsy's thirteen mounts in one process
+the document outgrew the runner's memory); the third is pinned, because in
+jsdom its DOM proof spins the frame-repair path past the runner in the mutated
+state only, which would make the check unable to report its own verdict — a
+check that cannot say "I failed" is not a check, so the pin says it instead.
+
 **Considered and left, with reasons.** The portrait poster running past the
 fold (so a post's like/comment row sits below a thousand pixels of image) is
 real, but capping feed media means changing the aspect reservation inside the

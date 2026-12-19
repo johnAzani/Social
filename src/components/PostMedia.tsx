@@ -640,12 +640,30 @@ export function PostMedia({
   const autoplayRefusalsRef = React.useRef(0);
   const needsTapRef = React.useRef(false);
   const [needsTap, setNeedsTap] = useState(false);
+  // A source error LATCHES: once the element's resource selection has failed
+  // (one dropped 4G fetch mid-preload is enough), play() refuses with
+  // NotSupportedError "no supported sources" until the media load algorithm
+  // runs again — readyState 0, networkState 3, and every later tap refused in
+  // turn. rep__c5239978 carried three refusals, one per finger fall, on a clip
+  // whose own byte-range probes answered 206 in the same report: the server
+  // was fine; the element was stuck on the one bad moment. load() is the run
+  // that clears it (§36).
+  const reloadSource = React.useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    autopsyNote(url, "source error latched: reloading the element");
+    v.load();
+  }, [url]);
+
   const askPlay = React.useCallback(
     (withSound: boolean, who: "tap" | "view") => {
       const v = videoRef.current;
       if (!v) return;
       intentRef.current = "play";
       v.muted = !withSound;
+      // A tap on a dead clip is a retry in the person's own words; answering
+      // it with a fourth refusal is answering a question nobody asked.
+      if (v.error) reloadSource();
       const retry = (el: HTMLVideoElement) => {
         const q = el.play() as unknown as Promise<void> | undefined;
         if (q && typeof q.catch === "function") {
@@ -689,7 +707,7 @@ export function PostMedia({
         });
       });
     },
-    [url, dataSaver]
+    [url, dataSaver, reloadSource]
   );
 
   // ── The shell presenter ──────────────────────────────────────────────────
@@ -961,6 +979,10 @@ export function PostMedia({
     },
     onPlaying: (e) => {
       proveLoaded();
+      // Playback that actually started contradicts any earlier failure note:
+      // a clip recovered by a tap-reload must not keep wearing the panel that
+      // says it could not load.
+      setVideoFailed(false);
       playingRef.current = true;
       pulse("media", `playing ${url.replace(/^\/api\/media\//, "")}`);
       // Playback has now been seen: from here a tap may pause it. Before this
@@ -1116,6 +1138,12 @@ export function PostMedia({
               onClick={() => {
                 setVideoFailed(false);
                 setRetryKey((k) => k + 1);
+                // The key remount only reaches the plain <video> branch. In
+                // the APK shell the presenter owns the element and a key
+                // change never touches it — without this load() the shell's
+                // "Try again" cleared the panel and left the dead element
+                // exactly as dead (§36, rep__c5239978).
+                reloadSource();
               }}
               className="rounded-full border border-rose-400/50 px-3 py-1 text-[11px] font-semibold text-rose-200"
             >

@@ -378,6 +378,13 @@ jobs:
       - name: feed poll batch
         run: npm run test:feed-polls
 
+      # rep__c5239978: one dropped 4G fetch latched a feed clip's source error
+      # and every later tap was answered with another refusal, while the
+      # panel's Try again remounted an element the APK shell does not own.
+      # The reload is the retry; these checks prove both doors run it.
+      - name: video source-error recovery
+        run: npm run test:video-recovery
+
       # Drafts belong to the chat they were written in. The composer used to
       # carry one piece of text across every conversation — a half-written
       # message to one person sitting in another person's input box. Real DOM:
