@@ -155,8 +155,11 @@ jobs:
           with open("/tmp/skipped.txt", "w") as f:
               f.write(str(len(d.get("reports", [])) - len(out)))
           PY
-          note "dedup skipped=$(cat /tmp/skipped.txt 2>/dev/null || echo ?)"
-          if [ ! -s /tmp/inbox.md ]; then
+          skipped=$(cat /tmp/skipped.txt 2>/dev/null || echo 0)
+          note "dedup skipped=$skipped of $count"
+          # print() of an empty join still writes a newline, so size lies:
+          # compare counts and grep for a non-space byte instead.
+          if [ "$skipped" = "$count" ] || ! grep -q '[^[:space:]]' /tmp/inbox.md; then
             note "nothing new since the last lift; the inbox already carries it all"
             exit 0
           fi
