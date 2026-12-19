@@ -4168,3 +4168,27 @@ no longer crowds the six-an-hour inbox.
 tests: video-instant 34 (five new pins), video-autopsy 13. Battery 66/66: 51
 live against a seeded production next start, 15 free. tsc clean.
 docs/DEVICE-KNOWLEDGE.md §19. The merge lifts the inbox again.
+## r222 — the picture painted; the bands around it get the same treatment
+
+"Yes it is working now", with the screenshot to prove it: the Drum line frame
+on the glass inside the app shell, wearing the presenter's door — the surface
+that cured five rounds of black is the canvas that proves its own pixels,
+exactly where §18 said it would be. The success session's own report travels
+with zero taps on this round's lift.
+
+The screenshot's last wound was cosmetic and old: black bands as tall as the
+picture, because that clip's ledger row predates dimension measurement and the
+stage reserved a fallback-shaped box for a landscape frame. Now the stage
+adopts the clip's own ratio the moment it learns one (metadata, proof poll,
+first decoded frame; naturalWidth/Height for photos), clamped through the
+existing mediaAspectRatio gate — right on this scroll, every surface — and the
+owner's device heals the ledger's shape the way it heals the blur-up: the first
+decoded frame offers width/height to /api/media/placeholder, which fills only
+rows whose width is still empty, in media_assets, posts and post_media, behind
+the same owner guard. A dims-only heal is a heal (a stage can be clothed and
+still be the wrong shape); clothed AND shaped sends nothing at all.
+
+tests: video-instant 37 (three new pins: the unmeasured clip's box wears the
+clip's ratio; a clothed stage still offers its dimensions; the heal fills dims
+only where empty), video-autopsy 13. Battery 66/66: 51 live against a seeded
+production next start, 15 free. tsc clean. DEVICE-KNOWLEDGE.md §20.
