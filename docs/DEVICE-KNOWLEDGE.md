@@ -534,10 +534,11 @@ The laws now pinned in the stage:
 3. Autoplay that is refused twice for a clip **backs off** and the stage says
    so in words (`data-media-tap-to-play`): a radio is not spent asking a
    WebView that has already said no.
-4. Once the person takes control (`manualRef`), the automatic manager steps out
-   entirely: it does not pause their clip when it scrolls out of view, and it
-   never restarts it silent. Resuming a hand-started clip keeps the sound they
-   chose.
+4. Once the person takes control (`manualRef`), the automatic manager stops
+   treating the clip as its own: it never restarts it silent, and resuming a
+   hand-started clip keeps the sound they chose. *(This law originally also
+   said the manager must not pause their clip when it scrolls out of view. The
+   person reversed that half in r224 — see §22: scrolling away stops it.)*
 ## 20. The picture painted — and the bands around it
 
 2026-12-19 08:14, the person's own screenshot, five words: "Yes it is working
@@ -671,3 +672,54 @@ own it. So the definition was written first and the code made to obey it:
 
 The count is people-days, not requests. That is the whole design, and it is
 why the number can be shown to a person without apologising for it.
+
+## 22. Scrolling away is not watching: a law the person reversed
+
+2026-12-19, one sentence: "When I scroll away from a video that is playing it
+is supposed to stop on its own."
+
+§19 law 4 said the opposite, and it was not a mistake — it was an over-general
+cure. A CPH2217 had measured the manager pausing a clip the person was
+watching and restarting it silent, in a loop neither of them could win, so the
+manager was told to step out of a hand-started clip entirely:
+`if (manualRef.current) { "left view: the person's own playback stays"; continue; }`.
+That fixed the fight and created the complaint: sound kept coming from a card
+nobody could see, which is the radio being spent for nobody — the one thing
+every round since r215 has agreed on.
+
+The distinction the old law missed is **who is being served**:
+
+- pausing a clip the person is WATCHING is a fight, and stays forbidden;
+- pausing a clip the person has LEFT is a kindness, and is now required.
+
+So the rule is written as one gate that decides both directions —
+`VIEW_RESUME_RATIO = 0.6`, exported, the same 60% of the stage on screen that
+already decides whether a clip may start. Above it the person is watching; at
+or below it they have scrolled away, and a playing clip stops, hand-started or
+not.
+
+Two promises from §19 survive untouched, because they were the part that was
+actually about the person:
+
+1. **never restarted silent.** A hand-started clip that comes back into view
+   resumes with the sound the person chose (`askPlay(manualRef.current, "view")`).
+2. **the manager only resumes what the manager stopped.** `leftPausedRef`
+   records that WE paused it on the way out. A clip the person paused with
+   their own finger — a tap on a proved playback, or the player's own controls
+   — stays paused when they scroll back. Without that ref, the cure would have
+   re-created the exact disease it was written for: our pause, followed by our
+   unrequested play.
+
+And it is written down, in both diaries: `autopsyNote` now distinguishes
+`left view: paused` (the manager's own autoplay) from `left view: paused the
+person's own clip`, and the r223 pulse hears every scroll-stop
+(`pulse("media", "left view: paused <clip>")`), so the diary will show how
+often this fires on real phones and whether a device ever reports a
+pause/resume loop around the 60% line.
+
+The lesson for the next law: a rule born from one measurement must record WHICH
+measurement it answers. "Never pause their clip" was true of a clip being
+watched and false of a clip being left, and the pin that encoded it was
+**reversed, not deleted** — `tests/video-instant.mjs` now pins the pause, the
+60% gate, the sound on the way back, the surviving finger-pause, and the
+manager's unchanged ownership of its own autoplay. §19 law 4 points here.

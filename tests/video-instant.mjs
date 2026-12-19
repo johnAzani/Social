@@ -1035,31 +1035,133 @@ await check("a tap on a stage that has not proved playback asks for play, never 
   }
 });
 
-await check("a clip the person started by hand is not paused when it scrolls out of view", async () => {
+// ── r224: the reversal the person asked for ─────────────────────────────────
+// "When I scroll away from a video that is playing it is supposed to stop on
+// its own." r221 had the manager step out of a hand-started clip entirely, and
+// that cured a real fight — but the fight was the manager pausing a clip the
+// person was WATCHING and restarting it silent. Scrolling away is not
+// watching: sound from an off-screen card is the radio spent behind nobody's
+// benefit. Both halves of r221 that were actually about the person stay: a
+// hand-started clip is never restarted SILENT, and the manager only ever
+// resumes the playback the manager itself stopped.
+const withMedia = async (fn) => {
   const origPlay = dom.window.HTMLMediaElement.prototype.play;
   const origPause = dom.window.HTMLMediaElement.prototype.pause;
-  let pauses = 0;
+  const log = { plays: [], pauses: 0 };
   dom.window.HTMLMediaElement.prototype.play = function () {
+    log.plays.push({ muted: this.muted });
     Object.defineProperty(this, "paused", { configurable: true, value: false });
     return Promise.resolve();
   };
   dom.window.HTMLMediaElement.prototype.pause = function () {
-    pauses += 1;
+    log.pauses += 1;
+    Object.defineProperty(this, "paused", { configurable: true, value: true });
   };
   try {
-    await withIO(async ({ fire }) => {
-      const view = await dom.mount(
-        React.createElement(PostMedia, { url: "/api/media/hand-started", mime: "video/mp4", width: 1280, height: 720 })
-      );
-      await dom.tap(view.container.querySelector("[data-post-media]"));
-      await fire(false); // scrolled out of view
-      assert.equal(pauses, 0, "the person's own play is theirs: the view manager only manages what it started");
-      await view.unmount();
-    });
+    await fn(log);
   } finally {
     dom.window.HTMLMediaElement.prototype.play = origPlay;
     dom.window.HTMLMediaElement.prototype.pause = origPause;
   }
+};
+
+await check("a clip the person started by hand stops on its own when they scroll away", async () => {
+  await withMedia(async (log) => {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/hand-started", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      const v = view.container.querySelector("video");
+      await dom.tap(view.container.querySelector("[data-post-media]"));
+      assert.equal(log.pauses, 0, "a tap means play: nothing pauses yet");
+      await fire(false); // scrolled out of view
+      assert.equal(log.pauses, 1, "scrolling away must stop it on its own — sound from an off-screen card is nobody's choice");
+      assert.equal(v.paused, true, "and the element itself is actually paused, not merely asked to be");
+      await view.unmount();
+    });
+  });
+});
+
+await check("scrolled mostly away is scrolled away: the same 60% gate decides both directions", async () => {
+  await withMedia(async (log) => {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/mostly-gone", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      await fire(true, 1); // the manager's own muted autoplay starts
+      assert.equal(log.plays.length, 1, "a clip that enters the view still starts by itself");
+      await fire(true, 0.3); // a third of the card left on screen
+      assert.equal(log.pauses, 1, `under 60% on screen the person has scrolled away, got ${log.pauses} pauses`);
+      await view.unmount();
+    });
+  });
+});
+
+await check("a hand-started clip comes back with the sound the person chose, never restarted silent", async () => {
+  await withMedia(async (log) => {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/comes-back", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      await dom.tap(view.container.querySelector("[data-post-media]"));
+      assert.equal(log.plays.at(-1).muted, false, "the tap plays it with sound");
+      await fire(false);
+      await fire(true, 1);
+      assert.equal(log.plays.length, 2, "scrolling back resumes the clip the manager paused");
+      assert.equal(log.plays.at(-1).muted, false, "and it comes back WITH SOUND — restarting it silent is the other half of what the two phones measured");
+      await view.unmount();
+    });
+  });
+});
+
+await check("a clip the person paused with their own finger stays paused when they scroll back", async () => {
+  await withMedia(async (log) => {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/their-pause", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      const stage = view.container.querySelector("[data-post-media]");
+      const v = view.container.querySelector("video");
+      await dom.tap(stage); // play, with sound
+      await dom.act(async () => {
+        v.dispatchEvent(new dom.window.Event("playing", { bubbles: true })); // playback proved
+      });
+      await dom.tap(stage); // a finger on a proved playback is a request for quiet
+      assert.equal(log.pauses, 1, "their own pause");
+      const plays = log.plays.length;
+      await fire(false); // scroll away: already paused, nothing to stop
+      await fire(true, 1); // scroll back
+      assert.equal(log.pauses, 1, "an already-paused clip is not paused again");
+      assert.equal(log.plays.length, plays, "the manager only resumes what the manager stopped: their pause is theirs");
+      await view.unmount();
+    });
+  });
+});
+
+await check("the manager still owns the autoplay it started, in both directions", async () => {
+  await withMedia(async (log) => {
+    await withIO(async ({ fire }) => {
+      const view = await dom.mount(
+        React.createElement(PostMedia, { url: "/api/media/owned-autoplay", mime: "video/mp4", width: 1280, height: 720 })
+      );
+      await fire(true, 1);
+      assert.equal(log.plays.length, 1);
+      assert.equal(log.plays.at(-1).muted, true, "an autoplay the manager starts is muted: that is the whole reason it needs no permission");
+      await fire(false);
+      assert.equal(log.pauses, 1, "and the manager stops what it started");
+      await fire(true, 1);
+      assert.equal(log.plays.length, 2, "the r215 promise stands: back in view it starts again by itself, no tap asked");
+      assert.equal(log.plays.at(-1).muted, true, "still muted, still nobody's surprise");
+      await view.unmount();
+    });
+  });
+});
+
+await check("scrolling away is written down where the rest of the clip's life is written down", async () => {
+  const src = readFileSync("src/components/PostMedia.tsx", "utf8");
+  assert.match(src, /left view: paused the person's own clip/, "a hand-started clip says so when the scroll stops it");
+  assert.match(src, /pulse\("media", `left view: paused /, "and the app-wide pulse hears it too, so the diary shows every clip the scroll stopped");
+  assert.match(src, /if \(manualRef\.current && !leftPausedRef\.current\) continue;/, "the resume is gated on WHO paused it, which is the only honest gate");
 });
 
 await check("autoplay that is refused twice stops asking and says so on the stage", async () => {
