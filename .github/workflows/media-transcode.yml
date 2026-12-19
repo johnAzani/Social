@@ -45,6 +45,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install wrangler
         run: npm install wrangler --no-audit --no-fund --no-save
+      - name: Install ffmpeg
+        run: |
+          set -e
+          if ! command -v ffmpeg > /dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y ffmpeg
+          fi
+          echo "::notice::transcode stage=tools $(ffmpeg -version | head -1)"
+          echo "::notice::transcode stage=tools $(ffprobe -version | head -1)"
       - name: Transcode untrusted video codecs to H.264 in place
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -157,7 +166,7 @@ jobs:
               *[!A-Za-z0-9_./-]*) note "skip unsafe key $key"; continue ;;
             esac
             stage="get:$key"
-            if ! npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4 2>/tmp/r2.err; then
+            if ! npx wrangler r2 object get "kora-media/$key" --remote --file /tmp/src.mp4 2>/tmp/r2.err; then
               note "r2 get $key refused ($(head -c 200 /tmp/r2.err | tr '\n' ' ')); trying the public media route"
               origin=${KORA_PUBLIC_ORIGIN:-https://elsku.com}
               if ! curl -sfL --max-time 600 -o /tmp/src.mp4 "$origin/api/media/$id" 2>/tmp/curl.err; then
@@ -174,7 +183,14 @@ jobs:
               note "skip $key: $bytes bytes is above the 400 MB conversion ceiling"
               continue
             fi
-            before=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/src.mp4 2>/dev/null || echo unknown)
+            magic=$(head -c 24 /tmp/src.mp4 | od -An -tx1 | tr -d ' \n')
+            before=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/src.mp4 2>/tmp/fp.err | head -1 || true)
+            tag=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_tag_string -of csv=p=0 /tmp/src.mp4 2>>/tmp/fp.err | head -1 || true)
+            note "$key in hand: $bytes bytes magic=$magic codec=${before:-none} tag=${tag:-none}"
+            if [ -z "$before" ]; then
+              err "$key is not a video ffprobe can read (magic=$magic): $(head -c 200 /tmp/fp.err | tr '\n' ' '); left untouched"
+              continue
+            fi
             if [ "$before" = "h264" ]; then
               stage="record:$key"
               npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null 2>/tmp/u1.err || note "codec update refused for $key: $(head -c 200 /tmp/u1.err | tr '\n' ' ')"
@@ -187,7 +203,9 @@ jobs:
               err "ffmpeg refused $key (codec $before): $(head -c 400 /tmp/ff.err | tr '\n' ' ')"
               continue
             fi
-            after=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 /tmp/out.mp4 2>/dev/null || echo none)
+            after=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,codec_tag_string -of csv=p=0 /tmp/out.mp4 2>/dev/null | head -1 || echo none)
+            note "$key converted bytes: $(stat -c %s /tmp/out.mp4) codec=${after:-none}"
+            after=${after%%,*}
             if [ "$after" != "h264" ]; then
               err "conversion of $key produced $after, not h264; original left untouched"
               continue
@@ -196,12 +214,12 @@ jobs:
             # No silent loss: if the original cannot be kept, the original is
             # not overwritten. The clip stays unconverted and the next run tries
             # the backup again.
-            if ! npx wrangler r2 object put "kora-media/$key.orig" --file /tmp/src.mp4 2>/tmp/r2b.err; then
+            if ! npx wrangler r2 object put "kora-media/$key.orig" --remote --file /tmp/src.mp4 2>/tmp/r2b.err; then
               err "backup of $key refused ($(head -c 300 /tmp/r2b.err | tr '\n' ' ')); refusing to overwrite the original"
               continue
             fi
             stage="put:$key"
-            if ! npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4 2>/tmp/r2p.err; then
+            if ! npx wrangler r2 object put "kora-media/$key" --remote --file /tmp/out.mp4 2>/tmp/r2p.err; then
               err "r2 put $key refused: $(head -c 400 /tmp/r2p.err | tr '\n' ' ') — original safe at $key.orig, deed unrecorded, next run retries"
               continue
             fi

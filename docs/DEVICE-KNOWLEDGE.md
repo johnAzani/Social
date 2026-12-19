@@ -373,3 +373,25 @@ overwrite, and a refused backup skips the clip — no silent loss, even when
 the refusal comes from a permission rather than a bug. Reading has a
 fallback (public route); writing does not, because there is no honest way to
 write into somebody's bucket without being allowed to.
+
+### 16.1 What the first speaking run actually said
+
+The instrument earned its keep in one run. Its annotations named three facts
+that no amount of reading the YAML would have predicted:
+
+1. `wrangler r2 object get` without `--remote` reads an empty LOCAL bucket, so
+   it answered "The specified key does not exist" for a clip that the public
+   route was serving happily at the same moment. D1 calls had `--remote` and
+   worked. Every R2 call in the repo now says `--remote`.
+2. The ubuntu-latest runner had no ffmpeg at all: `line 132: ffmpeg: command
+   not found`, which ffprobe's absence dressed up as `codec unknown`. A
+   converter must prove its tools before it blames a clip, so the workflow now
+   installs ffmpeg and annotates `ffmpeg -version`.
+3. The ledger held exactly one untrusted clip, and it was
+   `med_02f76d8f502f1c7827fb` — the same id the device confessions named four
+   rounds running. The candidate list and the witness agree.
+
+Hence the rule now pinned: describe the bytes that arrive (size, magic hex,
+ffprobe codec_name and codec_tag_string) before converting them, and refuse to
+feed ffmpeg anything ffprobe cannot read — a page served in a video's place
+must be named as a page.
