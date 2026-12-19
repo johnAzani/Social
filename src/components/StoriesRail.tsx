@@ -18,6 +18,12 @@
  * Placeholders during load are card-shaped and stand AFTER the reader's tile
  * for the same reason the old rail's did: a placeholder in front of the one
  * ring the reader reaches for on every visit makes it jump on resolve.
+ *
+ * And placeholders are for NOT KNOWING, not for waiting. `storiesKnown` says
+ * this device already holds an answer — even an empty one — so a refresh over
+ * a known-empty world paints the empty tray (own tile only) and never grey
+ * boxes: the boxes promise rings this phone already knows are not coming.
+ * Only a device that has never fetched shows them (§36).
  */
 import React from "react";
 import { BRAND_NAME } from "@/lib/brand";
@@ -48,6 +54,7 @@ export default function StoriesRail({
   cardBg,
   storiesLoading,
   hasStories,
+  storiesKnown,
   storiesFailure,
   myStories,
   storyGroups,
@@ -60,8 +67,16 @@ export default function StoriesRail({
   me: User;
   cardBg: string;
   storiesLoading: boolean;
-  /** Whether any status has loaded. Gates the placeholders — see header. */
+  /** Whether any status has loaded. Gates the failure note — see header. */
   hasStories: boolean;
+  /**
+   * Whether this device already holds an answer for the tray, empty or not
+   * (a cache entry existed at first paint, or a fetch has since resolved).
+   * Gates the placeholders: a known-empty tray refreshes silently, because
+   * grey boxes over a settled empty answer are a promise the phone knows is
+   * false. Only true ignorance gets placeholders.
+   */
+  storiesKnown: boolean;
   storiesFailure: NetFailure | null;
   /** The reader's own live statuses; they live inside their tile, never beside it. */
   myStories: Story[];
@@ -130,10 +145,12 @@ export default function StoriesRail({
 
         {/* Statuses still arriving: card-shaped placeholders that keep the
             tray's height, standing where the real cards will land — after
-            the reader's own tile. Gated on hasStories, not on the groups:
-            somebody whose only status is their own would otherwise watch
-            placeholders appear on every load and resolve into nothing. */}
-        {storiesLoading && !hasStories ? (
+            the reader's own tile. Gated on storiesKnown, not on the groups
+            and not on hasStories: somebody whose only status is their own —
+            or whose whole world has none this morning, the settled answer
+            once statuses expire — would otherwise watch grey boxes appear
+            on every load and resolve into nothing. Known beats in-flight. */}
+        {storiesLoading && !storiesKnown ? (
           <>
             {[0, 1, 2, 3].map((i) => (
               <div

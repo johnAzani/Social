@@ -370,6 +370,14 @@ jobs:
       - name: conversation rows round trips
         run: npm run test:conversation-rows
 
+      # A For You page carrying four polls used to pay twelve extra D1 hops per
+      # load — three per poll row inside the enrichment map — and the home page
+      # prefetches both ranked tabs, doubling it. The counting querier pins the
+      # batch at three whatever P is; counting get as well as all is what makes
+      # the pin able to see the defect's original shape come back.
+      - name: feed poll batch
+        run: npm run test:feed-polls
+
       # Drafts belong to the chat they were written in. The composer used to
       # carry one piece of text across every conversation — a half-written
       # message to one person sitting in another person's input box. Real DOM:

@@ -5090,3 +5090,42 @@ attempt. Labelled silence, not a shrug (§0 law two): the diary's newest comment
 still the 213-event stamped lift, and the next one is the first that can show
 whether the list's new constant round trips moved the `slow:` lines off
 `/api/conversations` — the measurement this round exists to change.
+
+### r232 — the home feed: a known answer paints, and polls load in one batch
+
+The screenshot was the home page, and its grey boxes were the loudest thing on
+it: the statuses tray in placeholder state over a tray the phone's own cache
+knew was empty. Statuses expire daily, so "empty" is most readers' settled
+morning answer; the old gate (`storiesLoading && !hasStories`) and a warm-paint
+that discarded the negative cache repainted four grey boxes over that settled
+answer on every cold start, for the whole round trip. Now `cacheHas(key)`
+separates presence from content, the state initialisers paint the cached answer
+on the first frame (an effect is one frame too late by definition), and the
+rail's placeholder gate is `storiesLoading && !storiesKnown` — true ignorance
+still gets placeholders, known emptiness refreshes in silence.
+
+The same page carried the chat list's defect family: three queries per poll post
+inside the feed's enrichment map, doubled by the home page's both-tabs prefetch.
+`src/lib/feedPolls.ts` makes it three queries per PAGE whatever P is (two signed
+out, zero with no poll on the page), the per-option vote count staying a
+correlated subquery inside the one options statement.
+
+Numbers: load-states **147/147** (+3: known-empty refresh paints no boxes,
+first-ever load still does, and the knowledge's sources pinned); feed-polls
+**7/7** new with the counting querier; the feed family live and green (feed,
+feed-media 10/10, feed-ledger 21/21, feed-pin, feed-discovery, post-landing
+10/10, post-media-integrity); `test:api` **14/14** end-to-end on the rewired
+route; pulse-live 16/16; group-receipts 8/8; battery with a live seeded server
+**73/79** (the known seven); the five self-hosting suites verify with the server
+down; tsc and build clean; pr-checks 71 test steps.
+
+Mutations, all caught: rail gate back to `hasStories` (2 failures), stories
+state not initialised from cache (1), a per-row poll `get` back in `enrichRow`
+(route pin), options fetched per poll in a loop (2 count failures).
+
+Left deliberately, with reasons in §36: capping portrait feed media (a design
+argument, and the cap would land inside the video presenter r224–r226 settled),
+and the media route's `node:fs` fallback (guarding it changes the error, not the
+outcome; the fix is in upload storage). The r231-decisive stamped window has
+still not arrived — the newest lift is six events on `73af12f` — so "did the
+batching move the slow: lines off the chat list" remains the next lift's answer.

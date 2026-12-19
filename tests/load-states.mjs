@@ -827,6 +827,9 @@ const RAIL_BASE = {
   cardBg: "bg-zinc-900",
   storiesLoading: false,
   hasStories: false,
+  // Cold by default: the checks above are about a device that has never
+  // fetched. The known-device frame gets its own check below.
+  storiesKnown: false,
   storiesFailure: null,
   myStories: [],
   storyGroups: [],
@@ -838,7 +841,13 @@ const RAIL_BASE = {
 };
 
 function paintRail(overrides) {
-  const html = render(h(StoriesRail, { ...RAIL_BASE, ...overrides }));
+  // In the live app a non-empty tray IMPLIES knowledge: stories only become
+  // non-empty from a cache entry (which made storiesKnown true at init) or
+  // from a resolved fetch (which sets it). Deriving it here keeps every old
+  // check's props honest without touching each one.
+  const hasStories = overrides.hasStories ?? RAIL_BASE.hasStories;
+  const known = overrides.storiesKnown ?? hasStories;
+  const html = render(h(StoriesRail, { ...RAIL_BASE, ...overrides, storiesKnown: known }));
   const ownLabel = html.includes("Add status") ? "Add status" : "My Status";
   return {
     html,
@@ -898,6 +907,56 @@ check("a refresh over loaded statuses moves nothing and adds nothing", () => {
   });
   assert.equal(refreshing.placeholders, -1, "a refresh must not stand placeholder rings beside live rings");
   assert.ok(refreshing.own > -1 && refreshing.own < refreshing.html.indexOf(">Tunde<"));
+});
+
+check("a device that KNOWS the tray is empty shows no grey boxes while it refreshes", () => {
+  // The screenshot defect: statuses expire daily, so "empty" is the settled
+  // morning answer for most readers, and the old gate (loading && !hasStories)
+  // repainted four grey boxes over that settled answer on every cold start —
+  // boxes promising rings the phone's own cache knew were not coming.
+  const known = paintRail({ storiesLoading: true, storiesKnown: true, hasStories: false });
+  assert.equal(known.placeholders, -1, "a known-empty tray must refresh silently, not pulse");
+  assert.equal(known.rings, 0, "no placeholder rings over a settled empty answer");
+  assert.ok(known.own > -1, "the own tile is the whole tray, and it is there immediately");
+  assert.ok(!known.retry, "nothing has failed: silence, not an error note");
+});
+
+check("a first-ever load still shows placeholders: true ignorance, not a known empty", () => {
+  // The other half of the gate. Dropping placeholders entirely would leave a
+  // first-run reader staring at a bare tile while the tray's only content is
+  // still in flight — the boxes are honest when the phone genuinely lacks
+  // the answer.
+  const ignorant = paintRail({ storiesLoading: true, storiesKnown: false });
+  assert.equal(ignorant.rings, 4, "a device that has never fetched shows the incoming shape");
+});
+
+check("the knowledge comes from cache PRESENCE, and the first paint comes from the cache itself", () => {
+  // cacheGet reads an empty list and a missing key back identically, so the
+  // gate that separates "known empty" from "never asked" needs its own
+  // helper; and the warm paint must happen in the state initialiser, because
+  // an effect runs after the frame it was meant to save.
+  const cacheSrc = readRail(new URL("../src/lib/offlineCache.ts", import.meta.url), "utf8");
+  assert.ok(
+    /export function cacheHas\(key: string\): boolean \{[\s\S]{0,220}?getItem\(`elsku_cache_\${key}`\) !== null/.test(cacheSrc),
+    "cacheHas must distinguish a stored empty list from a missing key"
+  );
+  const appSrc = readRail(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  assert.ok(
+    /useState<Story\[\]>\(\(\) => cacheGet<Story\[\]>\("stories", \[\]\)\)/.test(appSrc),
+    "the tray's state must initialise FROM the cache, synchronously, or the first frame is still a question"
+  );
+  assert.ok(
+    /useState<boolean>\(\(\) => cacheHas\("stories"\)\)/.test(appSrc),
+    "storiesKnown must start from cache presence, not from a fetch that has not happened"
+  );
+  assert.ok(
+    /storiesKnown=\{storiesKnown\}/.test(appSrc),
+    "the rail must be told what the phone knows"
+  );
+  assert.ok(
+    /cacheSet\("stories", fresh\);[\s\S]{0,220}?setStoriesKnown\(true\)/.test(appSrc),
+    "a resolved fetch must record its knowledge next to the cache write, or the next cold start forgets it"
+  );
 });
 
 check("a failed cold load says so in the rail instead of pretending", () => {
@@ -1144,9 +1203,10 @@ check("a background poll never repaints an empty surface into placeholders", () 
 check("the status rail's placeholders are gated on stories, not on other people's", () => {
   // `storyGroups` excludes the reader's own statuses, so somebody whose only status
   // is their own would watch rings appear on every load and resolve into nothing.
-  assert.match(RAIL_SRC, /storiesLoading && !hasStories/, "the rail's gate moved with the rail into StoriesRail");
+  assert.match(RAIL_SRC, /storiesLoading && !storiesKnown/, "the rail's gate moved with the rail into StoriesRail");
   assert.doesNotMatch(RAIL_SRC, /storyGroups\.length === 0/);
-  assert.match(APP, /hasStories=\{stories\.length > 0\}/, "the gate must be fed from what loaded, not from the groups");
+  assert.match(APP, /hasStories=\{stories\.length > 0\}/, "the failure gate must be fed from what loaded, not from the groups");
+  assert.match(APP, /storiesKnown=\{storiesKnown\}/, "and the placeholder gate from what the phone knows");
 });
 
 check("the profile body renders only for the person being looked at", () => {
