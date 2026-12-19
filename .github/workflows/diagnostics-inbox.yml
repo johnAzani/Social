@@ -219,10 +219,36 @@ jobs:
           if [ -n "$last" ]; then since_ms=$(date -u -d "$last" +%s000 2>/dev/null || echo 0); fi
           note "since=$since_ms"
           stage="fetch"
-          code=$(curl -s -o /tmp/pulse.json -w '%{http_code}' --max-time 60 "https://elsku.com/api/diagnostics/pulse?key=$DIAG_KEY&since=$since_ms" || true)
-          note "fetch code=$code bytes=$(stat -c %s /tmp/pulse.json 2>/dev/null || echo 0)"
+          # A push-triggered lift starts the moment the merge lands, which is
+          # BEFORE the new build is serving: the first run of this job fetched a
+          # 404 HTML page from a deployment that did not have the route yet.
+          # So the door is asked three times with a wait between, long enough
+          # for a deploy to finish. A refusal that survives all three is a real
+          # refusal and still fails loudly — a courier that dies silently looks
+          # exactly like an app that never spoke.
+          attempt=0
+          code=""
+          CODES=""
+          while [ "$attempt" -lt 3 ]; do
+            attempt=$((attempt+1))
+            ec=0
+            code=$(curl -s -o /tmp/pulse.json -w '%{http_code}' --max-time 60 "https://elsku.com/api/diagnostics/pulse?key=$DIAG_KEY&since=$since_ms") || ec=$?
+            CODES="$CODES #$attempt=${code:-000}/exit${ec:-0}"
+            note "fetch attempt=$attempt code=${code:-000} bytes=$(stat -c %s /tmp/pulse.json 2>/dev/null || echo 0)"
+            if [ "$code" = "200" ] && [ "$(head -c 1 /tmp/pulse.json 2>/dev/null || true)" = "{" ]; then break; fi
+            [ "$attempt" -lt 3 ] && sleep 45
+          done
           if [ "$code" != "200" ]; then
-            echo "::error::pulse fetch refused: code=$code head=$(head -c 200 /tmp/pulse.json | tr '\n' ' ')"
+            stage="probe"
+            {
+              for h in elsku.com kora-social.tagme-int.workers.dev kora.social; do
+                c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$h/api/health") || e=$?
+                echo "$h=${c:-000}/exit${e:-0}"
+                e=0
+              done
+            } > /tmp/probe.txt || true
+            note "probe $(tr '\n' ' ' < /tmp/probe.txt 2>/dev/null) codes=$CODES"
+            echo "::error::pulse fetch refused after 3 attempts:$CODES probe=$(tr '\n' ' ' < /tmp/probe.txt 2>/dev/null) head=$(head -c 200 /tmp/pulse.json | tr '\n' ' ')"
             exit 1
           fi
           stage="digest"

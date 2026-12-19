@@ -4251,3 +4251,22 @@ Battery 69/69: 64 live against a seeded production `next start`, 5 that need
 the port to themselves. `test:backnav:legacy` still fails 22/26 exactly as it
 does at `31f4db2` — pre-existing, the legacy guard variant, untouched here.
 tsc clean. docs/DEVICE-KNOWLEDGE.md §21.
+
+### r223 addendum — the courier must outlive its own deploy race
+
+The merge that shipped the pulse also triggered the courier, and the courier
+ran first: `pulse fetch refused: code=404` with an HTML body, because a
+push-triggered lift starts the instant the merge lands — before the new build
+is serving the route it was written to read. The autopsy `lift` job survived
+the same race only because it already asks twice and degrades to an empty body.
+
+So the pulse door is asked three times with 45 s between, long enough for a
+deploy to finish, and each attempt reports its code and byte count as an
+annotation. A refusal that survives all three still fails loudly, with every
+code and a per-host `/api/health` probe — a courier that dies silently looks
+exactly like an app that never spoke, and that lie cost a whole round once
+already. The diary issue (#357) was created by the run that failed, which is
+the one part of that run that went right.
+
+tests: app-pulse 18 (three pins added for the retry, the wait and the loud
+refusal).
