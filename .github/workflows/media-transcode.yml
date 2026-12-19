@@ -51,7 +51,16 @@ jobs:
           }
           trap fail ERR
           stage="list"
-          keys=$(npx wrangler d1 execute kora-db --remote --json --command "SELECT storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d[0]["results"] if isinstance(d,list) else d["results"]; print("\n".join(r["storage_path"] for r in rows))')
+          npx wrangler d1 execute kora-db --remote --json --command "SELECT storage_path FROM media_assets WHERE mime_type LIKE 'video/%' AND codec NOT IN ('avc1') AND storage_path NOT IN (SELECT key FROM media_transcoded) ORDER BY created_at DESC LIMIT 10" > /tmp/list.json 2>/tmp/d1.err || true
+          if [ -s /tmp/d1.err ]; then
+            echo "::error::d1 list failed: $(head -c 500 /tmp/d1.err | tr '\n' ' ')"
+            exit 1
+          fi
+          keys=$(python3 -c 'import json,sys; d=json.load(sys.stdin); rows=d[0]["results"] if isinstance(d,list) else d["results"]; print("\n".join(r["storage_path"] for r in rows))' < /tmp/list.json 2>/tmp/parse.err || true)
+          if [ -s /tmp/parse.err ]; then
+            echo "::error::d1 list parse failed: $(head -c 300 /tmp/parse.err | tr '\n' ' ') body=$(head -c 300 /tmp/list.json | tr '\n' ' ')"
+            exit 1
+          fi
           count=$(printf '%s' "$keys" | grep -c . || true)
           note "candidates=$count"
           if [ -z "$keys" ]; then
@@ -68,7 +77,10 @@ jobs:
               *[!A-Za-z0-9_./-]*) note "skip unsafe key $key"; continue ;;
             esac
             stage="get:$key"
-            npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4
+            if ! npx wrangler r2 object get "kora-media/$key" --file /tmp/src.mp4 2>/tmp/r2.err; then
+              echo "::error::r2 get $key failed: $(head -c 400 /tmp/r2.err | tr '\n' ' ')"
+              continue
+            fi
             bytes=$(stat -c %s /tmp/src.mp4)
             if [ "$bytes" -gt 400000000 ]; then
               note "skip $key: $bytes bytes is above the 400 MB conversion ceiling"
@@ -92,7 +104,10 @@ jobs:
             stage="backup:$key"
             npx wrangler r2 object put "kora-media/$key.orig" --file /tmp/src.mp4 || note "backup of $key failed; continuing without it"
             stage="put:$key"
-            npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4
+            if ! npx wrangler r2 object put "kora-media/$key" --file /tmp/out.mp4 2>/tmp/r2.err; then
+              echo "::error::r2 put $key failed: $(head -c 400 /tmp/r2.err | tr '\n' ' ') — original untouched, deed unrecorded, next run retries"
+              continue
+            fi
             stage="record:$key"
             npx wrangler d1 execute kora-db --remote --json --command "UPDATE media_assets SET codec='avc1' WHERE storage_path='r2://$key'" > /dev/null
             npx wrangler d1 execute kora-db --remote --json --command "INSERT OR IGNORE INTO media_transcoded (key, codec_before, codec_after, at) VALUES ('$key','$before','avc1',$(date +%s)000)" > /dev/null
