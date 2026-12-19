@@ -315,6 +315,15 @@ export interface NotificationItem {
   actor_name?: string | null;
   actor_avatar?: string | null;
   /**
+   * The picture that belongs with this bell row — the first image of the post it
+   * is about, when the row is about a post and the post has one. It exists so the
+   * alert the client raises for an open app wears the same photo the server push
+   * wears for a closed one: two surfaces, one notification. Null for a video
+   * post (a video URL is not a picture) and for anything whose media is gated
+   * (see push-visuals.ts).
+   */
+  entity_image?: string | null;
+  /**
    * `pending` only for notices that ask a question — a follow request or a group
    * invitation. `answered` once the person has accepted or declined, or the asker
    * withdrew, and the Activity list stops offering the two buttons on it. Kept on the

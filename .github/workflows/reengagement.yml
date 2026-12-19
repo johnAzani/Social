@@ -1,0 +1,120 @@
+name: Re-engagement
+
+# One honest nudge to people who left, and a permanent record of every one sent.
+#
+# Why a workflow and not a server cron: production is a Worker with no scheduler
+# of its own in this repo, and the pattern that already works here is a keyed
+# door plus a GitHub job that walks through it (see diagnostics-inbox.yml). The
+# door does the deciding — who is away, what is worth saying, who was nudged
+# recently — so this job cannot send anything the door would refuse, and a
+# manual `workflow_dispatch` run with `?dry=1` answers "who would this
+# interrupt?" without interrupting anybody.
+#
+# GitHub's cron is load-skipped often enough that a day can be missed. That is
+# survivable here and would not be for a deadline: candidates are chosen by how
+# long a person has been away, not by "today", and the per-person cooldown lives
+# in the query — so a skipped day is picked up by the next run, and a run that
+# happens twice in a day sends nothing the second time.
+#
+# 09:00 UTC is 10:00 in Lagos. A growth job that wakes somebody at 3am is the
+# kind of thing that ends in an uninstall, and the audience is West African.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "Compute the report and send nothing"
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "0"
+      limit:
+        description: "Most people this run may nudge (the door caps at 50)"
+        required: false
+        default: "50"
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  nudge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Ask the door, then write down what it did
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIAG_KEY: cfb4286e7aa95b8aafe2152a86a874241e138c563ddbf2552138902ac1f43b5c
+          DRY: ${{ github.event.inputs.dry || '0' }}
+          LIMIT: ${{ github.event.inputs.limit || '50' }}
+        run: |
+          set -e
+          stage="boot"
+          note() { echo "::notice::reengage $GITHUB_RUN_ID stage=$stage $*"; }
+          fail() { echo "::error::reengage $GITHUB_RUN_ID DIED at stage=$stage"; exit 1; }
+          trap fail ERR
+          stage="diary"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title=="Re-engagement diary (auto-lifted)") | .number' | head -1 || true)
+          if [ -z "$num" ]; then
+            num=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Re-engagement diary (auto-lifted)" --body "Every re-engagement run, lifted by the Re-engagement workflow: how many people were away, how many had something worth saying, what they were told, and how many were skipped because a switch was off. A growth job nobody can audit is a growth job nobody should trust. Read only." | grep -oE '[0-9]+$' | head -1 || true)
+          fi
+          note "diary num=${num:-none}"
+          stage="run"
+          # Three attempts, 30s apart: this door is new, and a run that starts
+          # during a deploy would otherwise report a refusal that was really a
+          # race. A refusal that survives all three is a real refusal and fails
+          # loudly — a growth job that dies silently looks exactly like a week in
+          # which nobody was away.
+          attempt=0
+          code=""
+          CODES=""
+          while [ "$attempt" -lt 3 ]; do
+            attempt=$((attempt+1))
+            ec=0
+            code=$(curl -s -o /tmp/reengage.json -w '%{http_code}' --max-time 120 -X POST "https://elsku.com/api/tasks/reengage?key=$DIAG_KEY&dry=$DRY&limit=$LIMIT") || { code="000"; ec=$?; }
+            CODES="$CODES #$attempt=${code:-000}/exit${ec}"
+            note "door attempt=$attempt code=${code:-000} dry=$DRY limit=$LIMIT bytes=$(stat -c %s /tmp/reengage.json 2>/dev/null || echo 0)"
+            if [ "$code" = "200" ] && [ "$(head -c 1 /tmp/reengage.json 2>/dev/null || true)" = "{" ]; then break; fi
+            [ "$attempt" -lt 3 ] && sleep 30
+          done
+          if [ "$code" != "200" ]; then
+            echo "::error::reengage door refused after $attempt attempts:$CODES head=$(head -c 300 /tmp/reengage.json | tr '\n' ' ')"
+            exit 1
+          fi
+          stage="report"
+          python3 - <<'PY' > /tmp/reengage.md
+          import json
+          d = json.load(open("/tmp/reengage.json"))
+          r = d.get("report") or {}
+          dry = " (dry run — nothing was sent)" if r.get("dry") else ""
+          lines = []
+          lines.append("re-engagement run%s" % dry)
+          lines.append("")
+          lines.append("- away for 7+ days, reachable, not nudged in 14: **%s**" % r.get("candidates", 0))
+          lines.append("- with something worth saying: **%s**" % r.get("withPost", 0))
+          lines.append("- sent: **%s**%s" % (r.get("sent", 0), "" if not r.get("dry") else " (0 because dry)"))
+          by = r.get("byKind") or {}
+          if by:
+              lines.append("- by kind: " + ", ".join("%s=%s" % (k, v) for k, v in sorted(by.items())))
+          sk = r.get("skipped") or {}
+          if any(sk.values()):
+              lines.append("- skipped: " + ", ".join("%s=%s" % (k, v) for k, v in sorted(sk.items()) if v))
+          picks = r.get("picks") or []
+          if picks:
+              lines.append("")
+              lines.append("who was told what:")
+              for p in picks[:25]:
+                  lines.append("- @%s <- %s %s (score %s)" % (p.get("user"), p.get("kind"), p.get("post"), p.get("score")))
+          lines.append("")
+          lines.append("<!-- reengage-run: %s -->" % (d.get("build") or "?"))
+          print("\n".join(lines))
+          PY
+          if [ -n "$num" ] && [ -s /tmp/reengage.md ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body-file /tmp/reengage.md
+            note "commented on diary $num"
+          fi
+          note "summary $(head -4 /tmp/reengage.md | tr '\n' ' ')"

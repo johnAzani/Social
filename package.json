@@ -77,9 +77,12 @@
     "test:all": "npm run test:api && npm run test:legal && npm run test:feed && npm run test:media && npm run test:duration && npm run test:ad-duration && npm run test:notif && npm run test:prefs && npm run test:theme && npm run test:streamed-shell && npm run test:bottomnav && npm run test:search && npm run test:favicon && npm run test:perf && npm run test:mobile && npm run test:profile && npm run test:backnav && npm run test:settings-ui && npm run test:settings && npm run test:requests && npm run test:load-states && npm run test:chat-list && npm run test:push && npm run test:fcm && npm run test:authz && npm run test:wallet && npm run test:payment && npm run test:withdraw && npm run test:settle && npm run test:money",
     "test:media-transcode": "node tests/media-transcode.mjs",
     "test:app-pulse": "node tests/app-pulse.mjs",
+    "test:push-visuals": "node tests/push-visuals.mjs",
+    "test:reengage": "node tests/reengage-live.mjs",
     "test:media-views": "node tests/media-views.mjs",
     "test:pulse-live": "node tests/pulse-views-live.mjs",
-    "test:media-resilience": "node tests/media-resilience.mjs"
+    "test:media-resilience": "node tests/media-resilience.mjs",
+    "test:apk-java": "node tests/apk-java-syntax.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",
@@ -97,6 +100,7 @@
     "@types/react": "^19.0.6",
     "@types/react-dom": "^19.0.4",
     "fake-indexeddb": "^6.2.9",
+    "java-parser": "^3.0.1",
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",

@@ -1324,3 +1324,229 @@ Labelled, never passed off as this window's own — because a device fact from a
 hour ago is still a device fact, but a reader who believes it describes *these*
 events will draw the wrong conclusion from a correct sentence. An old door
 without the field is handled too: no section, no crash.
+
+### 28.6 A pin that matches a definition is satisfied by code nothing calls
+
+Six pins were added for the APK's push renderer, and four mutations were run
+against them to find out whether they could fail. Three were caught. The fourth
+— deleting the `handlePushExtrasIntent(getIntent())` **call** from `onCreate` —
+sailed through green, because the pin asserted that MainActivity *contains*
+`handlePushExtrasIntent`, and the method definition still did.
+
+A dead handler and a wired one satisfy the same whole-file grep. This is §28.5's
+cousin and the same discipline: **pin the call, not the name.** The pin is now
+`/!handlePushExtrasIntent\(getIntent\(\)\)\)/` for `onCreate` plus
+`/handlePushExtrasIntent\(intent\);/` for `onNewIntent`, and the mutation was
+re-run to watch it fail.
+
+The general form, worth keeping: after adding source pins, mutate the source the
+way a careless future edit would and confirm the suite goes red. A pin that has
+never failed is a comment with an exit code.
+
+## 29. A push has three renderers, and only one of them is ours
+
+One funnel writes every notification (`createNotification` in `src/lib/auth.ts`),
+and three different artists draw it. They do not share slots, they do not share
+rules, and a picture that is exactly right for one is *nothing* for another:
+
+| the app is | who draws it | where the face goes | where the photo goes |
+|---|---|---|---|
+| open in a browser | Chrome, from `public/sw.js` | `icon` | `image` |
+| closed, on the APK | FCM's own system tray | nowhere — see below | `notification.image` |
+| open, on the APK | our `ElskuMessagingService` | `setLargeIcon` | `BigPictureStyle` |
+
+Both URLs must be **absolute https**. A push service's fetcher — Chrome's, and
+Google's — has no session, no cookies and no idea what our origin is, so
+`/api/media/med_…` is a picture nobody can retrieve. `absoluteMediaUrl()` in
+`src/lib/push-visuals.ts` does the gluing, and refuses `data:` (too big for a
+payload and unreachable from a fetcher), plain `http:`, and any scheme it does
+not recognise. It also refuses `//host/path`: a protocol-relative URL starts
+with `/` too, so the naive branch produced
+`https://elsku.com//cdn.example.com/x.png` — a dead image with our name on it.
+The suite tests that case *before* the rooted-path case, because the bug is
+shaped like the fix.
+
+### 29.1 FCM's icon field is a resource name, so the face cannot ride in it
+
+The first guess was `notification.icon = <avatar URL>`. FCM resolves
+`notification.icon` and `android.notification.icon` as the **name of a drawable
+resource inside the APK** (`getIdentifier(name, "drawable", pkg)`); a URL there
+resolves to nothing and the tray silently falls back to the app icon. So:
+
+- `notification.image` **and** `android.notification.image` carry the post's
+  photo — the first for the system tray when the app is closed, the second for
+  the Android-specific block. Both, because they are read by different versions
+  of the same renderer.
+- `data.icon` carries the sender's face, and `ElskuMessagingService` is the only
+  thing that can wear it.
+- `data.url` and `data.tag` carry the deep link and the per-event tag.
+
+Four keys, two languages, no compiler in common. Renaming one side breaks every
+picture on every phone for ever and fails nothing — so
+`tests/apk-bridge.mjs` asserts both sides name the same four.
+
+### 29.2 The small icon is a silhouette, and the phone in the diary is an APK
+
+The system flattens a small icon to a monochrome silhouette. A photograph in
+that slot is a grey blob — worse than the glyph it replaced. The face belongs in
+`setLargeIcon`, which is where WhatsApp and Telegram put a contact's face, and
+the photo in `BigPictureStyle` with `bigLargeIcon((Bitmap) null)` so the expanded
+view shows the picture instead of crowding it with a second one.
+
+This mattered more than it looks. Until this round `ElskuMessagingService` read
+the title and the body and **threw everything else away**: a stock
+`android.R.drawable.ic_dialog_info` for the icon, no face, no photo, no deep link
+(the tap landed on the home feed, so "Ama liked your post" opened a feed you had
+to search), and `System.currentTimeMillis() % 100000` as the notification id, so
+two unrelated alerts could not find each other to replace one another. The pulse
+diary says which phone is out there — `shell=apk` — and the video autopsy reports
+wear `ElskuApp/1.5.0`. **The richest payload in the fleet was being drawn by the
+poorest renderer, on the only phone we have reports from.** A server-side feature
+is not delivered until the renderer that meets it can draw it.
+
+The tap has two cases, and they arrive differently:
+
+- **App in foreground** — our builder runs. The intent is *explicit*
+  (`new Intent(this, MainActivity.class)`) with the URL as its data, so it can
+  never be answered by a browser or a disambiguation sheet, and MainActivity's
+  existing `handleWebLinkIntent` loads it.
+- **App closed** — FCM draws the notification itself and hands the tap to the
+  launcher activity with the data payload in the intent **EXTRAS**, not as intent
+  data. No data-URI handler ever sees it. `handlePushExtrasIntent` reads
+  `getStringExtra("url")`, host-checks it like every other inbound link, and
+  loads `APP_URL + path`.
+
+Decoration is bounded twice over, because FCM gives a message handler a
+background thread and not unlimited time: a 6 s budget for both fetches
+(`DECORATION_BUDGET_MS`), 1.5 s connect / 2.5 s read each, 6 MB refused outright,
+and `inSampleSize` decoding down to what a tray can show (1024 for the photo, 192
+for the face) rather than paying for a 4000 px upload. Every failure path returns
+`null` and the notification still posts with the words. **A push that arrives
+plain is a push that arrived. A push that waits for a picture that never comes is
+neither.**
+
+### 29.3 A video post offers no picture, and that is not a compromise to unwind
+
+There is no server-side poster frame in this repo. Thumbnails are made *on the
+phone* at pick time and stored as an LQIP data URL of ≤1600 characters
+(`src/lib/lqip.ts`) — not a fetchable image, and far too small to put in a tray.
+Handing Chrome or FCM an MP4 URL as `image` decodes to nothing: a hole exactly
+where the picture was promised. A blurred placeholder would be worse — it
+promises a preview and delivers fog.
+
+So a video push wears the sender's face and says what it is, and offers no
+picture. `postImageUrl()` returns `""` for `video/%` on purpose, and both
+`tests/push-visuals.mjs` and the wire suites pin it. If a transcode sweep ever
+writes real poster frames, the rule becomes "the poster frame, if one exists" —
+not "start guessing".
+
+### 29.4 Nothing that compiles the APK runs on a pull request
+
+`android-apk/**` is built by `.github/workflows/build-apk.yml`, which triggers on
+a push to **main**. There is no Android SDK in a PR runner and none here. So a
+syntax error in the notification renderer is invisible to every PR check and
+first appears as a failed Gradle build *after* the merge — with the published
+release left a version behind and the update dialog pointing at an APK that was
+never built.
+
+`tests/apk-java-syntax.mjs` parses every `.java` under `android-apk/` with a real
+Java grammar (`java-parser`, the one prettier-plugin-java uses) and reports a line
+and column. It carries a negative control — deliberately broken Java must be
+refused — because a syntax check that cannot fail checks nothing, and it asserts
+discovery found the three files the APK is made of, because a discovery bug that
+finds nothing reads as a clean sweep.
+
+What it **cannot** do is resolve symbols: it will not tell you `bigLargeIcon` is
+misspelled, or that an API needs a higher minSdk. That half still rides on
+Gradle, which is why the renderer keeps to platform APIs that exist at minSdk 23
+(no NotificationCompat — this APK carries no appcompat dependency), reads the
+launcher icon from `getApplicationInfo().icon` instead of naming a resource id
+that only exists once CI has generated `res/`, and wraps every decoration so a
+missing API costs the picture and never the notification.
+
+Shipping the renderer *is* shipping an APK, so the version triple moves in the
+same commit (`docs/APK-RELEASE-CONTRACT.md`): `versionCode 7 → 8`,
+`versionName 1.5.0 → 1.6.0`, `APK_UPDATE` tag and downloadUrl with it, and
+"What's new" notes that say what the phone actually gets.
+
+### 29.5 A table two modules read must not be created by one route
+
+`push_subscriptions` was `CREATE TABLE IF NOT EXISTS`-ed lazily inside
+`POST /api/push/subscribe`. On a fresh database — which is what a first deploy to
+an empty D1 is — the table does not exist until somebody subscribes, and every
+other reader hits `no such table`: `sendWebPush`, `/api/push/status`, and this
+round's re-engagement candidate query.
+
+The failure mode was silence, not an error, because `sendWebPush` swallows its
+exceptions: pushes simply never arrived, and the log said `ok`. **Any table two
+modules read belongs where the schema lives** (`src/lib/db.ts`), next to
+`push_tokens`, with its index. The lazy `CREATE` is gone and the reason is left
+as a comment where somebody will be tempted to put it back.
+
+## 30. Waking somebody who left: the version that can be said out loud
+
+> "Send notification to inactive users maybe of post that is trending or they
+> might like you know now big brands do it."
+
+They do, and most of it is a dark pattern: a push that implies somebody is
+talking to you when what actually happened is a growth team needed a reason to
+interrupt you. These are the rules that make ours defensible, each one pinned by
+a check in `tests/reengage-live.mjs`.
+
+1. **Away is measured, never assumed.** `lastActivityFor` takes the `MAX` of four
+   signals: `users.last_seen_at`, the newest `sessions.created_at`, the newest
+   `post_views.last_seen_at`, the newest `analytics_events.created_at`. Not the
+   first one alone, and this is not caution — `users.last_seen_at` is bumped by
+   exactly one route in the whole app (`GET /api/conversations`, on a 20 s
+   throttle). A person who scrolls the feed for an hour without opening a chat
+   has `last_seen_at = 0`. Telling them they left is the failure that ends in an
+   uninstall, and it is invisible from the server: every report would look fine.
+   Zero means *never seen*, which counts as away, because a person with no
+   signal anywhere has genuinely not been here.
+2. **One nudge per fortnight per person, and the cap is a record they can see.**
+   The cooldown lives in the candidate query as `NOT EXISTS` a `comeback_*`
+   notification newer than fourteen days — proved by the bell row itself, not by
+   a hidden counter. So a run that happens twice in a day sends nothing the
+   second time, and a day GitHub's cron skips is picked up by the next run.
+3. **The switch that would carry the nudge decides which nudge is chosen.** A
+   followed author's post rides `notify_social`; a stranger's trending post rides
+   `notify_marketing`, which is **off by default**. Picking a nudge the person
+   has switched off is the worst of the three outcomes, and the suite caught it
+   fail-first at 13/14: `createNotification` writes the bell row (so the
+   fortnight is spent), `shouldPush` then refuses the push (so nothing rings),
+   and the report counts the person as told. A person with social off and
+   marketing on is offered the trending post or nothing.
+4. **The copy says what happened and nothing more.** `Ama posted something new`
+   for somebody they follow. `Trending: Ama's post is getting a lot of attention`
+   for a stranger — the word "Trending" out loud, in the bell row as well as the
+   push, never dressed up as something personal. No "someone mentioned you", no
+   "people are talking about you", no invented social debt.
+5. **Never about:** their own post, a post they already saw (`post_views`), a
+   blocked author, a muted author, a private account's post, a suspended author,
+   or to a suspended recipient. Each exclusion is in the SQL, not in a filter
+   applied afterwards, because a filter that forgets one caller leaks.
+6. **No channel, no nudge.** A person with neither a `push_subscriptions` row nor
+   a `push_tokens` row cannot be reached, and counting them as reached would make
+   every report of "how many we woke" a lie. They are excluded from `candidates`,
+   not skipped after it.
+7. **Bounded, in the query.** `MAX_PER_RUN = 50`, ordered by the longest absence
+   first so a run cut short by the fuse cuts the *recently* away;
+   `POST_MAX_AGE_MS = 7 days`, because a month-old post is not news;
+   `CANDIDATES_PER_PERSON = 12` posts considered per person. The door adds a
+   30/hour fuse for a leaked key or a retry loop — the real protections are the
+   cooldown and `MAX_PER_RUN`.
+8. **"Trending" means one thing in the whole app.** Candidates are scored with
+   `computeFeedScore` from `src/lib/ranking.ts`, the same transparent formula the
+   feed uses, not a private definition invented for the growth job.
+9. **Auditable, or it did not happen.** A daily workflow at 09:00 UTC — 10:00 in
+   Lagos, because a growth job that wakes somebody at 3 am is itself the kind of
+   thing that ends in an uninstall — with `workflow_dispatch` inputs for `dry`
+   and `limit`; three attempts thirty seconds apart; `::error::` naming the
+   attempt count and the codes when the door refuses (§28.2: a door added by a
+   merge 404s until that merge deploys, and a read that fails quietly looks
+   exactly like an empty week); `logError` inside the door, so a job that dies is
+   in the ledger the courier reads; and a permanent diary issue that every run
+   comments on, listing candidates, who was told what, and every skip reason.
+   `dry=1` computes the whole report and writes nothing, which is how a first
+   look in production answers "who would this have interrupted, and about what?"
+   before anybody is interrupted.

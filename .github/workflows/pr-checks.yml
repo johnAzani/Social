@@ -69,6 +69,26 @@ jobs:
       - name: APK release contract
         run: npm run test:apk-contract
 
+      # The APK's Java, parsed here rather than by the only compiler that runs it.
+      # android-apk/** is built by build-apk.yml, which triggers on a push to MAIN
+      # — so a syntax error in the notification renderer is invisible to every PR
+      # check and first appears as a failed Gradle build after the merge, with the
+      # published release left a version behind. There is no Android SDK in a PR
+      # runner, so this parses with a real Java grammar instead: it catches the
+      # blind-language mistakes (missing semicolon, unbalanced brace, stray cast)
+      # and says so with a line and column. It cannot resolve symbols — that half
+      # still rides on Gradle, which is why the renderer keeps to platform APIs
+      # that exist at minSdk 23 and every decoration is best-effort.
+      - name: APK Java syntax
+        run: npm run test:apk-java
+
+      # Push decoration rules, without a server: which notification wears whose
+      # face, which one carries the post's photo, why a video post offers no
+      # picture it cannot deliver, and why every URL it hands out is absolute
+      # (a push service's fetcher has no session and no idea what our origin is).
+      - name: Push visuals suite
+        run: npm run test:push-visuals
+
       # The server has to be running for the suites to talk to it. `next start`
       # serves the build from the step above; the schema and demo users are
       # created on the first request into an empty KORA_DB_PATH.
@@ -326,6 +346,16 @@ jobs:
 
       - name: Web push delivery suite
         run: npm run test:push
+
+      # The re-engagement nudge for people who left: away is MEASURED away (the
+      # max of every activity signal the app has, never one column), one nudge per
+      # fortnight per person proved by a bell row they can see, a followed
+      # author's post on the social switch and a stranger's trending post on
+      # marketing (off by default), never about a blocked/muted author, a private
+      # account, a post already seen or their own, and one run bounded so a bad
+      # query cannot become a mass-send. Live API + direct database writes.
+      - name: Re-engagement suite
+        run: npm run test:reengage
       # Appearance and notification preferences: the storage contract and the one
       # function that decides whether an event may be pushed. Pure modules, no server.
       # Before the component suites: this one only reads `/`, and it is the check

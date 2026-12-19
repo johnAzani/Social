@@ -58,16 +58,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
   }
 
-  await db.run(
-    `CREATE TABLE IF NOT EXISTS push_subscriptions (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      endpoint TEXT NOT NULL UNIQUE,
-      p256dh TEXT NOT NULL,
-      auth TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    )`
-  );
+  // The table is created by the schema (src/lib/db.ts), not here: a table that
+  // only exists once somebody has subscribed does not exist for the readers that
+  // ask "can this person be reached?" — which is the question the re-engagement
+  // job and the push diagnostics both need answered before anybody subscribes.
 
   await db.run(
     `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at)

@@ -63,6 +63,15 @@ const TYPE_CATEGORY: Record<string, NotifyCategory> = {
   ad_ended: "money",
   ad_rejected: "money",
   marketing: "marketing",
+  // The two re-engagement nudges (src/lib/reengage.ts), and the reason they sit
+  // in different categories: a post from somebody they FOLLOW is content they
+  // asked for, so it rides the social switch like a like or a comment. A
+  // stranger's post that happens to be doing well is marketing, and marketing is
+  // OFF unless the person turned it on. Letting `comeback_trending` fall through
+  // to the `social` default would be the exact lie this file exists to prevent —
+  // a settings switch that says off while the phone still buzzes.
+  comeback_follow: "social",
+  comeback_trending: "marketing",
 };
 
 export function categoryForType(type: string): NotifyCategory {

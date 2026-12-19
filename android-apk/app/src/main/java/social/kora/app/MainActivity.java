@@ -15,7 +15,12 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://elsku.com";
+    /**
+     * Package-visible on purpose: ElskuMessagingService builds a push tap's deep
+     * link against the same origin, and two copies of this string is how a push
+     * starts landing somewhere the WebView refuses to route.
+     */
+    static final String APP_URL = "https://elsku.com";
     private static final int FILE_CHOOSER_REQ = 1001;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -82,7 +87,8 @@ public class MainActivity extends Activity {
                 return 2;
             }
         }, "ElskuBridge");
-        if (!handleAuthIntent(getIntent()) && !handleWebLinkIntent(getIntent())) {
+        if (!handleAuthIntent(getIntent()) && !handleWebLinkIntent(getIntent())
+                && !handlePushExtrasIntent(getIntent())) {
             webView.loadUrl(APP_URL);
         }
     }
@@ -91,8 +97,8 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (!handleAuthIntent(intent)) {
-            handleWebLinkIntent(intent);
+        if (!handleAuthIntent(intent) && !handleWebLinkIntent(intent)) {
+            handlePushExtrasIntent(intent);
         }
     }
 
@@ -108,6 +114,44 @@ public class MainActivity extends Activity {
         String host = data.getHost() != null ? data.getHost() : "";
         if (!host.equals("elsku.com") && !host.equals("www.elsku.com")) return false;
         webView.loadUrl(data.toString());
+        return true;
+    }
+
+    /**
+     * A push tapped while the app was CLOSED.
+     *
+     * FCM renders that notification itself (this is the case that has to work
+     * even when our own service never runs) and hands the tap to the launcher
+     * activity with the message's data payload in the intent EXTRAS — not as
+     * intent data — so neither handler above ever sees it, and the tap used to
+     * land on the home feed no matter what the notification was about. Telling
+     * somebody "@ama liked your post" and then opening a feed they have to search
+     * is a promise the tap does not keep.
+     *
+     * `url` is the same path the server wrote into the tray's deep link
+     * ("/?post=...", "/?chat=...", "/?u=..."), so it is glued onto our own origin
+     * and loaded. Host-checked like every other inbound link: an absolute URL to
+     * anywhere else is refused and the home feed loads instead.
+     */
+    private boolean handlePushExtrasIntent(Intent intent) {
+        if (intent == null || webView == null) return false;
+        String url = null;
+        try {
+            url = intent.getStringExtra("url");
+        } catch (Throwable ignored) {
+            // An extra of the wrong type is a refusal, not a crash.
+        }
+        if (url == null || url.isEmpty()) return false;
+        Uri target;
+        try {
+            target = url.startsWith("/") ? Uri.parse(APP_URL + url) : Uri.parse(url);
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (!"https".equals(target.getScheme())) return false;
+        String host = target.getHost() != null ? target.getHost() : "";
+        if (!host.equals("elsku.com") && !host.equals("www.elsku.com")) return false;
+        webView.loadUrl(target.toString());
         return true;
     }
 

@@ -170,7 +170,7 @@ async function encryptPayload(plaintext: string, uaPublicRaw: Uint8Array<ArrayBu
  */
 export async function sendWebPushToSubscription(
   sub: SubscriptionRow,
-  payload: { title: string; body: string; tag?: string; url?: string; image?: string }
+  payload: { title: string; body: string; tag?: string; url?: string; image?: string; icon?: string }
 ): Promise<number> {
   try {
     const vapid = await getVapid();
@@ -186,7 +186,11 @@ export async function sendWebPushToSubscription(
       body: payload.body,
       tag: payload.tag || "elsku-push",
       url: payload.url || "/",
-      icon: "/icons/icon-192.png",
+      // The sender's face when there is one, the brand logo when there is not.
+      // Hardcoding the logo here meant every like, comment, follow and message
+      // arrived wearing the same picture, so the tray could not say who knocked
+      // without being read — which is the whole job of a notification.
+      icon: payload.icon || "/icons/icon-192.png",
       badge: "/icons/badge-96.png",
       image: payload.image,
       vibrate: [120, 60, 180],
@@ -218,7 +222,7 @@ export async function sendWebPush(
   userIds: string[],
   title: string,
   body: string,
-  data: { tag?: string; url?: string; image?: string } = {}
+  data: { tag?: string; url?: string; image?: string; icon?: string } = {}
 ): Promise<void> {
   try {
     const ids = Array.from(new Set(userIds.filter(Boolean)));
@@ -246,6 +250,7 @@ export async function sendWebPush(
         tag: data.tag || "elsku-push",
         url: data.url || "/",
         image: data.image,
+        icon: data.icon,
       });
       await logPushEvent("web", row.user_id, status, `endpoint=${row.endpoint.split("/")[2] || "unknown"}`);
       // 404/410: the subscription is gone or expired — the spec's own signals.

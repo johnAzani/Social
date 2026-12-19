@@ -6,16 +6,16 @@
  * the update dialog is shown — so users can never be offered a stale build.
  */
 export const APK_UPDATE = {
-  versionCode: 7,
-  versionName: "1.5.0",
-  tag: "android-v1.5.0",
-  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.5.0/Elsku-Android.apk",
+  versionCode: 8,
+  versionName: "1.6.0",
+  tag: "android-v1.6.0",
+  downloadUrl: "https://github.com/johnAzani/Social/releases/download/android-v1.6.0/Elsku-Android.apk",
   /** Below this versionCode the app must update; between this and latest, update is offered. */
   minSupportedVersionCode: 1,
   /** Shown inside the update dialog as "What's new". Keep honest and short. */
   notes: [
-    "Photos upload inside the app again: the picker asks for one photo at a time, the shape that works on your phone",
-    "The file ferry answers every path — a pick that dies in transit now says so instead of going silent",
+    "Notifications show who knocked: their face in the tray, and the photo they liked or commented on",
+    "Tapping a notification opens that post or that chat, instead of the home feed",
     "Installs as an update — same account, same data, nothing to migrate",
   ],
 } as const;

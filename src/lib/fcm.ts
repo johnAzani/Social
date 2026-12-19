@@ -165,13 +165,19 @@ export async function sendFcmPush(
           body: JSON.stringify({
             message: {
               token: row.token,
-              notification: { title, body: body || title },
+              // `notification.image` is what the Android tray renders as the big
+              // picture, and it must be an absolute https URL: FCM's own fetcher
+              // retrieves it, with no cookie and no idea what our origin is. The
+              // same URL rides in `data` so a client that builds its own
+              // notification (the APK's WebView path) can decorate it too.
+              notification: { title, body: body || title, ...(data.image ? { image: data.image } : {}) },
               data: { url: "/", tag: "elsku-push", ...data },
               android: {
                 priority: "high",
                 notification: {
                   channel_id: "elsku_alerts",
                   sound: "default",
+                  ...(data.image ? { image: data.image } : {}),
                   // Same replacement rule as web push and the client's local
                   // alerts: the tray replaces notifications sharing a tag, so
                   // the tag must identify the EVENT (per message / per bell

@@ -192,14 +192,34 @@ export async function createNotification(params: {
   // Derived per type so every caller gets it for free; a caller that knows
   // better can pass pushUrl (none needs to today).
   const pushUrl = params.pushUrl || (await deepLinkFor(params.type, params.entityId || "", params.actorId));
+  // Whose face it wears, and what picture it opens to. Resolved here rather than
+  // by each caller so every notification in the app gets it for free, and
+  // best-effort so a decoration that fails still leaves the notification itself
+  // intact (see push-visuals.ts for the three rules it keeps).
+  let visuals: { icon?: string; image?: string } = {};
+  try {
+    const { visualsFor } = await import("./push-visuals");
+    visuals = await visualsFor({ actorId: params.actorId, type: params.type, entityId: params.entityId });
+  } catch {}
   // Best-effort native + browser push (no-op until FCM_SERVICE_ACCOUNT / VAPID keys are configured)
   try {
     const { sendFcmPush } = await import("./fcm");
-    await sendFcmPush([params.userId], pushTitle, pushBody, { type: params.type, url: pushUrl, tag: pushTag });
+    await sendFcmPush([params.userId], pushTitle, pushBody, {
+      type: params.type,
+      url: pushUrl,
+      tag: pushTag,
+      ...(visuals.icon ? { icon: visuals.icon } : {}),
+      ...(visuals.image ? { image: visuals.image } : {}),
+    });
   } catch {}
   try {
     const { sendWebPush } = await import("./webpush");
-    await sendWebPush([params.userId], pushTitle, pushBody, { tag: pushTag, url: pushUrl });
+    await sendWebPush([params.userId], pushTitle, pushBody, {
+      tag: pushTag,
+      url: pushUrl,
+      ...(visuals.icon ? { icon: visuals.icon } : {}),
+      ...(visuals.image ? { image: visuals.image } : {}),
+    });
   } catch {}
 }
 

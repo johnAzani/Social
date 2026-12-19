@@ -4698,3 +4698,109 @@ seeded server, removed and pruned afterwards. Battery **70/70** (65 live + 5
 self-hosting); `test:backnav:legacy` 22/26 unchanged; `tsc` + `build` clean;
 YAML parses and the extracted shell passes `bash -n`.
 DEVICE-KNOWLEDGE.md §28.4, §28.5.
+
+### r229 — the push wears a face, and the phone that reports is the one that never saw it
+
+> "Push notification should show the profile photo of the sender and the video or
+> photo of the post… very matured, better than what the big brands like Facebook,
+> TikTok have."
+>
+> "Send notification to inactive users maybe of post that is trending or they
+> might like you know now big brands do it."
+
+**Part one: the pictures.** One funnel writes every notification, so the visuals
+are resolved once there — `src/lib/push-visuals.ts` decides whose face a push
+wears and which post carries a photo, `createNotification` spreads the two URLs
+into both senders, and the bell row gained an `entity_image` column so the
+in-app list and the two local alert sites in `ElskuApp.tsx` decorate the same way
+instead of a second, poorer copy. Three rules: the actor's avatar is the icon
+(`hiResAvatar` at 192); the post's photo is the image, from `post_media` first and
+the legacy column only when its MIME is an image; and both are **absolute https**,
+because a push service's fetcher has no session and no idea what our origin is.
+`data:` URLs, `http:`, unknown schemes and protocol-relative `//host/path` are
+refused — that last one starts with `/` too, and gluing it onto our origin
+produced a dead image with our name on it. The suite tests `//` before the
+rooted-path branch, because the bug is shaped like the fix.
+
+The two wire suites now assert this **in the bytes**, not in a helper. The web
+push stub decrypts the real aes128gcm record and finds the sender's face as
+`icon`, the liked post's photo as `image`, and — for a video post — no `image` at
+all, because there is no server-side poster frame in this repo and an MP4 URL
+decodes to a hole where a picture was promised. The FCM stub finds the photo in
+both places Google reads it from, and finds the face in `data.icon` with
+`notification.icon` deliberately empty: that field is a **drawable resource name
+inside the APK**, so a URL there resolves to nothing (§29.1).
+
+**The finding worth more than the feature.** Those two channels are not where the
+reporting phone lives. The pulse diary says `shell=apk`; the video autopsies wear
+`ElskuApp/1.5.0`. And the APK's own renderer, `ElskuMessagingService`, read the
+title and the body and threw everything else away: a stock
+`android.R.drawable.ic_dialog_info`, no face, no photo, no deep link (a tap on
+"Ama liked your post" landed on the home feed), and
+`System.currentTimeMillis() % 100000` as the id, so two unrelated alerts could
+not find each other to replace one another. The richest payload in the fleet was
+being drawn by the poorest renderer on the only phone we have reports from. It is
+rewritten: the face as the **large** icon (a small icon is flattened to a
+silhouette, so a photograph there is a grey blob), the photo as
+`BigPictureStyle` with `bigLargeIcon(null)` so the two do not compete, the tap
+deep-linking both ways — explicit intent with the URL as data in the foreground,
+and `handlePushExtrasIntent` for the closed-app case, where FCM hands the tap
+over with the data payload in the intent **extras** and no data-URI handler ever
+sees it — and the server's per-event tag as the tray's replacement key, with the
+id derived from it. Decoration is bounded (6 s budget, 1.5 s connect, 2.5 s read,
+6 MB refused, `inSampleSize` down to 1024/192) and best-effort: every failure
+returns null and the notification still posts with the words. Shipping the
+renderer is shipping an APK, so the version triple moved in the same commit
+(7/1.5.0 → 8/1.6.0) with notes that say what the phone gets.
+
+`android-apk/**` is compiled only by `build-apk.yml`, on a push to **main** — so a
+syntax error there is invisible to every PR check and first appears as a failed
+Gradle build after the merge, with the release left a version behind. There is no
+Android SDK in a PR runner, so `tests/apk-java-syntax.mjs` parses every `.java`
+with a real Java grammar, with a negative control proving it throws and a
+discovery assertion proving it found the files. It cannot resolve symbols, which
+is why the renderer keeps to platform APIs that exist at minSdk 23 (§29.4).
+
+One schema bug came out of writing the candidate query: `push_subscriptions` was
+`CREATE`d lazily inside `POST /api/push/subscribe`, so on a fresh database every
+*other* reader hit `no such table` — and `sendWebPush` swallows its exceptions,
+so the failure was silence: pushes never arrived and the log said `ok`. The DDL
+now lives in `src/lib/db.ts` next to `push_tokens`, with its index (§29.5).
+
+**Part two: waking somebody who left.** `src/lib/reengage.ts`, a keyed door at
+`POST /api/tasks/reengage` (`?dry=1&limit=N`, the courier's key hash, a 30/hour
+fuse, `logError` on failure) and a daily workflow at 09:00 UTC — 10:00 in Lagos —
+that comments on a permanent diary issue. The laws are in §30 and each has a
+check: away is the `MAX` of four activity signals, never `users.last_seen_at`
+alone (that column is bumped by exactly one route, so a person who scrolls for an
+hour without opening a chat reads as never-seen); one nudge per fortnight, proved
+by the bell row itself; a followed author's post on `notify_social`, a stranger's
+trending post on `notify_marketing`, which is **off by default** and says
+"Trending" out loud; never their own post, a post they already saw, a
+blocked or muted author, a private account, or a suspended account; no channel,
+no nudge, and no counting the unreachable as reached; bounded in the query
+(50 per run, longest absence first, 7-day-old posts, 12 candidates per person);
+scored with the feed's own `computeFeedScore` so "trending" means one thing.
+
+**Fail-first, and it caught a real defect rather than proving the test works.**
+Against the first version of the engine the suite ran **13/14**: a person with
+social off and marketing on was handed a `comeback_follow` nudge. That is the
+worst of the three outcomes — the bell row is written, the fortnight is spent,
+`shouldPush` refuses the push, and the report counts them as told. The engine now
+chooses by the switch that would carry the nudge, reading both switches off the
+candidate row instead of a per-person query, and the suite runs **14/14**. The six
+new APK pins were mutation-tested too: four mutations, three caught, and the
+fourth exposed a pin that matched the handler's *definition* while the call had
+been deleted — tightened to the call site and re-mutated (§28.6).
+
+tests: push-visuals **5/5** (new, no server), reengage **14/14** (new, live +
+direct database writes; **13/14** against the pre-fix engine), apk-java **5/5**
+(new); apk-bridge **15 → 21**, push-delivery **21 → 24**, fcm **16 → 18**.
+Battery **73 suites green** — 57 from `pr-checks.yml`, 4 that need no server or
+only the seeded one, 7 live suites that live outside the workflow, and the 5
+self-hosting money/push suites — with `test:backnav:legacy` unchanged at 22/26
+(its four failures are pre-existing). `tsc --noEmit` clean with the real
+`node_modules/.bin/tsc`, `npm run build` clean, all three touched workflows parse
+as YAML, the re-engagement workflow's extracted shell passes `bash -n`, and its
+embedded Python report was run against two synthetic payloads.
+DEVICE-KNOWLEDGE.md §28.6, §29 (+ §29.1–29.5), §30.
