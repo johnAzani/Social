@@ -806,6 +806,172 @@ await check("a frame callback that answers synchronously cannot take the stack d
   }
 });
 
+// ── The shell presenter ──────────────────────────────────────────────────────
+// Two phones, both `ElskuApp/1.5.0`, both measuring the same thing: the video
+// element visible (opacity 1), ready (readyState 4), playing, audible, frames
+// presented — and the rectangle black. The clip was H.264 (ffprobe on a runner:
+// codec=h264 tag=avc1, 1,648,543 bytes), so nothing about the format explains
+// it. What is left is the one thing a page cannot see: the WebView's hardware
+// overlay lying. So the shell stops depending on it, and presents through a
+// canvas that proves its own pixels — with a door back to the phone's player,
+// because a cure the person cannot refuse is not a cure.
+const installPaintCanvas = (window, fill) => {
+  const orig = window.HTMLCanvasElement.prototype.getContext;
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() {},
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(Math.max(1, w * h * 4));
+      if (typeof fill === "number") data.fill(fill);
+      else
+        for (let i = 0; i < data.length; i += 4) {
+          data[i] = (i * 7) % 251;
+          data[i + 1] = (i * 13) % 249;
+          data[i + 2] = (i * 29) % 247;
+          data[i + 3] = 255;
+        }
+      return { data, width: w, height: h };
+    },
+  });
+  return orig;
+};
+const SHELL_UA =
+  "Mozilla/5.0 (Linux; Android 13; CPH2217 Build/TP1A.220905.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.107 Mobile Safari/537.36 ElskuApp/1.5.0";
+const withShellUa = async (fn) => {
+  const nav = dom.window.navigator;
+  Object.defineProperty(nav, "userAgent", { configurable: true, get: () => SHELL_UA });
+  try {
+    await fn();
+  } finally {
+    delete nav.userAgent;
+  }
+};
+const readyVideo = async (view) => {
+  const v = view.container.querySelector("video");
+  Object.defineProperty(v, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(v, "videoWidth", { configurable: true, value: 1280 });
+  Object.defineProperty(v, "videoHeight", { configurable: true, value: 720 });
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("loadedmetadata", { bubbles: true }));
+  });
+  return v;
+};
+
+await check("inside the app shell a ready clip is presented through the canvas", async () => {
+  await withShellUa(async () => {
+    dom.window.localStorage.clear();
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/shell1",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        codec: "avc1",
+        paintProbeMs: 20,
+      })
+    );
+    const v = await readyVideo(view);
+    assert.ok(
+      view.container.querySelector("[data-media-canvas]"),
+      "the shell's video layer has been caught lying on two phones; the canvas carries the picture instead"
+    );
+    assert.match(v.className, /opacity-0/, "and the layer that lies keeps decoding underneath, heard but not seen");
+    const stage = view.container.querySelector("[data-post-media]");
+    assert.equal(stage.getAttribute("data-media-presenter"), "canvas", "the stage names the surface wearing the picture");
+    assert.equal(stage.getAttribute("data-media-shell"), "true", "and that it knows it is inside the app shell");
+    assert.ok(stage.hasAttribute("data-media-paint"), "plus the pixel verdict, where a confession will carry it");
+    await view.unmount();
+  });
+});
+
+await check("outside the shell the native layer keeps the picture", async () => {
+  dom.window.localStorage.clear();
+  const view = await dom.mount(
+    React.createElement(PostMedia, {
+      url: "/api/media/browser1",
+      mime: "video/mp4",
+      width: 1280,
+      height: 720,
+      codec: "avc1",
+      paintProbeMs: 20,
+    })
+  );
+  const v = await readyVideo(view);
+  assert.ok(
+    !view.container.querySelector("[data-media-canvas]"),
+    "a browser that has never been caught lying keeps its own layer, its controls and its battery"
+  );
+  assert.ok(!/opacity-0/.test(v.className), "and the picture is on it");
+  assert.equal(
+    view.container.querySelector("[data-post-media]").getAttribute("data-media-presenter"),
+    "native",
+    "the stage says so out loud"
+  );
+  await view.unmount();
+});
+
+await check("a decoder that yields night is not covered by a second black sheet", async () => {
+  const origCtx = installPaintCanvas(dom.window, 0);
+  try {
+    await withShellUa(async () => {
+      dom.window.localStorage.clear();
+      const view = await dom.mount(
+        React.createElement(PostMedia, {
+          url: "/api/media/shell-night",
+          mime: "video/mp4",
+          width: 1280,
+          height: 720,
+          codec: "avc1",
+          paintProbeMs: 20,
+          frameGraceMs: 20,
+        })
+      );
+      const v = await readyVideo(view);
+      Object.defineProperty(v, "paused", { configurable: true, value: false });
+      await dom.act(async () => {
+        v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 90));
+      });
+      assert.ok(
+        !view.container.querySelector("[data-media-canvas]"),
+        "when the pixels themselves are night, a canvas over them is just another black sheet"
+      );
+      assert.ok(!/opacity-0/.test(v.className), "so the phone's own layer gets the picture back");
+      assert.ok(view.container.querySelector("[data-media-blind]"), "and the person is told, in words, with doors out");
+      await view.unmount();
+    });
+  } finally {
+    dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
+  }
+});
+
+await check("the person can hand the picture back to their phone's player", async () => {
+  await withShellUa(async () => {
+    dom.window.localStorage.clear();
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/shell-door",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        codec: "avc1",
+        paintProbeMs: 20,
+      })
+    );
+    const v = await readyVideo(view);
+    const door = view.container.querySelector("[data-media-presenter-door]");
+    assert.ok(door, "a cure the person cannot refuse is not a cure");
+    await dom.tap(door);
+    assert.ok(!view.container.querySelector("[data-media-canvas]"), "one tap and the phone's own layer wears the picture again");
+    assert.ok(!/opacity-0/.test(v.className), "visible, with the controls the shell's own player draws");
+    assert.equal(
+      dom.window.localStorage.getItem("elsku.video-presenter"),
+      "native",
+      "and the choice is remembered instead of being asked again on the next scroll"
+    );
+    await view.unmount();
+  });
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} video-instant checks passed\nVIDEO INSTANT BROKEN`

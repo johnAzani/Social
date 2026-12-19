@@ -139,7 +139,7 @@ export interface AutopsyOpts {
  * take the feed with it.
  */
 export async function maybeAutopsy(
-  trigger: "stall" | "error" | "tapped-no-play" | "autoplay-refused" | "playing-blind",
+  trigger: "stall" | "error" | "tapped-no-play" | "autoplay-refused" | "playing-blind" | "canvas-presenting",
   opts: AutopsyOpts
 ) {
   const { url, dataSaver, stage, refusal } = opts;

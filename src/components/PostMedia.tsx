@@ -20,6 +20,7 @@ import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
 import { autopsyNote, maybeAutopsy, probePaint, sniffCodec } from "@/lib/video-autopsy";
+import { inAppShell, noteOnce, presenterPreference, rememberPresenter } from "@/lib/app-shell";
 
 /**
  * Codecs whose hardware paint path cannot be trusted in WebViews: they decode
@@ -273,6 +274,7 @@ export function PostMedia({
   stallMs = VIDEO_STALL_MS,
   playWindowMs = 15000,
   frameGraceMs = 5000,
+  paintProbeMs = 700,
   codec = "",
 }: {
   url: string;
@@ -345,6 +347,8 @@ export function PostMedia({
    * it.
    */
   frameGraceMs?: number;
+  /** How often the presenter asks the pixels whether they are really there. */
+  paintProbeMs?: number;
   /**
    * The video codec FourCC, when the ledger knows it (media_assets.codec).
    * Empty means "sniff once per session": the stage reads both ends of the
@@ -540,6 +544,68 @@ export function PostMedia({
   React.useEffect(() => {
     canvasModeRef.current = canvasMode;
   }, [canvasMode]);
+
+  // ── The shell presenter ──────────────────────────────────────────────────
+  // Two phones, both wearing ElskuApp/1.5.0, measured the same thing in their
+  // own words: the video element visible (opacity 1), ready (readyState 4),
+  // playing, audible, frames presented — and the rectangle black. The clip was
+  // H.264 (ffprobe on a runner: codec=h264 tag=avc1, 1,648,543 bytes), so no
+  // format explains it, and no page can see a hardware overlay lie. So inside
+  // the shell the stage stops depending on that overlay: a canvas wears the
+  // picture, and the canvas is asked to prove its pixels. Where the pixels are
+  // night, the canvas steps down rather than becoming a second black sheet, and
+  // the person is told. A door hands the picture back to the phone's own player,
+  // because a cure the person cannot refuse is not a cure.
+  const [shell, setShell] = useState(false);
+  const [paintVerdict, setPaintVerdict] = useState("");
+  const [optOut, setOptOut] = useState(false);
+  const nightRef = React.useRef(false);
+  React.useEffect(() => {
+    setShell(inAppShell());
+    const pref = presenterPreference();
+    if (pref === "native") setOptOut(true);
+    else if (pref === "canvas") {
+      canvasModeRef.current = true;
+      setCanvasMode(true);
+    }
+  }, []);
+  React.useEffect(() => {
+    if (!isVideo || !shell || optOut || videoFailed || nightRef.current) return;
+    if (!loaded || canvasModeRef.current) return;
+    canvasModeRef.current = true;
+    setCanvasMode(true);
+  }, [isVideo, shell, optOut, videoFailed, loaded]);
+  React.useEffect(() => {
+    if (!isVideo || !canvasMode) return;
+    const probe = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      const paint = probePaint(v);
+      setPaintVerdict(paint);
+      if (paint === "black") {
+        nightRef.current = true;
+        canvasModeRef.current = false;
+        setCanvasMode(false);
+        autopsyNote(url, "presenter: pixels are night, canvas stepped down");
+        if (playingRef.current) {
+          setBlind(true);
+          void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
+        }
+        return;
+      }
+      // Speak only when the pixels can be proved. An unmeasurable canvas
+      // ("none", "tainted") is not evidence, and a clip already accused of
+      // blindness does not need a second opinion crowding the six-an-hour
+      // rate limit out of the inbox. One note a session, not one a clip.
+      if (paint !== "painted" && paint !== "dark-varied") return;
+      if (!noteOnce("elsku.presenter-noted")) return;
+      autopsyNote(url, `presenter: canvas wearing the picture, paint=${paint}`);
+      void maybeAutopsy("canvas-presenting", { url, dataSaver, stage: stageRef.current });
+    };
+    probe();
+    const poll = setInterval(probe, paintProbeMs);
+    return () => clearInterval(poll);
+  }, [isVideo, canvasMode, paintProbeMs, url, dataSaver]);
 
   // The feed plays like the big apps: a video that enters the view starts
   // muted, by itself, no tap asked — muted playback needs no permission
@@ -786,6 +852,9 @@ export function PostMedia({
         ref={stageRef}
         data-post-media
         data-media-loaded={loaded ? "true" : "false"}
+        data-media-shell={shell ? "true" : "false"}
+        data-media-presenter={canvasMode ? "canvas" : "native"}
+        data-media-paint={paintVerdict}
         data-media-wash={wash ? "true" : "false"}
         data-media-lqip={blur ? "true" : "false"}
         style={{ aspectRatio: String(ratio), ...(wash ? { backgroundColor: wash } : null) }}
@@ -896,8 +965,37 @@ export function PostMedia({
             ref={canvasRef}
             data-media-canvas
             aria-label={alt || "Video"}
-            className={`absolute inset-0 h-full w-full ${fitClass}`}
+            className={`pointer-events-none absolute inset-0 h-full w-full ${fitClass}`}
           />
+        )}
+        {isVideo && shell && !videoFailed && (
+          <button
+            type="button"
+            data-media-presenter-door
+            aria-label={
+              canvasMode ? "Use my phone's own player for videos" : "Present videos through the app's canvas"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              if (canvasMode) {
+                rememberPresenter("native");
+                canvasModeRef.current = false;
+                setCanvasMode(false);
+                setOptOut(true);
+                autopsyNote(url, "presenter: handed back to the phone's player");
+              } else {
+                rememberPresenter("canvas");
+                nightRef.current = false;
+                setOptOut(false);
+                canvasModeRef.current = true;
+                setCanvasMode(true);
+                autopsyNote(url, "presenter: canvas asked back");
+              }
+            }}
+            className="absolute bottom-2 left-2 z-10 rounded-full bg-black/60 px-3 py-1.5 text-[11px] font-semibold text-white"
+          >
+            {canvasMode ? "Use my phone's player" : "Repaint in the app"}
+          </button>
         )}
         {isVideo && !videoFailed && (
           // The speaker: a muted feed is every big feed's default, but silence
