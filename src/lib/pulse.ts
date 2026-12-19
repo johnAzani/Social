@@ -27,6 +27,12 @@
  * budget.
  */
 import { inAppShell } from "./app-shell";
+// Inlined at compile time. Every report this app writes carries the build that
+// saw it — the law that ended four rounds of "is this an old screenshot?" — and
+// the pulse is a report like any other. Without it a digest cannot say WHICH
+// build 500'd, and the first real digest proved the cost: it printed the
+// server's build over events from phones running something else.
+import { BUILD_ID } from "@/generated/build-id";
 
 export type PulseEvent = {
   /** kind: boot, tap, error, rejection, http, net, slow, sw, feed, post, upload, pay, withdraw, media, view… */
@@ -83,7 +89,7 @@ export async function pulseShip(): Promise<number> {
     const res = await fetch("/api/diagnostics/pulse", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ events: batch }),
+      body: JSON.stringify({ build: BUILD_ID, events: batch }),
       keepalive: true,
     });
     if (!res.ok) {
@@ -134,12 +140,16 @@ export function installFetchProbe(win: { fetch?: FetchSlot; __pulseFetch?: boole
     const t0 = Date.now();
     return orig(input, init).then(
       (res) => {
-        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status}`);
+        // A refusal carries its cost: `500` after 3ms is a thrown exception,
+        // `500` after 8200ms is a dependency that hung and then gave up. The
+        // first real digest measured eight requests at 8124–8347ms across seven
+        // unrelated routes and could not say which of those two it was.
+        if (!res.ok) pulse("http", `${method} ${pathOf(url)} ${res.status} ${Date.now() - t0}ms`);
         else if (Date.now() - t0 > SLOW_MS) pulse("slow", `${method} ${pathOf(url)} ${Date.now() - t0}ms`);
         return res;
       },
       (err: unknown) => {
-        pulse("net", `${method} ${pathOf(url)} ${clip((err as { name?: string })?.name || "error")}`);
+        pulse("net", `${method} ${pathOf(url)} ${clip((err as { name?: string })?.name || "error")} ${Date.now() - t0}ms`);
         throw err;
       }
     );

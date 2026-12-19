@@ -96,10 +96,11 @@ await check("a batch the app ships lands in the ledger", async () => {
     method: "POST",
     headers: { "content-type": "application/json", cookie: owner.cookie },
     body: JSON.stringify({
+      build: `livetest-${sfx}`,
       events: [
         { k: "boot", d: "shell=web saver=false cores=4", at: Date.now() },
         { k: "tap", d: `composer:send ${marker}`, at: Date.now() },
-        { k: "http", d: "POST /api/posts 500", at: Date.now() },
+        { k: "http", d: "POST /api/posts 500 8192ms", at: Date.now() },
       ],
     }),
   });
@@ -140,7 +141,12 @@ await check("the courier's keyed door reads back what the app saw, with the buil
   const r = await fetch(`${BASE}/api/diagnostics/pulse?key=${READ_KEY}`);
   assert.equal(r.status, 200);
   const body = await r.json();
-  assert.ok(body.build, "every lift names its build: a report without one is a rumour");
+  assert.ok(body.build, "the lift names the build serving it");
+  // Attribution is per event, not per lift: the first real digest printed the
+  // SERVER's build over events from phones running something else.
+  const marked = body.events.filter((e) => (e.detail || "").includes(`live-${sfx}`));
+  assert.ok(marked.length > 0, "the marked events from this run are readable");
+  assert.equal(marked[0].build, `livetest-${sfx}`, `each event carries the build that SAW it, got ${JSON.stringify(marked[0].build)}`);
   assert.ok(Array.isArray(body.events) && body.events.length > 0, "and it carries the events");
   const kinds = new Set(body.events.map((e) => e.kind));
   assert.ok(kinds.has("boot") && kinds.has("tap"), `the shipped kinds must come back, got ${[...kinds].join(",")}`);

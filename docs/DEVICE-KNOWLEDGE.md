@@ -945,3 +945,61 @@ Two lessons worth more than the fix:
    while the reporting phone — whose every report says `dataSaver: True` — was
    running a different code path entirely. From here, every playback law gets
    pinned under data saver too, and the pins say so in their names.
+
+## 26. The eyes must say which build saw it — and what a refusal cost
+
+The first real pulse digest landed at 11:01 on 2026-12-19, eleven minutes
+after the ungated probe went live: **76 events from a working phone**. It
+immediately earned its keep, and immediately showed two holes in itself.
+
+What it said:
+
+```
+kinds: slow=18, http=15, media=14, tap=8, hide=5, view=4, boot=3, net=3, feed=3
+http:  GET /api/feed 500 · GET /api/ads/serve 500 (×3) · GET /api/users/me 500
+       GET /api/media/med_02f76d8f… 500 · GET /api/notifications 500 · GET /api/stories 500
+slow:  /api/ads/serve 8139ms · /api/conversations 8124ms · /api/auth/me 8347ms
+       /api/feed 8192ms · /api/notifications 8200ms · POST /api/telemetry 8194ms
+net:   GET /api/feed AbortError (×3)
+moments: feed: home/foryou n=9 · media: playing med_02f76d8f… · view: med_8e9d1912…
+```
+
+Seven unrelated routes answering 500, eight requests all costing 8124–8347ms,
+three feed requests aborted. That is not eight bugs; that is one shared
+dependency hanging for about eight seconds and then failing — and every route
+that touches it in that window dies with it. (For the record: nothing in this
+repo has an 8-second timeout. `src/lib/net.ts` says `NET_TIMEOUT_MS = 25_000`,
+so the ceiling is upstream of us, not ours.) Opening the app in that window
+looks like "everything is broken", which is exactly the kind of round this
+diary exists to prevent.
+
+The two holes it showed in itself:
+
+1. **The digest printed `build 903cfb6` — the build serving the lift, not the
+   build that saw the events.** So the wall of 500s could not be attributed:
+   was it the new deploy misbehaving, or an old cached shell reporting old
+   behaviour? The repo already has a law about this — *every screenshot must
+   identify its own build* (r199–r204, the round that ended "is this an old
+   screenshot?"). A pulse batch is a report like any other. The batch now
+   carries `BUILD_ID`, the ledger stores it per event
+   (`pulse_events.build`), the door returns it, and the digest opens with
+   `seen by builds: aaa1111=2, bbb2222=3` and prefixes every loud line. An
+   unattributed event is worse than no event: it invites blaming the wrong
+   deploy.
+2. **A refusal carried no cost.** `http GET /api/feed 500` cannot distinguish
+   a thrown exception (3ms) from a dependency that hung and then gave up
+   (8192ms) — which is precisely the question the wall of 500s asks. `http`
+   and `net` details now end with the elapsed milliseconds.
+
+Both are instrument fixes, not app fixes, and they come first on purpose: §0's
+second law says silence is a finding, and its first says a report outranks a
+theory. A report that cannot say who saw it, or how long it took, is halfway
+to a theory.
+
+**The named next target, with its evidence and without a guess:** the ~8.2 s
+wall. What is known: seven routes, uniform 8.1–8.3 s, 500s plus AbortErrors on
+`/api/feed`, one phone, one session, build attribution pending. What is not
+known: which dependency hangs (D1 waking? R2? a cold worker? the radio
+itself?), whether it correlates with a cold start after idle, and whether the
+500s arrive fast or slow — which is exactly what the milliseconds now record.
+The next digest answers it. No speculative fix before then.

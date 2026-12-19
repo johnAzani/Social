@@ -1285,6 +1285,10 @@ async function initSchema(db: DbClient) {
       at INTEGER NOT NULL
     )`,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_media_views_once ON media_views(media_id, viewer_id, day)",
+    // r226 addendum: the build that saw the event. The digest's own header used
+    // to print the SERVER's build over events from phones running something
+    // else, which makes a new deploy look guilty of an old phone's failures.
+    "ALTER TABLE pulse_events ADD COLUMN build TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE posts ADD COLUMN video_views INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE media_assets ADD COLUMN views INTEGER NOT NULL DEFAULT 0",
     // ── Moderation by quarantine, not by deletion ───────────────────────────
