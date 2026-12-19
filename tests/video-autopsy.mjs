@@ -259,10 +259,181 @@ await check("playback that paints no frame is the black box, and it reports itse
     });
     const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto9");
     assert.equal(mine.length, 1, "playing with no painted frame must confess, not sit black");
-    assert.equal(JSON.parse(mine[0].init.body).trigger, "playing-no-frame");
+    assert.equal(JSON.parse(mine[0].init.body).trigger, "playing-blind");
     await view.unmount();
   } finally {
     dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+const installPaintCanvas = (window, fill) => {
+  const orig = window.HTMLCanvasElement.prototype.getContext;
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() {},
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(Math.max(1, w * h * 4));
+      if (typeof fill === "number") data.fill(fill);
+      else for (let i = 0; i < data.length; i += 4) {
+        data[i] = (i * 7) % 251;
+        data[i + 1] = (i * 13) % 249;
+        data[i + 2] = (i * 29) % 247;
+        data[i + 3] = 255;
+      }
+      return { data, width: w, height: h };
+    },
+  });
+  return orig;
+};
+const sniffBytes = (ascii) => {
+  const bytes = new Uint8Array(64);
+  for (let i = 0; i < ascii.length; i++) bytes[32 + i] = ascii.charCodeAt(i);
+  return bytes.buffer;
+};
+
+await check("a silent decoder confesses blind, names the codec, and the stage speaks", async () => {
+  dom.stubFetch(async (url, init) => {
+    const range = String((init && init.headers && (init.headers.Range || init.headers.range)) || "");
+    if (range === "bytes=0-32767" || range === "bytes=-32768") {
+      return {
+        ok: true,
+        status: 206,
+        headers: { get: () => "bytes 0-32767/1648543" },
+        json: async () => ({}),
+        arrayBuffer: async () => sniffBytes("hvc1"),
+      };
+    }
+    if (String(init && init.method) === "POST") return { ok: true, status: 200, body: { ok: true } };
+    return { ok: true, status: 200, body: {} };
+  });
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/auto11",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        frameGraceMs: 40,
+      })
+    );
+    const v = view.container.querySelector("video");
+    Object.defineProperty(v, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    });
+    const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto11");
+    assert.equal(mine.length, 1, "sound with no picture is a disease with a name; it must report");
+    const body = JSON.parse(mine[0].init.body);
+    assert.equal(body.trigger, "playing-blind");
+    assert.match(String(body.confession.codec), /hvc1|hev1/, "and the confession names the codec FourCC it sniffed from the bytes");
+    assert.ok("paint" in body.confession, "and whether the decoder's own canvas output is black or painted");
+    assert.ok("frames" in body.confession, "and the playback quality counters");
+    const blind = view.container.querySelector("[data-media-blind]");
+    assert.ok(blind, "the stage must say in words that the picture cannot come");
+    assert.match(blind.textContent || "", /picture|paint/i, "in the person's language, not a spinner");
+    assert.ok(blind.querySelector('a[target="_blank"]'), "with a door out to another player");
+    assert.ok(blind.querySelector("a[download]"), "and a door that saves the file itself");
+    assert.ok(blind.querySelector("button"), "and a tap that re-hangs the video layer");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+  }
+});
+
+await check("frames presented but uniformly black: the decoder confesses, the stage speaks", async () => {
+  dom.stubFetch(async (url, init) => {
+    if (String(init && init.method) === "POST") return { ok: true, status: 200, body: { ok: true } };
+    return { ok: true, status: 200, body: {} };
+  });
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origCtx = installPaintCanvas(dom.window, 0);
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.requestVideoFrameCallback = function (cb) {
+    cb();
+    return 1;
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/auto12",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        frameGraceMs: 40,
+      })
+    );
+    const v = view.container.querySelector("video");
+    Object.defineProperty(v, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    });
+    const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto12");
+    assert.equal(mine.length, 1, "frame callbacks with uniform black pixels is a decoder that yields darkness");
+    const conf = JSON.parse(mine[0].init.body).confession;
+    assert.equal(conf.paint, "black", "the paint probe must call uniform black by its name");
+    assert.equal(conf.rVFC, "yes", "and record that frames WERE presented — the blindness is downstream of them");
+    assert.ok(view.container.querySelector("[data-media-blind]"), "and the stage speaks");
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    delete dom.window.HTMLMediaElement.prototype.requestVideoFrameCallback;
+    dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
+  }
+});
+
+await check("frames presented and painted: no accusation, but the layer nudge is worn", async () => {
+  dom.stubFetch(async (url, init) => {
+    if (String(init && init.method) === "POST") return { ok: true, status: 200, body: { ok: true } };
+    return { ok: true, status: 200, body: {} };
+  });
+  const origPlay = dom.window.HTMLMediaElement.prototype.play;
+  const origCtx = installPaintCanvas(dom.window, "varied");
+  dom.window.HTMLMediaElement.prototype.play = function () {
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.requestVideoFrameCallback = function (cb) {
+    cb();
+    return 1;
+  };
+  try {
+    const view = await dom.mount(
+      React.createElement(PostMedia, {
+        url: "/api/media/auto13",
+        mime: "video/mp4",
+        width: 1280,
+        height: 720,
+        frameGraceMs: 40,
+      })
+    );
+    const v = view.container.querySelector("video");
+    Object.defineProperty(v, "paused", { configurable: true, value: false });
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+    });
+    const mine = reports().filter((c) => JSON.parse(c.init.body).url === "/api/media/auto13");
+    assert.equal(mine.length, 0, "a painting decoder must never be accused");
+    assert.ok(
+      !view.container.querySelector("[data-media-blind]"),
+      "and no words of failure may hang over a working stage"
+    );
+    assert.match(
+      v.style.transform || v.getAttribute("style") || "",
+      /translateZ\(0(px)?\)|translate3d/,
+      `every video wears the layer nudge: the composite path that skips the WebView's black-layer bug (style="${v.getAttribute("style")}")`
+    );
+    await view.unmount();
+  } finally {
+    dom.window.HTMLMediaElement.prototype.play = origPlay;
+    delete dom.window.HTMLMediaElement.prototype.requestVideoFrameCallback;
+    dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
   }
 });
 
