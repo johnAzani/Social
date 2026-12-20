@@ -169,6 +169,8 @@ await check("courier pins: the lift counts the ring, and a ring-only window is n
   assert.ok(wf.includes(`if ! grep -q '[^[:space:]]' /tmp/inbox.md; then`), "the empty-comment test changed shape — re-pin it by hand");
   assert.ok(!wf.includes(`if [ "$skipped" = "$count" ]`), "the skipped-everything short-circuit is back — it suppresses ring-only lifts");
   assert.ok(wf.indexOf("ring-only") > -1, "the comment explaining why the short-circuit must stay gone is missing");
+  assert.match(wf, /while \[ "\$eattempt" -lt 6 \]; do/, "the errors ladder fell back under six attempts — r237's lift lost the deploy-minute witness to a four-rung ladder");
+  assert.match(wf, /\[ "\$eattempt" -lt 6 \] && sleep 60/, "the errors ladder's spacing changed — re-pin by hand");
 });
 
 console.log(failures === 0 ? "\ndb-init: all checks passed" : `\ndb-init: ${failures} check(s) FAILED`);

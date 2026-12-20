@@ -336,7 +336,12 @@ jobs:
           # refusal, because "no server notes" means either a quiet server or a
           # closed door, and those are different findings (§0 law 2: silence is a
           # finding, not a shrug).
-          # Asked four times, not once. A push-triggered lift starts the instant
+          # Asked six times, not once (four until r237's own lift proved four
+          # short: attempt=1 200 on two earlier runs, then 000 on all four here
+          # while the ledger door on the SAME host answered 200 half a minute
+          # earlier — a connection-level window, not a closed door; six attempts
+          # at 60s span ~5min so a transient window cannot eat the deploy-minute
+          # witness). A push-triggered lift starts the instant
           # the merge lands, BEFORE the new build is serving: the pulse door
           # answers from the OLD build (it already existed) while a door added by
           # THIS merge 404s until the deploy finishes. Measured on r227: the
@@ -348,14 +353,14 @@ jobs:
           eattempt=0
           ecode="000"
           ECODES=""
-          while [ "$eattempt" -lt 4 ]; do
+          while [ "$eattempt" -lt 6 ]; do
             eattempt=$((eattempt+1))
             eec=0
             ecode=$(curl -s -o /tmp/errors.json -w '%{http_code}' --max-time 45 "https://elsku.com/api/diagnostics/errors?key=$DIAG_KEY&since=$since_ms") || { ecode="000"; eec=$?; }
             ECODES="$ECODES #$eattempt=${ecode:-000}/exit${eec}"
             note "errors fetch attempt=$eattempt code=${ecode:-000} bytes=$(stat -c %s /tmp/errors.json 2>/dev/null || echo 0)"
             if [ "$ecode" = "200" ] && [ "$(head -c 1 /tmp/errors.json 2>/dev/null || true)" = "{" ]; then break; fi
-            [ "$eattempt" -lt 4 ] && sleep 45
+            [ "$eattempt" -lt 6 ] && sleep 60
           done
           if [ "${ecode:-000}" != "200" ] || [ "$(head -c 1 /tmp/errors.json 2>/dev/null || true)" != "{" ]; then
             printf '{"refused":"%s after %d attempts"}' "${ecode:-000}" "$eattempt" > /tmp/errors.json
