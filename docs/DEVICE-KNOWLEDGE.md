@@ -2203,3 +2203,52 @@ local slot, de-ringed `logError`, door-speaks-last; non-retryable server,
 flat ladder, dropped stories hook, sleeping wake, un-reset success), and the
 courier formatter proven three ways offline: fresh lift, deduped lift, and a
 ring-only lift with every report already carried.
+
+## 39. "Comments (5)" over three rows, again — one reply deeper than we looked
+
+The r234 screenshot titled a sheet "Comments (5)" over three rows, and r234
+fixed it by making the headcount *the thread the sheet can draw*. This
+round's screenshot put the same lie back on the owner's phone: "Comments
+(5)" — two roots and one reply drawn. The fix had a hole exactly one reply
+deep. The count asked "is my parent in the payload?" and a reply-to-a-reply
+answers yes. The renderer asked nothing: it mapped roots and, under each,
+`repliesOf(root)` — one level, forever. So depth-2 replies were counted by
+the header and drawn by nobody. The orphan test that proved r234 could not
+see it: an orphan fails *both* questions together, which is consistent; a
+depth-2 reply passes the count's question and fails the renderer's, which
+is the bug wearing a passing test.
+
+**Two truths can disagree; one walk cannot.** The sheet now builds rows and
+headcount from a single depth-first walk: roots in payload order, each
+root's children in payload order beneath it, grandchildren beneath them, a
+seen-set as cycle guard. What the walk visits is drawn; the headcount is
+what the walk visited — not a filter over the payload that happens to
+resemble it. A comment the walk cannot reach (an orphan, which the server
+clause already excludes from the query) is still neither drawn nor counted,
+together, exactly as r234 promised.
+
+**A phone is 360px wide.** A reply indents once (`pl-9`), a reply-to-a-reply
+twice (`pl-14`), and depth three and beyond sit at the same second indent:
+a thread five deep must still leave room for the sentence. WhatsApp-grade
+threading on a narrow screen is capped indentation plus every voice
+visible, not infinite nesting.
+
+**The optimistic cut takes the server's subtree.** `DELETE /api/comments/:id`
+cascades replies-of-replies since r234; the sheet's optimistic removal used
+to drop only direct replies, leaving grandchildren on screen whose parent
+the server had just buried. The client now marks the whole doomed subtree
+before cutting, so the rollback snapshot and the success state agree with
+the ledger.
+
+Tests: `tests/comment-thread-depth.mjs` — a four-deep chain draws every row
+in walk order with the header equal to the rows and the indent capped at
+two; an orphan in a deep payload is neither drawn nor counted; a real tap
+path (options menu → Delete comment → confirm) removes a mid-chain comment
+with its whole subtree and the count follows; source pins keep the walk,
+the cap, the subtree cut and the cycle guard in place; and a live probe
+inserts root→reply→reply-to-reply into a running server's ledger and reads
+the thread endpoint to prove the query hands the walk the whole chain. The
+r234 suite still passes untouched (6/6). Four mutations caught: the walk
+stopping at depth 1 (the r234 hole, 3 failures), the headcount reading the
+payload length (3), the optimistic cut dropping only direct replies (2), and
+the indent cap removed (3).

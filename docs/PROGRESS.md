@@ -5220,3 +5220,26 @@ de-ringed logError, door-speaks-last; 5 failure-retry: non-retryable
 server, flat ladder, dropped stories hook, sleeping wake, un-reset
 success); courier formatter proven fresh/deduped/ring-only offline.
 Battery **77/7** (84 suites) with the server up — the known seven only (backnav:legacy, fcm, payment, withdraw, settle, money, all); tsc and build clean; pr-checks 75 test steps.
+
+### r236 — "Comments (5)" over three rows, again: one walk, one truth, one reply deeper
+
+The screenshot repeated r234's headline over r234's fix: the count asked "is
+my parent in the payload?" (a reply-to-a-reply says yes) while the renderer
+drew roots plus one level of replies (a reply-to-a-reply never appears).
+Depth-2 replies were counted by the header and drawn by nobody; the orphan
+test that proved r234 passed because orphans fail both questions together.
+
+The sheet now builds rows AND headcount from ONE depth-first walk (roots and
+children in payload order, seen-set cycle guard): what the walk visits is
+drawn, and the count is what the walk visited. Indent: reply once,
+reply-to-a-reply twice, capped — a phone is 360px wide. The optimistic
+delete now marks the whole doomed subtree before cutting, matching the
+server cascade since r234 (it used to leave grandchildren on screen whose
+parent the server had buried).
+
+Verification: `tests/comment-thread-depth.mjs` 5/5 (four-deep chain drawn in
+walk order with header=rows and capped indent; orphan excluded from both;
+real tap path deletes a mid-chain comment with its subtree and the count
+follows; pins; live probe inserts root→reply→reply-to-reply and reads the
+thread endpoint whole); r234 suite still 6/6; four mutations caught
+(3/3/2/3). Battery **78/7** (85 suites, server up — the known seven only), the depth live probe run against the running server; five self-hosting suites verified server-down; pr-checks 76 test steps.
