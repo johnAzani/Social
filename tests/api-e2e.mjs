@@ -473,10 +473,58 @@ async function run() {
 
   const mkStory = (body, cookie) =>
     api("/api/stories", { method: "POST", body: JSON.stringify(body) }, cookie);
-  const storyAll = await mkStory({ content: `everyone ${rnd}` }, authorC);
+  const storyAll = await mkStory({
+    content: `everyone ${rnd}`,
+    text_x: 72,
+    text_y: 31,
+    text_scale: 2.2,
+  }, authorC);
   assert.equal(storyAll.status, 201, `all-status failed: ${JSON.stringify(storyAll.data)}`);
+  const authorRows = await api("/api/stories", {}, authorC);
+  assert.equal(authorRows.status, 200);
+  const createdLayout = authorRows.data.stories.find((s) => s.id === storyAll.data.id);
+  assert.deepEqual(
+    [createdLayout?.text_x, createdLayout?.text_y, createdLayout?.text_scale],
+    [72, 31, 2.2],
+    "POST and GET must round-trip the text placement and scale"
+  );
+  const layoutEdit = await api(`/api/stories/${storyAll.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_x: 19, text_y: 84, text_scale: 0.7 }),
+  }, authorC);
+  assert.equal(layoutEdit.status, 200, `layout edit failed: ${JSON.stringify(layoutEdit.data)}`);
+  const layoutAfterEdit = await api("/api/stories", {}, authorC);
+  const editedLayout = layoutAfterEdit.data.stories.find((s) => s.id === storyAll.data.id);
+  assert.deepEqual([editedLayout?.text_x, editedLayout?.text_y, editedLayout?.text_scale], [19, 84, 0.7]);
+  const contentOnlyEdit = await api(`/api/stories/${storyAll.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ content: `everyone ${rnd}` }),
+  }, authorC);
+  assert.equal(contentOnlyEdit.status, 200);
+  const layoutAfterContentEdit = await api("/api/stories", {}, authorC);
+  const preservedLayout = layoutAfterContentEdit.data.stories.find((s) => s.id === storyAll.data.id);
+  assert.deepEqual(
+    [preservedLayout?.text_x, preservedLayout?.text_y, preservedLayout?.text_scale],
+    [19, 84, 0.7],
+    "a content-only edit must not reset the saved layout"
+  );
+  const badLayoutEdit = await api(`/api/stories/${storyAll.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_scale: "large" }),
+  }, authorC);
+  assert.equal(badLayoutEdit.status, 400, "PATCH must reject non-numeric geometry too");
+  const badLayout = await mkStory({ content: `bad layout ${rnd}`, text_x: "25" }, authorC);
+  assert.equal(badLayout.status, 400, "non-numeric layout input must not be persisted");
+
   const storyClose = await mkStory({ content: `close ${rnd}`, audience: "close" }, authorC);
   assert.equal(storyClose.status, 201, `close-status failed: ${JSON.stringify(storyClose.data)}`);
+  const defaultLayoutRows = await api("/api/stories", {}, authorC);
+  const defaultLayoutStory = defaultLayoutRows.data.stories.find((s) => s.id === storyClose.data.id);
+  assert.deepEqual(
+    [defaultLayoutStory?.text_x, defaultLayoutStory?.text_y, defaultLayoutStory?.text_scale],
+    [50, 18, 1],
+    "a caller that omits geometry gets the documented default"
+  );
   const storyTypo = await mkStory({ content: `typo ${rnd}`, audience: "everyone" }, authorC);
   assert.equal(storyTypo.status, 400, "an unknown audience must be a 400, never a silent 'all'");
 

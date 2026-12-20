@@ -208,6 +208,10 @@ export interface Story {
   media_lqip?: string;
   /** 'all' for every follower, 'close' for the author's close-friends list only. */
   audience?: string;
+  /** Text-only status placement as percentages of its canvas, plus a size multiplier. */
+  text_x?: number;
+  text_y?: number;
+  text_scale?: number;
   view_count: number;
   expires_at: number;
   created_at: number;

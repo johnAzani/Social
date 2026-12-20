@@ -5359,3 +5359,39 @@ Battery **81/7** (88 suites, server up — the known seven only);
 conversation-rows fixed mid-battery (its arg-count pin hadn't seen the two
 new audience params); the five server-down suites verified with it down;
 tsc and build clean.
+
+### r240 — text on a status canvas moves and scales, and the viewer remembers
+
+The second screenshot is not a photo status: it is a green text canvas with
+“Happy birthday to you” positioned high. The ask was precise — move the text
+anywhere on the canvas and scale it. The previous r239 textarea could type,
+but it could neither move nor resize, and a preview-only gesture would have
+been a lie once published.
+
+Aa toggles editing / arranging. In arranging mode a drag anywhere on the
+canvas moves the text; a two-finger pinch pans and scales it. Text size has a
+range, +/- controls, and arrow-key nudges (Shift = five points); the canvas
+shows a short gesture hint. Position and scale mark the draft dirty, so Back
+still confirms discard. Photo mode is unchanged: its `content` stays the
+caption beneath the photo. This is the text-only canvas the screenshot shows.
+
+The layout is durable: `text_x` / `text_y` are 0–100 canvas percentages,
+`text_scale` is 0.5–3, with a centered-high 50 / 18 / 1 default. The story
+migration is additive. POST validates and stores finite values, PATCH keeps
+current geometry when a caller omits it, and the viewer reads the same
+columns. Old statuses fall back to the new default; editing a caption no
+longer resets placement.
+
+Eyes first: #341 still has only older-build healthy canvas reports (206 for
+head/tail/nocache); #357's 277-event lift is older builds, no new 500 cluster,
+and a `video-report` 401 whose session state the digest cannot establish.
+No boot for production build `f2d908c` yet — watch the next lift, do not
+invent a boot line.
+
+Verification: `tests/story-text-layout.mjs` **9/9**, each of M1–M9 caught by
+exactly its matching check; byte-identical restores. Live api-e2e verifies
+create/edit/read, content-only PATCH preservation and malformed-value 400.
+Eyes-on (real DOM): type → drag → pinch → range → publish → DB row → viewer
+x/y/scale. r239 `test:status-compose` stays 9/9. Full battery **82/7 of 89**
+(the known seven only); server-down five PASS; tsc and production build
+clean. The story-text suite is a named PR-check step.

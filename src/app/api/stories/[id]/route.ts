@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 
 type StoryRow = {
   id: string;
@@ -10,6 +11,9 @@ type StoryRow = {
   media_mime: string;
   bg_color: string;
   audience: string;
+  text_x: number;
+  text_y: number;
+  text_scale: number;
   expires_at: number;
   created_at: number;
 };
@@ -44,18 +48,29 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (audience !== "all" && audience !== "close") {
     return NextResponse.json({ error: "audience must be 'all' or 'close'" }, { status: 400 });
   }
+  const textLayout = normalizeStoryTextLayout(body, {
+    text_x: story.text_x,
+    text_y: story.text_y,
+    text_scale: story.text_scale,
+  });
+  if (!textLayout) {
+    return NextResponse.json({ error: "text_x, text_y and text_scale must be finite numbers" }, { status: 400 });
+  }
 
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Status needs text or media" }, { status: 400 });
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ? WHERE id = ?",
     content,
     mediaUrl,
     mediaMime,
     bgColor,
     audience,
+    textLayout.text_x,
+    textLayout.text_y,
+    textLayout.text_scale,
     id
   );
 
