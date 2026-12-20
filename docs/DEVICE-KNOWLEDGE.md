@@ -2252,3 +2252,56 @@ r234 suite still passes untouched (6/6). Four mutations caught: the walk
 stopping at depth 1 (the r234 hole, 3 failures), the headcount reading the
 payload length (3), the optimistic cut dropping only direct replies (2), and
 the indent cap removed (3).
+
+## 40. The diary's one constant line was our own hand: the feed aborting itself
+
+Read every pulse digest since the diary began and one line is always there,
+on every build, in every window: `GET /api/feed AbortError` at ~200-270ms.
+Not the network failing — the app aborting its own in-flight feed load.
+`loadFeed` opened with `feedAbortRef.current?.abort()` on *every* call, so a
+poll tick, a retry-ladder attempt or a refresh landing while a load was
+still in flight killed that load a fifth of a second in: radio spent for
+nothing, a response never arriving, and an error line in the diary that
+reads as failure and is bookkeeping. On a data-saver phone that is not
+noise, it is battery and bytes burned to produce a lie in the one channel
+the sandbox can read. The messages loader already knew better — it aborts
+only `if (switching || opts?.force)` — and the feed never learned the
+lesson.
+
+**Join, don't kill.** `src/lib/feedFlight.ts` holds one in-flight flight per
+key. A trigger on the key already in flight returns the same promise: the
+data coming back is fresher than a second request's would be, and the
+second request would only have aborted the first. A trigger on a
+*different* key cancels the in-flight one, because a tab the reader left is
+radio spent on posts they will not see. When a flight settles — success or
+failure — the slot clears, so the next trigger is a real request again and
+the retry ladder can never join a ghost. The `reqId` guard already made
+stale *responses* harmless; the abort was never protecting the screen, only
+killing the wire.
+
+The owner's eyes verified the r236 thread on a phone ("Comments (5)" over
+five rows, both reply-to-a-reply voices drawn at the capped indent), and
+this round re-verified it with the repository's own: the exact thread shape
+seeded into a running server's ledger, read back through the real endpoint,
+and rendered by the real sheet in a real DOM — header five, rows five,
+indents root/root/reply/deep/deep. §0 says report outranks theory; a fix
+nobody has looked at is a claim, not a fix.
+
+The other standing probe family — the CPH2217 mid-stream `error` at
+currentTime 33 with healthy 206 ranges and a play refused by our own pause —
+is triple-handled already (tap-means-play-until-proved, one retry when our
+own pause interrupts, autoplay backing off to a tap after two refusals, and
+r233's `load()` for latched source errors), and #341 has carried nothing new
+since the builds that contain all of it. Silence where a defect used to
+speak is a finding (§0): noted, not chased, and the next report that names
+it reopens it.
+
+Tests: `tests/feed-flight.mjs` — a same-key re-trigger joins (one start,
+zero aborts, identical promise); a different key cancels exactly the stale
+request and the new flight lands; a settled flight clears its slot and the
+same key fetches again; a failed flight clears its slot and every joiner
+feels the failure; pins keep the join, the cross-key cancel, the
+settle-clear, the routed `loadFeed`, the absent `feedAbortRef` and the
+messages loader's switch-or-force discipline in place. Four mutations
+caught (join removed 1, cancel removed 4, settle-clear removed 4, bare
+self-abort restored 3).
