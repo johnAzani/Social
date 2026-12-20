@@ -11,9 +11,9 @@
 // so every server clause here is pinned at the call site AND mutation-proved.
 //
 // Contract:
-//   * compose sends { content, bg_color, media_url, media_mime, audience }
-//     from a full-screen surface with Back (discard-confirm), the caption
-//     field, both audience pills and the send button;
+//   * compose sends { content, bg_color, media_url, media_mime, audience,
+//     text_x, text_y, text_scale } from a full-screen surface with Back
+//     (discard-confirm), the caption field, audience pills and one send;
 //   * POST/PATCH validate the audience — an unknown value is a 400, never a
 //     silent widening;
 //   * GET /api/stories and the chat-row rings show 'close' only to the author
@@ -59,8 +59,8 @@ check("the composer is the full screen the screenshot asked for", () => {
 check("the composer sends the audience with the status", () => {
   assert.match(
     appSource,
-    /body: JSON\.stringify\(\{\s*content,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*\}\)/,
-    "POST/PATCH must carry content, bg, media, mime AND audience"
+    /body: JSON\.stringify\(\{\s*content,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*\}\)/,
+    "POST/PATCH must carry content, bg, media, mime, audience, placement and scale"
   );
 });
 
@@ -79,7 +79,7 @@ check("the composer never draws what the viewer will not render", () => {
 check("POST validates the audience instead of coercing it", () => {
   assert.match(storiesRoute, /audience must be 'all' or 'close'/, "an unknown audience must 400");
   assert.match(storiesRoute, /body\.audience === undefined \? "all" : String\(body\.audience\)/, "absent means all; present is taken literally");
-  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, expires_at, created_at\)/, "the INSERT writes audience");
+  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, expires_at, created_at\)/, "the INSERT writes audience and the text layout");
 });
 
 check("the feed shows a close status only to its people", () => {
@@ -109,7 +109,7 @@ check("the view recorder refuses a viewer the feed would hide", () => {
 
 check("PATCH keeps the audience honest too", () => {
   assert.match(storyIdRoute, /audience must be 'all' or 'close'/, "edit path validates like the create path");
-  assert.match(storyIdRoute, /UPDATE stories SET content = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \? WHERE id = \?/, "the UPDATE writes audience");
+  assert.match(storyIdRoute, /UPDATE stories SET content = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \? WHERE id = \?/, "the UPDATE writes audience and text layout");
 });
 
 check("the close-friends API only accepts people you follow", () => {

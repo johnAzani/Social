@@ -2419,3 +2419,50 @@ lies. Eyes-on against the running server: 17/17 — tray → full screen →
 chrome → picker (Done dead at zero names) → type → publish → live in the
 feed with `audience: all`. Battery 81/7 (88 suites); the five server-down
 suites verified with it down.
+
+---
+
+## 43. Text on a status canvas is an object, not a fixed caption
+
+The screenshot is a text-only status — a green canvas and “Happy birthday to
+you” near the top — with the ask: move the text anywhere on that canvas and
+scale it. The r239 composer could type the words, but its textarea stayed in
+one place and the viewer had no geometry to paint. A position control that
+only moved a preview would be another promise the publish path could not keep.
+
+Aa now switches between editing and arranging. In arrange mode, dragging the
+canvas moves the text (not just the glyph, so a thumb can grab it from
+anywhere); a two-finger pinch moves and scales together. The Text size range
+and +/- buttons provide exact, accessible sizing, and arrow keys nudge the
+focused text by one percentage point (Shift = five). A short hint states the
+gesture. The composer clamps the displayed text box inside the canvas and
+marks a changed position or scale as dirty, so Back still asks before losing
+work.
+
+The placement travels end to end: `stories.text_x` / `text_y` are normalized
+canvas percentages (default 50 / 18); `text_scale` is a multiplier (default
+1, bounded to 0.5–3). The additive migration gives old statuses that default.
+POST validates finite numbers and stores the normalized layout; PATCH
+validates too and inherits omitted geometry from the current row, so changing
+a caption or audience does not reset placement. Stories GET carries the
+columns, and the text-only viewer paints those same coordinates and scale.
+Photo captions remain below the contained photo, per the earlier compose /
+viewer contract; this ask was the text-only canvas in the screenshot.
+
+Eyes first: #341's latest reports are still on the prior production build and
+show a painted canvas with head/tail/nocache ranges all 206 — healthy controls,
+no media incident to chase. #357's latest 277-event lift also contains no
+fresh 500 cluster; its events are attributed to the older `2da7327` and
+`b95d1aa` builds, with one `video-report` 401 on the session-required door.
+It does not say whether that request had a session. No boot for the new
+`f2d908c` deploy has appeared in the diary yet; watch for it in the next lift.
+
+Verification: `tests/story-text-layout.mjs` 9/9, M1–M9 each caught by exactly
+its own check and the five source files restored byte-identically. The live
+api-e2e round-trips POST (72, 31, 2.2), PATCH (19, 84, 0.7), and GET; a
+content-only PATCH preserves that layout, while a string coordinate is a
+400. Eyes-on in the real DOM: type → drag → two-finger pinch → slider →
+publish → stored row → viewer paints the same x/y/scale. `test:status-compose`
+remains 9/9. Battery **82/7** (89 `test:*` keys; the known seven only:
+`backnav:legacy`, `fcm`, `payment`, `withdraw`, `settle`, `money`, `all`);
+the five server-down suites pass. Type-check and production build are clean.

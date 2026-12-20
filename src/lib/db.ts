@@ -1334,6 +1334,12 @@ async function initSchema(db: DbClient) {
     // chat-row rings, the view recorder — all read this column; a status the
     // reader may not see must not exist for them anywhere.
     "ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'",
+    // Text-only status typography: normalized canvas coordinates and a bounded
+    // size multiplier. Defaults keep existing statuses at a sane centered-top
+    // placement when they are read by the newer viewer.
+    "ALTER TABLE stories ADD COLUMN text_x REAL NOT NULL DEFAULT 50",
+    "ALTER TABLE stories ADD COLUMN text_y REAL NOT NULL DEFAULT 18",
+    "ALTER TABLE stories ADD COLUMN text_scale REAL NOT NULL DEFAULT 1",
     // ── Device autopsies ──────────────────────────────────────────────────
     // The stage reports its own video failures (stall, error, tap that never
     // becomes playback) so nobody has to tap a probe link or photograph a page

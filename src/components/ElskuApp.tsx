@@ -3,6 +3,13 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, undecodableMessage, type MediaKind } from "@/lib/media-format";
+import {
+  DEFAULT_STORY_TEXT_LAYOUT,
+  STORY_TEXT_SCALE_MAX,
+  STORY_TEXT_SCALE_MIN,
+  normalizeStoryTextLayout,
+  type StoryTextLayout,
+} from "@/lib/story-text-layout";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
 import { ActionSheet } from "./ActionSheet";
@@ -10423,6 +10430,11 @@ function ElskuAppInner() {
       {/* Story Viewer Modal */}
       {activeStory && (() => {
         const isMine = Boolean(me && activeStory.author_id === me.id);
+        const storyTextLayout = normalizeStoryTextLayout({
+          text_x: activeStory.text_x ?? DEFAULT_STORY_TEXT_LAYOUT.text_x,
+          text_y: activeStory.text_y ?? DEFAULT_STORY_TEXT_LAYOUT.text_y,
+          text_scale: activeStory.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
+        }) || DEFAULT_STORY_TEXT_LAYOUT;
         const goNext = () => {
           if (storyIndex < storyFeed.length - 1) {
             const next = storyIndex + 1;
@@ -10561,7 +10573,9 @@ function ElskuAppInner() {
 
               {/* Body — tap left third for previous, right two-thirds for next */}
               <div
-                className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-3 overflow-hidden"
+                className={`relative z-10 flex-1 min-h-0 overflow-hidden ${
+                  activeStory.media_url ? "flex flex-col items-center justify-center px-4 py-3" : ""
+                }`}
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest("video")) return;
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -10570,28 +10584,42 @@ function ElskuAppInner() {
                 }}
               >
                 {activeStory.media_url ? (
-                  // Reserved like every other media surface: a status used to be
-                  // zero pixels tall until it decoded, then pop into size and
-                  // shove its own caption. 9:16 when the ledger has no
-                  // dimensions, `contain` because a full-screen status is the
-                  // one place cropping is never acceptable.
-                  <div className="w-full flex-1 min-h-0 flex items-center justify-center">
-                    <PostMedia
-                      url={activeStory.media_url}
-                      mime={activeStory.media_mime || ""}
-                      width={activeStory.media_width}
-                      height={activeStory.media_height}
-                      bgColor={activeStory.bg_color}
-                      lqip={activeStory.media_lqip}
-                      fit="contain"
-                      fallbackRatio={STORY_RATIO_FALLBACK}
-                      stageClassName="relative w-full max-h-full overflow-hidden rounded-2xl"
-                    />
+                  <>
+                    {/* Reserved like every other media surface: the photo
+                        cannot pop in and shove its own caption. */}
+                    <div className="w-full flex-1 min-h-0 flex items-center justify-center">
+                      <PostMedia
+                        url={activeStory.media_url}
+                        mime={activeStory.media_mime || ""}
+                        width={activeStory.media_width}
+                        height={activeStory.media_height}
+                        bgColor={activeStory.bg_color}
+                        lqip={activeStory.media_lqip}
+                        fit="contain"
+                        fallbackRatio={STORY_RATIO_FALLBACK}
+                        stageClassName="relative w-full max-h-full overflow-hidden rounded-2xl"
+                      />
+                    </div>
+                    {activeStory.content && (
+                      <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>
+                    )}
+                  </>
+                ) : activeStory.content ? (
+                  <div className="absolute inset-0 overflow-hidden">
+                    <div
+                      aria-label="Status text"
+                      style={{
+                        left: `${storyTextLayout.text_x}%`,
+                        top: `${storyTextLayout.text_y}%`,
+                        transform: `translate(-50%, -50%) scale(${storyTextLayout.text_scale})`,
+                        transformOrigin: "center center",
+                      }}
+                      className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug"
+                    >
+                      {activeStory.content}
+                    </div>
                   </div>
                 ) : null}
-                {activeStory.content && (
-                  <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>
-                )}
               </div>
 
               {/* Footer */}
@@ -12084,7 +12112,16 @@ function StoryCreateModal({
 }) {
   const isEdit = Boolean(story);
   const confirm = useConfirm();
+  const initialTextLayout = normalizeStoryTextLayout({
+    text_x: story?.text_x ?? DEFAULT_STORY_TEXT_LAYOUT.text_x,
+    text_y: story?.text_y ?? DEFAULT_STORY_TEXT_LAYOUT.text_y,
+    text_scale: story?.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
+  }) || DEFAULT_STORY_TEXT_LAYOUT;
   const [content, setContent] = useState(story?.content || "");
+  const [textLayout, setTextLayout] = useState<StoryTextLayout>(initialTextLayout);
+  const [editingText, setEditingText] = useState(
+    () => !story?.media_url && !(story?.content || "").trim()
+  );
   const [bgColor, setBgColor] = useState(story?.bg_color || "#00a884");
   const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
   const [mediaMime, setMediaMime] = useState(story?.media_mime || "");
@@ -12108,6 +12145,22 @@ function StoryCreateModal({
   const cfLoadedRef = useRef(false);
   const captionRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLTextAreaElement>(null);
+  type TextPoint = { x: number; y: number };
+  type TextGesture =
+    | { mode: "drag"; pointer: TextPoint; textX: number; textY: number }
+    | {
+        mode: "pinch";
+        distance: number;
+        center: TextPoint;
+        textX: number;
+        textY: number;
+        scale: number;
+      };
+  const textStageRef = useRef<HTMLDivElement>(null);
+  const textPreviewRef = useRef<HTMLDivElement>(null);
+  const textLayoutRef = useRef<StoryTextLayout>(initialTextLayout);
+  const pointersRef = useRef(new Map<number, TextPoint>());
+  const gestureRef = useRef<TextGesture | null>(null);
 
   const initialContent = story?.content || "";
   const initialMedia = story?.media_url || "";
@@ -12115,9 +12168,142 @@ function StoryCreateModal({
   const initialAudience = story?.audience || "all";
   const dirty =
     content !== initialContent ||
+    textLayout.text_x !== initialTextLayout.text_x ||
+    textLayout.text_y !== initialTextLayout.text_y ||
+    textLayout.text_scale !== initialTextLayout.text_scale ||
     mediaUrl !== initialMedia ||
     bgColor !== initialBg ||
     audience !== initialAudience;
+
+  const applyTextLayout = useCallback((next: StoryTextLayout) => {
+    const normalized = normalizeStoryTextLayout(next) || DEFAULT_STORY_TEXT_LAYOUT;
+    const stage = textStageRef.current?.getBoundingClientRect();
+    const preview = textPreviewRef.current;
+    const halfWidth = stage?.width && preview
+      ? Math.min(50, (preview.offsetWidth * normalized.text_scale / stage.width) * 50)
+      : 0;
+    const halfHeight = stage?.height && preview
+      ? Math.min(50, (preview.offsetHeight * normalized.text_scale / stage.height) * 50)
+      : 0;
+    const bounded: StoryTextLayout = {
+      ...normalized,
+      text_x: Math.min(100 - halfWidth, Math.max(halfWidth, normalized.text_x)),
+      text_y: Math.min(100 - halfHeight, Math.max(halfHeight, normalized.text_y)),
+    };
+    textLayoutRef.current = bounded;
+    setTextLayout(bounded);
+  }, []);
+
+  useEffect(() => {
+    // Recheck after text or mode changes, once the preview has real dimensions,
+    // so even a long line or a larger scale stays inside the visible canvas.
+    if (mediaUrl || editingText || !content.trim()) return;
+    applyTextLayout(textLayoutRef.current);
+  }, [applyTextLayout, content, editingText, mediaUrl]);
+
+  const handleStagePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (mediaUrl || editingText || !content.trim()) return;
+    if ((event.target as Element).closest("button, input, label, textarea")) return;
+    const point = { x: event.clientX, y: event.clientY };
+    const points = pointersRef.current;
+    points.set(event.pointerId, point);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A browser that cannot capture still sends moves while the pointer stays
+      // over the canvas; touch browsers support capture for this interaction.
+    }
+    const active = [...points.values()];
+    const layout = textLayoutRef.current;
+    if (active.length === 1) {
+      gestureRef.current = {
+        mode: "drag",
+        pointer: point,
+        textX: layout.text_x,
+        textY: layout.text_y,
+      };
+    } else if (active.length >= 2) {
+      const [a, b] = active;
+      gestureRef.current = {
+        mode: "pinch",
+        distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        textX: layout.text_x,
+        textY: layout.text_y,
+        scale: layout.text_scale,
+      };
+    }
+  }, [content, editingText, mediaUrl]);
+
+  const handleStagePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const points = pointersRef.current;
+    if (!points.has(event.pointerId)) return;
+    points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const stage = event.currentTarget.getBoundingClientRect();
+    if (!stage.width || !stage.height) return;
+    const active = [...points.values()];
+    const gesture = gestureRef.current;
+    if (gesture?.mode === "drag" && active.length === 1) {
+      applyTextLayout({
+        ...textLayoutRef.current,
+        text_x: gesture.textX + ((event.clientX - gesture.pointer.x) / stage.width) * 100,
+        text_y: gesture.textY + ((event.clientY - gesture.pointer.y) / stage.height) * 100,
+      });
+    } else if (gesture?.mode === "pinch" && active.length >= 2) {
+      const [a, b] = active;
+      const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      applyTextLayout({
+        text_x: gesture.textX + ((center.x - gesture.center.x) / stage.width) * 100,
+        text_y: gesture.textY + ((center.y - gesture.center.y) / stage.height) * 100,
+        text_scale: gesture.scale * (distance / gesture.distance),
+      });
+    }
+  }, [applyTextLayout]);
+
+  const handleStagePointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const points = pointersRef.current;
+    points.delete(event.pointerId);
+    const active = [...points.values()];
+    const layout = textLayoutRef.current;
+    if (active.length === 0) {
+      gestureRef.current = null;
+    } else if (active.length === 1) {
+      gestureRef.current = {
+        mode: "drag",
+        pointer: active[0],
+        textX: layout.text_x,
+        textY: layout.text_y,
+      };
+    } else {
+      const [a, b] = active;
+      gestureRef.current = {
+        mode: "pinch",
+        distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        textX: layout.text_x,
+        textY: layout.text_y,
+        scale: layout.text_scale,
+      };
+    }
+  }, []);
+
+  const handleTextNudge = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 5 : 1;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === "ArrowLeft") dx = -step;
+    else if (event.key === "ArrowRight") dx = step;
+    else if (event.key === "ArrowUp") dy = -step;
+    else if (event.key === "ArrowDown") dy = step;
+    else return;
+    event.preventDefault();
+    applyTextLayout({
+      ...textLayoutRef.current,
+      text_x: textLayoutRef.current.text_x + dx,
+      text_y: textLayoutRef.current.text_y + dy,
+    });
+  };
 
   const colors = [
     "#00a884", // WhatsApp Green
@@ -12180,6 +12366,9 @@ function StoryCreateModal({
           media_url: mediaUrl,
           media_mime: mediaMime,
           audience,
+          text_x: textLayout.text_x,
+          text_y: textLayout.text_y,
+          text_scale: textLayout.text_scale,
         }),
       });
       if (res.ok) {
@@ -12201,7 +12390,7 @@ function StoryCreateModal({
     if (dirty) {
       const ok = await confirm({
         title: "Discard this status?",
-        body: isEdit ? "Your edits will not be saved." : "The photo and caption will be lost.",
+        body: isEdit ? "Your edits will not be saved." : "Your text, placement, and any photo will be lost.",
         confirmLabel: "Discard",
         cancelLabel: "Keep editing",
         tone: "danger",
@@ -12271,8 +12460,21 @@ function StoryCreateModal({
   };
 
   const focusTarget = () => {
-    if (mediaUrl) captionRef.current?.focus();
-    else canvasRef.current?.focus();
+    if (mediaUrl) {
+      captionRef.current?.focus();
+      return;
+    }
+    if (editingText) {
+      if (content.trim()) {
+        setEditingText(false);
+        canvasRef.current?.blur();
+      } else {
+        canvasRef.current?.focus();
+      }
+    } else {
+      setEditingText(true);
+      requestAnimationFrame(() => canvasRef.current?.focus());
+    }
   };
 
   const appendSticker = (em: string) => {
@@ -12288,12 +12490,22 @@ function StoryCreateModal({
       onSubmit={submit}
       className="fixed inset-0 z-50 bg-black text-white flex flex-col"
     >
-      {/* Stage: the photo the way every viewer will see it — contained, never
-          cropped, over the status colour that fills the letterbox. */}
+      {/* Stage: photos stay contained; text-only statuses are an object on the
+          same canvas the viewer paints, with a saved position and scale. */}
       <div className="relative flex-1 min-h-0" style={{ backgroundColor: bgColor }}>
-        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+        <div
+          ref={textStageRef}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerEnd}
+          onPointerCancel={handleStagePointerEnd}
+          role={!mediaUrl && content.trim() && !editingText ? "group" : undefined}
+          aria-label={!mediaUrl && content.trim() && !editingText ? "Drag the canvas to move your status text; pinch or use Text size to resize" : undefined}
+          style={{ touchAction: !mediaUrl && content.trim() && !editingText ? "none" : "auto" }}
+          className={`absolute inset-0 overflow-hidden ${!mediaUrl && content.trim() && !editingText ? "select-none" : ""}`}
+        >
           {mediaUrl ? (
-            <>
+            <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
               <img
                 src={mediaUrl}
                 alt="Status preview"
@@ -12309,15 +12521,49 @@ function StoryCreateModal({
               >
                 Remove photo
               </button>
-            </>
+            </div>
           ) : (
-            <textarea
-              ref={canvasRef}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="Type your status..."
-              className="w-full h-full bg-transparent text-center font-bold text-xl leading-snug px-8 pt-14 pb-44 outline-none resize-none placeholder-white/60"
-            />
+            <>
+              {editingText || !content.trim() ? (
+                <textarea
+                  ref={canvasRef}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder="Type your status..."
+                  maxLength={300}
+                  rows={4}
+                  aria-label="Status text"
+                  style={{
+                    left: `${textLayout.text_x}%`,
+                    top: `${textLayout.text_y}%`,
+                    transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                    transformOrigin: "center center",
+                  }}
+                  className="absolute w-[88%] max-h-[72%] bg-transparent text-center font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
+                />
+              ) : (
+                <div
+                  ref={textPreviewRef}
+                  tabIndex={0}
+                  onKeyDown={handleTextNudge}
+                  aria-label="Status text. Drag the canvas or use arrow keys to move it; pinch or use Text size to resize."
+                  style={{
+                    left: `${textLayout.text_x}%`,
+                    top: `${textLayout.text_y}%`,
+                    transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                    transformOrigin: "center center",
+                  }}
+                  className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                >
+                  {content}
+                </div>
+              )}
+              {content.trim() && (
+                <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[10px] font-medium text-white/80 whitespace-nowrap">
+                  {editingText ? "Tap Aa to move · use Text size to resize" : "Drag to move · pinch or use Text size to resize"}
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -12346,13 +12592,17 @@ function StoryCreateModal({
           </label>
         </div>
 
-        {/* Tool rail: only tools that survive the trip to the viewer — text
-            focuses the caption the viewer will render, stickers land in that
-            same caption, the palette is the background the viewer paints.
-            Icons with no engine behind them (music, effects) are not drawn:
-            a dead button on a compose screen is a promise the app cannot keep. */}
+        {/* Tool rail: Aa edits text (or switches to move mode), stickers join
+            the content, and the palette is the background the viewer paints.
+            Music/effects stay absent until they have a real publishing path. */}
         <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-3">
-          <button type="button" aria-label="Add text" onClick={focusTarget} className={railBtn}>
+          <button
+            type="button"
+            aria-label={mediaUrl ? "Add text" : editingText && content.trim() ? "Move text" : "Edit text"}
+            aria-pressed={!mediaUrl && editingText}
+            onClick={focusTarget}
+            className={railBtn}
+          >
             <span className="text-sm font-bold">Aa</span>
           </button>
           <button
@@ -12404,6 +12654,43 @@ function StoryCreateModal({
                 }`}
               />
             ))}
+          </div>
+        )}
+
+        {!mediaUrl && content.trim() && (
+          <div className="flex items-center gap-2 rounded-2xl bg-white/10 px-3 py-2">
+            <span className="shrink-0 text-[11px] font-semibold text-white/75">Text size</span>
+            <button
+              type="button"
+              aria-label="Decrease text size"
+              disabled={textLayout.text_scale <= STORY_TEXT_SCALE_MIN}
+              onClick={() => applyTextLayout({ ...textLayoutRef.current, text_scale: textLayoutRef.current.text_scale - 0.1 })}
+              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              aria-label="Text size"
+              min={STORY_TEXT_SCALE_MIN}
+              max={STORY_TEXT_SCALE_MAX}
+              step="0.1"
+              value={textLayout.text_scale}
+              onChange={(e) => applyTextLayout({ ...textLayoutRef.current, text_scale: Number(e.target.value) })}
+              className="min-w-0 flex-1 accent-emerald-500"
+            />
+            <button
+              type="button"
+              aria-label="Increase text size"
+              disabled={textLayout.text_scale >= STORY_TEXT_SCALE_MAX}
+              onClick={() => applyTextLayout({ ...textLayoutRef.current, text_scale: textLayoutRef.current.text_scale + 0.1 })}
+              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
+            >
+              +
+            </button>
+            <span className="w-10 shrink-0 text-right text-[10px] tabular-nums text-white/65">
+              {Math.round(textLayout.text_scale * 100)}%
+            </span>
           </div>
         )}
 
