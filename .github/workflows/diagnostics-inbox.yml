@@ -347,8 +347,8 @@ jobs:
           # THIS merge 404s until the deploy finishes. Measured on r227: the
           # deploy landed 128s after the courier started, and the single attempt
           # came back `code=404`, so the instrument built to read the server's
-          # own words was blind on the very first lift it existed for. Four
-          # attempts with 45s between covers that, and a refusal that survives
+          # own words was blind on the very first lift it existed for. Six
+          # attempts with 60s between covers that, and a refusal that survives
           # them all is still printed as a refusal — never as a quiet server.
           eattempt=0
           ecode="000"
