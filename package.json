@@ -55,6 +55,7 @@
     "test:bottomnav": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/bottom-nav.mjs",
     "test:search": "node tests/search-surface.mjs",
     "test:search-load": "node tests/search-load.mjs",
+    "test:status-compose": "node tests/status-compose.mjs",
     "test:favicon": "node tests/favicon-contract.mjs",
     "test:perf": "node tests/perf-contract.mjs",
     "test:mobile": "node tests/mobile-surfaces.mjs",

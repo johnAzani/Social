@@ -78,6 +78,9 @@ import {
   Database,
   HardDrive,
   Banknote,
+  Smile,
+  Palette,
+  Star,
 } from "lucide-react";
 import type {
   User,
@@ -10458,8 +10461,13 @@ function ElskuAppInner() {
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar name={activeStory.author_name} url={activeStory.author_avatar} size="sm" />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold truncate">
+                    <div className="text-xs font-bold truncate flex items-center gap-1.5">
                       {isMine ? "My Status" : activeStory.author_name}
+                      {isMine && activeStory.audience === "close" && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">
+                          Close friends
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] opacity-80">
                       {timeAgo(activeStory.created_at)} ago
@@ -10672,6 +10680,7 @@ function ElskuAppInner() {
           key={editingStory?.id || "new"}
           dark={dark}
           story={editingStory}
+          me={me}
           onClose={() => {
             setStoryModalOpen(false);
             setEditingStory(null);
@@ -12061,24 +12070,54 @@ function AuthModal({
 }
 
 function StoryCreateModal({
-  dark,
+  dark: _dark,
   story,
+  me,
   onClose,
   onCreated,
 }: {
   dark: boolean;
   story?: Story | null;
+  me: User | null;
   onClose: () => void;
   onCreated: () => void;
 }) {
   const isEdit = Boolean(story);
+  const confirm = useConfirm();
   const [content, setContent] = useState(story?.content || "");
   const [bgColor, setBgColor] = useState(story?.bg_color || "#00a884");
-  const [fontStyle, setFontStyle] = useState<"sans" | "serif" | "mono" | "bold">("bold");
   const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
+  const [mediaMime, setMediaMime] = useState(story?.media_mime || "");
+  const [audience, setAudience] = useState<string>(story?.audience || "all");
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState("");
+  const [panel, setPanel] = useState<"none" | "stickers" | "colors">("none");
+
+  // Close-friends picker: the list is the author's own (PUT /api/close-friends),
+  // the candidates are the accounts this member follows — the same source the
+  // server accepts, so the sheet cannot offer a name the API would refuse.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [cfLoading, setCfLoading] = useState(false);
+  const [cfSaving, setCfSaving] = useState(false);
+  const [cfError, setCfError] = useState("");
+  const [candidates, setCandidates] = useState<
+    { id: string; username: string; display_name: string; avatar_url?: string }[]
+  >([]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const cfLoadedRef = useRef(false);
+  const captionRef = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLTextAreaElement>(null);
+
+  const initialContent = story?.content || "";
+  const initialMedia = story?.media_url || "";
+  const initialBg = story?.bg_color || "#00a884";
+  const initialAudience = story?.audience || "all";
+  const dirty =
+    content !== initialContent ||
+    mediaUrl !== initialMedia ||
+    bgColor !== initialBg ||
+    audience !== initialAudience;
 
   const colors = [
     "#00a884", // WhatsApp Green
@@ -12094,6 +12133,7 @@ function StoryCreateModal({
 
   const uploadPhoto = async (file: File) => {
     setUploading(true);
+    setErrorText("");
     try {
       const ready = await compressImageFile(file);
       const fd = new FormData();
@@ -12104,13 +12144,22 @@ function StoryCreateModal({
         // Same contract as every other upload client: the URL lives under
         // `asset`. Reading a top-level url used to set an EMPTY media url on
         // a successful upload — a story that silently lost its photo.
-        const d = (await res.json().catch(() => null)) as { asset?: { url?: string } } | null;
+        const d = (await res.json().catch(() => null)) as
+          | { asset?: { url?: string; mimeType?: string } }
+          | null;
         const url = String(d?.asset?.url || "");
-        if (url) setMediaUrl(url);
-        else setErrorText("Upload failed — check your connection");
+        if (url) {
+          setMediaUrl(url);
+          setMediaMime(String(d?.asset?.mimeType || ""));
+        } else {
+          setErrorText("Upload failed \u2014 check your connection");
+        }
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setErrorText(d.error || "Upload failed");
       }
     } catch {
-      setErrorText("Upload failed — check your connection");
+      setErrorText("Upload failed \u2014 check your connection");
     } finally {
       setUploading(false);
     }
@@ -12125,7 +12174,13 @@ function StoryCreateModal({
       const res = await fetch(isEdit ? `/api/stories/${story!.id}` : "/api/stories", {
         method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, bg_color: bgColor, media_url: mediaUrl }),
+        body: JSON.stringify({
+          content,
+          bg_color: bgColor,
+          media_url: mediaUrl,
+          media_mime: mediaMime,
+          audience,
+        }),
       });
       if (res.ok) {
         onCreated();
@@ -12134,134 +12189,363 @@ function StoryCreateModal({
         setErrorText(d.error || `Could not ${isEdit ? "update" : "publish"} your status`);
       }
     } catch {
-      setErrorText("Network error — please try again");
+      setErrorText("Network error \u2014 please try again");
     } finally {
       setSaving(false);
     }
   };
 
-  const fontClass =
-    fontStyle === "serif"
-      ? "font-serif italic"
-      : fontStyle === "mono"
-      ? "font-mono"
-      : fontStyle === "bold"
-      ? "font-extrabold tracking-tight"
-      : "font-medium";
+  // Leaving with work on the screen costs a word first: a thumb on Back used
+  // to drop a picked photo and its caption without a sound.
+  const requestClose = async () => {
+    if (dirty) {
+      const ok = await confirm({
+        title: "Discard this status?",
+        body: isEdit ? "Your edits will not be saved." : "The photo and caption will be lost.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    onClose();
+  };
+
+  const openPicker = async () => {
+    setPickerOpen(true);
+    setCfError("");
+    if (cfLoadedRef.current) return;
+    setCfLoading(true);
+    try {
+      const [cfRes, foRes] = await Promise.all([
+        fetch("/api/close-friends"),
+        fetch("/api/users/me/following"),
+      ]);
+      const cf = cfRes.ok
+        ? ((await cfRes.json()) as { friends?: { id: string }[] })
+        : { friends: [] };
+      const fo = foRes.ok
+        ? ((await foRes.json()) as {
+            following?: { id: string; username: string; display_name: string; avatar_url?: string }[];
+          })
+        : { following: [] };
+      setPicked(new Set((cf.friends || []).map((f) => f.id)));
+      setCandidates(fo.following || []);
+      cfLoadedRef.current = true;
+    } catch {
+      setCfError("Could not load your list \u2014 check your connection");
+    } finally {
+      setCfLoading(false);
+    }
+  };
+
+  // The WhatsApp shape: with a list already chosen, the pill selects it in
+  // one tap; the first time (or to edit who is on it) the sheet opens.
+  const onCfTap = () => {
+    if (audience === "close" || !cfLoadedRef.current || picked.size === 0) void openPicker();
+    else setAudience("close");
+  };
+
+  const savePicker = async () => {
+    if (picked.size === 0) return;
+    setCfSaving(true);
+    setCfError("");
+    try {
+      const res = await fetch("/api/close-friends", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ friend_ids: [...picked] }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setCfError(d.error || "Could not save your close friends");
+        return;
+      }
+      setAudience("close");
+      setPickerOpen(false);
+    } catch {
+      setCfError("Network error \u2014 please try again");
+    } finally {
+      setCfSaving(false);
+    }
+  };
+
+  const focusTarget = () => {
+    if (mediaUrl) captionRef.current?.focus();
+    else canvasRef.current?.focus();
+  };
+
+  const appendSticker = (em: string) => {
+    setContent((prev) => `${prev}${prev ? " " : ""}${em}`);
+  };
+
+  const railBtn =
+    "w-11 h-11 rounded-full bg-black/55 backdrop-blur text-white flex items-center justify-center active:scale-95 transition";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80  flex items-center justify-center p-4" onClick={(e) => {
-            e.stopPropagation();
-      if (e.target === e.currentTarget) onClose();
-    }}>
-      <form
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={submit}
-        className={`w-full max-w-sm rounded-3xl border p-4 space-y-3 ${"bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
-      >
-        <div className="flex justify-between items-center">
-          <h3 className="font-bold text-sm">{isEdit ? "Edit Status" : "Design 24h Story"}</h3>
-          <div className="flex items-center gap-2">
-            <label className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold cursor-pointer hover:bg-emerald-500/25">
-              {uploading ? "Uploading..." : "📷 Photo"}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadPhoto(f);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            <button type="button" onClick={onClose} className="p-1"><X className="w-4 h-4" /></button>
-          </div>
-        </div>
-
-        {/* Live Instagram-style Story Canvas */}
-        <div
-          style={{ backgroundColor: bgColor }}
-          className="relative w-full h-64 rounded-2xl overflow-hidden flex items-center justify-center p-4 shadow-inner transition-colors"
-        >
-          {mediaUrl && (
+    <form
+      onClick={(e) => e.stopPropagation()}
+      onSubmit={submit}
+      className="fixed inset-0 z-50 bg-black text-white flex flex-col"
+    >
+      {/* Stage: the photo the way every viewer will see it — contained, never
+          cropped, over the status colour that fills the letterbox. */}
+      <div className="relative flex-1 min-h-0" style={{ backgroundColor: bgColor }}>
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+          {mediaUrl ? (
             <>
-              <img src={mediaUrl} alt="Story background" className="absolute inset-0 w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-black/35" />
+              <img
+                src={mediaUrl}
+                alt="Status preview"
+                className="max-w-full max-h-full w-auto h-auto object-contain"
+              />
               <button
                 type="button"
-                onClick={() => setMediaUrl("")}
-                className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold"
+                onClick={() => {
+                  setMediaUrl("");
+                  setMediaMime("");
+                }}
+                className="absolute top-12 right-3 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold"
               >
-                Remove Photo
+                Remove photo
               </button>
             </>
-          )}
-          <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            placeholder="Tap to type your story..."
-            rows={4}
-            className={`relative z-10 w-full bg-transparent text-white placeholder-white/70 text-center text-lg leading-snug outline-none resize-none drop-shadow ${fontClass}`}
-          />
-        </div>
-
-        {/* Vibrant Color Palette */}
-        <div className="flex items-center justify-between gap-1.5">
-          {colors.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setBgColor(c)}
-              style={{ backgroundColor: c }}
-              className={`w-7 h-7 rounded-full border border-white/25 transition ${bgColor === c ? "ring-2 ring-white scale-110" : ""}`}
+          ) : (
+            <textarea
+              ref={canvasRef}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="Type your status..."
+              className="w-full h-full bg-transparent text-center font-bold text-xl leading-snug px-8 pt-14 pb-44 outline-none resize-none placeholder-white/60"
             />
-          ))}
+          )}
         </div>
 
-        {/* Font Style + Quick Stickers */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-1">
-            {(["bold", "sans", "serif", "mono"] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFontStyle(f)}
-                className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase ${
-                  fontStyle === f ? "bg-emerald-600 text-white" : "bg-zinc-800/60 text-zinc-300"
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1 overflow-x-auto">
+        {/* Top bar */}
+        <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between p-3">
+          <button
+            type="button"
+            aria-label="Back"
+            onClick={() => void requestClose()}
+            className="w-10 h-10 rounded-full bg-black/55 flex items-center justify-center active:scale-95 transition"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <label className="px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[11px] font-semibold cursor-pointer active:scale-95 transition">
+            {uploading ? "Uploading..." : "\ud83d\udcf7 Photo"}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void uploadPhoto(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+
+        {/* Tool rail: only tools that survive the trip to the viewer — text
+            focuses the caption the viewer will render, stickers land in that
+            same caption, the palette is the background the viewer paints.
+            Icons with no engine behind them (music, effects) are not drawn:
+            a dead button on a compose screen is a promise the app cannot keep. */}
+        <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-3">
+          <button type="button" aria-label="Add text" onClick={focusTarget} className={railBtn}>
+            <span className="text-sm font-bold">Aa</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Stickers"
+            onClick={() => setPanel((p) => (p === "stickers" ? "none" : "stickers"))}
+            className={railBtn}
+          >
+            <Smile className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Background colour"
+            onClick={() => setPanel((p) => (p === "colors" ? "none" : "colors"))}
+            className={railBtn}
+          >
+            <Palette className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Dock: panels, caption, audience, send — the bottom of the screenshot. */}
+      <div className="shrink-0 relative z-20 px-3 pt-2.5 pb-6 space-y-2.5 bg-black">
+        {panel === "stickers" && (
+          <div className="flex gap-2 overflow-x-auto rounded-2xl bg-white/10 px-3 py-2.5">
             {stickers.map((em) => (
               <button
                 key={em}
                 type="button"
-                onClick={() => setContent((prev) => `${prev}${prev ? " " : ""}${em}`)}
-                className="text-base hover:scale-125 transition"
+                onClick={() => appendSticker(em)}
+                className="text-xl shrink-0 hover:scale-125 transition"
               >
                 {em}
               </button>
             ))}
           </div>
-        </div>
-
-        {errorText && (
-          <p className="text-[11px] text-rose-400 font-semibold">{errorText}</p>
+        )}
+        {panel === "colors" && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3 py-2.5">
+            {colors.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`Background ${c}`}
+                onClick={() => setBgColor(c)}
+                style={{ backgroundColor: c }}
+                className={`w-7 h-7 rounded-full border border-white/25 transition ${
+                  bgColor === c ? "ring-2 ring-white scale-110" : ""
+                }`}
+              />
+            ))}
+          </div>
         )}
 
-        <button
-          type="submit"
-          disabled={uploading || saving || (!content.trim() && !mediaUrl)}
-          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-50"
+        {mediaUrl && (
+          <input
+            ref={captionRef}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder="Add a caption..."
+            maxLength={300}
+            className="w-full rounded-2xl bg-white/10 px-4 py-3 text-sm outline-none placeholder-white/55 focus:bg-white/15"
+          />
+        )}
+
+        {errorText && <p className="text-[11px] text-rose-400 font-semibold">{errorText}</p>}
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAudience("all")}
+            className={`flex items-center gap-2 pl-1.5 pr-4 py-1.5 rounded-full text-sm font-semibold transition ${
+              audience === "all" ? "bg-white text-black" : "bg-white/10 text-white"
+            }`}
+          >
+            {me && <Avatar name={me.display_name} url={me.avatar_url} size="sm" />}
+            Your story
+          </button>
+          <button
+            type="button"
+            onClick={onCfTap}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold transition ${
+              audience === "close" ? "bg-emerald-500 text-white" : "bg-white/10 text-white"
+            }`}
+          >
+            <Star className={`w-4 h-4 ${audience === "close" ? "fill-current" : ""}`} />
+            Close Friends
+          </button>
+          <button
+            type="submit"
+            aria-label={isEdit ? "Save status" : "Publish status"}
+            disabled={uploading || saving || (!content.trim() && !mediaUrl)}
+            className="ml-auto w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center transition disabled:opacity-50 active:scale-95"
+          >
+            {saving ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <Send className="w-5 h-5" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Close-friends sheet: pick who "Close Friends" means. Done is dead
+          until at least one name is on the list — a close status with an
+          empty list is a status for nobody, and the server would honour it. */}
+      {pickerOpen && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) setPickerOpen(false);
+          }}
+          className="fixed inset-0 z-[60] bg-black/70 flex items-end sm:items-center justify-center"
         >
-          {saving ? "Saving…" : isEdit ? "Save Changes" : "Publish Story"}
-        </button>
-      </form>
-    </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#111b21] border border-[#222e35] p-4 flex flex-col max-h-[82vh]"
+          >
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-bold text-sm">Close friends</h3>
+              <button type="button" aria-label="Close list" onClick={() => setPickerOpen(false)} className="p-1">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-400 mb-3">
+              Only people on this list see a Close Friends status. They must be accounts you follow.
+            </p>
+
+            <div className="flex-1 min-h-0 overflow-y-auto -mx-1">
+              {cfLoading ? (
+                <p className="text-xs text-zinc-400 px-1 py-3">Loading your list...</p>
+              ) : cfError ? (
+                <p className="text-xs text-rose-400 px-1 py-3">{cfError}</p>
+              ) : candidates.length === 0 ? (
+                <p className="text-xs text-zinc-400 px-1 py-3">
+                  You are not following anyone yet. Follow people first, then choose them here.
+                </p>
+              ) : (
+                candidates.map((c) => {
+                  const on = picked.has(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setPicked((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(c.id)) next.delete(c.id);
+                          else next.add(c.id);
+                          return next;
+                        })
+                      }
+                      className="w-full flex items-center gap-3 px-1 py-2.5 rounded-xl hover:bg-white/5 text-left"
+                    >
+                      <Avatar name={c.display_name} url={c.avatar_url} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold truncate">{c.display_name}</span>
+                        <span className="block text-[11px] text-zinc-400 truncate">@{c.username}</span>
+                      </span>
+                      <span
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                          on ? "bg-emerald-500 border-emerald-500" : "border-zinc-500"
+                        }`}
+                      >
+                        {on && <Check className="w-3.5 h-3.5 text-white" />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-3">
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                className="flex-1 py-2.5 rounded-xl bg-white/10 text-sm font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void savePicker()}
+                disabled={cfSaving || picked.size === 0}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-sm font-bold disabled:opacity-50"
+              >
+                {cfSaving ? "Saving..." : `Done (${picked.size})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </form>
   );
 }
 

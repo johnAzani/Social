@@ -437,6 +437,94 @@ async function run() {
     assert.equal(res.status, 404, `${path} must not exist (got ${res.status}: ${JSON.stringify(res.data)})`);
   }
 
+  // 13b. Status audience — "Close Friends" is a list the server enforces at
+  // every door, not a green pill on a compose screen. Three fresh members:
+  // the author, a mate who follows AND is chosen, a stranger who follows but
+  // is not chosen. D1 enforces no foreign keys, so every row these three
+  // create is deleted again below — including via account deletion, which
+  // drops close-friends rows both ways.
+  const rnd = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const authorU = `st_author_${rnd}`;
+  const mateU = `st_mate_${rnd}`;
+  const strU = `st_str_${rnd}`;
+  const authorC = await googleUser({ username: authorU, email: `${authorU}@e2e.test`, displayName: "Status Author" });
+  const mateC = await googleUser({ username: mateU, email: `${mateU}@e2e.test`, displayName: "Status Mate" });
+  const strC = await googleUser({ username: strU, email: `${strU}@e2e.test`, displayName: "Status Stranger" });
+  const idOf = async (cookie) => (await api("/api/auth/me", {}, cookie)).data.user.id;
+
+  const followAs = async (cookie, who) => {
+    const res = await api(`/api/users/${who}/follow`, { method: "POST" }, cookie);
+    assert.equal(res.status, 200, `follow ${who} failed: ${JSON.stringify(res.data)}`);
+    assert.equal(res.data.following, true, `expected a real follow of ${who}, got ${JSON.stringify(res.data)}`);
+  };
+  await followAs(mateC, authorU);
+  await followAs(strC, authorU);
+  await followAs(authorC, mateU); // the list only accepts people the owner follows
+
+  const cfPut = (ids, cookie) =>
+    api("/api/close-friends", { method: "PUT", body: JSON.stringify({ friend_ids: ids }) }, cookie);
+  const mateId = await idOf(mateC);
+  const strId = await idOf(strC);
+  const cfOk = await cfPut([mateId], authorC);
+  assert.equal(cfOk.status, 200, `close-friends put failed: ${JSON.stringify(cfOk.data)}`);
+  assert.equal(cfOk.data.friends.length, 1, "the list must round-trip one name");
+  const cfStranger = await cfPut([strId], authorC);
+  assert.equal(cfStranger.status, 400, "a stranger cannot be hand-crafted onto a list");
+
+  const mkStory = (body, cookie) =>
+    api("/api/stories", { method: "POST", body: JSON.stringify(body) }, cookie);
+  const storyAll = await mkStory({ content: `everyone ${rnd}` }, authorC);
+  assert.equal(storyAll.status, 201, `all-status failed: ${JSON.stringify(storyAll.data)}`);
+  const storyClose = await mkStory({ content: `close ${rnd}`, audience: "close" }, authorC);
+  assert.equal(storyClose.status, 201, `close-status failed: ${JSON.stringify(storyClose.data)}`);
+  const storyTypo = await mkStory({ content: `typo ${rnd}`, audience: "everyone" }, authorC);
+  assert.equal(storyTypo.status, 400, "an unknown audience must be a 400, never a silent 'all'");
+
+  const contents = async (cookie) => {
+    const res = await api("/api/stories", {}, cookie);
+    assert.equal(res.status, 200, `feed failed: ${JSON.stringify(res.data)}`);
+    return res.data.stories.map((s) => s.content);
+  };
+  const mateSees = await contents(mateC);
+  assert.ok(mateSees.includes(`everyone ${rnd}`), "the mate must see the all-status");
+  assert.ok(mateSees.includes(`close ${rnd}`), "the mate must see the close-status");
+  const strSees = await contents(strC);
+  assert.ok(strSees.includes(`everyone ${rnd}`), "the stranger follows the author, so the all-status shows");
+  assert.ok(!strSees.includes(`close ${rnd}`), "the stranger must NEVER see the close-status");
+
+  // The view recorder is a door too: a refused view must not stamp the list.
+  const strView = await api(`/api/stories/${storyClose.data.id}/view`, { method: "POST" }, strC);
+  assert.equal(strView.status, 403, "a view on a status the feed hides must be refused");
+  const mateView = await api(`/api/stories/${storyClose.data.id}/view`, { method: "POST" }, mateC);
+  assert.equal(mateView.status, 200, `the mate's view must record: ${JSON.stringify(mateView.data)}`);
+  const whoViewed = await api(`/api/stories/${storyClose.data.id}/views`, {}, authorC);
+  assert.equal(whoViewed.data.count, 1, "exactly the mate — the stranger was refused");
+  assert.equal(whoViewed.data.viewers[0].username, mateU, "the viewer list names the mate");
+
+  // Editing the audience flips who can see it, live.
+  const flip = await api(`/api/stories/${storyClose.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ audience: "all" }),
+  }, authorC);
+  assert.equal(flip.status, 200, `flip failed: ${JSON.stringify(flip.data)}`);
+  const strAfter = await contents(strC);
+  assert.ok(strAfter.includes(`close ${rnd}`), "once flipped to all, the stranger sees it");
+  const badFlip = await api(`/api/stories/${storyClose.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ audience: "banana" }),
+  }, authorC);
+  assert.equal(badFlip.status, 400, "PATCH validates like POST");
+
+  // Cleanup: the stories, the list, then all three accounts (account
+  // deletion cascades follows and close-friends rows explicitly).
+  assert.equal((await api(`/api/stories/${storyAll.data.id}`, { method: "DELETE" }, authorC)).status, 200);
+  assert.equal((await api(`/api/stories/${storyClose.data.id}`, { method: "DELETE" }, authorC)).status, 200);
+  assert.equal((await cfPut([], authorC)).status, 200, "the list empties again");
+  for (const [cookie, name] of [[authorC, authorU], [mateC, mateU], [strC, strU]]) {
+    const gone = await api("/api/users/me", { method: "DELETE" }, cookie);
+    assert.equal(gone.status, 200, `cleanup of ${name} failed: ${JSON.stringify(gone.data)}`);
+  }
+
   // 14. Delete Account
   assert.equal((await api("/api/users/me", { method: "DELETE" }, cookie)).status, 200);
 

@@ -453,6 +453,18 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
     FOREIGN KEY (viewer_id) REFERENCES users(id) ON DELETE CASCADE
   )`,
+  // Who may see a status marked `audience = 'close'`: the author's own list,
+  // WhatsApp Close-Friends style. Membership is per owner (user_id), so two
+  // people's lists never touch; the reader must still follow the author —
+  // the list narrows the feed, it never widens it.
+  `CREATE TABLE IF NOT EXISTS close_friends (
+    user_id TEXT NOT NULL,
+    friend_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, friend_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (friend_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
   `CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
     created_at INTEGER NOT NULL,
@@ -1316,6 +1328,12 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE posts ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE messages ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN media_lqip TEXT NOT NULL DEFAULT ''",
+    // Who the status is for: everyone who follows the author ('all', the
+    // default this migration gives every existing row) or only the author's
+    // close-friends list ('close'). The reader-facing filters — the feed, the
+    // chat-row rings, the view recorder — all read this column; a status the
+    // reader may not see must not exist for them anywhere.
+    "ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'",
     // ── Device autopsies ──────────────────────────────────────────────────
     // The stage reports its own video failures (stall, error, tap that never
     // becomes playback) so nobody has to tap a probe link or photograph a page

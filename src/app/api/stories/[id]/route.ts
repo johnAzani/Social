@@ -9,6 +9,7 @@ type StoryRow = {
   media_url: string;
   media_mime: string;
   bg_color: string;
+  audience: string;
   expires_at: number;
   created_at: number;
 };
@@ -37,17 +38,24 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const mediaUrl = has("media_url") ? String(body.media_url ?? "").trim().slice(0, 300) : story.media_url;
   const mediaMime = has("media_mime") ? String(body.media_mime ?? "").trim().slice(0, 80) : story.media_mime;
   const bgColor = has("bg_color") ? String(body.bg_color ?? "#00a884").slice(0, 20) : story.bg_color;
+  // Same rule as POST: a privacy choice is validated, never coerced — an
+  // unknown audience is a 400 the caller sees, not a silent widening.
+  const audience = has("audience") ? String(body.audience ?? "all") : story.audience;
+  if (audience !== "all" && audience !== "close") {
+    return NextResponse.json({ error: "audience must be 'all' or 'close'" }, { status: 400 });
+  }
 
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Status needs text or media" }, { status: 400 });
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ? WHERE id = ?",
     content,
     mediaUrl,
     mediaMime,
     bgColor,
+    audience,
     id
   );
 

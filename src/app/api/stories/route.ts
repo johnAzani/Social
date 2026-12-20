@@ -19,8 +19,12 @@ export async function GET() {
      JOIN users u ON u.id = s.author_id
      WHERE s.expires_at > ? AND u.is_suspended = 0
        AND (s.author_id = ? OR s.author_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+       AND (s.audience = 'all' OR s.author_id = ? OR EXISTS (
+             SELECT 1 FROM close_friends cf WHERE cf.user_id = s.author_id AND cf.friend_id = ?))
      ORDER BY s.created_at DESC`,
     now,
+    me.id,
+    me.id,
     me.id,
     me.id
   );
@@ -37,6 +41,12 @@ export async function POST(req: Request) {
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const bgColor = String(body.bg_color || "#00a884").slice(0, 20);
+  // A privacy choice is validated, never coerced: a typo'd audience must be a
+  // 400 the caller sees, not a silent widening of who can read the status.
+  const audience = body.audience === undefined ? "all" : String(body.audience);
+  if (audience !== "all" && audience !== "close") {
+    return NextResponse.json({ error: "audience must be 'all' or 'close'" }, { status: 400 });
+  }
 
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Story needs text or media" }, { status: 400 });
@@ -65,8 +75,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -76,6 +86,7 @@ export async function POST(req: Request) {
     mediaWidth,
     mediaHeight,
     mediaLqip,
+    audience,
     expiresAt,
     now
   );

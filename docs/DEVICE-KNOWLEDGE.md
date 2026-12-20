@@ -2363,3 +2363,59 @@ that sentence to the member — a status line in the digest, not a defect. The
 newest #341 report is a healthy canvas control (painted, 30 frames, playProbe
 accepted, ranges 206 head/tail/nocache): positive evidence for the
 triple-handled media family, nothing to chase.
+
+---
+
+## 42. The status composer is the screen, and Close Friends is a wall
+
+The owner's screenshot: WhatsApp's status compose — full-bleed preview, a
+caption field, "Your story" / "Close Friends", one send. Ours was a centred
+card that promised three things the viewer never did: text drawn ON the
+photo (the viewer renders `content` as a caption BELOW it), font buttons
+that were never sent to any server, and no audience at all — every status
+went to every follower.
+
+The composer is now the full screen: Back (which costs a discard-confirm
+when there is work on the screen), the preview the way every viewer will see
+it (contained, never cropped, over the status colour that fills the
+letterbox), a caption field that maps to the field the viewer renders, and
+the bottom bar — Your story, Close Friends, one send. The tool rail carries
+only tools that survive the trip: Aa focuses the caption, stickers land in
+it, the palette is the background the viewer paints. Icons with no engine
+behind them (music, effects) are not drawn: a dead button on a compose
+screen is a promise the app cannot keep.
+
+Close Friends is a wall, not a pill:
+
+  * `stories.audience` ('all' for every existing row via the migration) and
+    `close_friends (user_id, friend_id)` — both in `db.ts` beside the other
+    shared tables;
+  * `GET /api/stories` AND the chat-row rings filter: the author, or a
+    listed friend who ALSO follows — the list narrows the feed, never
+    widens it;
+  * POST and PATCH validate the audience: an unknown value is a 400, never
+    a silent widening of who can read the status;
+  * `POST /api/stories/[id]/view` refuses a viewer the feed would hide —
+    otherwise "who viewed" would name strangers who never saw it, and an id
+    probe would become an existence oracle (gone/expired answers ok, no
+    oracle either);
+  * `/api/close-friends` accepts only people the member follows, capped at
+    50 — the picker offers the same source, so a hand-crafted request
+    cannot add names the sheet never showed;
+  * account deletion drops close-friends rows BOTH ways — D1 enforces no
+    foreign keys, so the cascade that would have done it for free has to be
+    written down (`OWNED_ROWS`).
+
+Verification: `tests/status-compose.mjs` 9/9 pins the surface, the payload
+and every server clause — nine mutations caught, one per check.
+`tests/api-e2e.mjs` 13b proves it LIVE against the running server: the mate
+sees both statuses, the stranger never sees the close one, the stranger's
+view is refused (403) while the mate's records and names him, flipping the
+audience flips who sees it, both validations 400, and all three accounts
+delete themselves afterwards. `tests/conversation-rows.mjs` 10/10 with the
+ring query re-pinned at eight args / eight marks and a runtime
+`close_friends` match — a green dot over a hidden status is a ring that
+lies. Eyes-on against the running server: 17/17 — tray → full screen →
+chrome → picker (Done dead at zero names) → type → publish → live in the
+feed with `audience: all`. Battery 81/7 (88 suites); the five server-down
+suites verified with it down.

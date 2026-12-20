@@ -133,8 +133,17 @@ await check("the batched queries carry exactly the ids they promise, in order", 
   assert.deepEqual(peersCall.args, ["c0", "c1", "c2", "c3", ME], "the ids in list order, me last as the exclusion");
   assert.match(peersCall.sql, /WHERE cm\.conversation_id IN \(\?,\?,\?,\?\) AND cm\.user_id != \?$/, "one IN list, one exclusion — not a loop");
   assert.match(ringsCall.sql, /GROUP BY s\.author_id/, "rings are grouped, so nine faces cost one round trip, not nine");
-  assert.equal(ringsCall.args.length, 6, "four peer ids, the clock, and me: anything else means the IN list and its args disagree");
-  assert.equal((ringsCall.sql.match(/\?/g) || []).length, 6, "and one placeholder per arg — a batched query whose marks disagree with its args binds the clock into a peer slot");
+  assert.equal(
+    ringsCall.args.length,
+    8,
+    "four peer ids, the clock, and me three times (view exclusion, audience author, close-friends member): anything else means the IN list and its args disagree"
+  );
+  assert.match(
+    ringsCall.sql,
+    /close_friends/,
+    "the rings must count only the statuses this reader is allowed to see — an 'all'-only ring over a hidden close status is a green dot that lies"
+  );
+  assert.equal((ringsCall.sql.match(/\?/g) || []).length, 8, "and one placeholder per arg — a batched query whose marks disagree with its args binds the clock into a peer slot");
 });
 
 // -------------------------------------------------------------- the contract
