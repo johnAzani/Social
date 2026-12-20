@@ -102,6 +102,7 @@ import {
 } from "@/lib/pick-speech";
 import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
+import { useFailureAutoRetry } from "@/lib/failureRetry";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
@@ -1896,6 +1897,16 @@ function ElskuAppInner() {
       setStoriesLoading(false);
     }
   }, []);
+
+  // A transient server episode must not wait for a thumb (§38): the two
+  // banners in the owner's screenshot — "Elsku didn't send this back" over a
+  // dead rail, "Showing the last copy that loaded" over a cached feed — were
+  // both still waiting to be tapped long after the server had recovered. The
+  // stamped clusters last seconds; a human tap minutes later is not recovery,
+  // it is archaeology. The loaders clear their own failures on success, which
+  // is the only honest way for a notice to disappear.
+  useFailureAutoRetry(feedFailure, loadFeed);
+  useFailureAutoRetry(storiesFailure, loadStories);
 
   // Stories: my own status lives in the "My Status" circle, everyone else is grouped per author
   const myStories = React.useMemo(

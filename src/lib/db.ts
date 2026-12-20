@@ -1,3 +1,4 @@
+import { ringPush } from "@/lib/serverRing";
 import crypto from "node:crypto";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { migrateGoogleAvatars } from "./avatar";
@@ -95,6 +96,37 @@ export async function getCloudflareBindings(): Promise<{ DB?: D1Database; MEDIA_
 
 let initializedD1 = false;
 let localDbClient: DbClient | null = null;
+/**
+ * Single-flight slots for schema init (§38). The stamped 500-clusters — every
+ * route refusing in one six-second burst, minutes after a deploy or a wake,
+ * the server mute because logError writes through this same file — are the
+ * shape of a wake burst: a dozen routes call getDb() at once, each sees
+ * `initializedD1` still false (it flips only AFTER a dozens-of-hops init
+ * chain), and each starts its OWN stream of DDL against the same database.
+ * N concurrent ALTER streams is lock contention wearing a route handler.
+ * One flight, N-1 waiters, one stream.
+ */
+let d1InitFlight: Promise<void> | null = null;
+let localFlight: Promise<DbClient> | null = null;
+let initRuns = 0;
+let flightsCollapsed = 0;
+let lastInitMs = 0;
+
+/** How many init streams actually ran, and how many concurrent callers rode
+ *  someone else's. The door carries it, so a burst that ever doubles again
+ *  names itself in the diary (§38). */
+export function dbInitStats(): { initRuns: number; flightsCollapsed: number; lastInitMs: number } {
+  return { initRuns, flightsCollapsed, lastInitMs };
+}
+
+/** Test seam: forgets clients and flights so a suite can re-run the first
+ *  call. Production never calls this; the name says so. */
+export function resetDbClientForTest(): void {
+  localDbClient = null;
+  initializedD1 = false;
+  d1InitFlight = null;
+  localFlight = null;
+}
 
 function wrapD1(d1: D1Database): DbClient {
   return {
@@ -128,7 +160,13 @@ function wrapD1(d1: D1Database): DbClient {
 
 async function getLocalSqliteClient(): Promise<DbClient> {
   if (localDbClient) return localDbClient;
-
+  if (localFlight) {
+    flightsCollapsed += 1;
+    return localFlight;
+  }
+  const started = Date.now();
+  localFlight = (async () => {
+    try {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const { DatabaseSync } = await import("node:sqlite");
@@ -176,10 +214,22 @@ async function getLocalSqliteClient(): Promise<DbClient> {
     },
   };
 
-  await initSchema(client);
-  await seedIfEmpty(client);
-  localDbClient = client;
-  return client;
+      await initSchema(client);
+      await seedIfEmpty(client);
+      initRuns += 1;
+      lastInitMs = Date.now() - started;
+      localDbClient = client;
+      return client;
+    } catch (err) {
+      // ANY failure inside the flight — the schema chain OR opening the file
+      // itself — must clear the slot: a cached rejection would poison every
+      // later caller, which is the very incident this flight exists to end.
+      ringPush("db-init-failed", String((err as Error)?.message || err));
+      localFlight = null;
+      throw err;
+    }
+  })();
+  return localFlight;
 }
 
 export async function getDb(): Promise<DbClient> {
@@ -187,9 +237,28 @@ export async function getDb(): Promise<DbClient> {
   if (DB) {
     const client = wrapD1(DB);
     if (!initializedD1) {
-      await initSchema(client);
-      await seedIfEmpty(client);
-      initializedD1 = true;
+      if (d1InitFlight) {
+        flightsCollapsed += 1;
+      } else {
+        const started = Date.now();
+        d1InitFlight = (async () => {
+          try {
+            await initSchema(client);
+            await seedIfEmpty(client);
+          } catch (err) {
+            // A failed flight must not poison the slot: the next caller gets
+            // a fresh attempt, not a cached refusal. The ring keeps the
+            // sentence the database log would have lost (§38).
+            ringPush("db-init-failed", String((err as Error)?.message || err));
+            d1InitFlight = null;
+            throw err;
+          }
+          initRuns += 1;
+          lastInitMs = Date.now() - started;
+          initializedD1 = true;
+        })();
+      }
+      await d1InitFlight;
     }
     return client;
   }

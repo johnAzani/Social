@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { getCurrentUser } from "@/lib/auth";
-import { getDb, newId } from "@/lib/db";
+import { dbInitStats, getDb, newId } from "@/lib/db";
+import { ringSnapshot } from "@/lib/serverRing";
 import { rateLimit } from "@/lib/rate-limit";
 
 /**
@@ -67,11 +68,27 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  // The ring and the init stats ride EVERY answer, including a degraded one:
+  // this door used to call getDb() before saying anything, so during the very
+  // episodes it exists to describe it 500'd like everything else and the
+  // courier lifted silence (§38).
   const since = Date.now() - READ_WINDOW_HOURS * 3_600_000;
-  const db = await getDb();
-  const rows = await db.all<{ id: string; payload: string; created_at: number }>(
-    "SELECT id, payload, created_at FROM device_reports WHERE created_at > ? ORDER BY created_at DESC LIMIT 20",
-    since
-  );
-  return NextResponse.json({ reports: rows || [] });
+  let rows: { id: string; payload: string; created_at: number }[] = [];
+  let dbNote = "";
+  try {
+    const db = await getDb();
+    rows =
+      (await db.all<{ id: string; payload: string; created_at: number }>(
+        "SELECT id, payload, created_at FROM device_reports WHERE created_at > ? ORDER BY created_at DESC LIMIT 20",
+        since
+      )) || [];
+  } catch (err) {
+    dbNote = `db unreachable: ${String((err as Error)?.message || err).slice(0, 200)}`;
+  }
+  return NextResponse.json({
+    reports: rows,
+    serverRing: ringSnapshot().slice(-40),
+    dbInit: dbInitStats(),
+    ...(dbNote ? { dbNote } : {}),
+  });
 }

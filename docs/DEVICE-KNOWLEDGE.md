@@ -2118,3 +2118,88 @@ server's ledger and watches the thread query refuse to return it. Four
 mutations caught: the stale header back (4 failures), the poll removed (4),
 the clause out of the thread query (1), the cascade out of account deletion
 (1).
+
+## 38. The banner waited for a thumb: one flight per init, and a witness that outlives the victim
+
+The screenshot that opened this round carried two honest notices on the home
+page — an amber "Elsku didn't send this back. Your connection is fine — try
+again in a moment." over the dead stories rail, and a grey "Showing the last
+copy that loaded" over the cached feed — each with a Retry button, each
+waiting for a thumb. The copy was right. The waiting was the defect: the
+pulse diary had already stamped the episode twice, on two consecutive
+deploys. Eight 500s inside 12.7 seconds on `b95d1aa`; eight inside 6.3
+seconds on `ad4b29d`. Every route family at once — wallet, feed, ads,
+onboarding, conversations — no shape but "all of them, for a few seconds,
+right after a wake". And under both windows the same sentence: *the server
+logged nothing*, because `logError`'s first await was `getDb()` — the witness
+died with the victim. The previous round called it infrastructure and noted
+it without chasing. It came back on the very next deploy, which is the
+standing test between "episode" and "pattern".
+
+**The race was a code shape after all.** `getDb()` guarded schema init with
+a boolean that flips only *after* a dozens-of-hops chain (`initSchema` +
+`seedIfEmpty`) finishes. A wake burst — the home page alone fires feed,
+stories, conversations, ads, wallet and onboarding in parallel — arrives
+while the flag is still false, and *every* caller starts its own stream of
+DDL against the same D1 database. N concurrent `ALTER TABLE` streams is lock
+contention wearing a route handler, for exactly as long as the init takes:
+the 6–13 second all-route 500 window is the init's own duration. The local
+branch had the identical shape (`localDbClient` assigned post-init).
+
+**One flight, N−1 riders.** Both branches now keep a single in-flight init
+promise; concurrent callers collapse onto it and receive the same client.
+A failed flight clears its own slot — the next caller gets a fresh attempt,
+never a cached rejection — so the server self-heals with no human tap, and
+the failure is pushed to the ring before it propagates. The reruns are safe
+by construction: `runMigrations` already tolerated duplicate columns and
+deferred missing tables, and the USD one-off is gated by `elsku_migrations`.
+The flight counters (`initRuns`, `flightsCollapsed`, `lastInitMs`) ride out
+through the diagnostics door, so a burst that ever doubles again names
+itself in the diary instead of inferring itself from 500s.
+
+**A witness that outlives the victim.** `src/lib/serverRing.ts` is a bounded
+in-isolate ring — two hundred entries, push never touches the database and
+never throws. `logError` rings *first* and writes to the database second;
+when the database write fails, that failure is itself a ring entry
+(`error-log-db-unreachable`), so the mute episode can never be mute all the
+way down. The courier's keyed door used to call `getDb()` before it could
+say anything — during the very windows it exists to describe it 500'd like
+everything else and the courier lifted silence. It now answers 200 no matter
+what: reports when the ledger is reachable, and *always* the last forty ring
+entries, the init stats, and an honest `dbNote` saying why the ledger part is
+empty (§28.5: an empty section must say why it is empty). The courier counts
+the ring beside the reports, lifts ring-only windows, and dedups entries by
+their millisecond stamps.
+
+**The ladder behind the banner.** A `server`-class failure — the stamped
+transient episode — now retries itself: 4s, 8s, 16s, doubling with a second
+of jitter so a fleet never knocks in unison, capped at five minutes. A
+success clears the notice through the surface's own loader (the only honest
+way for a banner to disappear) and resets the ladder. A hidden tab sleeps
+and wakes into an *immediate* retry — the human is back, the episode has had
+its whole dark window to end, and making them wait another rung is the
+archaeology this round exists to prevent. An offline phone does not poll:
+it waits for its own network event, because polling a radio that is off is
+a battery, not a retry. The shell rides the ladder on exactly the two
+surfaces in the screenshot — `feedFailure`/`loadFeed` and
+`storiesFailure`/`loadStories` — and the Retry buttons stay: self-heal
+shortens the wait, it does not confiscate the choice.
+
+Tests: `tests/db-init.mjs` — a six-deep burst on the real modules runs one
+init flight (five collapse, same client); a broken local path rejects every
+rider, rings, and self-heals with no reset; a locked-D1 burst starts exactly
+*one* schema stream and a poisoned slot is caught by the fresh-flight retry;
+`logError` rings before it touches the database; and a live call into the
+real door handler — with the database down — answers 200 carrying the ring,
+the stats and the `dbNote` (the door's secret key is stood in for by a
+scoped test double; the key check itself is pinned and proven in production
+by every courier lift). `tests/failure-retry.mjs` — the ladder fires and
+climbs with no thumb; success clears and resets it; offline never polls, a
+hidden tab sleeps, waking retries immediately; only `server`/`unknown` are
+retryable and a real 500 from a live socket classifies as `server`; the
+backoff math is exponential, jittered and capped; the shell's two hook lines
+pinned. Nine mutations caught across the two suites (naive `getDb`, poisoned
+local slot, de-ringed `logError`, door-speaks-last; non-retryable server,
+flat ladder, dropped stories hook, sleeping wake, un-reset success), and the
+courier formatter proven three ways offline: fresh lift, deduped lift, and a
+ring-only lift with every report already carried.

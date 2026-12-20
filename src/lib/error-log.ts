@@ -16,6 +16,8 @@
  * Nothing here captures request bodies, passwords or tokens — messages and a
  * short stack head only.
  */
+import { ringPush } from "./serverRing";
+
 export type ErrorSource = "request" | "server" | "client";
 
 /**
@@ -47,6 +49,14 @@ export async function logError(params: {
   path?: string;
   userId?: string;
 }): Promise<void> {
+  // The ring FIRST, the database second: when the database is the thing that
+  // is failing, an error log that lives in the database dies with the victim
+  // — every stamped 500-cluster arrived with "the server logged nothing",
+  // because this function's first await was the failure itself (§38).
+  ringPush(
+    `error:${String(params.source || "server")}`,
+    `${String(params.method || "").toUpperCase()} ${String(params.path || "")} ${String(params.message || "").slice(0, 200)}`
+  );
   try {
     // Imported lazily: the database layer pulls in node:crypto, and the
     // instrumentation hook is also compiled for the edge runtime where that
@@ -100,7 +110,9 @@ export async function logError(params: {
       now,
       now
     );
-  } catch {
-    // Logging must never break the thing it is logging.
+  } catch (err) {
+    // Logging must never break the thing it is logging — but the failure to
+    // log is itself worth a line in the ring, or the mute episode stays mute.
+    ringPush("error-log-db-unreachable", String((err as Error)?.message || err).slice(0, 200));
   }
 }
