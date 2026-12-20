@@ -416,6 +416,15 @@ jobs:
       - name: failure auto-retry
         run: npm run test:failure-retry
 
+      # Every pulse digest on every build carried `GET /api/feed AbortError`
+      # at ~200-270ms: loadFeed aborted its OWN in-flight load on every call,
+      # so a poll tick or retry landing mid-flight killed a request a fifth
+      # of a second in. Same-key triggers now join the in-flight load; only a
+      # key change cancels (a tab the reader left is radio spent on posts
+      # they will not see).
+      - name: feed flight join
+        run: npm run test:feed-flight
+
       # Drafts belong to the chat they were written in. The composer used to
       # carry one piece of text across every conversation — a half-written
       # message to one person sitting in another person's input box. Real DOM:

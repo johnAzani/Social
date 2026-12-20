@@ -5243,3 +5243,30 @@ real tap path deletes a mid-chain comment with its subtree and the count
 follows; pins; live probe inserts root→reply→reply-to-reply and reads the
 thread endpoint whole); r234 suite still 6/6; four mutations caught
 (3/3/2/3). Battery **78/7** (85 suites, server up — the known seven only), the depth live probe run against the running server; five self-hosting suites verified server-down; pr-checks 76 test steps.
+
+### r237 — the eyes confirmed the thread; the diary's one constant line was our own hand
+
+The owner's screenshot confirmed r236 on the phone: "Comments (5)" over five
+rows, both reply-to-a-reply voices drawn at the capped indent. This round
+re-verified it with the repository's own eyes — the exact thread seeded into
+a running server's ledger, read back through the real endpoint, rendered by
+the real sheet in a real DOM: header five, rows five,
+root/root/reply/deep/deep.
+
+Then the probes. Every pulse digest on every build carried the same line:
+`GET /api/feed AbortError` at ~200-270ms. Not the network — `loadFeed`
+aborted its OWN in-flight load on every call, so a poll tick or retry
+landing mid-flight killed a request a fifth of a second in: radio spent for
+nothing and a lie in the diary. `src/lib/feedFlight.ts`: same-key triggers
+JOIN the in-flight flight; a different key cancels it (a tab the reader left
+is radio spent on posts they will not see); settle or failure clears the
+slot. The messages loader's switch-or-force discipline was the correct
+shape all along and is pinned as such. The CPH2217 mid-stream media family
+is triple-handled and has sent nothing since the builds that contain the
+handling: silence where a defect used to speak is a finding — noted, not
+chased.
+
+Verification: `tests/feed-flight.mjs` 5/5 (join = one start zero aborts;
+cross-key cancels exactly the stale request; settle-clear; failure-clear
+with every joiner feeling it; pins); four mutations caught (1/4/4/3);
+eyes-on render against the live server. Battery **79/7** (86 suites, server up — the known seven only), eyes-on render re-verified against the fresh build; five self-hosting suites verified server-down; pr-checks 77 test steps.

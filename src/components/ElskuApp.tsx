@@ -103,6 +103,7 @@ import {
 import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { useFailureAutoRetry } from "@/lib/failureRetry";
+import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
@@ -552,7 +553,10 @@ function ElskuAppInner() {
   const feedCursorRef = useRef<string | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const feedReqIdRef = useRef(0);
-  const feedAbortRef = useRef<AbortController | null>(null);
+  // One in-flight feed load per key; a re-trigger joins it, a key change
+  // cancels it (§40). Aborting our own in-flight same-key load is what wrote
+  // `GET /api/feed AbortError` into every pulse digest on every build.
+  const feedFlightRef = useRef<FlightSlot>({ current: null });
   /** The feed key the current `feedFailure` belongs to, if any. */
   const feedFailedKeyRef = useRef<string | null>(null);
   // Mirror of `me` so callbacks read the latest user without re-creating themselves.
@@ -1650,11 +1654,12 @@ function ElskuAppInner() {
     meRef.current = me;
   }, [me]);
 
-  const loadFeed = useCallback(async () => {
+  const loadFeed = useCallback(() => {
+    const flightKey = `feed/${view}/${feedTab}/${trendRange}/${trendCountry}/${activeHashtag || "all"}`;
+    return runFlight(feedFlightRef.current, flightKey, (registerCancel) => (async () => {
     const reqId = ++feedReqIdRef.current;
-    feedAbortRef.current?.abort();
     const controller = new AbortController();
-    feedAbortRef.current = controller;
+    registerCancel(() => controller.abort());
 
     const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
     // Instant tab switch: render this tab's cached posts immediately (even an empty
@@ -1765,6 +1770,7 @@ function ElskuAppInner() {
         setFeedRefreshing(false);
       }
     }
+    })());
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
 
   /**
