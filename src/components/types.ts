@@ -206,6 +206,8 @@ export interface Story {
   media_height?: number;
   /** A ~1 KB blurred thumbnail, so the viewer previews the status on open. */
   media_lqip?: string;
+  /** 'all' for every follower, 'close' for the author's close-friends list only. */
+  audience?: string;
   view_count: number;
   expires_at: number;
   created_at: number;

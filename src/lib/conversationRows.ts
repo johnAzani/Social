@@ -116,9 +116,13 @@ export async function enrichConversationRows(
       `SELECT s.author_id as author_id, COUNT(*) as n FROM stories s
        WHERE s.author_id IN (${placeholders(peerIds.length)}) AND s.expires_at > ?
          AND NOT EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?)
+         AND (s.audience = 'all' OR s.author_id = ? OR EXISTS (
+               SELECT 1 FROM close_friends cf WHERE cf.user_id = s.author_id AND cf.friend_id = ?))
        GROUP BY s.author_id`,
       ...peerIds,
       now,
+      meId,
+      meId,
       meId
     );
     for (const r of rows) rings.set(r.author_id, Number(r.n || 0));

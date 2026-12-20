@@ -33,6 +33,11 @@ const OWNED_ROWS: Array<{ table: string; column: string }> = [
   { table: "comment_likes", column: "user_id" },
   { table: "poll_votes", column: "user_id" },
   { table: "story_views", column: "viewer_id" },
+  // Close-friends lists run both ways: their own list dies with them, and they
+  // drop off every list that named them (D1 enforces no foreign keys, so the
+  // cascade that would have done this for free has to be written down).
+  { table: "close_friends", column: "user_id" },
+  { table: "close_friends", column: "friend_id" },
   { table: "notifications", column: "user_id" },
   { table: "reports", column: "reporter_id" },
   { table: "community_members", column: "user_id" },

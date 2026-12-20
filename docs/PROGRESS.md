@@ -5316,3 +5316,46 @@ backnav:legacy, fcm, payment, withdraw, settle, money, all); the five
 server-down suites (money, fcm, withdraw, settle, payment) verified with it
 down; tsc and build clean; pr-checks 78 test steps (the workflow enumerates
 suites by hand — the new suite got its own step).
+
+### r239 — the status upload screen the screenshot asked for, and a Close Friends that is a wall
+
+Eyes first (#357, window on `2da7327`): five 500s (`pulse`, `feed` ×2,
+`ads/serve` ×2) and a 40s feed stall in one cluster with "the server logged
+nothing" — the r234-era cold-isolate/D1-wake signature, minutes after that
+deploy; r238 shipped no server routes. Noted, not chased: the next digest
+in a quiet window decides whether it is infra again or a defect. #341's
+newest is another healthy canvas control (78 frames, painted, playProbe
+accepted) — positive evidence, nothing to chase.
+
+The ask was a screenshot: WhatsApp's status compose — full-bleed preview,
+"Add a caption...", Your story / Close Friends, one send. Ours was a
+centred card that lied in three ways: text drawn ON the photo while the
+viewer renders `content` as a caption BELOW it, font buttons that never
+reached any server, and no audience at all — every status to every
+follower. The composer is now that full screen (Back costs a
+discard-confirm; preview contained over the status colour; caption field
+mapped to the viewer's field; pills + send at the bottom), and the tool
+rail carries only tools that survive the trip — Aa focuses the caption,
+stickers land in it, the palette is the background the viewer paints. No
+music/effects icons: a dead button is a promise the app cannot keep.
+
+Close Friends is built as a wall end to end: `stories.audience` +
+`close_friends` in db.ts; the feed AND the chat-row rings filter (author,
+or listed friend who also follows); POST/PATCH validate the audience (400,
+never a silent widening); the view recorder refuses viewers the feed hides
+(403, no existence oracle); `/api/close-friends` accepts only people you
+follow, capped at 50; account deletion drops rows both ways (D1 enforces
+no FKs — the cascade is written down).
+
+Verification: `tests/status-compose.mjs` 9/9, nine mutations caught (one
+per check); api-e2e 13b runs the whole story LIVE (mate sees both,
+stranger never sees the close one, stranger's view 403s, mate's records and
+names him, flip flips who sees it, both validations 400, three accounts
+cleaned up); conversation-rows re-pinned 10/10 at 8 args/8 marks with a
+runtime close_friends match (mutation: clause removed → FAIL); eyes-on
+against the running server **17/17** — tray → full screen → chrome →
+picker (Done dead at zero names) → type → publish → live in the feed.
+Battery **81/7** (88 suites, server up — the known seven only);
+conversation-rows fixed mid-battery (its arg-count pin hadn't seen the two
+new audience params); the five server-down suites verified with it down;
+tsc and build clean.
