@@ -392,6 +392,13 @@ jobs:
       - name: comment thread headcount
         run: npm run test:comment-thread
 
+      # "Comments (5)" over three rows, again — one reply deeper than r234
+      # looked: a reply-to-a-reply was counted (parent in payload) but no row
+      # ever drew it. One depth-first walk now builds rows AND count; indent
+      # capped at two; deletion takes the server's subtree.
+      - name: comment thread depth
+        run: npm run test:comment-depth
+
       # Two deploys in a row stamped the same incident: EVERY route 500ing in
       # one burst, "the server logged nothing". A wake burst found the schema
       # flag false N times and ran N concurrent DDL streams; logError's first

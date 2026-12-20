@@ -132,19 +132,48 @@ export default function CommentsSheet({
     };
   }, []);
 
-  const roots = useMemo(() => comments.filter((c) => !c.parent_id), [comments]);
-  // The headcount is the thread THIS SHEET can draw: roots plus replies whose
-  // parent is in the payload. A count borrowed from the post object is a
-  // count borrowed from the feed cache — minutes old and happy to outrank the
-  // rows on screen (§37). Orphans should never arrive (the query excludes
-  // them); if one ever does, it is not counted and not drawn, together.
-  const renderedCount = useMemo(() => {
-    const ids = new Set(comments.map((c) => c.id));
-    return comments.filter((c) => !c.parent_id || ids.has(c.parent_id)).length;
+  /**
+   * ONE walk builds BOTH the rows and the headcount (§39). r234 made the
+   * count "the thread this sheet can draw" — and then drew one level: a
+   * reply to a reply was counted (its parent is in the payload) but no row
+   * ever rendered it, so the owner's screenshot read "Comments (5)" over
+   * three rows. Two truths can disagree; one walk cannot. Depth-first from
+   * each root in payload order, children in payload order, a seen-set as
+   * cycle guard: whatever the walk visits is drawn, and the count is what
+   * the walk visited. A comment the walk cannot reach (an orphan, which the
+   * server clause already excludes) is neither drawn nor counted — together,
+   * as before.
+   */
+  const thread = useMemo(() => {
+    const kids = new Map<string, Comment[]>();
+    for (const c of comments) {
+      if (!c.parent_id) continue;
+      const list = kids.get(c.parent_id);
+      if (list) list.push(c);
+      else kids.set(c.parent_id, [c]);
+    }
+    const seen = new Set<string>();
+    const groups: { root: Comment; descendants: { c: Comment; depth: number }[] }[] = [];
+    const walk = (id: string, depth: number, into: { c: Comment; depth: number }[]) => {
+      for (const k of kids.get(id) || []) {
+        if (seen.has(k.id)) continue;
+        seen.add(k.id);
+        into.push({ c: k, depth });
+        walk(k.id, depth + 1, into);
+      }
+    };
+    for (const c of comments) {
+      if (c.parent_id || seen.has(c.id)) continue;
+      seen.add(c.id);
+      const descendants: { c: Comment; depth: number }[] = [];
+      walk(c.id, 1, descendants);
+      groups.push({ root: c, descendants });
+    }
+    return groups;
   }, [comments]);
-  const repliesOf = useCallback(
-    (id: string) => comments.filter((c) => c.parent_id === id),
-    [comments]
+  const renderedCount = useMemo(
+    () => thread.reduce((n, g) => n + 1 + g.descendants.length, 0),
+    [thread]
   );
 
   const send = async () => {
@@ -235,7 +264,23 @@ export default function CommentsSheet({
 
   const remove = async (id: string) => {
     const snapshot = comments;
-    setComments((prev) => prev.filter((c) => c.id !== id && c.parent_id !== id));
+    // The server cascade takes the whole subtree (replies of replies of …);
+    // the optimistic cut must take the same subtree or the sheet shows
+    // grandchildren whose parent the server just buried (§39).
+    setComments((prev) => {
+      const doomed = new Set([id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const c of prev) {
+          if (c.parent_id && doomed.has(c.parent_id) && !doomed.has(c.id)) {
+            doomed.add(c.id);
+            grew = true;
+          }
+        }
+      }
+      return prev.filter((c) => !doomed.has(c.id));
+    });
     setConfirmDeleteId(null);
     setOpenMenuId(null);
     try {
@@ -255,11 +300,16 @@ export default function CommentsSheet({
 
   const canManage = (c: Comment) => Boolean(me && (me.id === c.author_id || me.id === post.author_id || me.role === "admin"));
 
-  const renderComment = (c: Comment, nested = false) => {
+  const renderComment = (c: Comment, depth = 0) => {
+    // One indent for a reply, a second for a reply-to-a-reply, capped there:
+    // a phone is 360px wide and a thread five deep must still leave room for
+    // the sentence (§39).
+    const nested = depth > 0;
+    const indent = depth === 0 ? "" : depth === 1 ? "pl-9" : "pl-14";
     const isMine = Boolean(me && me.id === c.author_id);
     const editing = editingId === c.id;
     return (
-      <div key={c.id} className={`flex gap-2.5 py-2.5 ${nested ? "pl-9" : ""}`}>
+      <div key={c.id} className={`flex gap-2.5 py-2.5 ${indent}`}>
         <Avatar name={c.author_name} url={c.author_avatar} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
@@ -411,7 +461,7 @@ export default function CommentsSheet({
                 Try again
               </button>
             </div>
-          ) : roots.length === 0 ? (
+          ) : thread.length === 0 ? (
             <div className={`py-12 text-center text-xs ${subtle}`}>
               No comments yet.
               <br />
@@ -419,10 +469,10 @@ export default function CommentsSheet({
             </div>
           ) : (
             <div className="divide-y divide-white/5">
-              {roots.map((c) => (
-                <div key={c.id}>
-                  {renderComment(c)}
-                  {repliesOf(c.id).map((r) => renderComment(r, true))}
+              {thread.map((g) => (
+                <div key={g.root.id}>
+                  {renderComment(g.root, 0)}
+                  {g.descendants.map((r) => renderComment(r.c, r.depth))}
                 </div>
               ))}
             </div>
