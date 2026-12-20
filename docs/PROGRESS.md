@@ -5314,4 +5314,5 @@ the triple-handled media family, nothing to chase.
 Battery **80/7** (87 suites, server up — the known seven only:
 backnav:legacy, fcm, payment, withdraw, settle, money, all); the five
 server-down suites (money, fcm, withdraw, settle, payment) verified with it
-down; tsc and build clean.
+down; tsc and build clean; pr-checks 78 test steps (the workflow enumerates
+suites by hand — the new suite got its own step).
