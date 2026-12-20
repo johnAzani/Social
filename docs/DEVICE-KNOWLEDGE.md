@@ -2305,3 +2305,61 @@ settle-clear, the routed `loadFeed`, the absent `feedAbortRef` and the
 messages loader's switch-or-force discipline in place. Four mutations
 caught (join removed 1, cancel removed 4, settle-clear removed 4, bare
 self-abort restored 3).
+
+---
+
+## 41. The tabs counted a source nothing filled: Posts (0) over People (7)
+
+A phone opened Search and the screenshot made the diagnosis before any code
+was read: "PEOPLE YOU MAY KNOW" with real rows and "TOPICS NEAR YOUR LIKES"
+with a real chip sat directly above tabs reading **Posts (0) / People (0) /
+Topics (0)** and a Trending Topics pane apologising "No topics yet" — while
+the suggestions above them had no trouble at all.
+
+Two sources on one screen, disagreeing. The suggestions fill from their own
+effect (`view === "discover" && me && !discoverLoaded`), so they worked. The
+tabs, the "People on Elsku" and "Latest Posts" panes and the Trending Topics
+chips all read `searchRes` — and `searchRes` had exactly one intended loader:
+a `void loadSearch("")` in the mount effect. `loadSearch` opens with
+`if (!me) return;` (correct: the route 401s anonymous queries), and at mount
+`me` is always null. The call was a permanent no-op wearing the costume of a
+loader, and nothing ever re-fired it. The door was never the problem — a live
+probe of `GET /api/search?q=` answered 200 with people, posts and nine
+trending tags the whole time. The client simply never asked.
+
+The fix is the pattern the suggestions pane already had: an effect beside
+`loadSearch` that fires once per entry into Search with a member signed in,
+re-armed on leave so counts don't go stale between visits, with a ref keeping
+`me`/query identity churn from re-firing mid-session. The dead mount call is
+deleted and the spot says why, so the next reader cannot "restore" it and
+believe the page loads. The `if (!me) return;` gate stays for the debounce
+path — a signed-out tab must never fire search queries.
+
+Verified with the repository's own eyes against a running seeded server: the
+script mounts the real app, signs a member in, accepts the Terms gate, taps
+the Search tab and reads the screen. Pre-fix it FAILED seven checks
+reproducing the phone exactly (tabs `["All","Posts (0)","People (0)",
+"Topics (0)"]`, zero `/api/search` calls, the apology over nine tags);
+post-fix it passes with Posts (4), People (5), Topics (9) and the chips
+drawn. `tests/search-load.mjs` 5/5 pins both halves — the effect that fills
+`searchRes`, and the labels and panes that read it — plus the route's
+empty-query branch; five mutations caught (fire neutered, a count pointed at
+`discoverPeople`, the route's users emptied, the mount loader restored, a
+pane gated on suggestions).
+
+The battery then caught a defect of our own from the last round: r237b
+raised the courier's errors ladder from four attempts to six and pinned it
+in `db-init`, but `tests/app-pulse.mjs` still pinned `-lt 4` — r237b ran
+db-init and never ran app-pulse. The pin now names six, and the workflow's
+own stale "four attempts with 45s" comment tail went with it,
+mutation-proved. The lesson is older than the fix: a pin moved in one file
+is a pin orphaned in another; the battery is the instrument that reads every
+file at once.
+
+Probes on the inbox: `POST /api/media/upload 403` on build `38579ff` is a
+designed refusal with an explanatory body (uploads off for the platform, the
+account, or documents-as-products only), and the call site already shows
+that sentence to the member — a status line in the digest, not a defect. The
+newest #341 report is a healthy canvas control (painted, 30 frames, playProbe
+accepted, ranges 206 head/tail/nocache): positive evidence for the
+triple-handled media family, nothing to chase.

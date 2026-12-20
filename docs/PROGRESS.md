@@ -5144,7 +5144,7 @@ outcome; the fix is in upload storage). The r231-decisive stamped window has
 still not arrived — the newest lift is six events on `73af12f` — so "did the
 batching move the slow: lines off the chat list" remains the next lift's answer.
 
-### r233 — the comments sheet: the headcount is the thread, and the thread is live
+### r234 — the comments sheet: the headcount is the thread, and the thread is live
 
 The screenshot titled the sheet "Comments (5)" over three rows. Orphan replies
 — parents removed by account deletion, which never cascaded replies the way
@@ -5270,3 +5270,49 @@ Verification: `tests/feed-flight.mjs` 5/5 (join = one start zero aborts;
 cross-key cancels exactly the stale request; settle-clear; failure-clear
 with every joiner feeling it; pins); four mutations caught (1/4/4/3);
 eyes-on render against the live server. Battery **79/7** (86 suites, server up — the known seven only), eyes-on render re-verified against the fresh build; five self-hosting suites verified server-down; pr-checks 77 test steps.
+
+### r238 — the Search page: Posts (0) over People (7), and the pin the last round orphaned
+
+The screenshot: suggestions rendered, tabs dead. Search opens with an empty
+query and every result surface reads `searchRes`, whose only loader was a
+mount-effect call that always ran before `me` existed — `loadSearch` refuses
+without `me` (the route 401s anonymous queries), so the call was a permanent
+no-op wearing the costume of a loader. The suggestions pane filled through
+its own effect, which is why the phone showed real people over
+`Posts (0) / People (0) / Topics (0)` and "No topics yet" while
+`GET /api/search?q=` answered 200 with people, posts and nine trending tags
+all along. Two sources on one screen; the walk that counts and the rows that
+draw must be the same source.
+
+Fix: the per-entry effect beside `loadSearch` (fires once per entry with a
+member signed in, re-arms on leave, a ref guards `me`/query identity churn);
+the dead mount call deleted with a comment saying why; `if (!me) return;`
+stays for the debounce path. `tests/search-load.mjs` 5/5 pins both halves —
+the effect that fills, the labels and panes that read it, the route's
+empty-query branch — and five mutations caught (fire neutered, a count
+pointed at `discoverPeople`, the route's users emptied, the mount loader
+restored, a pane gated on suggestions). `test:search` still 6/6. Eyes-on
+against the live seeded server: pre-fix FAIL(7) reproducing the phone
+exactly (tabs `["All","Posts (0)","People (0)","Topics (0)"]`, zero
+`/api/search` calls), post-fix PASS — Posts (4), People (5), Topics (9),
+chips drawn, apology gone.
+
+The battery then caught r237b's orphan: the courier errors ladder moved
+4→6 in `diagnostics-inbox.yml` and was pinned in `db-init`, but
+`tests/app-pulse.mjs` still pinned `-lt 4` — r237b never ran it. Re-pinned
+to six with an honest message, the workflow's stale "four attempts with 45s"
+comment tail fixed alongside, mutation-proved (workflow reverted to four →
+1 FAIL). A pin moved in one file is a pin orphaned in another; the battery
+is the instrument that reads every file at once.
+
+#357's `POST /api/media/upload 403` is a designed refusal whose explanatory
+body the call site already toasts to the member — noted, not a defect.
+#341's newest report is a healthy canvas control (painted, 30 frames,
+playProbe accepted, ranges 206 head/tail/nocache) — positive evidence for
+the triple-handled media family, nothing to chase.
+
+Battery **80/7** (87 suites, server up — the known seven only:
+backnav:legacy, fcm, payment, withdraw, settle, money, all); the five
+server-down suites (money, fcm, withdraw, settle, payment) verified with it
+down; tsc and build clean; pr-checks 78 test steps (the workflow enumerates
+suites by hand — the new suite got its own step).

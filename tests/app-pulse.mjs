@@ -400,7 +400,7 @@ await check("the courier lifts a pulse digest into an issue this sandbox can rea
   assert.match(src, /no server note for: /, "and a 500 with no server note names itself, because the failure to answer and the failure to record are the same failure");
   assert.match(src, /if missing and not doc\.get\("refused"\):/, "but that inference is drawn only when the door ANSWERED: a closed read door must not be dressed up as the server's own silence");
   // r227's first lift proved three defects in the instruments themselves.
-  assert.match(src, /while \[ "\$eattempt" -lt 4 \]/, "the errors door is asked four times: it 404s until THIS merge's deploy lands — measured at 128s — while the pulse door answers from the old build");
+  assert.match(src, /while \[ "\$eattempt" -lt 6 \]/, "the errors door is asked six times: it 404s until THIS merge's deploy lands — measured at 128s — while the pulse door answers from the old build (four runs went 000 on r237's lift; six at 60s span the deploy)");
   assert.match(src, /%s after %d attempts/, "and a refusal that survives them says how many tries it took, so a lost race with a deploy is distinguishable from a broken door");
   assert.match(src, /read_body\(\)/, "the marker is read through one function…");
   assert.match(src, /gh_err="exit=\$\?/, "…whose failure is recorded instead of discarded: a transient API hiccup and a genuinely missing marker must not both print marker=none");

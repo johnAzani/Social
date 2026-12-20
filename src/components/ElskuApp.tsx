@@ -2673,6 +2673,27 @@ function ElskuAppInner() {
     }
   }, [me]);
 
+  // Every pane below the Search input — the tab counts, "People on Elsku",
+  // "Latest Posts", the Trending Topics chips — reads searchRes, and the
+  // screen opens with an empty query. Without this effect the only loader was
+  // the mount call above, which always ran before `me` existed and no-op'd
+  // forever: the phone sat at Posts (0) / People (0) / Topics (0) with the
+  // "No topics yet" apology while /api/search was answering with 5 people,
+  // 4 posts and 9 tags. Fire once per entry into Search with a member signed
+  // in; leaving the view re-arms it so counts don't go stale between visits,
+  // and the ref keeps `me`/query identity churn from re-firing mid-session.
+  const searchBootedRef = useRef(false);
+  useEffect(() => {
+    if (view !== "discover") {
+      searchBootedRef.current = false;
+      return;
+    }
+    if (me && !searchBootedRef.current) {
+      searchBootedRef.current = true;
+      void loadSearch(searchQuery);
+    }
+  }, [view, me, loadSearch, searchQuery]);
+
   const loadConversations = useCallback(async (opts?: { force?: boolean }) => {
     // Declining to load is not the same as loading. Without this the flag keeps the
     // value it was initialised with, and a list that is ever rendered for a signed-out
@@ -3812,7 +3833,10 @@ function ElskuAppInner() {
   useEffect(() => {
     void loadMe();
     void loadStories();
-    void loadSearch("");
+    // Search is NOT loaded here: at mount `me` is always null and loadSearch
+    // refuses to fire without it, so a call here was a permanent no-op that
+    // made the code look loaded while the screen sat at Posts (0). The real
+    // loader is the per-entry effect beside loadSearch below.
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       const pStatus = sp.get("payment");
