@@ -5173,3 +5173,50 @@ the deploy, with the server unable to record any of it — an infrastructure
 episode (cold isolate/D1 wake), not a code shape: no route family singled out,
 and the media lines that follow at 16-18s are the same stall's tail. Noted,
 not chased; the next window after a quieter deploy minute will tell.
+
+### r235 — the banner waited for a thumb: one flight per init, a witness that outlives the victim
+
+The screenshot: two honest retry banners on the home page — "Elsku didn't
+send this back" over the dead rail, "Showing the last copy that loaded" over
+the cached feed — both waiting for a thumb long after the server had
+recovered. Behind them, the diary's stamped clusters: eight 500s inside
+12.7s on `b95d1aa`, eight inside 6.3s on `ad4b29d`, every route family at
+once, twice in two deploys — and under both windows "the server logged
+nothing", because `logError`'s first await was `getDb()`. The previous round
+called it infrastructure and noted it; it came back, so it was chased, and
+it was a code shape: the schema-init flag flips only AFTER the whole init
+chain, so a wake burst found it false N times and ran N concurrent DDL
+streams against one D1 — lock contention wearing a route handler, for
+exactly the init's duration.
+
+Three treatments. **Server:** one in-flight init promise per branch, N−1
+callers ride it; a failed flight clears its slot (self-heal, no cached
+rejection) and rings before it propagates; flight counters ride out so a
+burst that doubles again names itself. **Witness:** `src/lib/serverRing.ts`
+— a bounded in-isolate ring the database cannot take down; `logError` rings
+first, writes second, and a failed write is itself a ring entry; the
+courier's keyed door answers 200 even with the database down, always
+carrying the last ring entries, the init stats, and a `dbNote` saying why
+the ledger is empty; the courier counts the ring beside the reports and
+lifts ring-only windows (dedup by millisecond stamp). **Client:**
+`src/lib/failureRetry.ts` — a `server`-class failure retries itself at
+4s→8s→16s… capped at 5min with jitter; success clears the banner through
+the surface's own loader and resets the ladder; a hidden tab sleeps and
+wakes into an immediate retry; an offline phone waits for its network event
+instead of polling a dead radio. Wired to exactly the two surfaces in the
+screenshot (`feedFailure`/`loadFeed`, `storiesFailure`/`loadStories`); the
+Retry buttons stay.
+
+Verification: `tests/db-init.mjs` 7/7 (one flight per burst on the real
+modules; broken local path rejects+rings+self-heals; a locked-D1 burst
+starts exactly ONE schema stream; logError rings before the database; the
+real door handler answers 200 degraded with ring+stats+dbNote while getDb
+is down; courier and source pins) and `tests/failure-retry.mjs` 7/7 (the
+ladder fires and climbs thumb-free; success clears and resets; offline
+never polls, hidden sleeps, wake retries immediately; classifier gates;
+backoff math; shell pins; a live socket's real 500 classifies `server`).
+Nine mutations caught (4 db-init: naive getDb, poisoned local slot,
+de-ringed logError, door-speaks-last; 5 failure-retry: non-retryable
+server, flat ladder, dropped stories hook, sleeping wake, un-reset
+success); courier formatter proven fresh/deduped/ring-only offline.
+Battery **77/7** (84 suites) with the server up — the known seven only (backnav:legacy, fcm, payment, withdraw, settle, money, all); tsc and build clean; pr-checks 75 test steps.

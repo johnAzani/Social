@@ -110,9 +110,14 @@ jobs:
           fi
           stage="count"
           count=$(printf '%s' "$body" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("reports", [])))' || echo 0)
-          note "reports=$count codes=$CODES"
-          echo "reports lifted: $count ($CODES)"
-          if [ "$count" = "0" ]; then exit 0; fi
+          # The door now also carries the server's own ring and init stats
+          # (r235): during an incident device_reports can be empty while the
+          # isolate remembers everything. A lift that only counts reports
+          # would stay mute in exactly the window it exists for.
+          ring=$(printf '%s' "$body" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("serverRing") or []))' || echo 0)
+          note "reports=$count ring=$ring codes=$CODES"
+          echo "reports lifted: $count ($CODES); server ring entries: $ring"
+          if [ "$count" = "0" ] && [ "$ring" = "0" ]; then exit 0; fi
           stage="issue"
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title=="Device diagnostics inbox") | .number' 2>/tmp/ghlist.err | head -1 || true)
           note "issue-list num=${num:-none} err=$(head -c 200 /tmp/ghlist.err 2>/dev/null | tr '\n' ' ')"
@@ -157,6 +162,29 @@ jobs:
                   + "ranges: " + ", ".join(str(x) for x in p.get("ranges", [])) + "\n"
                   + "confession: `" + conf + "`\n"
               )
+          # The server's own memory rides the same comment. Entries carry a
+          # millisecond stamp, so the dedup marker is exact; the marker lives
+          # in an HTML comment so the diary stays readable.
+          dbnote = str(d.get("dbNote") or "")
+          if dbnote:
+              mark = "<!-- dbnote:" + dbnote[:200] + " -->"
+              if mark not in already:
+                  out.append("### the door answered degraded\n" + mark + "\n`" + dbnote[:300] + "`\n")
+          ring = d.get("serverRing") or []
+          fresh = [e for e in ring if ("<!-- ring:" + str(e.get("at")) + ":" + str(e.get("kind")) not in already)]
+          if fresh:
+              lines = []
+              marks = []
+              for e in fresh[-40:]:
+                  ts = datetime.datetime.utcfromtimestamp(int(e.get("at", 0)) / 1000).strftime("%Y-%m-%d %H:%M:%S")
+                  lines.append("- `" + ts + "Z` **" + str(e.get("kind")) + "** " + str(e.get("detail"))[:280])
+                  marks.append("<!-- ring:" + str(e.get("at")) + ":" + str(e.get("kind")) + " -->")
+              init = d.get("dbInit") or {}
+              out.append(
+                  "### server ring — what the isolate remembers (init runs=" + str(init.get("initRuns"))
+                  + " collapsed=" + str(init.get("flightsCollapsed")) + " lastMs=" + str(init.get("lastInitMs")) + ")\n"
+                  + " ".join(marks) + "\n" + "\n".join(lines) + "\n"
+              )
           print("\n".join(out))
           with open("/tmp/skipped.txt", "w") as f:
               f.write(str(len(d.get("reports", [])) - len(out)))
@@ -165,7 +193,10 @@ jobs:
           note "dedup skipped=$skipped of $count"
           # print() of an empty join still writes a newline, so size lies:
           # compare counts and grep for a non-space byte instead.
-          if [ "$skipped" = "$count" ] || ! grep -q '[^[:space:]]' /tmp/inbox.md; then
+          # The skipped-everything clause used to short-circuit here; it must
+          # not, because a lift can now be ring-only: every report already
+          # carried, the server's own memory new. The grep alone is the truth.
+          if ! grep -q '[^[:space:]]' /tmp/inbox.md; then
             note "nothing new since the last lift; the inbox already carries it all"
             exit 0
           fi

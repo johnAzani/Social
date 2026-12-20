@@ -392,6 +392,23 @@ jobs:
       - name: comment thread headcount
         run: npm run test:comment-thread
 
+      # Two deploys in a row stamped the same incident: EVERY route 500ing in
+      # one burst, "the server logged nothing". A wake burst found the schema
+      # flag false N times and ran N concurrent DDL streams; logError's first
+      # await was the same getDb, so the outage was unrecordable and the
+      # courier's door 500'd with everything else. One flight per init, a
+      # failed flight clears its slot, the ring speaks without the database,
+      # and the door answers degraded-but-honest.
+      - name: db init single-flight
+        run: npm run test:db-init
+
+      # The banners in the owner's screenshot were waiting for a thumb long
+      # after the server had recovered. A server-class failure retries itself
+      # on a backoff; success clears it; a hidden tab sleeps; an offline phone
+      # waits for its network event instead of burning its radio.
+      - name: failure auto-retry
+        run: npm run test:failure-retry
+
       # Drafts belong to the chat they were written in. The composer used to
       # carry one piece of text across every conversation — a half-written
       # message to one person sitting in another person's input box. Real DOM:
