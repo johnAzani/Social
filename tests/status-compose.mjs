@@ -47,7 +47,7 @@ const check = (label, fn) => {
 };
 
 check("the composer is the full screen the screenshot asked for", () => {
-  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"/, "compose surface must be full-screen");
+  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden select-none"/, "compose surface must be full-screen and suppress accidental text selection");
   assert.match(appSource, /aria-label="Back"/, "a Back button must exist");
   assert.match(appSource, /Discard this status\?/, "Back with work on screen must cost a word first");
   assert.match(appSource, /placeholder="Add a caption\.\.\."/, "the caption field is the screenshot's bottom input");
@@ -63,7 +63,10 @@ check("the composer uses a clean, safe-area-aware responsive layout with accessi
   assert.match(appSource, /aria-label="Share audience"/, "audience choices are grouped accessibly");
   assert.match(appSource, /aria-checked=\{audience === "all"\}/, "Your story exposes its selected state");
   assert.match(appSource, /aria-checked=\{audience === "close"\}/, "Close Friends exposes its selected state");
-  assert.match(appSource, /role="toolbar"\s+aria-label="Text formatting"/, "the compact formatting toolbar stays labelled");
+  assert.match(appSource, /aria-label="Text tools"/, "a side-rail control reveals text tools on demand");
+  assert.match(appSource, /const \[showTextTools, setShowTextTools\] = useState\(false\)/, "formatting controls start hidden");
+  assert.match(appSource, /onContextMenu=\{\(event\) => event\.preventDefault\(\)\}/, "Android's long-press copy/search menu is suppressed on the composer");
+  assert.match(appSource, /role="toolbar"\s+aria-label="Text formatting"/, "the compact formatting toolbar stays labelled when expanded");
 });
 
 check("status media picker accepts images plus MP4/WebM videos and previews clips inline", () => {

@@ -5644,3 +5644,22 @@ Verification: status-compose **11/11**, story-text-style **9/9**,
 story-text-layout DOM **2/2**, story-media-layout DOM **13/13**,
 story-rotation **7/7**, overlay-composition **5/5**, `tsc --noEmit`, production
 build (**85/85** pages), and `git diff --check`.
+
+### Android status canvas — quiet tools and no long-press copy menu
+
+Text presets and the floating formatting toolbar now start hidden. A persistent
+right-side **Aa** control reveals them only when needed; sticker and background
+controls remain on the same rail. The composer suppresses native context menus and
+text selection on the canvas, avoiding Android's Copy / Select All / Web search
+overlay when a status is long-pressed. Typing and text arrangement remain intact.
+
+Decision: scope selection suppression to the status composer rather than changing
+browser behavior app-wide; keeping the visual canvas non-selectable costs long-press
+copy, but avoids the unwanted system selection UI and leaves text entry available.
+The real-DOM regression failed against the previous UI (**1 failure**: the editable
+canvas still allowed long-press selection), then passed with the updated surface.
+
+Verification: status-compose **11/11**, story-text-style **9/9**,
+story-text-layout DOM **2/2**, story-media-layout DOM **13/13**,
+story-rotation **7/7**, overlay-composition **5/5**, `tsc --noEmit`, production
+build, and `git diff --check`.
