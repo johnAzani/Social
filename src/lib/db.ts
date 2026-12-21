@@ -1335,10 +1335,10 @@ async function initSchema(db: DbClient) {
     // reader may not see must not exist for them anywhere.
     "ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'",
     // Text-only status typography: normalized canvas coordinates and a bounded
-    // size multiplier. Defaults keep existing statuses at a sane centered-top
-    // placement when they are read by the newer viewer.
+    // size multiplier. New and legacy rows without an explicit layout default
+    // to a centered text anchor on the status canvas.
     "ALTER TABLE stories ADD COLUMN text_x REAL NOT NULL DEFAULT 50",
-    "ALTER TABLE stories ADD COLUMN text_y REAL NOT NULL DEFAULT 18",
+    "ALTER TABLE stories ADD COLUMN text_y REAL NOT NULL DEFAULT 50",
     "ALTER TABLE stories ADD COLUMN text_scale REAL NOT NULL DEFAULT 1",
     // Photo statuses can be freely positioned and zoomed on the canvas. Offsets
     // are percentages from center; the scale defaults to the original fit size.

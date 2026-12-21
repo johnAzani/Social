@@ -5419,3 +5419,16 @@ composer flow **4/4**; the text-layout and status-compose suites **9/9** each;
 live `test:api` **14/14**, including photo
 create/edit/GET, caption-only preservation and malformed-value rejection;
 tsc and production build clean. The photo layout suite is a named PR-check.
+
+### r242 — the empty text-status prompt starts in the centre
+
+The latest screenshot shows “Type your status...” near the top of the green
+canvas. The request is to place it in the centre. The text-layout default is
+now 50% / 50%, so a new empty composer starts centered and text entered there
+keeps that anchor through publish and viewer rendering. This changes the
+starting point only; an existing status with a saved custom position remains
+where its author placed it.
+
+Verification: `test:story-text-layout` **9/9**; real composer DOM test **2/2**
+(the empty prompt and typed text both render at 50% / 50%); API E2E **14/14**;
+TypeScript and production build clean.

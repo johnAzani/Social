@@ -564,7 +564,7 @@ async function run() {
   const defaultLayoutStory = defaultLayoutRows.data.stories.find((s) => s.id === storyClose.data.id);
   assert.deepEqual(
     [defaultLayoutStory?.text_x, defaultLayoutStory?.text_y, defaultLayoutStory?.text_scale],
-    [50, 18, 1],
+    [50, 50, 1],
     "a caller that omits text geometry gets the documented default"
   );
   assert.deepEqual(

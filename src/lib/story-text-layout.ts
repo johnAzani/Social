@@ -9,7 +9,7 @@ export interface StoryTextLayout {
 
 export const DEFAULT_STORY_TEXT_LAYOUT: Readonly<StoryTextLayout> = Object.freeze({
   text_x: 50,
-  text_y: 18,
+  text_y: 50,
   text_scale: 1,
 });
 
