@@ -6,9 +6,15 @@ import { insertSystemMessage, actorName } from "@/lib/system-messages";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 import { enrichConversationRows, type ListRow } from "@/lib/conversationRows";
 
+// This is a per-user, live list. Keep both the framework and every HTTP cache
+// out of the response path: a cached pre-send snapshot makes a sent message
+// appear to vanish from the conversation row until its cache entry expires.
+export const dynamic = "force-dynamic";
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
+
 export async function GET() {
   const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE_HEADERS });
 
   // Advance any due group games (reminder → live → ended) — polled by every active client
   try {
@@ -118,7 +124,7 @@ export async function GET() {
   // where a counting fake can prove the round trips are constant in N.
   const enriched = await enrichConversationRows(db, convs, user.id, now);
 
-  return NextResponse.json({ conversations: enriched });
+  return NextResponse.json({ conversations: enriched }, { headers: NO_STORE_HEADERS });
 }
 
 export async function POST(req: Request) {

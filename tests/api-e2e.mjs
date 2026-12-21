@@ -16,7 +16,7 @@ async function api(path, opts = {}, cookie = "") {
   }
   const res = await fetch(`${BASE}${path}`, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
-  return { status: res.status, data, cookie: extractCookie(res) };
+  return { status: res.status, data, cookie: extractCookie(res), headers: res.headers };
 }
 
 /**
@@ -228,7 +228,13 @@ async function run() {
   // 9b. Chat-list receipts: my row heads with my message, sent-but-unread until the
   // recipient's read cursor passes it (GET on the messages advances it), then read.
   const rowOf = (list) => list.data.conversations.find((x) => x.id === cnv.data.id);
-  const before = rowOf(await api("/api/conversations", {}, cookie));
+  const beforeResponse = await api("/api/conversations", {}, cookie);
+  assert.match(
+    beforeResponse.headers.get("cache-control") || "",
+    /(?:^|,)\s*no-store(?:,|$)/i,
+    "the personalized conversation list must never be served from an HTTP cache"
+  );
+  const before = rowOf(beforeResponse);
   assert.equal(before.last_message_mine, 1, "my own message must head my row");
   assert.equal(before.last_message, latestOutgoing.content, "the latest outgoing text must be the row preview");
   assert.equal(Number(before.last_message_at), Number(latestOutgoing.created_at), "the row stamp must use that message's timestamp");

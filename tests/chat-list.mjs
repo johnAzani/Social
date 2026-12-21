@@ -413,6 +413,14 @@ check("a successful send forces a fresh row, and an older poll cannot roll it ba
   );
 });
 
+check("live conversation previews bypass framework and browser HTTP caches", () => {
+  assert.match(ROUTE, /export const dynamic = "force-dynamic"/, "the route must not be statically generated");
+  assert.match(ROUTE, /"Cache-Control": "private, no-store"/, "personalized rows must not be stored by HTTP caches");
+  const listReads = ELSKU.split("\n").filter((line) => line.includes('fetchWithTimeout("/api/conversations"'));
+  assert.equal(listReads.length, 2, "both the list loader and notification poll read the live endpoint");
+  assert.ok(listReads.every((line) => line.includes('cache: "no-store"')), "each browser read must bypass its HTTP cache");
+});
+
 check("read means every other member's cursor has passed the message", () => {
   assert.match(ROUTE, /MIN\(cm2\.last_read_at\)/, "a group message is 'read' before the slowest member read it");
   assert.match(ROWS_LIB, /last_message_mine: mine \? 1 : 0/, "the mine/read pair is not computed for the row");
