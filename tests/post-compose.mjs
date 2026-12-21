@@ -58,7 +58,7 @@ assert.ok(formEnd > composerStart, "Create Post form must close");
 const composer = appSource.slice(composerStart, formEnd);
 
 check("Create Post is a true full-screen surface with its own scroll region and bottom dock", () => {
-  assert.match(composer, /className=\{`fixed inset-0 z-50 flex flex-col overscroll-contain/);
+  assert.match(composer, /className="fixed inset-0 z-50 flex flex-col overscroll-contain bg-white text-zinc-900 dark:/);
   assert.match(composer, /aria-label="Create Post composer"/);
   assert.match(composer, /onClick=\{\(e\) => e\.stopPropagation\(\)\}/, "the full-screen root contains its own clicks");
   assert.match(composer, /data-post-composer-scroll className="[^"]*min-h-0 flex-1 overflow-y-auto/);

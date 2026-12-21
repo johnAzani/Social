@@ -5622,5 +5622,5 @@ stop event recreate its preview.
 Verification: post-compose **6/6**, composer-preview **19/19**, pick-speech
 **16/16**, status-compose **10/10**, stale-shell **5/5**, video-instant **45/45**,
 post-landing **10/10**, offline-media **37/37**, offline-outbox **15/15**,
-overlay-composition **5/5**, mobile surfaces **4/4**, `tsc --noEmit`, production
-build, and `git diff --check`.
+overlay-composition **5/5**, mobile surfaces **4/4**, streamed-shell **10/10**,
+`tsc --noEmit`, production build, and `git diff --check`.

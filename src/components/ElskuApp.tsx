@@ -10111,10 +10111,10 @@ function ElskuAppInner() {
           onClick={(e) => e.stopPropagation()}
           onSubmit={handleCreatePost}
           aria-label="Create Post composer"
-          className={`fixed inset-0 z-50 flex flex-col overscroll-contain ${dark ? "bg-[#111b21] text-zinc-100" : "bg-white text-zinc-900"}`}
+          className="fixed inset-0 z-50 flex flex-col overscroll-contain bg-white text-zinc-900 dark:bg-[#111b21] dark:text-zinc-100"
         >
           <header
-            className={`shrink-0 border-b backdrop-blur ${dark ? "border-[#222e35] bg-[#111b21]/95" : "border-zinc-200 bg-white/95"}`}
+            className="shrink-0 border-b border-zinc-200 bg-white/95 backdrop-blur dark:border-[#222e35] dark:bg-[#111b21]/95"
             style={{ paddingTop: "env(safe-area-inset-top)" }}
           >
             <div className="mx-auto flex w-full max-w-2xl items-center gap-3 px-4 py-2.5">
@@ -10464,7 +10464,7 @@ function ElskuAppInner() {
 
           <footer
             data-post-composer-dock
-            className={`shrink-0 border-t px-4 pt-3 ${dark ? "border-[#222e35] bg-[#111b21]" : "border-zinc-200 bg-white"}`}
+            className="shrink-0 border-t border-zinc-200 bg-white px-4 pt-3 dark:border-[#222e35] dark:bg-[#111b21]"
             style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}
           >
             <div className="mx-auto w-full max-w-2xl space-y-2">
