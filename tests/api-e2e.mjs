@@ -200,9 +200,38 @@ async function run() {
   // 9. Private Messaging
   const cnv = await api("/api/conversations", { method: "POST", body: JSON.stringify({ username: "amara_dev" }) }, cookie);
   assert.ok(cnv.data.id);
+  // Reproduce a long-lived chat: the newest 150 must be loaded, not the oldest
+  // 150. Otherwise a send succeeds and updates the list preview while its bubble
+  // is permanently missing from the open thread.
+  {
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    const insertHistory = db.prepare(
+      "INSERT INTO messages (id, conversation_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)"
+    );
+    const historyStart = Date.UTC(2020, 0, 1);
+    for (let i = 0; i < 160; i++) {
+      insertHistory.run(`msg_history_${suffix}_${i}`, cnv.data.id, me.data.user.id, `Old history ${i + 1}`, historyStart + i);
+    }
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+  }
   const msg = await api(`/api/conversations/${cnv.data.id}/messages`, { method: "POST", body: JSON.stringify({ content: "Hey Amara!" }) }, cookie);
   assert.equal(msg.status, 201);
   let latestOutgoing = msg.data.message;
+  const threadAfterSend = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.equal(threadAfterSend.status, 200);
+  assert.equal(threadAfterSend.data.messages.length, 150, "the thread keeps its bounded latest-message window");
+  assert.equal(threadAfterSend.data.messages.at(-1)?.id, msg.data.message.id, "the sent message must appear as the newest bubble, not only in the chat-list preview");
+  assert.equal(threadAfterSend.data.messages.at(-1)?.content, "Hey Amara!");
+  assert.ok(threadAfterSend.data.messages.some((m) => m.content === "Old history 160"), "the newest portion of the older history is retained");
+  assert.ok(!threadAfterSend.data.messages.some((m) => m.content === "Old history 1"), "the oldest message falls outside the 150-message window");
+  const listAfterSend = await api("/api/conversations", {}, cookie);
+  assert.equal(
+    listAfterSend.data.conversations.find((c) => c.id === cnv.data.id)?.last_message,
+    "Hey Amara!",
+    "the chat-list preview reports the same send that is visible at the end of the open thread"
+  );
 
   // 9a. Long messages: the ceiling is explicit, never a silent slice. The route
   // used to cut bodies at 2,000 characters without a word — the tail of a long

@@ -35,7 +35,11 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
   }
 
-  const messages = await db.all(
+  // Keep the newest window, then present it oldest-to-newest. Applying ASC
+  // before LIMIT used to return the FIRST 150 messages in a long conversation,
+  // so a newly-sent message could update the chat-list preview but never appear
+  // in the open thread. rowid makes equal-millisecond sends deterministic too.
+  const newestFirst = await db.all(
     `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
             COALESCE(u.avatar_url, '') as sender_avatar,
             COALESCE(cm.is_admin, 0) as sender_is_admin,
@@ -50,12 +54,13 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
      WHERE m.conversation_id = ?
        AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
        ${peek ? "AND m.sender_id != ? AND m.created_at > ?" : ""}
-     ORDER BY m.created_at ASC
+     ORDER BY m.created_at DESC, m.rowid DESC
      LIMIT 150`,
     id,
     user.id,
     ...(peek ? [user.id, prevLastReadAt] : [])
   );
+  const messages = newestFirst.reverse();
 
   // The read cursor for receipts is the LEAST-advanced one among the people I am
   // talking to: in a group, my message is read only when even the slowest member
