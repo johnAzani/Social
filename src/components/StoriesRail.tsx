@@ -7,11 +7,12 @@
  * - The reader's own tile is a fixed landmark, first in every state: plain
  *   surface, avatar with a green "+" badge, "Add status" / "My Status" label.
  *   Its position never depends on a network round-trip (the old jump bug).
- * - Everyone else gets a vertical preview card: the latest status' photo as
- *   the card background (bg_color surface for text/video statuses), the
- *   author's avatar top-centre inside a ring — emerald while any status in
- *   the group is unseen, grey once the reader has watched them all — and the
- *   author's display name over a bottom scrim.
+ * - Everyone else gets a vertical preview card: the latest status' photo or
+ *   video-frame thumbnail as the card background (bg_color for text statuses
+ *   or media without a thumbnail), the author's avatar top-centre inside a
+ *   ring — emerald while any status in the group is unseen, grey once the
+ *   reader has watched them all — and the author's display name over a bottom
+ *   scrim.
  * - Seen/unseen is per-device (localStorage), matching how WhatsApp rings
  *   behave; the server only counts views.
  *
@@ -27,6 +28,7 @@
  */
 import React from "react";
 import { BRAND_NAME } from "@/lib/brand";
+import { normalizeLqip } from "@/lib/lqip";
 import { Play, Plus } from "lucide-react";
 import { LoadFailed } from "./LoadStates";
 import type { NetFailure } from "@/lib/net";
@@ -169,6 +171,7 @@ export default function StoriesRail({
           const unseen = group.some((g) => !seenMap[g.id]);
           const isImage = Boolean(st.media_url) && st.media_mime?.startsWith("image/");
           const isVideo = Boolean(st.media_url) && st.media_mime?.startsWith("video/");
+          const videoPreview = isVideo ? normalizeLqip(st.media_lqip) : "";
           return (
             <button
               key={st.author_id}
@@ -178,6 +181,15 @@ export default function StoriesRail({
               {isImage ? (
                 <img
                   src={st.media_url}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              ) : videoPreview ? (
+                <img
+                  data-story-video-preview
+                  src={videoPreview}
                   alt=""
                   loading="lazy"
                   decoding="async"

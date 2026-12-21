@@ -106,7 +106,9 @@ export function readMediaDimensions(url: string, mime: string): Promise<{ w: num
 
 /**
  * Dimensions *and* the dominant colour *and* a blurred thumbnail, measured from
- * bytes the browser already holds — for photos AND videos. The colour is a
+ * bytes the browser already holds — for photos AND videos. Feed videos keep
+ * using their representative middle frame; a status upload can explicitly
+ * request the first decoded frame for its home-rail preview. The colour is a
  * placeholder palette, so it is allowed to come from the client (a wrong hue
  * costs nothing but a slightly off wash) — the server still validates it as a
  * hex before storing, because it ends up in a style attribute.
@@ -118,10 +120,14 @@ export function readMediaDimensions(url: string, mime: string): Promise<{ w: num
 export async function readMediaGeometry(
   url: string,
   mime: string,
-  opts?: { timeoutMs?: number }
+  opts?: { timeoutMs?: number; videoFrame?: "first" | "representative" }
 ): Promise<{ w: number; h: number; bg: string; lqip: string }> {
   if (mime.startsWith("video/")) {
-    return readVideoGeometry(url, opts?.timeoutMs ?? VIDEO_FRAME_TIMEOUT_MS);
+    return readVideoGeometry(
+      url,
+      opts?.timeoutMs ?? VIDEO_FRAME_TIMEOUT_MS,
+      opts?.videoFrame ?? "representative"
+    );
   }
   const { w, h } = await readMediaDimensions(url, mime);
   if (!mime.startsWith("image/") || !w || !h) return { w, h, bg: "", lqip: "" };
@@ -141,11 +147,16 @@ export async function readMediaGeometry(
 
 /**
  * One draw serves both measurements, for ANY drawable — a decoded photo, or a
- * video element parked on a seeked frame: the pixels name the media's colour,
- * and the same canvas exports the blur-up thumbnail. 24px on the long edge is
- * plenty for either and cheap enough to draw on a phone mid-scroll.
+ * video element parked on a decoded frame: the pixels name the media's colour,
+ * and the same canvas exports the thumbnail. The general blur-up stays 24px;
+ * the home Stories rail can request a clearer, still byte-capped first frame.
  */
-function measureCanvas(source: CanvasImageSource, w: number, h: number): { bg: string; lqip: string } {
+function measureCanvas(
+  source: CanvasImageSource,
+  w: number,
+  h: number,
+  thumbnailEdge = LQIP_EDGE
+): { bg: string; lqip: string } {
   const attempt = (edge: number, quality: number) => {
     const scale = Math.min(edge / w, edge / h, 1);
     const cw = Math.max(1, Math.round(w * scale));
@@ -174,10 +185,17 @@ function measureCanvas(source: CanvasImageSource, w: number, h: number): { bg: s
     return { bg, lqip };
   };
 
-  let { bg, lqip } = attempt(LQIP_EDGE, 0.4);
-  if (!lqip) {
-    // A busy frame can overshoot the byte budget at 24px. One smaller retry
-    // is cheaper than shipping no placeholder at all.
+  let { bg, lqip } = attempt(thumbnailEdge, 0.4);
+  if (!lqip && thumbnailEdge > 16) {
+    // A busy frame can overshoot the byte budget. Status cards have room for
+    // a clearer 64px preview; halve it first, then fall back to the usual
+    // tiny blur-up rather than letting the thumbnail exceed its hard budget.
+    const halfEdge = Math.max(16, Math.round(thumbnailEdge / 2));
+    const retry = attempt(halfEdge, 0.3);
+    lqip = retry.lqip;
+    bg = bg || retry.bg;
+  }
+  if (!lqip && thumbnailEdge > 24) {
     const retry = attempt(16, 0.3);
     lqip = retry.lqip;
     bg = bg || retry.bg;
@@ -215,17 +233,18 @@ export function representativeVideoTime(duration: number): number {
 }
 
 /**
- * Measure a staged VIDEO the way photos have always been measured: seek into
- * the clip — bytes the phone already holds, no radio involved — and measure the
- * frame it lands on: the MIDDLE of the clip (see representativeVideoTime),
- * because the starting frame is a title page, not a face. A clip whose
- * metadata or seek never arrives resolves with what the guard has — dimensions
- * at best, empties otherwise — because a missing placeholder costs a skeleton,
- * never a post.
+ * Measure staged video from local bytes. The default preserves the established
+ * representative middle-frame behavior used by feeds; status uploads request
+ * the first decoded frame instead, without seeking or playing the clip. If
+ * metadata or the requested frame never arrives, the guard still resolves
+ * dimensions when it has them — a missing preview costs the wash, never a post.
  */
+const STORY_VIDEO_PREVIEW_EDGE = 64;
+
 function readVideoGeometry(
   url: string,
-  timeoutMs: number
+  timeoutMs: number,
+  frame: "first" | "representative" = "representative"
 ): Promise<{ w: number; h: number; bg: string; lqip: string }> {
   if (typeof document === "undefined") return Promise.resolve({ w: 0, h: 0, bg: "", lqip: "" });
   return new Promise((resolve) => {
@@ -238,29 +257,37 @@ function readVideoGeometry(
       resolve({ w, h, bg, lqip });
     }
     const timer = setTimeout(() => finish(v.videoWidth || 0, v.videoHeight || 0, "", ""), timeoutMs);
-    v.preload = "metadata";
+    v.preload = frame === "first" ? "auto" : "metadata";
     v.muted = true;
-    v.onloadedmetadata = () => {
-      const dur = Number(v.duration) || 0;
-      const at = representativeVideoTime(dur);
-      v.addEventListener(
-        "seeked",
-        () => {
-          const w = v.videoWidth || 0;
-          const h = v.videoHeight || 0;
-          if (!w || !h) return finish(0, 0, "", "");
-          const m = measureCanvas(v, w, h);
-          finish(w, h, m.bg, m.lqip);
-        },
-        { once: true }
-      );
-      try {
-        v.currentTime = at;
-      } catch {
-        // A browser that refuses the seek still owes us the box's shape.
-        finish(v.videoWidth || 0, v.videoHeight || 0, "", "");
-      }
+
+    const capture = () => {
+      if (done) return;
+      const w = v.videoWidth || 0;
+      const h = v.videoHeight || 0;
+      if (!w || !h) return finish(0, 0, "", "");
+      const m = measureCanvas(v, w, h, frame === "first" ? STORY_VIDEO_PREVIEW_EDGE : LQIP_EDGE);
+      finish(w, h, m.bg, m.lqip);
     };
+
+    if (frame === "first") {
+      // This is a local-file thumbnail for a status card, so let the browser
+      // decode its initial frame without seeking or starting playback. The
+      // 64px preview stays under the shared LQIP byte cap (with smaller retries)
+      // and is much clearer in a 104px rail tile than the general 24px blur-up.
+      v.addEventListener("loadeddata", capture, { once: true });
+    } else {
+      v.onloadedmetadata = () => {
+        const dur = Number(v.duration) || 0;
+        const at = representativeVideoTime(dur);
+        v.addEventListener("seeked", capture, { once: true });
+        try {
+          v.currentTime = at;
+        } catch {
+          // A browser that refuses the seek still owes us the box's shape.
+          finish(v.videoWidth || 0, v.videoHeight || 0, "", "");
+        }
+      };
+    }
     v.onerror = () => finish(0, 0, "", "");
     v.src = url;
   });

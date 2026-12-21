@@ -1347,6 +1347,13 @@ async function initSchema(db: DbClient) {
     // the defaults preserve the existing white, system-sans appearance.
     "ALTER TABLE stories ADD COLUMN text_color TEXT NOT NULL DEFAULT '#ffffff'",
     "ALTER TABLE stories ADD COLUMN text_font TEXT NOT NULL DEFAULT 'classic'",
+    // Status-editor formatting. Boolean controls are stored as 0/1 and the
+    // alignment is an allowlisted word; old stories remain centered and plain.
+    "ALTER TABLE stories ADD COLUMN text_italic INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN text_outline INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN text_align TEXT NOT NULL DEFAULT 'center'",
+    "ALTER TABLE stories ADD COLUMN text_background INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN text_glow INTEGER NOT NULL DEFAULT 0",
     // Independent canvas rotations, bounded to half-turns on both sides.
     "ALTER TABLE stories ADD COLUMN text_rotation REAL NOT NULL DEFAULT 0",
     "ALTER TABLE stories ADD COLUMN media_rotation REAL NOT NULL DEFAULT 0",

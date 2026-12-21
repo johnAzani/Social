@@ -105,6 +105,10 @@ await check("photo preview, saved text overlay and separate caption load togethe
   assert.ok(photo(), "photo preview should render");
   const savedOverlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
   assert.ok(savedOverlay, "saved text should render over the photo");
+  assert.ok(view.container.querySelector('[role="radiogroup"][aria-label="Text styles"]'), "font presets should be available as a horizontal carousel");
+  assert.ok(view.container.querySelector('button[aria-label="Font Poster"]'), "the status editor should expose the Poster font preset");
+  assert.ok(view.container.querySelector('button[aria-label="Font Bubble"]'), "the status editor should expose the Bubble font preset");
+  assert.ok(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), "color, emphasis, alignment, background and glow tools should be available on the canvas");
   assert.match(photo().style.transform, /rotate\(28deg\)/, "saved photo rotation should be restored in the composer");
   assert.match(savedOverlay.style.transform, /rotate\(-12deg\)/, "saved overlay rotation should be restored independently");
   assert.equal(view.container.querySelectorAll('input[type="range"]').length, 0, "transform sliders should be replaced by touch gestures");
@@ -147,19 +151,47 @@ await check("two-finger pinch and twist resize and rotate overlay text independe
   assert.equal(view.container.querySelector('[placeholder="Add a caption..."]').value, "A photo caption", "touching overlay text must not edit the separate caption");
 });
 
-await check("text style controls update the overlay preview and saved payload", async () => {
-  const styleButton = view.container.querySelector('button[aria-label="Text style"]');
-  assert.ok(styleButton, "text style controls should be accessible beside Aa");
-  await dom.tap(styleButton);
+await check("font style presets support keyboard arrow navigation", async () => {
+  const poster = view.container.querySelector('button[aria-label="Font Poster"]');
+  poster.focus();
+  await act(async () => poster.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
+  await flush();
+  const bubble = view.container.querySelector('button[aria-label="Font Bubble"]');
+  assert.equal(bubble.getAttribute("aria-checked"), "true", "ArrowRight should select the next font preset");
+  assert.equal(window.document.activeElement, bubble, "keyboard focus should follow the selected preset");
+  await act(async () => bubble.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })));
+  await flush();
+  assert.equal(poster.getAttribute("aria-checked"), "true", "ArrowLeft should return to Poster");
+});
+
+await check("status editing tools update the overlay preview and persist every control", async () => {
+  const colorButton = view.container.querySelector('button[aria-label="Text colour"]');
+  assert.ok(colorButton, "the color-wheel tool should be accessible in the canvas toolbar");
+  await dom.tap(colorButton);
   await dom.tap(view.container.querySelector('button[aria-label="Text colour Pink"]'));
-  await dom.tap(view.container.querySelector('button[aria-label="Font Serif"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Font Poster"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Italic text"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text outline"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text alignment center"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text alignment right"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text background"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text glow"]'));
   await flush();
 
   const overlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
   assert.equal(overlay.style.color, "rgb(255, 107, 157)", "swatch color should update the overlay immediately");
-  assert.equal(overlay.style.fontFamily, "Georgia, Times New Roman, serif", "font selection should update the overlay immediately");
+  assert.equal(overlay.style.fontFamily, "Georgia, Times New Roman, serif", "Poster selection should update the overlay immediately");
+  assert.equal(overlay.style.fontStyle, "italic", "italic should update the preview immediately");
+  assert.equal(overlay.style.textAlign, "left", "alignment should cycle from center to right to left");
+  assert.equal(overlay.style.backgroundColor, "rgba(0, 0, 0, 0.68)", "background highlighting should paint behind text");
+  assert.ok(overlay.style.WebkitTextStroke.includes("rgba(0, 0, 0"), "outline should be visible on the text preview");
+  assert.ok(overlay.style.textShadow.includes("0px 0px 14px"), `the sparkle control should add a glow; got ${overlay.style.textShadow}`);
   assert.equal(view.container.querySelector('button[aria-label="Text colour Pink"]').getAttribute("aria-pressed"), "true");
-  assert.equal(view.container.querySelector('button[aria-label="Font Serif"]').getAttribute("aria-pressed"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Font Poster"]').getAttribute("aria-checked"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Italic text"]').getAttribute("aria-pressed"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Text outline"]').getAttribute("aria-pressed"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Text background"]').getAttribute("aria-pressed"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Text glow"]').getAttribute("aria-pressed"), "true");
 });
 
 await check("single-finger drag moves the image on the real canvas", async () => {
@@ -225,7 +257,12 @@ await check("pinch gestures zoom in and out and preserve pan for the saved paylo
   assert.equal(submitted?.content, "A photo caption", "caption remains separate in the saved payload");
   assert.equal(submitted?.overlay_text, "On-image words", "overlay text is persisted independently");
   assert.equal(submitted?.text_color, "#ff6b9d", "chosen overlay color is persisted");
-  assert.equal(submitted?.text_font, "serif", "chosen overlay font is persisted");
+  assert.equal(submitted?.text_font, "serif", "chosen Poster font is persisted");
+  assert.equal(submitted?.text_italic, true, "italic is persisted");
+  assert.equal(submitted?.text_outline, true, "outline is persisted");
+  assert.equal(submitted?.text_align, "left", "alignment is persisted");
+  assert.equal(submitted?.text_background, true, "text background is persisted");
+  assert.equal(submitted?.text_glow, true, "glow is persisted");
   assert.equal(submitted?.text_scale, 1.4, "the overlay pinch scale is persisted");
   assert.equal(submitted?.text_rotation, 78, "the overlay twist rotation is persisted");
   assert.equal(submitted?.media_rotation, 118, "the photo twist rotation is persisted");
@@ -284,13 +321,34 @@ await check("video rotates by touch independently from its overlay", async () =>
 
 await videoView.unmount();
 
+const STORY_FIRST_FRAME = "data:image/jpeg;base64,QUJDREVGR0g=";
+let measuredFrameTime = null;
+window.HTMLCanvasElement.prototype.getContext = () => ({
+  drawImage(source) {
+    if (String(source?.tagName || "").toLowerCase() === "video") {
+      measuredFrameTime = Number(source.currentTime);
+    }
+  },
+  getImageData(_x, _y, width, height) {
+    return { data: new Uint8ClampedArray(Math.max(1, width * height * 4)).fill(120), width, height };
+  },
+});
+window.HTMLCanvasElement.prototype.toDataURL = () => STORY_FIRST_FRAME;
+
 const originalCreateElement = window.document.createElement.bind(window.document);
 window.document.createElement = (name, options) => {
   const element = originalCreateElement(name, options);
   if (String(name).toLowerCase() === "video") {
+    let currentTime = 0;
     Object.defineProperties(element, {
       videoWidth: { configurable: true, value: 1280 },
       videoHeight: { configurable: true, value: 720 },
+      duration: { configurable: true, value: 60 },
+      currentTime: {
+        configurable: true,
+        get: () => currentTime,
+        set: (value) => { currentTime = Number(value); },
+      },
     });
     let src = "";
     Object.defineProperty(element, "src", {
@@ -298,7 +356,10 @@ window.document.createElement = (name, options) => {
       get: () => src,
       set: (value) => {
         src = value;
-        setTimeout(() => element.onloadedmetadata?.(new window.Event("loadedmetadata")), 0);
+        setTimeout(() => {
+          element.onloadedmetadata?.(new window.Event("loadedmetadata"));
+          element.dispatchEvent(new window.Event("loadeddata"));
+        }, 0);
       },
     });
   }
@@ -306,11 +367,13 @@ window.document.createElement = (name, options) => {
 };
 let uploadedFile = null;
 let uploadedPurpose = "";
+let uploadedLqip = null;
 stubFetch(async (url, init) => {
   if (url === "/api/media/upload") {
     const form = init.body;
     uploadedFile = form.get("file");
     uploadedPurpose = form.get("purpose");
+    uploadedLqip = form.get("lqip");
     return { status: 201, body: { asset: { url: "/api/media/status-video-upload", mimeType: "video/mp4", width: 1280, height: 720 } } };
   }
   return { body: {} };
@@ -340,6 +403,11 @@ await check("selecting a video uploads it as story media and shows the clip prev
   assert.equal(uploadedFile?.name, "clip.mp4", "the picked video file is uploaded unchanged");
   assert.ok(uploadView.container.querySelector('video[aria-label="Status video preview"]'), "the uploaded clip should appear in the composer");
   assert.equal(uploadView.container.querySelectorAll('input[type="range"]').length, 0, "video transforms should use touch instead of range controls");
+});
+
+await check("video status upload carries a thumbnail made from its first frame", async () => {
+  assert.equal(uploadedLqip, STORY_FIRST_FRAME, "the measured first frame must travel with the video asset");
+  assert.equal(measuredFrameTime, 0, "a status card previews frame zero, not a later representative frame");
 });
 
 await uploadView.unmount();

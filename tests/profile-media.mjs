@@ -17,7 +17,9 @@
 //     posts, not expired stories, not superseded avatars, not ad creatives;
 //   * a private account's gallery is for accepted followers, mirroring the rule
 //     the feed applies to its posts; a blocked viewer and a suspended account
-//     are told why, rather than shown an empty grid that reads as "no uploads".
+//     are told why, rather than shown an empty grid that reads as "no uploads";
+//   * a video carries its validated tiny frame into the gallery, including Data
+//     Saver, without making the grid download the full clip.
 //
 // Layers: the pure formatters as units, the route against the live server with
 // fixtures written to the database the server is actually using, the real
@@ -81,14 +83,14 @@ function makeUser(prefix, { isPrivate = 0 } = {}) {
   }
 }
 
-function makeAsset({ uploader, purpose, mime, size = 120_000, createdAt = Date.now(), duration = 0 }) {
+function makeAsset({ uploader, purpose, mime, size = 120_000, createdAt = Date.now(), duration = 0, lqip = "" }) {
   const d = db();
   try {
     const id = rid("med");
     d.prepare(
-      `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, uploader, `${id}.${mime.split("/")[1] || "bin"}`, mime, size, `uploads/${id}`, purpose, "", duration, createdAt);
+      `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, lqip, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, uploader, `${id}.${mime.split("/")[1] || "bin"}`, mime, size, `uploads/${id}`, purpose, "", duration, lqip, createdAt);
     created.assets.push(id);
     return id;
   } finally {
@@ -237,12 +239,16 @@ follow(follower.id, privateOwner.id);
 block(owner.id, blockedViewer.id);
 
 const now = Date.now();
+const VIDEO_FRAME = "data:image/jpeg;base64,QUJDREVGR0g=";
 const A = {};
 // Public: attached to something the whole platform can already see.
 A.postPhoto = makeAsset({ uploader: owner.id, purpose: "post", mime: "image/jpeg", size: 200_000, createdAt: now - 60_000 });
 attachToPost(owner.id, A.postPhoto, "image/jpeg");
-A.postVideo = makeAsset({ uploader: owner.id, purpose: "post", mime: "video/mp4", size: 4_000_000, duration: 15_000, createdAt: now - 120_000 });
+A.postVideo = makeAsset({ uploader: owner.id, purpose: "post", mime: "video/mp4", size: 4_000_000, duration: 15_000, lqip: VIDEO_FRAME, createdAt: now - 120_000 });
 attachToPost(owner.id, A.postVideo, "video/mp4");
+// The screenshot state: the media asset has been uploaded from the status
+// picker, but the author has not tapped Publish, so there is no stories row.
+A.selectedStoryVideo = makeAsset({ uploader: owner.id, purpose: "story", mime: "video/mp4", size: 1_200_000, duration: 64_000, lqip: VIDEO_FRAME, createdAt: now - 90_000 });
 A.postVoice = makeAsset({ uploader: owner.id, purpose: "voice", mime: "audio/mpeg", size: 90_000, duration: 22_000, createdAt: now - 180_000 });
 attachToPost(owner.id, A.postVoice, "audio/mpeg");
 A.liveStory = makeAsset({ uploader: owner.id, purpose: "story", mime: "image/jpeg", size: 150_000, createdAt: now - 240_000 });
@@ -263,7 +269,7 @@ A.expiredStory = makeAsset({ uploader: owner.id, purpose: "story", mime: "image/
 attachToStory(owner.id, A.expiredStory, "image/jpeg", now - 1_000);
 A.oldAvatar = makeAsset({ uploader: owner.id, purpose: "avatar", mime: "image/jpeg", size: 70_000, createdAt: now - 660_000 });
 A.orphanPost = makeAsset({ uploader: owner.id, purpose: "post", mime: "image/png", size: 250_000, createdAt: now - 720_000 });
-A.adCreative = makeAsset({ uploader: owner.id, purpose: "ad", mime: "video/mp4", size: 2_500_000, duration: 20_000, createdAt: now - 780_000 });
+A.adCreative = makeAsset({ uploader: owner.id, purpose: "ad", mime: "video/mp4", size: 2_500_000, duration: 20_000, lqip: "data:image/svg+xml;base64,PHN2Zy8+", createdAt: now - 780_000 });
 attachToAd(A.adCreative);
 
 const OWNER_ALL = Object.values(A);
@@ -319,6 +325,12 @@ try {
     assert.equal(mine.restricted, null);
     assert.deepEqual(ids(mine).sort(), [...OWNER_ALL].sort(), "the owner's grid is missing uploads");
     assert.equal(mine.totals.items, OWNER_ALL.length);
+    const selectedStatusVideo = mine.items.find((item) => item.id === A.selectedStoryVideo);
+    assert.equal(selectedStatusVideo?.lqip, VIDEO_FRAME, "the owner gallery needs the selected status video's saved frame before a story row exists");
+    assert.equal(selectedStatusVideo?.surface, "Story");
+    assert.equal(selectedStatusVideo?.detached, true, "an uploaded-but-unpublished status asset is correctly marked Not in use");
+    assert.equal(mine.items.find((item) => item.id === A.postPhoto)?.lqip, "", "unused image placeholders should not bloat the gallery response");
+    assert.equal(mine.items.find((item) => item.id === A.adCreative)?.lqip, "", "an unsafe legacy thumbnail must be normalized before it reaches an img/poster");
     const expectedBytes = mine.items.reduce((sum, i) => sum + i.size_bytes, 0);
     assert.equal(mine.totals.bytes, expectedBytes, "the storage figure must be the sum of what is listed");
     assert.equal(
@@ -357,6 +369,7 @@ try {
     theirs = res.data;
     assert.equal(theirs.scope, "public");
     assert.deepEqual(ids(theirs).sort(), [...PUBLIC_NOW].sort());
+    assert.equal(theirs.items.find((item) => item.id === A.postVideo)?.lqip, VIDEO_FRAME, "a visible video keeps its safe thumbnail in public galleries too");
     assert.ok(theirs.items.every((i) => i.private === false), "nothing in a public view may be badged private");
     assert.equal(theirs.totals.items, PUBLIC_NOW.length, "the public total must count only what is listed");
   });
@@ -483,13 +496,13 @@ try {
   const { default: MediaGallery } = await import("../src/components/MediaGallery.tsx");
 
   const item = (over = {}) => ({
-    id: "m1", url: "/api/media/m1", kind: "image", mime_type: "image/jpeg", filename: "beach.jpg",
+    id: "m1", url: "/api/media/m1", kind: "image", mime_type: "image/jpeg", lqip: "", filename: "beach.jpg",
     size_bytes: 1_500_000, duration_ms: 0, purpose: "post", surface: "Post", created_at: now - 3_600_000,
     private: false, expired_story: false, detached: false, ...over,
   });
   const DOM_ITEMS = [
     item(),
-    item({ id: "m2", url: "/api/media/m2", kind: "video", mime_type: "video/mp4", filename: "clip.mp4", size_bytes: 4_000_000, duration_ms: 15_000 }),
+    item({ id: "m2", url: "/api/media/m2", kind: "video", mime_type: "video/mp4", lqip: VIDEO_FRAME, filename: "clip.mp4", size_bytes: 4_000_000, duration_ms: 64_000, purpose: "story", surface: "Story", detached: true }),
     item({ id: "m3", url: "/api/media/m3", kind: "audio", mime_type: "audio/webm", filename: "note.weba", size_bytes: 40_000, duration_ms: 8_000, purpose: "chat", surface: "Chat attachment", private: true }),
     item({ id: "m4", url: "/api/media/m4", kind: "file", mime_type: "application/pdf", filename: "guide.pdf", size_bytes: 900_000, purpose: "store", surface: "Store product", private: true }),
     item({ id: "m5", url: "/api/media/m5", purpose: "avatar", surface: "Profile photo", size_bytes: 70_000, detached: true }),
@@ -519,9 +532,24 @@ try {
     assert.deepEqual(tiles.map((t) => t.getAttribute("data-kind")), ["image", "video", "audio", "file", "image"]);
     assert.ok(view.q('[data-media-tile="m1"] img'), "a photo tile must draw the photo");
     assert.equal(view.q('[data-media-tile="m1"] img').getAttribute("loading"), "lazy", "a grid of eager full-size uploads would eat a phone's data budget");
-    assert.match(view.q('[data-media-tile="m2"]').textContent, /0:15/, "a video tile shows its length");
+    const videoTile = view.q('[data-media-tile="m2"]');
+    const videoFrame = videoTile.querySelector("img[data-media-video-preview]");
+    assert.ok(videoFrame, "Data Saver should still show a video's tiny saved frame");
+    assert.equal(videoFrame.getAttribute("src"), VIDEO_FRAME, "the gallery should use the uploaded video's own thumbnail");
+    assert.match(videoTile.textContent, /Not in use/, "an uploaded but unpublished status video keeps its honest label");
+    assert.equal(videoTile.querySelector("video"), null, "Data Saver must not fetch the full clip just to paint a tile");
+    assert.match(videoTile.textContent, /1:04/, "a video tile shows its length");
     assert.match(view.q("[data-media-storage]").textContent, /5 items/);
     assert.match(view.q("[data-media-storage]").textContent, new RegExp(formatBytes(DOM_TOTALS.bytes).replace(".", "\\.")));
+    await view.unmount();
+  });
+
+  await check("regular video tiles use the saved frame as their poster while loading metadata", async () => {
+    const view = await mountGallery({ dataSaver: false });
+    const video = view.q('[data-media-tile="m2"] video');
+    assert.ok(video, "non-data-saver users keep the inline video tile");
+    assert.equal(video.getAttribute("poster"), VIDEO_FRAME, "the still preview should appear before the video element paints");
+    assert.equal(video.getAttribute("preload"), "metadata", "the gallery should not change to eagerly loading full video bytes");
     await view.unmount();
   });
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { normalizeLqip } from "@/lib/lqip";
 import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
 import { normalizeStoryRotation } from "@/lib/story-rotation";
@@ -9,6 +10,7 @@ import {
   DEFAULT_STORY_TEXT_FONT,
   normalizeStoryTextColor,
   normalizeStoryTextFont,
+  normalizeStoryTextFormat,
 } from "@/lib/story-text-style";
 
 type StoryRow = {
@@ -18,6 +20,9 @@ type StoryRow = {
   overlay_text: string;
   media_url: string;
   media_mime: string;
+  media_width: number;
+  media_height: number;
+  media_lqip: string;
   bg_color: string;
   audience: string;
   text_x: number;
@@ -25,6 +30,11 @@ type StoryRow = {
   text_scale: number;
   text_color: string;
   text_font: string;
+  text_italic: number;
+  text_outline: number;
+  text_align: string;
+  text_background: number;
+  text_glow: number;
   text_rotation: number;
   media_x: number;
   media_y: number;
@@ -85,6 +95,16 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (!textFont) {
     return NextResponse.json({ error: "text_font is not supported" }, { status: 400 });
   }
+  const textFormat = normalizeStoryTextFormat({
+    text_italic: has("text_italic") ? body.text_italic : story.text_italic,
+    text_outline: has("text_outline") ? body.text_outline : story.text_outline,
+    text_align: has("text_align") ? body.text_align : story.text_align,
+    text_background: has("text_background") ? body.text_background : story.text_background,
+    text_glow: has("text_glow") ? body.text_glow : story.text_glow,
+  });
+  if (!textFormat) {
+    return NextResponse.json({ error: "text formatting is not supported" }, { status: 400 });
+  }
   const textRotation = normalizeStoryRotation(has("text_rotation") ? body.text_rotation : story.text_rotation);
   if (textRotation === null) {
     return NextResponse.json({ error: "text_rotation must be a finite number" }, { status: 400 });
@@ -102,16 +122,39 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     return NextResponse.json({ error: "media_x, media_y and media_scale must be finite numbers" }, { status: 400 });
   }
 
+  // A replacement asset carries its own geometry and first-frame thumbnail.
+  // Re-read the authoritative asset when the editor sends media_url (it does
+  // on a normal save too, which also repairs any stale story copy); never let a
+  // client choose the preview that the home rail will paint.
+  let mediaWidth = Number(story.media_width) || 0;
+  let mediaHeight = Number(story.media_height) || 0;
+  let mediaLqip = normalizeLqip(story.media_lqip);
+  if (has("media_url")) {
+    const assetId = /\/api\/media\/([\w-]+)$/.exec(mediaUrl)?.[1];
+    const asset = assetId
+      ? await db.get<{ width?: number; height?: number; lqip?: string }>(
+          "SELECT width, height, lqip FROM media_assets WHERE id = ?",
+          assetId
+        )
+      : null;
+    mediaWidth = Math.min(20000, Math.max(0, Math.round(Number(asset?.width) || 0)));
+    mediaHeight = Math.min(20000, Math.max(0, Math.round(Number(asset?.height) || 0)));
+    mediaLqip = normalizeLqip(asset?.lqip);
+  }
+
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Status needs text or media" }, { status: 400 });
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, text_color = ?, text_font = ?, text_rotation = ?, media_x = ?, media_y = ?, media_scale = ?, media_rotation = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, media_width = ?, media_height = ?, media_lqip = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, text_color = ?, text_font = ?, text_italic = ?, text_outline = ?, text_align = ?, text_background = ?, text_glow = ?, text_rotation = ?, media_x = ?, media_y = ?, media_scale = ?, media_rotation = ? WHERE id = ?",
     content,
     overlayText,
     mediaUrl,
     mediaMime,
+    mediaWidth,
+    mediaHeight,
+    mediaLqip,
     bgColor,
     audience,
     textLayout.text_x,
@@ -119,6 +162,11 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     textLayout.text_scale,
     textColor,
     textFont,
+    Number(textFormat.italic),
+    Number(textFormat.outline),
+    textFormat.alignment,
+    Number(textFormat.background),
+    Number(textFormat.glow),
     textRotation,
     mediaLayout.media_x,
     mediaLayout.media_y,

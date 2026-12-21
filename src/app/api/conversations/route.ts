@@ -40,6 +40,8 @@ export async function GET() {
             -- mime, time, sender, and the media duration further down) used
             -- to run per row on every poll. The LEFT JOIN below descends the
             -- messages index a single time and every column reads off it.
+            -- rowid breaks same-millisecond ties in insertion order, so a later
+            -- send cannot lose the row head to an arbitrary equal timestamp.
             CASE WHEN COALESCE(lm.is_deleted, 0) = 1 OR COALESCE(lm.deleted_for_everyone, 0) = 1
                  THEN 'Message deleted' ELSE lm.content END as last_message,
             lm.media_mime as last_message_mime,
@@ -92,7 +94,8 @@ export async function GET() {
      JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
      LEFT JOIN messages lm
             ON lm.id = (SELECT m2.id FROM messages m2
-                         WHERE m2.conversation_id = c.id ORDER BY m2.created_at DESC LIMIT 1)
+                         WHERE m2.conversation_id = c.id
+                         ORDER BY m2.created_at DESC, m2.rowid DESC LIMIT 1)
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
      ORDER BY c.updated_at DESC`,
     user.id,

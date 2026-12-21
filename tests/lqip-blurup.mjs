@@ -388,6 +388,7 @@ await check("a status carries its thumbnail", async () => {
     body: JSON.stringify({ content: "", media_url: `/api/media/${asset.id}`, media_mime: "image/png", bg_color: "#7c3aed" }),
   });
   assert.ok(created.status === 200 || created.status === 201, `story said ${created.status}`);
+  const createdData = await created.json().catch(() => null);
 
   const list = await fetch(`${BASE}/api/stories`, { headers: { Cookie: me.cookie } });
   const listData = await list.json().catch(() => null);
@@ -395,6 +396,21 @@ await check("a status carries its thumbnail", async () => {
   assert.ok(story, "my status must be in the rail");
   assert.equal(story.media_lqip, sent, "the full-screen viewer must blur up before the photo lands");
   assert.equal(story.media_height, 1920);
+
+  const replacementLqip = thumb(280);
+  const replacement = await upload(me, { w: 720, h: 1280, lqip: replacementLqip, purpose: "story" });
+  const edited = await fetch(`${BASE}/api/stories/${createdData.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: me.cookie },
+    body: JSON.stringify({ media_url: `/api/media/${replacement.id}`, media_mime: "image/png" }),
+  });
+  assert.equal(edited.status, 200, `replacing story media said ${edited.status}`);
+  const afterEdit = await fetch(`${BASE}/api/stories`, { headers: { Cookie: me.cookie } });
+  const afterData = await afterEdit.json().catch(() => null);
+  const editedStory = (afterData?.stories || []).find((s) => s.id === createdData.id);
+  assert.equal(editedStory?.media_lqip, replacementLqip, "editing media must replace the rail's old frame with the new asset's thumbnail");
+  assert.equal(editedStory?.media_width, 720, "editing media must reserve the replacement asset's width");
+  assert.equal(editedStory?.media_height, 1280, "editing media must reserve the replacement asset's height");
 });
 
 // ── Layer E: pins ───────────────────────────────────────────────────────────

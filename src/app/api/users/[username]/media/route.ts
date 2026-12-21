@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { MEDIA_KINDS, kindOfMime, surfaceLabel } from "@/lib/media-format";
+import { normalizeLqip } from "@/lib/lqip";
 import { kickMediaSweep } from "@/lib/media-cleanup";
 
 /**
@@ -50,6 +51,7 @@ const PAGE = 24;
 type Row = {
   id: string;
   mime_type: string;
+  lqip: string;
   size_bytes: number;
   purpose: string;
   filename: string;
@@ -199,7 +201,9 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
   }
 
   const rows = await db.all<Row>(
-    `SELECT m.id, m.mime_type, m.size_bytes, COALESCE(m.purpose, '') as purpose, m.filename,
+    `SELECT m.id, m.mime_type,
+            CASE WHEN m.mime_type LIKE 'video/%' THEN COALESCE(m.lqip, '') ELSE '' END as lqip,
+            m.size_bytes, COALESCE(m.purpose, '') as purpose, m.filename,
             m.created_at, COALESCE(m.duration_ms, 0) as duration_ms,
             EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id) as in_post,
             EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?) as in_live_story,
@@ -245,6 +249,7 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
       url: `/api/media/${r.id}`,
       kind: kindOfMime(r.mime_type),
       mime_type: r.mime_type,
+      lqip: normalizeLqip(r.lqip),
       filename: r.filename,
       size_bytes: Number(r.size_bytes || 0),
       duration_ms: Number(r.duration_ms || 0),

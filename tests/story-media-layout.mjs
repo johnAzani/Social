@@ -121,14 +121,14 @@ check("POST validates/defaults/inserts photo geometry, PATCH preserves and updat
   assert.match(createRoute, /media_x, media_y and media_scale must be finite numbers/, "invalid photo geometry is a visible 400");
   assert.match(
     createRoute,
-    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/,
+    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/,
     "POST stores photo layout with the status"
   );
   assert.match(editRoute, /normalizeStoryMediaLayout\(body, \{\s*media_x: story\.media_x,\s*media_y: story\.media_y,\s*media_scale: story\.media_scale,\s*\}\)/, "PATCH inherits omitted photo geometry");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
-    "PATCH writes photo position and zoom with the rest of the status"
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, media_width = \?, media_height = \?, media_lqip = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_glow = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
+    "PATCH writes the replacement asset preview metadata and photo position/zoom with the rest of the status"
   );
 });
 

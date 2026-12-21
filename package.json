@@ -62,6 +62,7 @@
     "test:story-text-layout-dom": "node tests/story-text-layout-dom.mjs",
     "test:story-media-layout": "node tests/story-media-layout.mjs",
     "test:story-media-layout-dom": "node tests/story-media-layout-dom.mjs",
+    "test:story-video-preview-dom": "node tests/story-video-preview-dom.mjs",
     "test:favicon": "node tests/favicon-contract.mjs",
     "test:perf": "node tests/perf-contract.mjs",
     "test:mobile": "node tests/mobile-surfaces.mjs",

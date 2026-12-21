@@ -11,6 +11,7 @@ import {
   DEFAULT_STORY_TEXT_FONT,
   normalizeStoryTextColor,
   normalizeStoryTextFont,
+  normalizeStoryTextFormat,
 } from "@/lib/story-text-style";
 
 export async function GET() {
@@ -73,6 +74,10 @@ export async function POST(req: Request) {
   if (!textFont) {
     return NextResponse.json({ error: "text_font is not supported" }, { status: 400 });
   }
+  const textFormat = normalizeStoryTextFormat(body);
+  if (!textFormat) {
+    return NextResponse.json({ error: "text formatting is not supported" }, { status: 400 });
+  }
   const textRotation = normalizeStoryRotation(body.text_rotation);
   if (textRotation === null) {
     return NextResponse.json({ error: "text_rotation must be a finite number" }, { status: 400 });
@@ -113,8 +118,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -131,6 +136,11 @@ export async function POST(req: Request) {
     textLayout.text_scale,
     textColor,
     textFont,
+    Number(textFormat.italic),
+    Number(textFormat.outline),
+    textFormat.alignment,
+    Number(textFormat.background),
+    Number(textFormat.glow),
     textRotation,
     mediaLayout.media_x,
     mediaLayout.media_y,
