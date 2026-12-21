@@ -10,8 +10,16 @@ import {
   normalizeStoryTextLayout,
   type StoryTextLayout,
 } from "@/lib/story-text-layout";
+import {
+  DEFAULT_STORY_MEDIA_LAYOUT,
+  STORY_MEDIA_OFFSET_MAX,
+  STORY_MEDIA_SCALE_MAX,
+  STORY_MEDIA_SCALE_MIN,
+  normalizeStoryMediaLayout,
+  type StoryMediaLayout,
+} from "@/lib/story-media-layout";
 import { AttachmentPreview } from "./AttachmentPreview";
-import { PostMedia, STORY_RATIO_FALLBACK, readMediaGeometry } from "./PostMedia";
+import { PostMedia, STORY_RATIO_FALLBACK, readMediaDimensions, readMediaGeometry } from "./PostMedia";
 import { ActionSheet } from "./ActionSheet";
 import { FlaggedNotice } from "./FlaggedNotice";
 import { ConfirmProvider, useConfirm, usePrompt } from "./ConfirmSheet";
@@ -298,6 +306,25 @@ function readLocalDurationMs(file: File): Promise<number | null> {
     el.onerror = () => finish(null);
     timer = setTimeout(() => finish(null), 5000);
     el.src = url;
+  });
+}
+
+function readMediaDimensionsWithTimeout(
+  url: string,
+  mime: string,
+  timeoutMs = 1500
+): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (dimensions: { w: number; h: number }) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(dimensions);
+    };
+    timer = setTimeout(() => finish({ w: 0, h: 0 }), timeoutMs);
+    void readMediaDimensions(url, mime).then(finish, () => finish({ w: 0, h: 0 }));
   });
 }
 
@@ -10435,6 +10462,11 @@ function ElskuAppInner() {
           text_y: activeStory.text_y ?? DEFAULT_STORY_TEXT_LAYOUT.text_y,
           text_scale: activeStory.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
         }) || DEFAULT_STORY_TEXT_LAYOUT;
+        const storyMediaLayout = normalizeStoryMediaLayout({
+          media_x: activeStory.media_x ?? DEFAULT_STORY_MEDIA_LAYOUT.media_x,
+          media_y: activeStory.media_y ?? DEFAULT_STORY_MEDIA_LAYOUT.media_y,
+          media_scale: activeStory.media_scale ?? DEFAULT_STORY_MEDIA_LAYOUT.media_scale,
+        }) || DEFAULT_STORY_MEDIA_LAYOUT;
         const goNext = () => {
           if (storyIndex < storyFeed.length - 1) {
             const next = storyIndex + 1;
@@ -10585,20 +10617,36 @@ function ElskuAppInner() {
               >
                 {activeStory.media_url ? (
                   <>
-                    {/* Reserved like every other media surface: the photo
-                        cannot pop in and shove its own caption. */}
-                    <div className="w-full flex-1 min-h-0 flex items-center justify-center">
-                      <PostMedia
-                        url={activeStory.media_url}
-                        mime={activeStory.media_mime || ""}
-                        width={activeStory.media_width}
-                        height={activeStory.media_height}
-                        bgColor={activeStory.bg_color}
-                        lqip={activeStory.media_lqip}
-                        fit="contain"
-                        fallbackRatio={STORY_RATIO_FALLBACK}
-                        stageClassName="relative w-full max-h-full overflow-hidden rounded-2xl"
-                      />
+                    {/* The viewport stays still while the contained photo stage
+                        gets the exact saved transform. Caption layout is below,
+                        outside this clipped image canvas. */}
+                    <div
+                      className="relative w-full flex-1 min-h-0 overflow-hidden rounded-2xl"
+                      style={{ backgroundColor: activeStory.bg_color || "#000" }}
+                    >
+                      <div
+                        className="absolute overflow-hidden"
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          left: `calc(50% + ${storyMediaLayout.media_x}%)`,
+                          top: `calc(50% + ${storyMediaLayout.media_y}%)`,
+                          transform: `translate(-50%, -50%) scale(${storyMediaLayout.media_scale})`,
+                          transformOrigin: "center center",
+                        }}
+                      >
+                        <PostMedia
+                          url={activeStory.media_url}
+                          mime={activeStory.media_mime || ""}
+                          width={activeStory.media_width}
+                          height={activeStory.media_height}
+                          bgColor={activeStory.bg_color}
+                          lqip={activeStory.media_lqip}
+                          fit="contain"
+                          fallbackRatio={STORY_RATIO_FALLBACK}
+                          stageClassName="relative w-full h-full overflow-hidden"
+                        />
+                      </div>
                     </div>
                     {activeStory.content && (
                       <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>
@@ -12097,7 +12145,7 @@ function AuthModal({
   );
 }
 
-function StoryCreateModal({
+export function StoryCreateModal({
   dark: _dark,
   story,
   me,
@@ -12117,8 +12165,14 @@ function StoryCreateModal({
     text_y: story?.text_y ?? DEFAULT_STORY_TEXT_LAYOUT.text_y,
     text_scale: story?.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
   }) || DEFAULT_STORY_TEXT_LAYOUT;
+  const initialMediaLayout = normalizeStoryMediaLayout({
+    media_x: story?.media_x ?? DEFAULT_STORY_MEDIA_LAYOUT.media_x,
+    media_y: story?.media_y ?? DEFAULT_STORY_MEDIA_LAYOUT.media_y,
+    media_scale: story?.media_scale ?? DEFAULT_STORY_MEDIA_LAYOUT.media_scale,
+  }) || DEFAULT_STORY_MEDIA_LAYOUT;
   const [content, setContent] = useState(story?.content || "");
   const [textLayout, setTextLayout] = useState<StoryTextLayout>(initialTextLayout);
+  const [mediaLayout, setMediaLayout] = useState<StoryMediaLayout>(initialMediaLayout);
   const [editingText, setEditingText] = useState(
     () => !story?.media_url && !(story?.content || "").trim()
   );
@@ -12156,11 +12210,29 @@ function StoryCreateModal({
         textY: number;
         scale: number;
       };
+  type MediaGesture =
+    | { mode: "drag"; pointer: TextPoint; mediaX: number; mediaY: number }
+    | {
+        mode: "pinch";
+        distance: number;
+        center: TextPoint;
+        mediaX: number;
+        mediaY: number;
+        scale: number;
+      };
   const textStageRef = useRef<HTMLDivElement>(null);
   const textPreviewRef = useRef<HTMLDivElement>(null);
+  const mediaPreviewRef = useRef<HTMLImageElement>(null);
   const textLayoutRef = useRef<StoryTextLayout>(initialTextLayout);
+  const mediaLayoutRef = useRef<StoryMediaLayout>(initialMediaLayout);
+  const mediaDimensionsRef = useRef({
+    width: Number(story?.media_width) || 0,
+    height: Number(story?.media_height) || 0,
+  });
   const pointersRef = useRef(new Map<number, TextPoint>());
   const gestureRef = useRef<TextGesture | null>(null);
+  const mediaPointersRef = useRef(new Map<number, TextPoint>());
+  const mediaGestureRef = useRef<MediaGesture | null>(null);
 
   const initialContent = story?.content || "";
   const initialMedia = story?.media_url || "";
@@ -12171,6 +12243,9 @@ function StoryCreateModal({
     textLayout.text_x !== initialTextLayout.text_x ||
     textLayout.text_y !== initialTextLayout.text_y ||
     textLayout.text_scale !== initialTextLayout.text_scale ||
+    mediaLayout.media_x !== initialMediaLayout.media_x ||
+    mediaLayout.media_y !== initialMediaLayout.media_y ||
+    mediaLayout.media_scale !== initialMediaLayout.media_scale ||
     mediaUrl !== initialMedia ||
     bgColor !== initialBg ||
     audience !== initialAudience;
@@ -12192,6 +12267,47 @@ function StoryCreateModal({
     };
     textLayoutRef.current = bounded;
     setTextLayout(bounded);
+  }, []);
+
+  const applyMediaLayout = useCallback((next: StoryMediaLayout) => {
+    const normalized = normalizeStoryMediaLayout(next) || DEFAULT_STORY_MEDIA_LAYOUT;
+    const stage = textStageRef.current?.getBoundingClientRect();
+    const loadedImage = mediaPreviewRef.current;
+    const dimensions = loadedImage?.naturalWidth && loadedImage.naturalHeight
+      ? { width: loadedImage.naturalWidth, height: loadedImage.naturalHeight }
+      : mediaDimensionsRef.current;
+    let maxX = STORY_MEDIA_OFFSET_MAX;
+    let maxY = STORY_MEDIA_OFFSET_MAX;
+    if (stage?.width && stage.height) {
+      const fit = dimensions.width > 0 && dimensions.height > 0
+        ? Math.min(stage.width / dimensions.width, stage.height / dimensions.height)
+        : 1;
+      const imageWidth = dimensions.width > 0 ? dimensions.width * fit : stage.width;
+      const imageHeight = dimensions.height > 0 ? dimensions.height * fit : stage.height;
+      maxX = Math.min(
+        STORY_MEDIA_OFFSET_MAX,
+        (Math.abs(imageWidth * normalized.media_scale - stage.width) / (2 * stage.width)) * 100
+      );
+      maxY = Math.min(
+        STORY_MEDIA_OFFSET_MAX,
+        (Math.abs(imageHeight * normalized.media_scale - stage.height) / (2 * stage.height)) * 100
+      );
+    }
+    const bounded: StoryMediaLayout = {
+      ...normalized,
+      media_x: Math.min(maxX, Math.max(-maxX, normalized.media_x)),
+      media_y: Math.min(maxY, Math.max(-maxY, normalized.media_y)),
+    };
+    mediaLayoutRef.current = bounded;
+    setMediaLayout(bounded);
+  }, []);
+
+  const handleMediaImageLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
+    const dimensions = {
+      width: event.currentTarget.naturalWidth || 0,
+      height: event.currentTarget.naturalHeight || 0,
+    };
+    mediaDimensionsRef.current = dimensions;
   }, []);
 
   useEffect(() => {
@@ -12288,6 +12404,93 @@ function StoryCreateModal({
     }
   }, []);
 
+  const handleMediaPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (!mediaUrl) return;
+    if ((event.target as Element).closest("button, input, label, textarea")) return;
+    const point = { x: event.clientX, y: event.clientY };
+    const points = mediaPointersRef.current;
+    points.set(event.pointerId, point);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Keep moving when the pointer leaves the photo; supported touch browsers
+      // capture it on the full-canvas stage.
+    }
+    const active = [...points.values()];
+    const layout = mediaLayoutRef.current;
+    if (active.length === 1) {
+      mediaGestureRef.current = {
+        mode: "drag",
+        pointer: point,
+        mediaX: layout.media_x,
+        mediaY: layout.media_y,
+      };
+    } else if (active.length >= 2) {
+      const [a, b] = active;
+      mediaGestureRef.current = {
+        mode: "pinch",
+        distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        mediaX: layout.media_x,
+        mediaY: layout.media_y,
+        scale: layout.media_scale,
+      };
+    }
+  }, [mediaUrl]);
+
+  const handleMediaPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const points = mediaPointersRef.current;
+    if (!points.has(event.pointerId)) return;
+    points.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const stage = event.currentTarget.getBoundingClientRect();
+    if (!stage.width || !stage.height) return;
+    const active = [...points.values()];
+    const gesture = mediaGestureRef.current;
+    if (gesture?.mode === "drag" && active.length === 1) {
+      applyMediaLayout({
+        ...mediaLayoutRef.current,
+        media_x: gesture.mediaX + ((event.clientX - gesture.pointer.x) / stage.width) * 100,
+        media_y: gesture.mediaY + ((event.clientY - gesture.pointer.y) / stage.height) * 100,
+      });
+    } else if (gesture?.mode === "pinch" && active.length >= 2) {
+      const [a, b] = active;
+      const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      applyMediaLayout({
+        media_x: gesture.mediaX + ((center.x - gesture.center.x) / stage.width) * 100,
+        media_y: gesture.mediaY + ((center.y - gesture.center.y) / stage.height) * 100,
+        media_scale: gesture.scale * (distance / gesture.distance),
+      });
+    }
+  }, [applyMediaLayout]);
+
+  const handleMediaPointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const points = mediaPointersRef.current;
+    points.delete(event.pointerId);
+    const active = [...points.values()];
+    const layout = mediaLayoutRef.current;
+    if (active.length === 0) {
+      mediaGestureRef.current = null;
+    } else if (active.length === 1) {
+      mediaGestureRef.current = {
+        mode: "drag",
+        pointer: active[0],
+        mediaX: layout.media_x,
+        mediaY: layout.media_y,
+      };
+    } else {
+      const [a, b] = active;
+      mediaGestureRef.current = {
+        mode: "pinch",
+        distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        mediaX: layout.media_x,
+        mediaY: layout.media_y,
+        scale: layout.media_scale,
+      };
+    }
+  }, []);
+
   const handleTextNudge = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 5 : 1;
     let dx = 0;
@@ -12322,19 +12525,45 @@ function StoryCreateModal({
     setErrorText("");
     try {
       const ready = await compressImageFile(file);
+      let uploadWidth = 0;
+      let uploadHeight = 0;
+      try {
+        const localUrl = URL.createObjectURL(ready);
+        try {
+          const dimensions = await readMediaDimensionsWithTimeout(localUrl, ready.type);
+          uploadWidth = dimensions.w;
+          uploadHeight = dimensions.h;
+        } finally {
+          URL.revokeObjectURL(localUrl);
+        }
+      } catch {
+        // Geometry is a layout hint, not a gate: an undecodable hint gets the
+        // viewer's 9:16 fallback and the photo can still be uploaded.
+      }
       const fd = new FormData();
       fd.append("file", ready);
       fd.append("purpose", "story");
+      fd.append("w", String(uploadWidth));
+      fd.append("h", String(uploadHeight));
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       if (res.ok) {
         // Same contract as every other upload client: the URL lives under
         // `asset`. Reading a top-level url used to set an EMPTY media url on
         // a successful upload — a story that silently lost its photo.
         const d = (await res.json().catch(() => null)) as
-          | { asset?: { url?: string; mimeType?: string } }
+          | { asset?: { url?: string; mimeType?: string; width?: number; height?: number } }
           | null;
         const url = String(d?.asset?.url || "");
         if (url) {
+          const dimensions = {
+            width: Number(d?.asset?.width) || uploadWidth,
+            height: Number(d?.asset?.height) || uploadHeight,
+          };
+          mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
+          setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
+          mediaDimensionsRef.current = dimensions;
+          mediaPointersRef.current.clear();
+          mediaGestureRef.current = null;
           setMediaUrl(url);
           setMediaMime(String(d?.asset?.mimeType || ""));
         } else {
@@ -12369,6 +12598,9 @@ function StoryCreateModal({
           text_x: textLayout.text_x,
           text_y: textLayout.text_y,
           text_scale: textLayout.text_scale,
+          media_x: mediaLayout.media_x,
+          media_y: mediaLayout.media_y,
+          media_scale: mediaLayout.media_scale,
         }),
       });
       if (res.ok) {
@@ -12490,38 +12722,64 @@ function StoryCreateModal({
       onSubmit={submit}
       className="fixed inset-0 z-50 bg-black text-white flex flex-col"
     >
-      {/* Stage: photos stay contained; text-only statuses are an object on the
-          same canvas the viewer paints, with a saved position and scale. */}
+      {/* Stage: both the text object and photo transform are painted here and
+          saved, so every gesture survives publishing and viewer rendering. */}
       <div className="relative flex-1 min-h-0" style={{ backgroundColor: bgColor }}>
         <div
           ref={textStageRef}
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={handleStagePointerEnd}
-          onPointerCancel={handleStagePointerEnd}
-          role={!mediaUrl && content.trim() && !editingText ? "group" : undefined}
-          aria-label={!mediaUrl && content.trim() && !editingText ? "Drag the canvas to move your status text; pinch or use Text size to resize" : undefined}
-          style={{ touchAction: !mediaUrl && content.trim() && !editingText ? "none" : "auto" }}
-          className={`absolute inset-0 overflow-hidden ${!mediaUrl && content.trim() && !editingText ? "select-none" : ""}`}
+          onPointerDown={mediaUrl ? handleMediaPointerDown : handleStagePointerDown}
+          onPointerMove={mediaUrl ? handleMediaPointerMove : handleStagePointerMove}
+          onPointerUp={mediaUrl ? handleMediaPointerEnd : handleStagePointerEnd}
+          onPointerCancel={mediaUrl ? handleMediaPointerEnd : handleStagePointerEnd}
+          role={mediaUrl || (!editingText && content.trim()) ? "group" : undefined}
+          aria-label={mediaUrl
+            ? "Drag the photo to move it; pinch or use Photo zoom to resize"
+            : !editingText && content.trim()
+              ? "Drag the canvas to move your status text; pinch or use Text size to resize"
+              : undefined}
+          style={{ touchAction: mediaUrl || (!editingText && content.trim()) ? "none" : "auto" }}
+          className={`absolute inset-0 overflow-hidden ${mediaUrl || (!editingText && content.trim()) ? "select-none" : ""}`}
         >
           {mediaUrl ? (
-            <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
-              <img
-                src={mediaUrl}
-                alt="Status preview"
-                className="max-w-full max-h-full w-auto h-auto object-contain"
-              />
+            <>
+              <div
+                className="absolute inset-0 overflow-hidden"
+                style={{ backgroundColor: bgColor }}
+              >
+                <img
+                  ref={mediaPreviewRef}
+                  src={mediaUrl}
+                  alt="Status photo preview"
+                  draggable={false}
+                  onLoad={handleMediaImageLoad}
+                  style={{
+                    left: `calc(50% + ${mediaLayout.media_x}%)`,
+                    top: `calc(50% + ${mediaLayout.media_y}%)`,
+                    transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
+                    transformOrigin: "center center",
+                  }}
+                  className="pointer-events-none absolute h-full w-full object-contain"
+                />
+              </div>
+              <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[10px] font-medium text-white/90 whitespace-nowrap">
+                Drag to move · pinch or use Photo zoom
+              </div>
               <button
                 type="button"
                 onClick={() => {
+                  mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
+                  setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
+                  mediaDimensionsRef.current = { width: 0, height: 0 };
+                  mediaPointersRef.current.clear();
+                  mediaGestureRef.current = null;
                   setMediaUrl("");
                   setMediaMime("");
                 }}
-                className="absolute top-12 right-3 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold"
+                className="absolute right-3 top-12 z-20 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold"
               >
                 Remove photo
               </button>
-            </div>
+            </>
           ) : (
             <>
               {editingText || !content.trim() ? (
@@ -12691,6 +12949,58 @@ function StoryCreateModal({
             <span className="w-10 shrink-0 text-right text-[10px] tabular-nums text-white/65">
               {Math.round(textLayout.text_scale * 100)}%
             </span>
+          </div>
+        )}
+
+        {mediaUrl && (
+          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-2">
+            <span className="shrink-0 text-[11px] font-semibold text-white/75">Photo zoom</span>
+            <button
+              type="button"
+              aria-label="Zoom out photo"
+              disabled={mediaLayout.media_scale <= STORY_MEDIA_SCALE_MIN}
+              onClick={() => applyMediaLayout({
+                ...mediaLayoutRef.current,
+                media_scale: Math.max(STORY_MEDIA_SCALE_MIN, mediaLayoutRef.current.media_scale - 0.1),
+              })}
+              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              aria-label="Photo zoom"
+              min={STORY_MEDIA_SCALE_MIN}
+              max={STORY_MEDIA_SCALE_MAX}
+              step="0.05"
+              value={mediaLayout.media_scale}
+              onChange={(e) => applyMediaLayout({ ...mediaLayoutRef.current, media_scale: Number(e.target.value) })}
+              className="min-w-0 flex-1 accent-emerald-500"
+            />
+            <button
+              type="button"
+              aria-label="Zoom in photo"
+              disabled={mediaLayout.media_scale >= STORY_MEDIA_SCALE_MAX}
+              onClick={() => applyMediaLayout({
+                ...mediaLayoutRef.current,
+                media_scale: Math.min(STORY_MEDIA_SCALE_MAX, mediaLayoutRef.current.media_scale + 0.1),
+              })}
+              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
+            >
+              +
+            </button>
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">
+              {Math.round(mediaLayout.media_scale * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label="Reset photo position and zoom"
+              title="Reset photo"
+              onClick={() => applyMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT)}
+              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
+            >
+              Reset
+            </button>
           </div>
         )}
 

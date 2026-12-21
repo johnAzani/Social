@@ -5395,3 +5395,27 @@ Eyes-on (real DOM): type → drag → pinch → range → publish → DB row →
 x/y/scale. r239 `test:status-compose` stays 9/9. Full battery **82/7 of 89**
 (the known seven only); server-down five PASS; tsc and production build
 clean. The story-text suite is a named PR-check step.
+
+### r241 — photo statuses can zoom out, pan, and keep their framing
+
+The screenshot shows a photo status; the request was to zoom the image out
+and move it around the canvas like Instagram. Photo mode now starts with the
+whole image fit to the canvas. A one-finger drag repositions it; a two-finger
+pinch pans and scales. The Photo zoom slider and +/- buttons cover 25–400%,
+with Reset returning to fit and center. The canvas clips the photo cleanly,
+leaves the selected status background visible around a zoomed-out image, and
+keeps the caption below the photo.
+
+`media_x` / `media_y` store the image's offset from center as canvas
+percentages; `media_scale` stores the fit-size multiplier. The composer bounds
+movement using the decoded image dimensions so it cannot be dragged away.
+Photo geometry survives create, edit, GET and the viewer; changing only the
+caption preserves it. The additive story migration defaults older rows to
+center and fit. Story uploads now send dimensions so the viewer reserves the
+same photo shape.
+
+Verification: `tests/story-media-layout.mjs` **10/10** and the real-DOM
+composer flow **4/4**; the text-layout and status-compose suites **9/9** each;
+live `test:api` **14/14**, including photo
+create/edit/GET, caption-only preservation and malformed-value rejection;
+tsc and production build clean. The photo layout suite is a named PR-check.

@@ -1340,6 +1340,11 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE stories ADD COLUMN text_x REAL NOT NULL DEFAULT 50",
     "ALTER TABLE stories ADD COLUMN text_y REAL NOT NULL DEFAULT 18",
     "ALTER TABLE stories ADD COLUMN text_scale REAL NOT NULL DEFAULT 1",
+    // Photo statuses can be freely positioned and zoomed on the canvas. Offsets
+    // are percentages from center; the scale defaults to the original fit size.
+    "ALTER TABLE stories ADD COLUMN media_x REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN media_y REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN media_scale REAL NOT NULL DEFAULT 1",
     // ── Device autopsies ──────────────────────────────────────────────────
     // The stage reports its own video failures (stall, error, tap that never
     // becomes playback) so nobody has to tap a probe link or photograph a page

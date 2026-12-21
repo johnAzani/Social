@@ -516,6 +516,48 @@ async function run() {
   const badLayout = await mkStory({ content: `bad layout ${rnd}`, text_x: "25" }, authorC);
   assert.equal(badLayout.status, 400, "non-numeric layout input must not be persisted");
 
+  const photoStory = await mkStory({
+    content: `photo caption ${rnd}`,
+    media_url: "/api/media/story-layout-e2e",
+    media_mime: "image/jpeg",
+    media_x: 32,
+    media_y: -21,
+    media_scale: 0.65,
+  }, authorC);
+  assert.equal(photoStory.status, 201, `photo layout create failed: ${JSON.stringify(photoStory.data)}`);
+  const photoRows = await api("/api/stories", {}, authorC);
+  const createdPhotoLayout = photoRows.data.stories.find((s) => s.id === photoStory.data.id);
+  assert.deepEqual(
+    [createdPhotoLayout?.media_x, createdPhotoLayout?.media_y, createdPhotoLayout?.media_scale],
+    [32, -21, 0.65],
+    "POST and GET must round-trip photo position and zoom"
+  );
+  const photoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ media_x: 74, media_y: -48, media_scale: 2.35 }),
+  }, authorC);
+  assert.equal(photoLayoutEdit.status, 200, `photo layout edit failed: ${JSON.stringify(photoLayoutEdit.data)}`);
+  const photoRowsAfterEdit = await api("/api/stories", {}, authorC);
+  const editedPhotoLayout = photoRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
+  assert.deepEqual([editedPhotoLayout?.media_x, editedPhotoLayout?.media_y, editedPhotoLayout?.media_scale], [74, -48, 2.35]);
+  const photoCaptionOnlyEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ content: `photo caption ${rnd}` }),
+  }, authorC);
+  assert.equal(photoCaptionOnlyEdit.status, 200);
+  const photoRowsAfterCaptionEdit = await api("/api/stories", {}, authorC);
+  const preservedPhotoLayout = photoRowsAfterCaptionEdit.data.stories.find((s) => s.id === photoStory.data.id);
+  assert.deepEqual(
+    [preservedPhotoLayout?.media_x, preservedPhotoLayout?.media_y, preservedPhotoLayout?.media_scale],
+    [74, -48, 2.35],
+    "a caption-only edit must preserve photo position and zoom"
+  );
+  const badPhotoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ media_scale: "far" }),
+  }, authorC);
+  assert.equal(badPhotoLayoutEdit.status, 400, "PATCH must reject non-numeric photo geometry");
+
   const storyClose = await mkStory({ content: `close ${rnd}`, audience: "close" }, authorC);
   assert.equal(storyClose.status, 201, `close-status failed: ${JSON.stringify(storyClose.data)}`);
   const defaultLayoutRows = await api("/api/stories", {}, authorC);
@@ -523,7 +565,12 @@ async function run() {
   assert.deepEqual(
     [defaultLayoutStory?.text_x, defaultLayoutStory?.text_y, defaultLayoutStory?.text_scale],
     [50, 18, 1],
-    "a caller that omits geometry gets the documented default"
+    "a caller that omits text geometry gets the documented default"
+  );
+  assert.deepEqual(
+    [defaultLayoutStory?.media_x, defaultLayoutStory?.media_y, defaultLayoutStory?.media_scale],
+    [0, 0, 1],
+    "a caller that omits photo geometry gets the centered fit-size default"
   );
   const storyTypo = await mkStory({ content: `typo ${rnd}`, audience: "everyone" }, authorC);
   assert.equal(storyTypo.status, 400, "an unknown audience must be a 400, never a silent 'all'");

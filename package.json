@@ -57,6 +57,8 @@
     "test:search-load": "node tests/search-load.mjs",
     "test:status-compose": "node tests/status-compose.mjs",
     "test:story-text-layout": "node tests/story-text-layout.mjs",
+    "test:story-media-layout": "node tests/story-media-layout.mjs",
+    "test:story-media-layout-dom": "node tests/story-media-layout-dom.mjs",
     "test:favicon": "node tests/favicon-contract.mjs",
     "test:perf": "node tests/perf-contract.mjs",
     "test:mobile": "node tests/mobile-surfaces.mjs",
