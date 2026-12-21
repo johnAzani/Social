@@ -56,6 +56,7 @@
     "test:search": "node tests/search-surface.mjs",
     "test:search-load": "node tests/search-load.mjs",
     "test:status-compose": "node tests/status-compose.mjs",
+    "test:post-compose": "node tests/post-compose.mjs",
     "test:story-text-layout": "node tests/story-text-layout.mjs",
     "test:story-text-style": "node tests/story-text-style.mjs",
     "test:story-rotation": "node tests/story-rotation.mjs",

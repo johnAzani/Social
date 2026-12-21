@@ -5606,3 +5606,21 @@ outside the loaded window. It now fetches the newest 150 deterministically, then
 reverses them for chronological rendering. Regression coverage seeds 160 older
 messages, sends one more, and verifies the same latest send appears both as the
 thread's final bubble and the chat-list preview.
+
+### Create Post — full-screen composer
+
+Create Post now follows the immersive full-screen pattern already used by the
+status composer: a safe-area-aware top bar with Back, a dedicated scrolling
+composition area, and a persistent bottom dock for photo/video, voice, poll, and
+publish actions. The existing hashtag editor and suggestions, staged attachment
+previews and carousels, video routing, voice-note recording, poll builder,
+offline queue/retry, upload recovery, and feed landing remain in place. Back
+confirms before discarding an actual draft; accepting the discard also releases
+local media URLs and stops an in-progress voice recording without letting a late
+stop event recreate its preview.
+
+Verification: post-compose **6/6**, composer-preview **19/19**, pick-speech
+**16/16**, status-compose **10/10**, stale-shell **5/5**, video-instant **45/45**,
+post-landing **10/10**, offline-media **37/37**, offline-outbox **15/15**,
+overlay-composition **5/5**, mobile surfaces **4/4**, streamed-shell **10/10**,
+`tsc --noEmit`, production build, and `git diff --check`.

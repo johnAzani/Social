@@ -486,6 +486,11 @@ jobs:
       - name: Status compose suite
         run: npm run test:status-compose
 
+      # Create Post mirrors the full-screen composer rhythm while retaining its
+      # media, polls, offline queue, publishing and draft-discard behavior.
+      - name: Post compose suite
+        run: npm run test:post-compose
+
       # Text-only status objects can move and scale on the canvas; the same
       # normalized layout is validated, persisted, and rendered by the viewer.
       - name: Story text layout suite

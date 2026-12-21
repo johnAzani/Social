@@ -203,9 +203,10 @@ await check("the composer has one door out and it refunds the bytes", () => {
   assert.equal(stray, 0, "a setComposerModalOpen(false) outside closeComposer bypasses the refund");
 });
 
-await check("the Create Post sheet scrolls inside itself on a phone, preview included", () => {
-  const sheet = appSource.slice(appSource.indexOf("{composerModalOpen && ("), appSource.indexOf("</form>"));
-  assert.match(sheet, /max-h-full sm:max-h-\[90vh\] overflow-y-auto/, "a taller sheet must scroll internally, never clip");
+await check("the full-screen Create Post body scrolls while the publish dock stays anchored", () => {
+  const sheet = appSource.slice(appSource.indexOf("{composerModalOpen && ("), appSource.indexOf("</form>", appSource.indexOf("{composerModalOpen && (")));
+  assert.match(sheet, /data-post-composer-scroll className="[^"]*min-h-0 flex-1 overflow-y-auto/, "the long draft and previews must scroll inside the full-screen composer");
+  assert.match(sheet, /<footer\s+data-post-composer-dock/, "the media tools and Post button must remain in the bottom dock");
 });
 
 await check("chat stages local previews and uploads at send", () => {
