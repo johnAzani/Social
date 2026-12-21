@@ -124,13 +124,21 @@ await acheck("a live typer outranks your own unsent text on the row", async () =
   await view.unmount();
 });
 
-await acheck("sending spends the draft: nothing left in the box, nothing left on the row", async () => {
-  const view = await dom.mount(h(WhatsAppChat, props()));
+await acheck("a successful send forces the row refresh even if a list poll is in flight", async () => {
+  const reloads = [];
+  const view = await dom.mount(
+    h(WhatsAppChat, props({ onReloadConversations: (opts) => reloads.push(opts) }))
+  );
   await type(view, "Pastor, the update is attached");
   const send = [...view.container.querySelectorAll("button")].find((b) => /send/i.test(b.getAttribute("aria-label") || ""));
   assert.ok(send, "the send button is findable by its label");
   await dom.tap(send);
   assert.equal(composerValue(view), "", "the box is empty after a successful send");
+  assert.deepEqual(
+    reloads,
+    [{ force: true }],
+    "the post-send refresh must bypass the in-flight poll guard or the old row preview can win"
+  );
   await view.render(h(WhatsAppChat, props({ activeConvId: "c2" })));
   assert.equal(draftRows(view).length, 0, "and the row stops claiming a draft that was sent");
   await view.render(h(WhatsAppChat, props({ activeConvId: "c1" })));

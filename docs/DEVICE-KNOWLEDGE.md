@@ -2535,22 +2535,23 @@ TypeScript and production build clean.
 
 ---
 
-## 47. Status text overlays support custom colour and font
+## 47. Status text overlays support custom colour, font presets, and formatting
 
-The composer adds a Text style tool with eight preset swatches, a native custom
-hex color picker, and four safe typeface choices (Classic, Serif, Typewriter,
-Cursive). Changes preview on the status canvas as they are selected. `text_color`
-and `text_font` are persisted with the status and rendered by the viewer for
-both media overlays and text-only statuses; the separate media caption is not
-restyled.
+The status editor has a horizontal font preset selector (Signature, Editor,
+Poster, Bubble, Deco, and Typewriter) plus a text toolbar for colour, italic,
+outline, left/center/right alignment, a text background, and glow. Each control
+updates the canvas preview immediately. Colour, font, and formatting values are
+saved with the status and restored by the viewer for both text-only statuses and
+photo/video overlays; the separate media caption is not restyled.
 
-The additive story columns default existing rows to white/Classic. The API
-validates custom colors as six-digit hex and font choices against the shipped
-allowlist, and PATCH preserves either field when omitted.
+Existing font IDs remain compatible: `classic` is displayed as Editor, `serif`
+as Poster, and `cursive` as Signature. New Bubble and Deco IDs join the safe
+font allowlist. Additive formatting columns default to plain, centered text; the
+API validates all controls and PATCH preserves values it does not change.
 
-Verification: story-text-style **6/6**, photo/video composer DOM **8/8** with
-style preview and saved payload, API E2E **14/14** with defaults, edit
-round-tripping and invalid-style rejection, TypeScript and production build.
+Verification: story-text-style **9/9**, photo/video composer DOM **11/11**
+including keyboard preset navigation, real toolbar interaction and saved payload, API E2E round-tripping,
+TypeScript and production build.
 
 ---
 
@@ -2572,3 +2573,62 @@ story-media-layout **11/11**, story-text-layout **9/9**, status-compose
 passed create/edit/readback, caption-only preservation, validation, and delete.
 The broader API E2E was blocked because the local D1 runtime could not see its
 `amara_dev` fixture before reaching its workflows.
+
+---
+
+## 49. The home Stories rail paints a video's first frame
+
+A video status card used to ignore `media_lqip`, so it showed only the chosen
+background colour, the author's avatar and a play glyph. The status upload now
+captures frame zero from the local video bytes without seeking or playing it,
+then sends that compact thumbnail through the existing validated media upload.
+The story API inherits dimensions and thumbnail from the asset on create and
+re-reads them when media is replaced during edit, preventing a stale frame from
+surviving a video change. The story list returns those fields, and the rail
+paints the saved frame behind the play affordance; text statuses and videos
+without a valid thumbnail keep the colour fallback.
+
+The status-only capture uses a clearer 64px edge (with smaller retries under
+the existing 1,600-character LQIP cap) because the normal 24px blur-up reads
+as a wash when stretched across a 104px story tile. Existing feed videos keep
+their established midpoint frame behavior; no remote video is fetched just to
+paint the rail. Older statuses that have no saved thumbnail retain the
+background fallback until a newly measured upload is available or they expire.
+
+Rule 4 fail-first: the real-DOM rail test failed because no frame image was
+rendered (**1 failure**), the composer upload test failed because no `lqip` was
+sent (**1 failure**), and the API replacement-media test failed because PATCH
+kept the old thumbnail (**1 failure**). After the fix, the rail DOM test passed
+**1/1**, status media composer DOM **12/12**, video-instant **45/45**, LQIP API
+integration **20/20** (asset-to-status inheritance and replacement),
+media-polish **19/19**, API E2E **14/14**, DB-init checks, TypeScript and diff
+checks, and the production build (**86/86** static pages).
+
+---
+
+## 50. Your uploads shows the selected video's frame, even in Data Saver
+
+A selected status file and a published status are separate records. The status
+composer currently uploads the selected media asset to `/api/media/upload`
+(`purpose=story`) while staging it, then creates the `stories` row only when
+Publish is tapped. Before that POST, the asset is legitimately in **Your
+uploads** and marked **Not in use**; that label means no post/story references
+it yet, not that the video is missing or the status was published.
+
+The frame was already stored as the small, validated `media_assets.lqip` when
+the status video was selected, but the profile-media endpoint omitted that
+column. In Data Saver the gallery also deliberately skipped the `<video>`
+element to avoid fetching clip bytes, leaving only a generic play icon. The
+endpoint now returns the validated LQIP under the same owner/public visibility
+rules as the asset, and the gallery paints that still frame in Data Saver. In
+regular mode it is the video element's `poster`, so the frame appears before
+metadata/frame decode. Both paths retain the play badge; Data Saver never has
+to fetch the full video to paint a tile. Older assets with no stored frame keep
+the existing icon fallback.
+
+Verification: profile-media **25/25** proves the validated thumbnail survives
+into both allowed owner and public API results; the real-DOM gallery checks Data
+Saver renders that frame without a `<video>` and regular mode uses it as `poster`
+while keeping `preload=metadata`. Story media composer DOM **12/12**, status
+compose **10/10**, story media layout **10/10**, LQIP API integration **20/20**,
+TypeScript, production build (**86/86** pages), and `git diff --check` also pass.

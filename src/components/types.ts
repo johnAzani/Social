@@ -217,6 +217,11 @@ export interface Story {
   /** Saved typography and angle for canvas text or media overlays; captions remain unchanged. */
   text_color?: string;
   text_font?: string;
+  text_italic?: number;
+  text_outline?: number;
+  text_align?: string;
+  text_background?: number;
+  text_glow?: number;
   text_rotation?: number;
   /** Photo/video translation from canvas center and fit-size multiplier. */
   media_x?: number;

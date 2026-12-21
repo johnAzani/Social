@@ -20,6 +20,8 @@ export type MediaItem = {
   url: string;
   kind: MediaKind;
   mime_type: string;
+  /** Small, validated preview stored with the upload; especially useful for videos in Data Saver. */
+  lqip: string;
   filename: string;
   size_bytes: number;
   duration_ms: number;
@@ -241,12 +243,25 @@ export default function MediaGallery({
                 ) : item.kind === "video" && !dataSaver ? (
                   <video
                     src={item.url}
+                    poster={item.lqip || undefined}
                     muted
                     playsInline
                     preload="metadata"
                     aria-hidden="true"
                     tabIndex={-1}
                     className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                  />
+                ) : item.kind === "video" && item.lqip ? (
+                  // In Data Saver, show only the tiny stored frame: a video
+                  // element would pull clip bytes just to paint this tile.
+                  <img
+                    data-media-video-preview
+                    src={item.lqip}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
+                    className="absolute inset-0 h-full w-full object-cover"
                   />
                 ) : (
                   <span className="absolute inset-0 flex items-center justify-center text-zinc-400 dark:text-zinc-500">

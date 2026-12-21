@@ -1,5 +1,5 @@
-// Story canvas typography has a constrained API contract and one shared set of
-// values for the editor, persistence, and the published viewer.
+// Status text presets and formatting share one safe contract across the
+// composer, API, persistence, and the published story viewer.
 //
 // Run: npm run test:story-text-style
 
@@ -12,11 +12,16 @@ register("./lib/tsx-loader.mjs", import.meta.url);
 const {
   DEFAULT_STORY_TEXT_COLOR,
   DEFAULT_STORY_TEXT_FONT,
+  DEFAULT_STORY_TEXT_FORMAT,
   STORY_TEXT_COLOR_SWATCHES,
   STORY_TEXT_FONT_OPTIONS,
   getStoryTextFontFamily,
+  getStoryTextFormatStyles,
+  normalizeStoryTextAlignment,
   normalizeStoryTextColor,
+  normalizeStoryTextFlag,
   normalizeStoryTextFont,
+  normalizeStoryTextFormat,
 } = await import("../src/lib/story-text-style.ts");
 const app = await readFile(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const types = await readFile(new URL("../src/components/types.ts", import.meta.url), "utf8");
@@ -37,9 +42,16 @@ const check = (label, fn) => {
   }
 };
 
-check("legacy statuses keep the white classic default", () => {
+check("legacy stories keep the white Editor typography and plain centered defaults", () => {
   assert.equal(DEFAULT_STORY_TEXT_COLOR, "#ffffff");
   assert.equal(DEFAULT_STORY_TEXT_FONT, "classic");
+  assert.deepEqual(DEFAULT_STORY_TEXT_FORMAT, {
+    italic: false,
+    outline: false,
+    alignment: "center",
+    background: false,
+    glow: false,
+  });
   assert.match(db, /ALTER TABLE stories ADD COLUMN text_color TEXT NOT NULL DEFAULT '#ffffff'/);
   assert.match(db, /ALTER TABLE stories ADD COLUMN text_font TEXT NOT NULL DEFAULT 'classic'/);
   assert.match(types, /text_color\?: string/);
@@ -55,8 +67,11 @@ check("custom text colors are normalized hex values, never arbitrary CSS", () =>
   assert.ok(STORY_TEXT_COLOR_SWATCHES.length >= 8, "the picker should include a useful preset palette");
 });
 
-check("font choices are a safe allowlist with a family for each option", () => {
-  assert.ok(STORY_TEXT_FONT_OPTIONS.length >= 4, "several typefaces should be available");
+check("screenshot font presets map to a safe allowlist with backward-compatible values", () => {
+  const labels = new Set(STORY_TEXT_FONT_OPTIONS.map(({ label }) => label));
+  for (const label of ["Signature", "Editor", "Poster", "Bubble", "Deco"]) {
+    assert.ok(labels.has(label), `${label} should be available as a status font preset`);
+  }
   for (const option of STORY_TEXT_FONT_OPTIONS) {
     assert.equal(normalizeStoryTextFont(option.value), option.value);
     assert.equal(getStoryTextFontFamily(option.value), option.family);
@@ -65,30 +80,91 @@ check("font choices are a safe allowlist with a family for each option", () => {
   assert.equal(normalizeStoryTextFont(null), null);
 });
 
-check("the composer previews and sends selected color and font", () => {
-  assert.match(app, /aria-label="Text style"/, "the stage has an accessible typography control");
-  assert.match(app, /aria-label="Custom text colour"/, "a custom color picker is available alongside swatches");
-  assert.match(app, /aria-label=\{`Font \$\{font\.label\}`\}/, "font options have accessible names");
-  assert.match(app, /text_color: textColor/);
-  assert.match(app, /text_font: textFont/);
-  assert.match(app, /color: textColor/);
-  assert.match(app, /fontFamily: getStoryTextFontFamily\(textFont\)/);
+check("format controls accept only booleans, 0/1 database flags, and three alignments", () => {
+  assert.equal(normalizeStoryTextFlag(true), true);
+  assert.equal(normalizeStoryTextFlag(0), false);
+  assert.equal(normalizeStoryTextFlag("true"), null);
+  assert.equal(normalizeStoryTextAlignment("left"), "left");
+  assert.equal(normalizeStoryTextAlignment("justify"), null);
+  assert.deepEqual(normalizeStoryTextFormat(undefined), DEFAULT_STORY_TEXT_FORMAT);
+  assert.deepEqual(
+    normalizeStoryTextFormat({
+      text_italic: true,
+      text_outline: 1,
+      text_align: "right",
+      text_background: 0,
+      text_glow: true,
+    }),
+    { italic: true, outline: true, alignment: "right", background: false, glow: true }
+  );
+  assert.equal(normalizeStoryTextFormat({ text_italic: "yes" }), null);
+  assert.equal(normalizeStoryTextFormat({ text_align: "justify" }), null);
 });
 
-check("the status viewer reads the persisted typography for text and media overlays", () => {
+check("format settings produce visible italics, outline, alignment, highlight and glow", () => {
+  const styles = getStoryTextFormatStyles(
+    { italic: true, outline: true, alignment: "left", background: true, glow: true },
+    "#ff6b9d"
+  );
+  assert.equal(styles.fontStyle, "italic");
+  assert.equal(styles.textAlign, "left");
+  assert.equal(styles.backgroundColor, "rgba(0,0,0,.68)");
+  assert.equal(styles.WebkitTextStroke, "1px rgba(0,0,0,.95)");
+  assert.match(styles.textShadow, /0 0 14px #ff6b9d/);
+  assert.equal(getStoryTextFormatStyles(DEFAULT_STORY_TEXT_FORMAT, "#ffffff").textShadow, undefined);
+  assert.match(getStoryTextFormatStyles(DEFAULT_STORY_TEXT_FORMAT, "#ffffff", true).textShadow, /0 2px 8px/);
+});
+
+check("composer provides the screenshot controls, previews them, and sends their values", () => {
+  assert.match(app, /role="radiogroup"\s+aria-label="Text styles"/, "font presets are presented as a selectable horizontal radio group");
+  assert.match(app, /aria-label=\{`Font \$\{font\.label\}`\}/, "each preset has an accessible name");
+  assert.match(app, /role="toolbar"\s+aria-label="Text formatting"/, "the screenshot's text toolbar is accessible");
+  for (const label of ["Text colour", "Italic text", "Text outline", "Text background", "Text glow"]) {
+    assert.ok(app.includes(`aria-label=\"${label}`), `${label} should have an accessible control`);
+  }
+  assert.match(app, /aria-label=\{`Text alignment \$\{textFormat\.alignment\}`\}/, "alignment should announce its current value");
+  assert.match(app, /aria-label="Custom text colour"/, "a custom color picker remains available beside swatches");
+  assert.match(app, /text_color: textColor/);
+  assert.match(app, /text_font: textFont/);
+  assert.match(app, /text_italic: textFormat\.italic/);
+  assert.match(app, /text_outline: textFormat\.outline/);
+  assert.match(app, /text_align: textFormat\.alignment/);
+  assert.match(app, /text_background: textFormat\.background/);
+  assert.match(app, /text_glow: textFormat\.glow/);
+  assert.match(app, /getStoryTextFormatStyles\(textFormat, textColor, Boolean\(mediaUrl\)\)/);
+});
+
+check("published viewer restores and paints the saved text format for text and media overlays", () => {
   assert.match(app, /normalizeStoryTextColor\(activeStory\.text_color\)/);
   assert.match(app, /normalizeStoryTextFont\(activeStory\.text_font\)/);
-  assert.match(app, /color: storyTextColor/);
+  assert.match(app, /normalizeStoryTextFormat\(activeStory\)/);
+  assert.match(app, /getStoryTextFormatStyles\([\s\S]*?Boolean\(activeStory\.media_url\)/);
+  assert.match(app, /\.\.\.storyTextFormatStyles/);
   assert.match(app, /fontFamily: storyTextFontFamily/);
 });
 
-check("create and edit routes validate, persist, and preserve typography", () => {
-  assert.match(createRoute, /normalizeStoryTextColor\(body\.text_color\)/);
-  assert.match(createRoute, /normalizeStoryTextFont\(body\.text_font\)/);
-  assert.match(createRoute, /text_color, text_font, text_rotation, media_x/);
-  assert.match(editRoute, /has\("text_color"\)/);
-  assert.match(editRoute, /has\("text_font"\)/);
-  assert.match(editRoute, /text_color = \?, text_font = \?/);
+check("schema and Story type persist every formatting control with legacy-safe defaults", () => {
+  for (const [field, sql] of [
+    ["text_italic", /ALTER TABLE stories ADD COLUMN text_italic INTEGER NOT NULL DEFAULT 0/],
+    ["text_outline", /ALTER TABLE stories ADD COLUMN text_outline INTEGER NOT NULL DEFAULT 0/],
+    ["text_align", /ALTER TABLE stories ADD COLUMN text_align TEXT NOT NULL DEFAULT 'center'/],
+    ["text_background", /ALTER TABLE stories ADD COLUMN text_background INTEGER NOT NULL DEFAULT 0/],
+    ["text_glow", /ALTER TABLE stories ADD COLUMN text_glow INTEGER NOT NULL DEFAULT 0/],
+  ]) {
+    assert.match(db, sql);
+    assert.match(types, new RegExp(`${field}\\?: (?:number|string)`));
+  }
+});
+
+check("create and edit routes validate, persist, and preserve the formatting fields", () => {
+  assert.match(createRoute, /normalizeStoryTextFormat\(body\)/);
+  assert.match(createRoute, /text formatting is not supported/);
+  assert.match(createRoute, /text_color, text_font, text_italic, text_outline, text_align, text_background, text_glow, text_rotation/);
+  assert.match(createRoute, /Number\(textFormat\.italic\),\s*Number\(textFormat\.outline\),\s*textFormat\.alignment,\s*Number\(textFormat\.background\),\s*Number\(textFormat\.glow\)/);
+  assert.match(editRoute, /has\("text_italic"\) \? body\.text_italic : story\.text_italic/);
+  assert.match(editRoute, /has\("text_align"\) \? body\.text_align : story\.text_align/);
+  assert.match(editRoute, /text formatting is not supported/);
+  assert.match(editRoute, /text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_glow = \?/);
 });
 
 console.log(`\n${checks - failures}/${checks} story-text-style checks passed`);

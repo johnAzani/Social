@@ -179,6 +179,20 @@ check("a read row keeps the muted stamp colour", () => {
   assert.ok(!row.includes(">4<"), "a read row must not carry a badge");
 });
 
+check("a read row shows the latest sent text and its message time", () => {
+  const sentAt = NOW - 15 * 60_000;
+  const row = rowSlice(paintRow({
+    last_message: "Yes it is up now",
+    last_message_at: sentAt,
+    unread_count: 0,
+    last_message_mine: 1,
+    last_message_read: 1,
+  }));
+  assert.ok(row.includes("Yes it is up now"), "the previous message is still shown as the preview");
+  assert.ok(row.includes(fmtListStamp(sentAt, NOW)), "the row timestamp is not from the latest message");
+  assert.ok(row.includes('data-receipt="read"'), "the latest outgoing message's read tick is missing");
+});
+
 check("a peer with a photo gets their photo; without one, the initials disc", () => {
   const withPhoto = rowSlice(paintRow({ peer_avatar: "https://example.invalid/sis.jpg" }));
   assert.ok(withPhoto.includes("https://example.invalid/sis.jpg"), "the peer's photo is not on the row");
@@ -367,6 +381,36 @@ const TYPING_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/typing
 check("the conversations query reports whose message heads the row", () => {
   assert.match(ROUTE, /as last_message_sender/, "the row's sender is not selected");
   assert.match(ROUTE, /COALESCE\(lm\.is_system, 0\) = 1 THEN NULL/, "system rows must not wear anybody's receipts");
+  assert.match(
+    ROUTE,
+    /ORDER BY m2\.created_at DESC, m2\.rowid DESC LIMIT 1/,
+    "same-millisecond sends need an insertion-order tie break or the wrong text and timestamp can head the row"
+  );
+});
+
+check("a successful send forces a fresh row, and an older poll cannot roll it back", () => {
+  assert.match(
+    WHATSAPP,
+    /onReloadConversations\(\{\s*force:\s*true\s*\}\)/,
+    "the send path must bypass the in-flight guard"
+  );
+  assert.match(ELSKU, /const reqId = \+\+convsReqIdRef\.current;/, "each list request needs an ordering token");
+  assert.match(
+    ELSKU,
+    /if \(reqId === convsReqIdRef\.current\) \{\s*const fresh = data\.conversations/,
+    "a stale loader response must not write the list or cache"
+  );
+  const backgroundPoll = ELSKU.slice(
+    ELSKU.indexOf("// Gentle 30s poll for new Activity & Chat phone notifications"),
+    ELSKU.indexOf("const loadSearch = useCallback")
+  );
+  assert.ok(backgroundPoll.length > 0, "the background conversation poll is found");
+  assert.match(backgroundPoll, /const reqId = \+\+convsReqIdRef\.current;/, "the notification poll shares the list generation");
+  assert.match(
+    backgroundPoll,
+    /if \(reqId === convsReqIdRef\.current\) \{\s*const convsJson =/,
+    "a late notification poll must not repaint the row with an older preview"
+  );
 });
 
 check("read means every other member's cursor has passed the message", () => {

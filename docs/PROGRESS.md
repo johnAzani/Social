@@ -5514,3 +5514,85 @@ fix, story-rotation **7/7**, story-text-layout **9/9**, story-media-layout
 photo and video twist, pinch in/out, saved payload and caption), text-layout
 DOM **2/2**, text-style **6/6**, and status-compose **10/10**. `tsc --noEmit`
 clean; production build generated **86/86** pages.
+
+### r247 — status upload gets the screenshot's text editor
+
+Added a horizontal font-style selector (Signature, Editor, Poster, Bubble, Deco,
+and Typewriter) plus the canvas toolbar: Aa editing, a color-wheel launcher,
+italic, outline, alignment, text background, and glow. The screenshot uses
+unlabeled glyphs for several of these tools; their behavior is now explicit in
+accessible names rather than decorative-only buttons. `classic`, `serif`, and
+`cursive` retain their stored IDs and appearance while displaying as Editor,
+Poster, and Signature. Bubble and Deco are new allowlisted font IDs.
+
+Every choice previews on the canvas and is saved to the status, restored by the
+viewer for text-only and photo/video text, and preserved by partial edits. The
+five formatting values use additive columns with safe legacy defaults; create
+and edit APIs validate the toggles/alignment. Captions below media remain
+independent and unchanged.
+
+Decision: implement each toolbar glyph as a real formatting action and persist
+it end to end. Rejected: visual-only controls or reusing the separate caption as
+the styled text layer; neither would survive publishing or editing.
+
+Rule 4 fail-first: the new real-DOM composer assertion failed against the old UI
+at the missing font-style carousel (**1 failed check**). After implementation,
+the composer photo/video DOM suite passed **11/11**, including keyboard font
+navigation, preview and saved payload behavior for every control. Other verification: story-text-style
+**9/9**, status-compose **10/10**, story-text-layout **9/9** and DOM **2/2**,
+story-rotation **7/7**, story-media-layout **10/10**, API E2E **14/14**, DB init
+checks, `tsc --noEmit`, and production build (**86/86** static pages).
+
+### r248 — video statuses show their first frame in the home Stories rail
+
+Video cards in the home Stories rail now paint the video's own saved frame
+behind the play affordance instead of substituting the status background colour.
+Status uploads capture frame zero from the local video bytes without playing or
+seeking the clip, send a small thumbnail with the existing media-asset upload,
+and rely on the story API's asset inheritance to carry it through to
+`media_lqip`. Editing/replacing media re-inherits geometry and thumbnail from
+the selected asset, so the rail cannot keep showing the previous clip's frame.
+The rail validates and paints the thumbnail; text statuses and legacy videos
+without one keep their current colour fallback. The status-only thumbnail
+targets a clearer 64px edge but still respects the shared 1,600-character
+limit. Existing feed videos retain their midpoint-preview behavior.
+
+Decision: use the stored local first-frame thumbnail rather than loading each
+video over the network in the home rail; this keeps the preview real without
+spending radio for every visible story. The 24px general blur-up looked too
+much like a wash when stretched to a story card, so status thumbnails start at
+64px and step down if they exceed the cap.
+
+Rule 4 fail-first: the real-DOM rail test showed **1 failure** against the old
+tile (the video frame was absent), the status-composer upload test showed
+**1 failure** (no thumbnail sent), and the API replacement-media check showed
+**1 failure** (PATCH kept the previous frame). After the fix: story-video-preview
+DOM **1/1**, story-media-layout DOM **12/12**, video-instant **45/45**, StoriesRail
+load-state checks **147/147**, story-media-layout **10/10**, story-text-style
+**9/9**, story-text-layout **9/9**, story-rotation **7/7**, status-compose
+**10/10**, and TypeScript plus diff checks clean. LQIP API integration passed
+**20/20** (asset-to-status inheritance and media replacement); media-polish passed
+**19/19**; API E2E passed **14/14 workflows**; DB-init checks passed; production
+build completed with **86/86** static pages.
+
+### r249 — profile uploads show a saved video frame in Data Saver
+
+The profile Media → Your uploads grid now reads the upload's validated LQIP
+from the media ledger. In Data Saver it paints that tiny still frame without
+requesting the video; in regular mode it is used as the `<video>` poster while
+the browser loads metadata. The profile API returns it only alongside an asset
+the viewer was already allowed to list, and normalizes it before it can reach
+`img`/`poster`.
+
+This also records the lifecycle clearly: selecting status media uploads the
+asset (`purpose=story`) before the separate Publish request creates a `stories`
+row. Until that publish, Your uploads correctly shows the asset as **Not in
+use**; the label is not proof the status was posted. The stored first frame was
+already available but was previously discarded by the gallery endpoint and
+Data Saver branch.
+
+Verification: profile-media **25/25** checks the live owner/public API response
+and real DOM behavior for Data Saver (saved frame, no video element) and normal
+mode (poster, metadata-only preload). Story media composer DOM **12/12**, status
+compose **10/10**, story media layout **10/10**, LQIP API **20/20**, `tsc --noEmit`,
+production build (**86/86** pages), and `git diff --check` pass.

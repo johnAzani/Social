@@ -11,12 +11,16 @@ import {
 import {
   DEFAULT_STORY_TEXT_COLOR,
   DEFAULT_STORY_TEXT_FONT,
+  DEFAULT_STORY_TEXT_FORMAT,
   STORY_TEXT_COLOR_SWATCHES,
   STORY_TEXT_FONT_OPTIONS,
   getStoryTextFontFamily,
+  getStoryTextFormatStyles,
   normalizeStoryTextColor,
   normalizeStoryTextFont,
+  normalizeStoryTextFormat,
   type StoryTextFont,
+  type StoryTextFormat,
 } from "@/lib/story-text-style";
 import {
   DEFAULT_STORY_ROTATION,
@@ -921,8 +925,12 @@ function ElskuAppInner() {
   // the orphaned request finally completed — "leave the app and come back").
   const msgsInFlightRef = useRef<string | null>(null);
   // Same starvation/reorder guard for the chat list poll. A counter, not a
-  // flag: a forced reload (after sending) may briefly overlap a poll.
+  // flag: an explicit refresh after sending may overlap a periodic poll.
   const convsInFlightRef = useRef(0);
+  // Every list fetch (including the background notification poll) gets a
+  // generation. Only the newest response may paint the row preview: an older
+  // poll that finishes late must not roll a just-sent message out of the list.
+  const convsReqIdRef = useRef(0);
   // Whether the list has ever settled. Until then the skeleton is honest;
   // afterwards a poll must never repaint an empty list into placeholders.
   const convsDidLoadRef = useRef(false);
@@ -2596,12 +2604,22 @@ function ElskuAppInner() {
     const poll = async () => {
       await loadNotifications();
       try {
-        // Timed like every other read: this fires every 30s, so a request that
-        // hangs forever quietly stacks up behind itself on a bad connection.
-        const res = await fetchWithTimeout("/api/conversations");
-        if (!res.ok) return;
-        const data = await res.json();
-        const convs: Conversation[] = data.conversations || [];
+        // This poll also feeds the chat badge, but it must share the same
+        // freshness ordering as the visible list loader. Otherwise a slow
+        // pre-send response can land after the forced post-send refresh.
+        const reqId = ++convsReqIdRef.current;
+        convsInFlightRef.current += 1;
+        let convs: Conversation[] = [];
+        try {
+          // Timed like every other read: this fires every 30s, so a request that
+          // hangs forever quietly stacks up behind itself on a bad connection.
+          const res = await fetchWithTimeout("/api/conversations");
+          if (!res.ok) return;
+          const data = await res.json();
+          convs = data.conversations || [];
+        } finally {
+          convsInFlightRef.current = Math.max(0, convsInFlightRef.current - 1);
+        }
         if (chatInitializedRef.current) {
           for (const c of convs) {
             const prevTime = seenChatTimesRef.current.get(c.id) || 0;
@@ -2685,12 +2703,21 @@ function ElskuAppInner() {
             }
           }
         }
-        convs.forEach((c) => seenChatTimesRef.current.set(c.id, Number(c.last_message_at || 0)));
+        convs.forEach((c) => {
+          const nextTime = Number(c.last_message_at || 0);
+          const previousTime = seenChatTimesRef.current.get(c.id) || 0;
+          // A late snapshot may still be useful for notification bookkeeping,
+          // but it must never move the cursor backwards and re-alert old chats.
+          if (nextTime > previousTime) seenChatTimesRef.current.set(c.id, nextTime);
+        });
         chatInitializedRef.current = true;
-        const convsJson = JSON.stringify(convs);
-        if (convsJson !== convsJsonRef.current) {
-          convsJsonRef.current = convsJson;
-          setConversations(convs);
+        if (reqId === convsReqIdRef.current) {
+          const convsJson = JSON.stringify(convs);
+          if (convsJson !== convsJsonRef.current) {
+            convsJsonRef.current = convsJson;
+            setConversations(convs);
+            cacheSet("conversations", convs);
+          }
         }
       } catch {}
     };
@@ -2755,6 +2782,7 @@ function ElskuAppInner() {
     // out of order and flash the list back to an older state.
     if (!opts?.force && convsInFlightRef.current > 0) return;
     convsInFlightRef.current += 1;
+    const reqId = ++convsReqIdRef.current;
     const cached = cacheGet<Conversation[]>("conversations", []);
     if (cached.length > 0) {
       convsJsonRef.current = JSON.stringify(cached);
@@ -2765,25 +2793,32 @@ function ElskuAppInner() {
       const res = await fetchWithTimeout("/api/conversations");
       if (res.ok) {
         const data = await res.json();
-        const fresh = data.conversations || [];
-        const json = JSON.stringify(fresh);
-        if (json !== convsJsonRef.current) {
-          convsJsonRef.current = json;
-          setConversations(fresh);
-          cacheSet("conversations", fresh);
+        // Forced loads can overlap an older poll. Ignore the stale completion
+        // entirely (including cache writes), otherwise a late poll response
+        // can replace the newly-sent preview with an older snapshot.
+        if (reqId === convsReqIdRef.current) {
+          const fresh = data.conversations || [];
+          const json = JSON.stringify(fresh);
+          if (json !== convsJsonRef.current) {
+            convsJsonRef.current = json;
+            setConversations(fresh);
+            cacheSet("conversations", fresh);
+          }
+          setConvsFailure(null);
         }
-        setConvsFailure(null);
-      } else {
+      } else if (reqId === convsReqIdRef.current) {
         const failure = httpFailure(res.status);
         if (failure) setConvsFailure(failure);
       }
     } catch (err) {
       if (isAbort(err)) return;
-      setConvsFailure(failureOf(err));
+      if (reqId === convsReqIdRef.current) setConvsFailure(failureOf(err));
     } finally {
       convsInFlightRef.current = Math.max(0, convsInFlightRef.current - 1);
-      convsDidLoadRef.current = true;
-      setConvsLoading(false);
+      if (reqId === convsReqIdRef.current) {
+        convsDidLoadRef.current = true;
+        setConvsLoading(false);
+      }
     }
   }, [me]);
 
@@ -3924,7 +3959,7 @@ function ElskuAppInner() {
         }
         if (r.sent > 0) {
           showToast(`Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
-          void loadConversations();
+          void loadConversations({ force: true });
         }
         if (r.authBlocked) {
           showToast("Your queued messages are waiting: sign in again to send them.");
@@ -3960,7 +3995,7 @@ function ElskuAppInner() {
         const r = await flushOfflineOutbox(meId());
         if (r.sent > 0) {
           showToast(`Back online! Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
-          void loadConversations();
+          void loadConversations({ force: true });
         }
         if (r.authBlocked) showToast("Your queued messages are waiting: sign in again to send them.");
         else if (r.failed > 0)
@@ -10477,6 +10512,12 @@ function ElskuAppInner() {
         const storyTextColor = normalizeStoryTextColor(activeStory.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
         const storyTextFont = normalizeStoryTextFont(activeStory.text_font) ?? DEFAULT_STORY_TEXT_FONT;
         const storyTextFontFamily = getStoryTextFontFamily(storyTextFont);
+        const storyTextFormat = normalizeStoryTextFormat(activeStory) ?? DEFAULT_STORY_TEXT_FORMAT;
+        const storyTextFormatStyles = getStoryTextFormatStyles(
+          storyTextFormat,
+          storyTextColor,
+          Boolean(activeStory.media_url)
+        );
         const storyTextRotation = normalizeStoryRotation(activeStory.text_rotation) ?? DEFAULT_STORY_ROTATION;
         const storyMediaRotation = normalizeStoryRotation(activeStory.media_rotation) ?? DEFAULT_STORY_ROTATION;
         const storyMediaLayout = normalizeStoryMediaLayout({
@@ -10677,9 +10718,9 @@ function ElskuAppInner() {
                               transformOrigin: "center center",
                               color: storyTextColor,
                               fontFamily: storyTextFontFamily,
-                              textShadow: "0 2px 8px rgba(0,0,0,.95)",
+                              ...storyTextFormatStyles,
                             }}
-                            className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug text-white"
+                            className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-2xl font-bold leading-snug text-white"
                           >
                             {activeStory.overlay_text}
                           </div>
@@ -10701,8 +10742,9 @@ function ElskuAppInner() {
                         transformOrigin: "center center",
                         color: storyTextColor,
                         fontFamily: storyTextFontFamily,
+                        ...storyTextFormatStyles,
                       }}
-                      className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug"
+                      className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-2xl font-bold leading-snug"
                     >
                       {activeStory.content}
                     </div>
@@ -12212,12 +12254,14 @@ export function StoryCreateModal({
   }) || DEFAULT_STORY_MEDIA_LAYOUT;
   const initialTextColor = normalizeStoryTextColor(story?.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
   const initialTextFont = normalizeStoryTextFont(story?.text_font) ?? DEFAULT_STORY_TEXT_FONT;
+  const initialTextFormat = normalizeStoryTextFormat(story) ?? DEFAULT_STORY_TEXT_FORMAT;
   const initialTextRotation = normalizeStoryRotation(story?.text_rotation) ?? DEFAULT_STORY_ROTATION;
   const initialMediaRotation = normalizeStoryRotation(story?.media_rotation) ?? DEFAULT_STORY_ROTATION;
   const [content, setContent] = useState(story?.content || "");
   const [overlayText, setOverlayText] = useState(story?.overlay_text || "");
   const [textColor, setTextColor] = useState(initialTextColor);
   const [textFont, setTextFont] = useState<StoryTextFont>(initialTextFont);
+  const [textFormat, setTextFormat] = useState<StoryTextFormat>(initialTextFormat);
   const [textRotation, setTextRotation] = useState(initialTextRotation);
   const [mediaRotation, setMediaRotation] = useState(initialMediaRotation);
   const [textLayout, setTextLayout] = useState<StoryTextLayout>(initialTextLayout);
@@ -12229,6 +12273,7 @@ export function StoryCreateModal({
   const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
   const [mediaMime, setMediaMime] = useState(story?.media_mime || "");
   const stageText = mediaUrl ? overlayText : content;
+  const textFormatStyles = getStoryTextFormatStyles(textFormat, textColor, Boolean(mediaUrl));
   const updateStageText = (value: string) => {
     if (mediaUrl) setOverlayText(value);
     else setContent(value);
@@ -12311,6 +12356,11 @@ export function StoryCreateModal({
     overlayText !== initialOverlayText ||
     textColor !== initialTextColor ||
     textFont !== initialTextFont ||
+    textFormat.italic !== initialTextFormat.italic ||
+    textFormat.outline !== initialTextFormat.outline ||
+    textFormat.alignment !== initialTextFormat.alignment ||
+    textFormat.background !== initialTextFormat.background ||
+    textFormat.glow !== initialTextFormat.glow ||
     textRotation !== initialTextRotation ||
     mediaRotation !== initialMediaRotation ||
     textLayout.text_x !== initialTextLayout.text_x ||
@@ -12417,7 +12467,7 @@ export function StoryCreateModal({
     // so even a long line or a larger scale stays inside the visible canvas.
     if (editingText || !stageText.trim()) return;
     applyTextLayout(textLayoutRef.current);
-  }, [applyTextLayout, editingText, stageText]);
+  }, [applyTextLayout, editingText, stageText, textFont, textFormat]);
 
   const handleStagePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (editingText || !stageText.trim()) return;
@@ -12655,12 +12705,29 @@ export function StoryCreateModal({
       const ready = file.type.startsWith("image/") ? await compressImageFile(file) : file;
       let uploadWidth = 0;
       let uploadHeight = 0;
+      let uploadBg = "";
+      let uploadLqip = "";
       try {
         const localUrl = URL.createObjectURL(ready);
         try {
-          const dimensions = await readMediaDimensionsWithTimeout(localUrl, ready.type);
-          uploadWidth = dimensions.w;
-          uploadHeight = dimensions.h;
+          if (ready.type.startsWith("video/")) {
+            // The home rail needs a real frame behind its play glyph. Capture
+            // frame zero from the local bytes, without seeking into or playing
+            // the clip, and keep the existing media timeout as a soft hint —
+            // an unmeasurable thumbnail must never block the upload.
+            const geometry = await readMediaGeometry(localUrl, ready.type, {
+              timeoutMs: 1500,
+              videoFrame: "first",
+            });
+            uploadWidth = geometry.w;
+            uploadHeight = geometry.h;
+            uploadBg = geometry.bg;
+            uploadLqip = geometry.lqip;
+          } else {
+            const dimensions = await readMediaDimensionsWithTimeout(localUrl, ready.type);
+            uploadWidth = dimensions.w;
+            uploadHeight = dimensions.h;
+          }
         } finally {
           URL.revokeObjectURL(localUrl);
         }
@@ -12673,6 +12740,8 @@ export function StoryCreateModal({
       fd.append("purpose", "story");
       fd.append("w", String(uploadWidth));
       fd.append("h", String(uploadHeight));
+      fd.append("bg", uploadBg);
+      fd.append("lqip", uploadLqip);
       const res = await fetch("/api/media/upload", { method: "POST", body: fd });
       if (res.ok) {
         // Same contract as every other upload client: the URL lives under
@@ -12732,6 +12801,11 @@ export function StoryCreateModal({
           overlay_text: overlayText,
           text_color: textColor,
           text_font: textFont,
+          text_italic: textFormat.italic,
+          text_outline: textFormat.outline,
+          text_align: textFormat.alignment,
+          text_background: textFormat.background,
+          text_glow: textFormat.glow,
           text_rotation: textRotation,
           media_rotation: mediaRotation,
           bg_color: bgColor,
@@ -12989,10 +13063,10 @@ export function StoryCreateModal({
                 transformOrigin: "center center",
                 color: textColor,
                 fontFamily: getStoryTextFontFamily(textFont),
-                textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
+                ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 w-[88%] max-h-[72%] bg-transparent text-center font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
+              className="absolute z-10 w-[88%] max-h-[72%] bg-transparent font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
             />
           ) : stageText.trim() ? (
             <div
@@ -13010,16 +13084,16 @@ export function StoryCreateModal({
                 transformOrigin: "center center",
                 color: textColor,
                 fontFamily: getStoryTextFontFamily(textFont),
-                textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
+                ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              className="absolute z-10 max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               {stageText}
             </div>
           ) : null}
           {(mediaUrl || stageText.trim()) && (
-            <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 text-center text-[10px] font-medium text-white/85 whitespace-normal">
+            <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 text-center text-[10px] font-medium text-white/85 whitespace-normal">
               {editingText && stageText.trim()
                 ? mediaUrl
                   ? "Tap Aa to move text · drag, pinch or twist the media"
@@ -13057,28 +13131,45 @@ export function StoryCreateModal({
           </label>
         </div>
 
-        {/* Tool rail: Aa edits text (or switches to move mode), stickers join
-            the content, and the palette is the background the viewer paints.
-            Music/effects stay absent until they have a real publishing path. */}
+        <div
+          role="radiogroup"
+          aria-label="Text styles"
+          className="absolute left-0 right-0 top-[4.55rem] z-20 flex gap-2 overflow-x-auto px-3 py-1.5"
+        >
+          {STORY_TEXT_FONT_OPTIONS.map((font) => (
+            <button
+              key={font.value}
+              type="button"
+              role="radio"
+              aria-label={`Font ${font.label}`}
+              aria-checked={textFont === font.value}
+              tabIndex={textFont === font.value ? 0 : -1}
+              onClick={() => setTextFont(font.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const currentIndex = STORY_TEXT_FONT_OPTIONS.findIndex((option) => option.value === font.value);
+                const direction = event.key === "ArrowRight" ? 1 : -1;
+                const nextIndex = (currentIndex + direction + STORY_TEXT_FONT_OPTIONS.length) % STORY_TEXT_FONT_OPTIONS.length;
+                setTextFont(STORY_TEXT_FONT_OPTIONS[nextIndex].value);
+                const nextTab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[nextIndex];
+                nextTab?.focus();
+              }}
+              style={{ fontFamily: font.family }}
+              className={`shrink-0 rounded-2xl border px-4 py-2.5 text-[15px] font-bold shadow-sm backdrop-blur transition ${
+                textFont === font.value
+                  ? "border-white bg-white text-black"
+                  : "border-white/20 bg-black/35 text-white"
+              }`}
+            >
+              {font.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Keep non-text helpers out of the formatting toolbar: stickers join
+            the content and this palette controls the canvas background. */}
         <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-3">
-          <button
-            type="button"
-            aria-label={editingText && stageText.trim() ? "Move text" : mediaUrl && !stageText.trim() ? "Add text" : "Edit text"}
-            aria-pressed={editingText}
-            onClick={focusTarget}
-            className={railBtn}
-          >
-            <span className="text-sm font-bold">Aa</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Text style"
-            aria-pressed={panel === "textStyle"}
-            onClick={() => setPanel((p) => (p === "textStyle" ? "none" : "textStyle"))}
-            className={railBtn}
-          >
-            <span style={{ color: textColor, fontFamily: getStoryTextFontFamily(textFont) }} className="text-sm font-black">Tt</span>
-          </button>
           <button
             type="button"
             aria-label="Stickers"
@@ -13095,6 +13186,97 @@ export function StoryCreateModal({
           >
             <Palette className="w-5 h-5" />
           </button>
+        </div>
+
+        <div
+          role="toolbar"
+          aria-label="Text formatting"
+          aria-orientation="horizontal"
+          className="absolute bottom-3 left-3 right-3 z-30 flex overflow-x-auto rounded-3xl border border-white/10 bg-black/45 px-2 py-2 backdrop-blur-md"
+        >
+          <div className="mx-auto flex min-w-max items-center justify-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              aria-label={editingText && stageText.trim() ? "Move text" : mediaUrl && !stageText.trim() ? "Add text" : "Edit text"}
+              aria-pressed={editingText}
+              onClick={focusTarget}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white transition hover:bg-white/25 active:scale-95"
+            >
+              <span className="text-[19px] font-semibold">Aa</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Text colour"
+              aria-pressed={panel === "textStyle"}
+              title="Choose text colour"
+              onClick={() => setPanel((p) => (p === "textStyle" ? "none" : "textStyle"))}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20 active:scale-95"
+            >
+              <span className="relative block h-8 w-8 overflow-hidden rounded-full border-[3px] border-white shadow" aria-hidden="true">
+                <span className="absolute inset-0" style={{ background: "conic-gradient(#ff005d, #ffb000, #19d667, #00aaff, #9b42ff, #ff005d)" }} />
+                <span className="absolute inset-[5px] rounded-full border border-black/30" style={{ backgroundColor: textColor }} />
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Italic text"
+              aria-pressed={textFormat.italic}
+              onClick={() => setTextFormat((current) => ({ ...current, italic: !current.italic }))}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.italic ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+            >
+              <span className="font-serif text-2xl font-bold italic">I</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Text outline"
+              aria-pressed={textFormat.outline}
+              onClick={() => setTextFormat((current) => ({ ...current, outline: !current.outline }))}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.outline ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+            >
+              <span
+                aria-hidden="true"
+                className="text-2xl font-black"
+                style={{ color: "transparent", WebkitTextStroke: `1px ${textFormat.outline ? "#111827" : "#ffffff"}` }}
+              >
+                A
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={`Text alignment ${textFormat.alignment}`}
+              title="Change text alignment"
+              onClick={() => setTextFormat((current) => ({
+                ...current,
+                alignment: current.alignment === "left" ? "center" : current.alignment === "center" ? "right" : "left",
+              }))}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20 active:scale-95"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d={textFormat.alignment === "left" ? "M4 6h16M4 10h11M4 14h16M4 18h11" : textFormat.alignment === "right" ? "M4 6h16M9 10h11M4 14h16M9 18h11" : "M4 6h16M7 10h10M4 14h16M7 18h10"} />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label="Text background"
+              aria-pressed={textFormat.background}
+              onClick={() => setTextFormat((current) => ({ ...current, background: !current.background }))}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.background ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-white text-xl font-black text-black">A</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Text glow"
+              aria-pressed={textFormat.glow}
+              onClick={() => setTextFormat((current) => ({ ...current, glow: !current.glow }))}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.glow ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+            >
+              <span className="relative flex h-8 w-8 items-center justify-center text-2xl font-black">
+                A
+                <Sparkles className="absolute -right-1 -top-1 h-4 w-4" />
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -13138,24 +13320,6 @@ export function StoryCreateModal({
                   onChange={(event) => setTextColor(event.target.value)}
                   className="h-8 w-8 shrink-0 cursor-pointer rounded-full border border-white/30 bg-transparent p-0"
                 />
-              </div>
-            </div>
-            <div role="group" aria-label="Text font" className="flex items-center gap-2">
-              <span className="w-14 shrink-0 text-[11px] font-semibold text-white/75">Font</span>
-              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
-                {STORY_TEXT_FONT_OPTIONS.map((font) => (
-                  <button
-                    key={font.value}
-                    type="button"
-                    aria-label={`Font ${font.label}`}
-                    aria-pressed={textFont === font.value}
-                    onClick={() => setTextFont(font.value)}
-                    style={{ fontFamily: font.family }}
-                    className={`shrink-0 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${textFont === font.value ? "bg-white text-black" : "bg-black/25 text-white/85"}`}
-                  >
-                    {font.label}
-                  </button>
-                ))}
               </div>
             </div>
           </div>

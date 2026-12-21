@@ -202,6 +202,7 @@ async function run() {
   assert.ok(cnv.data.id);
   const msg = await api(`/api/conversations/${cnv.data.id}/messages`, { method: "POST", body: JSON.stringify({ content: "Hey Amara!" }) }, cookie);
   assert.equal(msg.status, 201);
+  let latestOutgoing = msg.data.message;
 
   // 9a. Long messages: the ceiling is explicit, never a silent slice. The route
   // used to cut bodies at 2,000 characters without a word — the tail of a long
@@ -214,6 +215,7 @@ async function run() {
     );
     assert.equal(whole.status, 201, `a 3,000-character message must send: ${JSON.stringify(whole.data)}`);
     assert.equal(String(whole.data.message?.content || "").length, 3000, "the tail of a long message was eaten");
+    latestOutgoing = whole.data.message;
     const over = await api(
       `/api/conversations/${cnv.data.id}/messages`,
       { method: "POST", body: JSON.stringify({ content: "y".repeat(4001) }) },
@@ -228,6 +230,8 @@ async function run() {
   const rowOf = (list) => list.data.conversations.find((x) => x.id === cnv.data.id);
   const before = rowOf(await api("/api/conversations", {}, cookie));
   assert.equal(before.last_message_mine, 1, "my own message must head my row");
+  assert.equal(before.last_message, latestOutgoing.content, "the latest outgoing text must be the row preview");
+  assert.equal(Number(before.last_message_at), Number(latestOutgoing.created_at), "the row stamp must use that message's timestamp");
   assert.equal(before.last_message_read, 0, "nobody on the other side has read it yet");
   assert.equal(before.last_message_delivered, 0, "no heartbeat on the other side yet: not delivered");
   // Her app opens — a heartbeat, not a read. The row must move one step, not two.
@@ -268,8 +272,26 @@ async function run() {
     assert.equal(opened.status, 200, "the recipient opens the chat");
   }
   const after = rowOf(await api("/api/conversations", {}, cookie));
+  assert.equal(after.last_message, latestOutgoing.content, "reading it must not leave the row on the previous preview");
+  assert.equal(Number(after.last_message_at), Number(latestOutgoing.created_at), "the read row must keep the sent message's time");
   assert.equal(after.last_message_read, 1, "the recipient's read cursor must turn my tick blue");
   assert.equal(after.last_message_delivered, 0, "read outranks delivered: one message, one state");
+  // Date.now() has millisecond precision; two sends can share one tick. The
+  // row must still choose the later insert, not an arbitrary equal-time row.
+  {
+    const { openTestDb } = await import("./lib/testdb.mjs");
+    const db = openTestDb();
+    const tieAt = Number(latestOutgoing.created_at);
+    const tieText = "same-millisecond follow-up";
+    db.prepare(
+      "INSERT INTO messages (id, conversation_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).run(`msg_tie_${suffix}`, cnv.data.id, me.data.user.id, tieText, tieAt);
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    db.close();
+    const tied = rowOf(await api("/api/conversations", {}, cookie));
+    assert.equal(tied.last_message, tieText, "the most recently inserted message must win an equal timestamp");
+    assert.equal(Number(tied.last_message_at), tieAt, "the tied row still carries the message timestamp");
+  }
   // The open chat's poll carries the live headcount of the OTHER side. Amara
   // just opened the chat, so her heartbeat is fresh and she counts — while the
   // reader never counts themselves, in the pane or in the list.
@@ -521,6 +543,11 @@ async function run() {
     overlay_text: `photo overlay ${rnd}`,
     text_color: "#ff6b9d",
     text_font: "serif",
+    text_italic: true,
+    text_outline: true,
+    text_align: "left",
+    text_background: true,
+    text_glow: true,
     text_rotation: -35,
     media_rotation: 24,
     media_url: "/api/media/story-layout-e2e",
@@ -541,11 +568,21 @@ async function run() {
   const createdPhotoLayout = photoRows.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(createdPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "photo overlay text must round-trip independently of its caption");
   assert.deepEqual([createdPhotoLayout?.text_color, createdPhotoLayout?.text_font], ["#ff6b9d", "serif"], "photo overlay color and font must round-trip");
+  assert.deepEqual(
+    [createdPhotoLayout?.text_italic, createdPhotoLayout?.text_outline, createdPhotoLayout?.text_align, createdPhotoLayout?.text_background, createdPhotoLayout?.text_glow],
+    [1, 1, "left", 1, 1],
+    "all screenshot formatting controls must round-trip as saved story style"
+  );
   assert.deepEqual([createdPhotoLayout?.text_rotation, createdPhotoLayout?.media_rotation], [-35, 24], "text and image rotation must round-trip");
   const createdVideoLayout = photoRows.data.stories.find((s) => s.id === videoStory.data.id);
   assert.equal(createdVideoLayout?.media_mime, "video/mp4", "video media must round-trip as a status");
   assert.equal(createdVideoLayout?.overlay_text, `video overlay ${rnd}`, "video overlay text must round-trip independently of its caption");
-  assert.deepEqual([createdVideoLayout?.text_color, createdVideoLayout?.text_font], ["#ffffff", "classic"], "video overlays default to white classic text");
+  assert.deepEqual([createdVideoLayout?.text_color, createdVideoLayout?.text_font], ["#ffffff", "classic"], "video overlays default to white Editor text");
+  assert.deepEqual(
+    [createdVideoLayout?.text_italic, createdVideoLayout?.text_outline, createdVideoLayout?.text_align, createdVideoLayout?.text_background, createdVideoLayout?.text_glow],
+    [0, 0, "center", 0, 0],
+    "video overlays default to plain centered formatting"
+  );
   assert.deepEqual([createdVideoLayout?.text_rotation, createdVideoLayout?.media_rotation], [0, 0], "new statuses default to upright text and media");
   assert.deepEqual(
     [createdPhotoLayout?.media_x, createdPhotoLayout?.media_y, createdPhotoLayout?.media_scale],
@@ -564,13 +601,18 @@ async function run() {
   assert.equal(editedPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "a media-layout edit must preserve overlay text");
   const photoOverlayEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3, text_color: "#74c0fc", text_font: "typewriter", text_rotation: -61 }),
+    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3, text_color: "#74c0fc", text_font: "typewriter", text_italic: false, text_outline: false, text_align: "right", text_background: false, text_glow: false, text_rotation: -61 }),
   }, authorC);
   assert.equal(photoOverlayEdit.status, 200, "PATCH must allow editing the overlay text and placement");
   const overlayRowsAfterEdit = await api("/api/stories", {}, authorC);
   const editedPhotoOverlay = overlayRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(editedPhotoOverlay?.overlay_text, `edited photo overlay ${rnd}`, "overlay edits must round-trip through GET");
   assert.deepEqual([editedPhotoOverlay?.text_color, editedPhotoOverlay?.text_font], ["#74c0fc", "typewriter"], "overlay style edits must round-trip through GET");
+  assert.deepEqual(
+    [editedPhotoOverlay?.text_italic, editedPhotoOverlay?.text_outline, editedPhotoOverlay?.text_align, editedPhotoOverlay?.text_background, editedPhotoOverlay?.text_glow],
+    [0, 0, "right", 0, 0],
+    "format controls must be editable through PATCH"
+  );
   assert.equal(editedPhotoOverlay?.text_rotation, -61, "overlay rotation edits must round-trip through GET");
   const photoCaptionOnlyEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
@@ -591,6 +633,11 @@ async function run() {
     "caption-only edit must preserve the overlay placement"
   );
   assert.deepEqual([preservedPhotoLayout?.text_color, preservedPhotoLayout?.text_font], ["#74c0fc", "typewriter"], "caption-only edit must preserve overlay typography");
+  assert.deepEqual(
+    [preservedPhotoLayout?.text_italic, preservedPhotoLayout?.text_outline, preservedPhotoLayout?.text_align, preservedPhotoLayout?.text_background, preservedPhotoLayout?.text_glow],
+    [0, 0, "right", 0, 0],
+    "caption-only edit must preserve formatting controls"
+  );
   assert.deepEqual([preservedPhotoLayout?.text_rotation, preservedPhotoLayout?.media_rotation], [-61, 47], "caption-only edit must preserve both rotations");
   const badPhotoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
@@ -607,6 +654,11 @@ async function run() {
     body: JSON.stringify({ text_font: "serif; background:url(javascript:alert(1))" }),
   }, authorC);
   assert.equal(badTextFontEdit.status, 400, "PATCH must reject unapproved font names");
+  const badTextFormatEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_align: "justify", text_glow: "sparkles" }),
+  }, authorC);
+  assert.equal(badTextFormatEdit.status, 400, "PATCH must reject unsupported alignment and formatting values");
   const badTextRotationEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
     body: JSON.stringify({ text_rotation: "sideways" }),
@@ -633,6 +685,11 @@ async function run() {
     "a caller that omits photo geometry gets the centered fit-size default"
   );
   assert.deepEqual([defaultLayoutStory?.text_color, defaultLayoutStory?.text_font], ["#ffffff", "classic"], "omitted text styles receive the compatible defaults");
+  assert.deepEqual(
+    [defaultLayoutStory?.text_italic, defaultLayoutStory?.text_outline, defaultLayoutStory?.text_align, defaultLayoutStory?.text_background, defaultLayoutStory?.text_glow],
+    [0, 0, "center", 0, 0],
+    "omitted format controls keep legacy text plain and centered"
+  );
   assert.deepEqual([defaultLayoutStory?.text_rotation, defaultLayoutStory?.media_rotation], [0, 0], "omitted rotations default to upright");
   const storyTypo = await mkStory({ content: `typo ${rnd}`, audience: "everyone" }, authorC);
   assert.equal(storyTypo.status, 400, "an unknown audience must be a 400, never a silent 'all'");

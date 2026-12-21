@@ -273,7 +273,7 @@ export default function WhatsAppChat({
   peerTyping?: Typer[] | null;
   /** Fire a typing heartbeat for the open conversation. Throttled inside. */
   onTyping?: (mode: "text" | "recording") => void;
-  onReloadConversations: () => void;
+  onReloadConversations: (opts?: { force?: boolean }) => void;
   onReloadMessages: (convId: string) => void;
   onRequireLogin: () => void;
   onOpenProfile?: (username: string) => void;
@@ -1144,7 +1144,10 @@ export default function WhatsAppChat({
         setReplyTo(null);
         if (payload.media_url && viewOnceMode) setViewOnceMode(false);
         onReloadMessages(activeConvId);
-        onReloadConversations();
+        // A periodic list request may still be reading the pre-send state. Do
+        // not let the loader's in-flight guard silently drop the refresh that
+        // makes this message the row preview.
+        onReloadConversations({ force: true });
         return true;
       } else {
         const d = await res.json().catch(() => ({}));
