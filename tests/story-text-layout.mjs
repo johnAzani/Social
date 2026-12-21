@@ -114,8 +114,8 @@ check("PATCH preserves omitted fields and updates layout atomically with the sto
   assert.match(editRoute, /normalizeStoryTextLayout\(body, \{\s*text_x: story\.text_x,\s*text_y: story\.text_y,\s*text_scale: story\.text_scale,\s*\}\)/, "an edit that changes only a caption keeps the current placement");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_glow = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
-    "PATCH persists geometry in the same update"
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, media_width = \?, media_height = \?, media_lqip = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_glow = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
+    "PATCH persists media metadata and text geometry in the same update"
   );
 });
 
