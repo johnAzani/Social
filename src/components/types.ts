@@ -198,6 +198,8 @@ export interface Story {
   author_name: string;
   author_avatar: string;
   content: string;
+  /** Optional text placed over photo/video media; content remains its caption. */
+  overlay_text?: string;
   media_url: string;
   media_mime: string;
   bg_color: string;
@@ -208,7 +210,7 @@ export interface Story {
   media_lqip?: string;
   /** 'all' for every follower, 'close' for the author's close-friends list only. */
   audience?: string;
-  /** Text-only status placement as percentages of its canvas, plus a size multiplier. */
+  /** Text-only placement or media-overlay geometry, as canvas percentages plus size. */
   text_x?: number;
   text_y?: number;
   text_scale?: number;

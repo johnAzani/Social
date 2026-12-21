@@ -1340,7 +1340,10 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE stories ADD COLUMN text_x REAL NOT NULL DEFAULT 50",
     "ALTER TABLE stories ADD COLUMN text_y REAL NOT NULL DEFAULT 50",
     "ALTER TABLE stories ADD COLUMN text_scale REAL NOT NULL DEFAULT 1",
-    // Photo statuses can be freely positioned and zoomed on the canvas. Offsets
+    // Optional text painted over a selected story photo or video. The existing
+    // content field remains the separate below-media caption.
+    "ALTER TABLE stories ADD COLUMN overlay_text TEXT NOT NULL DEFAULT ''",
+    // Photo/video statuses can be freely positioned and zoomed on the canvas. Offsets
     // are percentages from center; the scale defaults to the original fit size.
     "ALTER TABLE stories ADD COLUMN media_x REAL NOT NULL DEFAULT 0",
     "ALTER TABLE stories ADD COLUMN media_y REAL NOT NULL DEFAULT 0",

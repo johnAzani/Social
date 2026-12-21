@@ -2506,3 +2506,29 @@ with saved custom coordinates keep their existing placement.
 
 Verification: story-text-layout **9/9**, real composer DOM **2/2**, API E2E
 **14/14**, and TypeScript / production build pass.
+
+---
+
+## 46. Statuses accept video and can carry text over photo or video
+
+The status picker now selects supported photos or MP4/WebM video. Images keep
+using the on-device compressor; clips upload unchanged through the existing
+story media endpoint (its server-owned video cap is 25 MB). The composer shows
+a native inline video player and keeps measured width/height hints so the status
+viewer can reserve the clip's frame shape. The viewer already routes either
+MIME through `PostMedia`, including its playback/recovery behavior.
+
+Aa edits a new, optional `overlay_text` value, shown above the chosen media.
+The existing `content` field stays a distinct below-media caption, so older
+photo statuses keep their captions and a new status can use both. The overlay
+shares the existing text position/scale (`text_x`, `text_y`, `text_scale`),
+which are persisted on create/edit and painted by the viewer. The additive
+`stories.overlay_text` migration defaults legacy rows to no overlay. Removing
+media carries any overlay words back into the text-only status instead of
+silently discarding them.
+
+Verification: story-media-layout **11/11**, composer photo/video overlay DOM
+**7/7** (video upload and preview, independent overlay drag, photo
+pan/pinch/zoom, video player, caption, and saved PATCH payload), story-text-layout **9/9**, centered prompt DOM **2/2**,
+status-compose **10/10**, API E2E **14/14** with photo/video overlay persistence,
+TypeScript and production build clean.

@@ -40,6 +40,7 @@ export async function POST(req: Request) {
 
   const body = await req.json();
   const content = String(body.content || "").trim().slice(0, 300);
+  const overlayText = String(body.overlay_text || "").trim().slice(0, 300);
   const mediaUrl = String(body.media_url || "").trim().slice(0, 300);
   const mediaMime = String(body.media_mime || "").trim().slice(0, 80);
   const bgColor = String(body.bg_color || "#00a884").slice(0, 20);
@@ -67,9 +68,9 @@ export async function POST(req: Request) {
   const now = Date.now();
   const expiresAt = now + 86400000;
 
-  // The full-screen viewer reserves the status's box from these, so the photo
-  // cannot pop into size and shove its own caption. Read from the asset, like
-  // every other surface: 0×0 means the viewer falls back to 9:16.
+  // The full-screen viewer reserves the status's box from these, so photo or
+  // video media cannot pop into size and shove its overlay/caption. Read from
+  // the asset, like every other surface: 0×0 falls back to 9:16.
   let mediaWidth = 0;
   let mediaHeight = 0;
   let mediaLqip = "";
@@ -85,11 +86,12 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
+    overlayText,
     mediaUrl,
     mediaMime,
     bgColor,
