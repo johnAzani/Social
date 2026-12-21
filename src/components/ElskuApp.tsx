@@ -13012,18 +13012,18 @@ export function StoryCreateModal({
   };
 
   const railBtn =
-    "w-11 h-11 rounded-full bg-black/55 backdrop-blur text-white flex items-center justify-center active:scale-95 transition";
+    "flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/30 text-white shadow-lg backdrop-blur-xl transition hover:bg-black/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95";
   const mediaLabel = mediaMime.startsWith("video/") ? "video" : "photo";
 
   return (
     <form
       onClick={(e) => e.stopPropagation()}
       onSubmit={submit}
-      className="fixed inset-0 z-50 bg-black text-white flex flex-col"
+      className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"
     >
       {/* Stage: text overlay and photo/video transform are painted here and
           saved, so every gesture survives publishing and viewer rendering. */}
-      <div className="relative flex-1 min-h-0" style={{ backgroundColor: bgColor }}>
+      <div className="relative flex-1 min-h-0 overflow-hidden transition-colors duration-300" style={{ backgroundColor: bgColor }}>
         <div
           ref={textStageRef}
           onPointerDown={(event) => {
@@ -13064,6 +13064,11 @@ export function StoryCreateModal({
           }}
           className={`absolute inset-0 overflow-hidden ${mediaUrl || (!editingText && stageText.trim()) ? "select-none" : ""}`}
         >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1]"
+            style={{ background: "linear-gradient(180deg, rgba(0,0,0,.16), transparent 24%, transparent 76%, rgba(0,0,0,.14))" }}
+          />
           {mediaUrl && (
             <>
               <div
@@ -13122,7 +13127,8 @@ export function StoryCreateModal({
                   setMediaUrl("");
                   setMediaMime("");
                 }}
-                className="absolute right-3 top-12 z-20 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold"
+                aria-label={`Remove ${mediaLabel}`}
+                className="absolute right-3 top-36 z-20 rounded-full border border-white/20 bg-black/45 px-3 py-2 text-xs font-semibold text-white shadow-sm backdrop-blur-xl transition hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               >
                 Remove {mediaLabel}
               </button>
@@ -13148,7 +13154,7 @@ export function StoryCreateModal({
                 ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 w-[88%] max-h-[72%] bg-transparent font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
+              className="absolute z-10 max-h-[72%] w-[88%] resize-none bg-transparent px-2 text-3xl font-bold leading-snug placeholder-white/65 outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-4xl"
             />
           ) : stageText.trim() ? (
             <div
@@ -13187,86 +13193,101 @@ export function StoryCreateModal({
           )}
         </div>
 
-        {/* Top bar */}
-        <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between p-3">
-          <button
-            type="button"
-            aria-label="Back"
-            onClick={() => void requestClose()}
-            className="w-10 h-10 rounded-full bg-black/55 flex items-center justify-center active:scale-95 transition"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <label className="px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[11px] font-semibold cursor-pointer active:scale-95 transition">
-            {uploading ? "Uploading..." : "\ud83d\udcf7 Photo / video"}
-            <input
-              type="file"
-              accept="image/*,video/mp4,video/webm"
-              aria-label="Choose a status photo or video"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadMedia(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-label="Text styles"
-          className="absolute left-0 right-0 top-[4.55rem] z-20 flex gap-2 overflow-x-auto px-3 py-1.5"
-        >
-          {STORY_TEXT_FONT_OPTIONS.map((font) => (
+        {/* Safe-area-aware header and type presets. */}
+        <div className="absolute inset-x-0 top-0 z-20 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5">
+          <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2">
             <button
-              key={font.value}
               type="button"
-              role="radio"
-              aria-label={`Font ${font.label}`}
-              aria-checked={textFont === font.value}
-              tabIndex={textFont === font.value ? 0 : -1}
-              onClick={() => setTextFont(font.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                event.preventDefault();
-                const currentIndex = STORY_TEXT_FONT_OPTIONS.findIndex((option) => option.value === font.value);
-                const direction = event.key === "ArrowRight" ? 1 : -1;
-                const nextIndex = (currentIndex + direction + STORY_TEXT_FONT_OPTIONS.length) % STORY_TEXT_FONT_OPTIONS.length;
-                setTextFont(STORY_TEXT_FONT_OPTIONS[nextIndex].value);
-                const nextTab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[nextIndex];
-                nextTab?.focus();
-              }}
-              style={{ fontFamily: font.family }}
-              className={`shrink-0 rounded-2xl border px-4 py-2.5 text-[15px] font-bold shadow-sm backdrop-blur transition ${
-                textFont === font.value
-                  ? "border-white bg-white text-black"
-                  : "border-white/20 bg-black/35 text-white"
-              }`}
+              aria-label="Back"
+              onClick={() => void requestClose()}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/30 text-white shadow-sm backdrop-blur-xl transition hover:bg-black/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95"
             >
-              {font.label}
+              <ArrowLeft className="h-5 w-5" />
             </button>
-          ))}
+            <div className="min-w-0 text-center">
+              <p className="truncate text-sm font-semibold tracking-wide">
+                {isEdit ? "Edit status" : "Create status"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-white/65">
+                {mediaUrl ? "Photo or video" : "Text, photo or video"}
+              </p>
+            </div>
+            <label className="inline-flex h-11 max-w-[8.75rem] cursor-pointer items-center justify-center gap-2 rounded-full border border-white/20 bg-black/35 px-3 text-xs font-semibold text-white shadow-sm backdrop-blur-xl transition hover:bg-black/55 focus-within:ring-2 focus-within:ring-white/80 active:scale-95">
+              <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{uploading ? "Uploading…" : mediaUrl ? "Change media" : "Add media"}</span>
+              <input
+                type="file"
+                accept="image/*,video/mp4,video/webm"
+                aria-label="Choose a status photo or video"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadMedia(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Text styles"
+            className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1 pt-0.5"
+          >
+            {STORY_TEXT_FONT_OPTIONS.map((font) => (
+              <button
+                key={font.value}
+                type="button"
+                role="radio"
+                aria-label={`Font ${font.label}`}
+                aria-checked={textFont === font.value}
+                tabIndex={textFont === font.value ? 0 : -1}
+                onClick={() => setTextFont(font.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                  event.preventDefault();
+                  const currentIndex = STORY_TEXT_FONT_OPTIONS.findIndex((option) => option.value === font.value);
+                  const direction = event.key === "ArrowRight" ? 1 : -1;
+                  const nextIndex = (currentIndex + direction + STORY_TEXT_FONT_OPTIONS.length) % STORY_TEXT_FONT_OPTIONS.length;
+                  setTextFont(STORY_TEXT_FONT_OPTIONS[nextIndex].value);
+                  const nextTab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[nextIndex];
+                  nextTab?.focus();
+                }}
+                style={{ fontFamily: font.family }}
+                className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                  textFont === font.value
+                    ? "border-white bg-white text-black shadow-md"
+                    : "border-white/20 bg-black/30 text-white/90 hover:bg-black/50"
+                }`}
+              >
+                {font.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Keep non-text helpers out of the formatting toolbar: stickers join
             the content and this palette controls the canvas background. */}
-        <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-3">
+        <div className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-2.5">
           <button
             type="button"
             aria-label="Stickers"
+            aria-pressed={panel === "stickers"}
+            title="Add a sticker"
             onClick={() => setPanel((p) => (p === "stickers" ? "none" : "stickers"))}
             className={railBtn}
           >
-            <Smile className="w-5 h-5" />
+            <Smile className="h-5 w-5" />
           </button>
           <button
             type="button"
             aria-label="Background colour"
+            aria-pressed={panel === "colors"}
+            title="Change background"
             onClick={() => setPanel((p) => (p === "colors" ? "none" : "colors"))}
             className={railBtn}
           >
-            <Palette className="w-5 h-5" />
+            <Palette className="h-5 w-5" />
           </button>
         </div>
 
@@ -13274,17 +13295,18 @@ export function StoryCreateModal({
           role="toolbar"
           aria-label="Text formatting"
           aria-orientation="horizontal"
-          className="absolute bottom-3 left-3 right-3 z-30 flex overflow-x-auto rounded-3xl border border-white/10 bg-black/45 px-2 py-2 backdrop-blur-md"
+          className="no-scrollbar absolute bottom-3 left-3 right-3 z-30 mx-auto flex w-fit max-w-full items-center overflow-x-auto rounded-full border border-white/20 bg-[#07110f]/70 p-1.5 shadow-2xl backdrop-blur-xl"
         >
-          <div className="mx-auto flex min-w-max items-center justify-center gap-1 sm:gap-2">
+          <div className="flex min-w-max items-center gap-1">
             <button
               type="button"
               aria-label={editingText && stageText.trim() ? "Move text" : mediaUrl && !stageText.trim() ? "Add text" : "Edit text"}
               aria-pressed={editingText}
+              title={editingText ? "Finish editing text" : "Edit text"}
               onClick={focusTarget}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white transition hover:bg-white/25 active:scale-95"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${editingText ? "bg-white/25" : "hover:bg-white/15"}`}
             >
-              <span className="text-[19px] font-semibold">Aa</span>
+              <span className="text-[17px] font-semibold tracking-tight">Aa</span>
             </button>
             <button
               type="button"
@@ -13292,9 +13314,9 @@ export function StoryCreateModal({
               aria-pressed={panel === "textStyle"}
               title="Choose text colour"
               onClick={() => setPanel((p) => (p === "textStyle" ? "none" : "textStyle"))}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20 active:scale-95"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${panel === "textStyle" ? "bg-white/25" : "hover:bg-white/15"}`}
             >
-              <span className="relative block h-8 w-8 overflow-hidden rounded-full border-[3px] border-white shadow" aria-hidden="true">
+              <span className="relative block h-7 w-7 overflow-hidden rounded-full border-2 border-white shadow" aria-hidden="true">
                 <span className="absolute inset-0" style={{ background: "conic-gradient(#ff005d, #ffb000, #19d667, #00aaff, #9b42ff, #ff005d)" }} />
                 <span className="absolute inset-[5px] rounded-full border border-black/30" style={{ backgroundColor: textColor }} />
               </span>
@@ -13303,8 +13325,9 @@ export function StoryCreateModal({
               type="button"
               aria-label="Italic text"
               aria-pressed={textFormat.italic}
+              title="Italic"
               onClick={() => setTextFormat((current) => ({ ...current, italic: !current.italic }))}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.italic ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.italic ? "bg-white text-zinc-950" : "text-white hover:bg-white/15"}`}
             >
               <span className="font-serif text-2xl font-bold italic">I</span>
             </button>
@@ -13312,8 +13335,9 @@ export function StoryCreateModal({
               type="button"
               aria-label="Text outline"
               aria-pressed={textFormat.outline}
+              title="Text outline"
               onClick={() => setTextFormat((current) => ({ ...current, outline: !current.outline }))}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.outline ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.outline ? "bg-white text-zinc-950" : "text-white hover:bg-white/15"}`}
             >
               <span
                 aria-hidden="true"
@@ -13326,14 +13350,15 @@ export function StoryCreateModal({
             <button
               type="button"
               aria-label={`Text alignment ${textFormat.alignment}`}
+              aria-pressed={textFormat.alignment !== "center"}
               title="Change text alignment"
               onClick={() => setTextFormat((current) => ({
                 ...current,
                 alignment: current.alignment === "left" ? "center" : current.alignment === "center" ? "right" : "left",
               }))}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/20 active:scale-95"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.alignment !== "center" ? "bg-white/25 text-white" : "text-white hover:bg-white/15"}`}
             >
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <path d={textFormat.alignment === "left" ? "M4 6h16M4 10h11M4 14h16M4 18h11" : textFormat.alignment === "right" ? "M4 6h16M9 10h11M4 14h16M9 18h11" : "M4 6h16M7 10h10M4 14h16M7 18h10"} />
               </svg>
             </button>
@@ -13341,37 +13366,40 @@ export function StoryCreateModal({
               type="button"
               aria-label="Text background"
               aria-pressed={textFormat.background}
+              title="Text background"
               onClick={() => setTextFormat((current) => ({ ...current, background: !current.background }))}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.background ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.background ? "bg-white text-zinc-950" : "text-white hover:bg-white/15"}`}
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-white text-xl font-black text-black">A</span>
+              <span className={`flex h-7 w-7 items-center justify-center rounded-md text-lg font-black ${textFormat.background ? "bg-zinc-950 text-white" : "bg-white text-zinc-950"}`}>A</span>
             </button>
             <button
               type="button"
               aria-label="Text glow"
               aria-pressed={textFormat.glow}
+              title="Text glow"
               onClick={() => setTextFormat((current) => ({ ...current, glow: !current.glow }))}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition active:scale-95 ${textFormat.glow ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.glow ? "bg-white text-zinc-950" : "text-white hover:bg-white/15"}`}
             >
-              <span className="relative flex h-8 w-8 items-center justify-center text-2xl font-black">
+              <span className="relative flex h-7 w-7 items-center justify-center text-xl font-black">
                 A
-                <Sparkles className="absolute -right-1 -top-1 h-4 w-4" />
+                <Sparkles className="absolute -right-1 -top-1 h-3.5 w-3.5" />
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Dock: panels, caption, audience, send — the bottom of the screenshot. */}
-      <div className="shrink-0 relative z-20 px-3 pt-2.5 pb-6 space-y-2.5 bg-black">
+      {/* Compact dock: editing tools above, audience and publish action below. */}
+      <div className="relative z-20 flex shrink-0 flex-col gap-2.5 border-t border-white/10 bg-[#080b0c]/95 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xl">
         {panel === "stickers" && (
-          <div className="flex gap-2 overflow-x-auto rounded-2xl bg-white/10 px-3 py-2.5">
+          <div className="no-scrollbar flex gap-2 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
             {stickers.map((em) => (
               <button
                 key={em}
                 type="button"
+                aria-label={`Add sticker ${em}`}
                 onClick={() => appendSticker(em)}
-                className="text-xl shrink-0 hover:scale-125 transition"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition hover:bg-white/10 active:scale-95"
               >
                 {em}
               </button>
@@ -13379,10 +13407,10 @@ export function StoryCreateModal({
           </div>
         )}
         {panel === "textStyle" && (
-          <div className="space-y-2 rounded-2xl bg-white/10 px-3 py-2">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2">
             <div role="group" aria-label="Text colour" className="flex items-center gap-2">
-              <span className="w-14 shrink-0 text-[11px] font-semibold text-white/75">Colour</span>
-              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+              <span className="w-14 shrink-0 text-xs font-semibold text-white/75">Colour</span>
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
                 {STORY_TEXT_COLOR_SWATCHES.map(({ label, value }) => (
                   <button
                     key={value}
@@ -13392,7 +13420,7 @@ export function StoryCreateModal({
                     title={label}
                     onClick={() => setTextColor(value)}
                     style={{ backgroundColor: value }}
-                    className={`h-7 w-7 shrink-0 rounded-full border transition ${textColor === value ? "border-white ring-2 ring-emerald-400" : "border-white/30"}`}
+                    className={`h-7 w-7 shrink-0 rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${textColor === value ? "border-white ring-2 ring-emerald-400" : "border-white/30"}`}
                   />
                 ))}
                 <input
@@ -13407,16 +13435,17 @@ export function StoryCreateModal({
           </div>
         )}
         {panel === "colors" && (
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/10 px-3 py-2.5">
+          <div className="no-scrollbar flex items-center gap-3 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2.5">
             {colors.map((c) => (
               <button
                 key={c}
                 type="button"
                 aria-label={`Background ${c}`}
+                aria-pressed={bgColor === c}
                 onClick={() => setBgColor(c)}
                 style={{ backgroundColor: c }}
-                className={`w-7 h-7 rounded-full border border-white/25 transition ${
-                  bgColor === c ? "ring-2 ring-white scale-110" : ""
+                className={`h-7 w-7 shrink-0 rounded-full border border-white/30 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                  bgColor === c ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#080b0c]" : ""
                 }`}
               />
             ))}
@@ -13426,47 +13455,73 @@ export function StoryCreateModal({
         {mediaUrl && (
           <input
             ref={captionRef}
+            aria-label="Caption"
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder="Add a caption..."
             maxLength={300}
-            className="w-full rounded-2xl bg-white/10 px-4 py-3 text-sm outline-none placeholder-white/55 focus:bg-white/15"
+            className="w-full rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-sm text-white outline-none placeholder:text-white/50 focus:border-emerald-300/60 focus:bg-white/[0.08] focus:ring-2 focus:ring-emerald-300/20"
           />
         )}
 
-        {errorText && <p className="text-[11px] text-rose-400 font-semibold">{errorText}</p>}
+        {errorText && <p role="alert" className="text-xs font-medium text-rose-300">{errorText}</p>}
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setAudience("all")}
-            className={`flex items-center gap-2 pl-1.5 pr-4 py-1.5 rounded-full text-sm font-semibold transition ${
-              audience === "all" ? "bg-white text-black" : "bg-white/10 text-white"
-            }`}
-          >
-            {me && <Avatar name={me.display_name} url={me.avatar_url} size="sm" />}
-            Your story
-          </button>
-          <button
-            type="button"
-            onClick={onCfTap}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold transition ${
-              audience === "close" ? "bg-emerald-500 text-white" : "bg-white/10 text-white"
-            }`}
-          >
-            <Star className={`w-4 h-4 ${audience === "close" ? "fill-current" : ""}`} />
-            Close Friends
-          </button>
+          <div role="radiogroup" aria-label="Share audience" className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={audience === "all"}
+              tabIndex={audience === "all" ? 0 : -1}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowRight" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[1]?.focus();
+                onCfTap();
+              }}
+              onClick={() => setAudience("all")}
+              className={`flex min-h-12 min-w-0 items-center justify-center gap-2 rounded-2xl border px-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 sm:text-sm ${
+                audience === "all"
+                  ? "border-white bg-white text-zinc-950 shadow-sm"
+                  : "border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.08]"
+              }`}
+            >
+              {me && <Avatar name={me.display_name} url={me.avatar_url} size="sm" />}
+              Your story
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={audience === "close"}
+              tabIndex={audience === "close" ? 0 : -1}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowUp") return;
+                event.preventDefault();
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[0]?.focus();
+                setAudience("all");
+              }}
+              onClick={onCfTap}
+              className={`flex min-h-12 min-w-0 items-center justify-center gap-2 rounded-2xl border px-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/80 sm:text-sm ${
+                audience === "close"
+                  ? "border-emerald-300/70 bg-emerald-400/15 text-white shadow-[inset_0_0_0_1px_rgba(110,231,183,.12)]"
+                  : "border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/[0.08]"
+              }`}
+            >
+              <Star className={`h-4 w-4 shrink-0 ${audience === "close" ? "fill-current text-emerald-300" : ""}`} />
+              Close Friends
+            </button>
+          </div>
           <button
             type="submit"
             aria-label={isEdit ? "Save status" : "Publish status"}
+            title={isEdit ? "Save status" : "Publish status"}
             disabled={uploading || saving || (!content.trim() && !overlayText.trim() && !mediaUrl)}
-            className="ml-auto w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center transition disabled:opacity-50 active:scale-95"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-emerald-950 shadow-lg shadow-emerald-950/25 transition hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#080b0c] disabled:cursor-not-allowed disabled:opacity-40 active:scale-95"
           >
             {saving ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
+              <Loader2 className="h-5 w-5 animate-spin" />
             ) : (
-              <Send className="w-5 h-5" />
+              <Send className="h-5 w-5" />
             )}
           </button>
         </div>

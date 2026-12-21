@@ -47,13 +47,23 @@ const check = (label, fn) => {
 };
 
 check("the composer is the full screen the screenshot asked for", () => {
-  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col"/, "compose surface must be full-screen");
+  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"/, "compose surface must be full-screen");
   assert.match(appSource, /aria-label="Back"/, "a Back button must exist");
   assert.match(appSource, /Discard this status\?/, "Back with work on screen must cost a word first");
   assert.match(appSource, /placeholder="Add a caption\.\.\."/, "the caption field is the screenshot's bottom input");
   assert.match(appSource, /Your story\s*<\/button>/, "the Your story pill");
   assert.match(appSource, /Close Friends\s*<\/button>/, "the Close Friends pill");
   assert.match(appSource, /aria-label=\{isEdit \? "Save status" : "Publish status"\}/, "one send button, labelled for both paths");
+});
+
+check("the composer uses a clean, safe-area-aware responsive layout with accessible audience controls", () => {
+  assert.match(appSource, /pt-\[max\(0\.75rem,env\(safe-area-inset-top\)\)\]/, "the header clears a device notch and status bar");
+  assert.match(appSource, /pb-\[max\(0\.75rem,env\(safe-area-inset-bottom\)\)\]/, "the share dock clears the home indicator");
+  assert.match(appSource, /overflow-hidden transition-colors duration-300/, "the preview canvas stays contained while background colors change");
+  assert.match(appSource, /aria-label="Share audience"/, "audience choices are grouped accessibly");
+  assert.match(appSource, /aria-checked=\{audience === "all"\}/, "Your story exposes its selected state");
+  assert.match(appSource, /aria-checked=\{audience === "close"\}/, "Close Friends exposes its selected state");
+  assert.match(appSource, /role="toolbar"\s+aria-label="Text formatting"/, "the compact formatting toolbar stays labelled");
 });
 
 check("status media picker accepts images plus MP4/WebM videos and previews clips inline", () => {
