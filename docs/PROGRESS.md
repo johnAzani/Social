@@ -5596,3 +5596,13 @@ and real DOM behavior for Data Saver (saved frame, no video element) and normal
 mode (poster, metadata-only preload). Story media composer DOM **12/12**, status
 compose **10/10**, story media layout **10/10**, LQIP API **20/20**, `tsc --noEmit`,
 production build (**86/86** pages), and `git diff --check` pass.
+
+### Chat history window — December 2026
+
+A sent message could update the conversation-list preview without appearing in
+the open chat once that conversation had more than 150 messages. The message
+endpoint applied `LIMIT 150` to oldest-first results, so the newest message was
+outside the loaded window. It now fetches the newest 150 deterministically, then
+reverses them for chronological rendering. Regression coverage seeds 160 older
+messages, sends one more, and verifies the same latest send appears both as the
+thread's final bubble and the chat-list preview.
