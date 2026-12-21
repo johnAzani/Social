@@ -4,6 +4,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
 import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
+import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
 
 export async function GET() {
   const me = await getCurrentUser();
@@ -52,6 +53,10 @@ export async function POST(req: Request) {
   if (!textLayout) {
     return NextResponse.json({ error: "text_x, text_y and text_scale must be finite numbers" }, { status: 400 });
   }
+  const mediaLayout = normalizeStoryMediaLayout(body);
+  if (!mediaLayout) {
+    return NextResponse.json({ error: "media_x, media_y and media_scale must be finite numbers" }, { status: 400 });
+  }
 
   if (!content && !mediaUrl) {
     return NextResponse.json({ error: "Story needs text or media" }, { status: 400 });
@@ -80,8 +85,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -95,6 +100,9 @@ export async function POST(req: Request) {
     textLayout.text_x,
     textLayout.text_y,
     textLayout.text_scale,
+    mediaLayout.media_x,
+    mediaLayout.media_y,
+    mediaLayout.media_scale,
     expiresAt,
     now
   );

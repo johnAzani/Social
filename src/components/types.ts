@@ -212,6 +212,10 @@ export interface Story {
   text_x?: number;
   text_y?: number;
   text_scale?: number;
+  /** Photo translation from canvas center (percentages) and fit-size multiplier. */
+  media_x?: number;
+  media_y?: number;
+  media_scale?: number;
   view_count: number;
   expires_at: number;
   created_at: number;

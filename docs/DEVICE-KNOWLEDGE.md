@@ -2466,3 +2466,30 @@ publish → stored row → viewer paints the same x/y/scale. `test:status-compos
 remains 9/9. Battery **82/7** (89 `test:*` keys; the known seven only:
 `backnav:legacy`, `fcm`, `payment`, `withdraw`, `settle`, `money`, `all`);
 the five server-down suites pass. Type-check and production build are clean.
+
+---
+
+## 44. Photo statuses can be zoomed out and moved around the canvas
+
+The photo-status screenshot asked for Instagram-style framing: zoom out and
+reposition the image, not only the text-only status from §43. The composer
+shows the full contained photo at 100%; dragging pans it, and a two-pointer
+pinch pans and zooms together. Photo zoom has an accessible 25–400% range,
++/− buttons and a Reset control. The clip stays fixed to the canvas; zooming
+out exposes the selected status background. The caption remains below the
+image, outside its transform.
+
+`stories.media_x` / `media_y` are percentages of the canvas offset from its
+center; `media_scale` is the fit-size multiplier. A shared validator bounds
+untrusted input; the composer further clamps the image against the visible
+canvas from the decoded dimensions. POST persists the normalized transform,
+PATCH inherits omitted values, GET carries the columns, and the viewer paints
+the same layout. Status uploads send width / height hints so the viewer can
+reserve the photo's real shape. Existing rows migrate to centered fit.
+
+Verification: the story-media-layout suite is **10/10** (defaults/clamping,
+validation, gesture contract, controls, bounds, upload dimensions, viewer, schema
+and API persistence); the actual composer DOM flow is **4/4** (drag, pinch,
+zoom-out, and saved PATCH payload). Story-text-layout and status-compose remain
+**9/9**; api-e2e passes **14/14**, including photo create/edit/read and
+caption-only layout preservation; TypeScript and production build are clean.
