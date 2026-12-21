@@ -120,6 +120,21 @@ await check("photo preview, saved text overlay and separate caption load togethe
   await flush();
 });
 
+await check("the live composer presents safe-area-aware controls and a clear audience dock", async () => {
+  const form = view.container.querySelector("form");
+  assert.ok(form?.classList.contains("overflow-hidden"), "the full-screen composer should contain its canvas");
+  assert.ok(view.container.textContent.includes("Edit status"), "the header should give this editing surface a clear title");
+  assert.ok(view.container.querySelector('input[aria-label="Choose a status photo or video"]'), "media selection remains discoverable without an emoji-only button");
+  assert.ok(view.container.querySelector('[role="radiogroup"][aria-label="Share audience"]'), "the audience choices are grouped for assistive technology");
+  const audienceOptions = [...view.container.querySelectorAll('[role="radiogroup"][aria-label="Share audience"] [role="radio"]')];
+  assert.equal(audienceOptions.length, 2, "Your story and Close Friends remain the two sharing audiences");
+  assert.equal(audienceOptions[0].getAttribute("aria-checked"), "true", "the active audience is announced");
+  assert.equal(audienceOptions[0].tabIndex, 0, "the selected audience is the group's keyboard entry point");
+  assert.equal(audienceOptions[1].tabIndex, -1, "arrow navigation keeps a single radio in the tab order");
+  assert.ok(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), "formatting stays available in the compact toolbar");
+  assert.ok(view.container.querySelector('button[aria-label="Save status"]'), "the dock keeps a clearly labelled save action while editing");
+});
+
 await check("dragging overlay text moves its saved position without editing the caption", async () => {
   const overlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
   assert.ok(overlay, "existing overlay should be the text gesture target");

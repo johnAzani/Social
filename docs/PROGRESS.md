@@ -5624,3 +5624,23 @@ Verification: post-compose **6/6**, composer-preview **19/19**, pick-speech
 post-landing **10/10**, offline-media **37/37**, offline-outbox **15/15**,
 overlay-composition **5/5**, mobile surfaces **4/4**, streamed-shell **10/10**,
 `tsc --noEmit`, production build, and `git diff --check`.
+
+### Status composer UI polish — December 2026
+
+Refined the status composer around a clearer hierarchy: a centered title and
+accessible media action, compact horizontally scrollable type presets, a floating
+formatting toolbar, and a matched audience selector / publish dock. The preview
+canvas is contained and animated, controls have visible focus and selected states,
+and the header and dock respect device safe areas. Existing text/media gestures,
+formatting, audience selection, and publish/edit behavior are unchanged.
+
+Decision: keep the current status background palette and saved canvas output so a
+composed status still looks like its published version; improve the controls and
+spacing rather than changing persisted visual defaults or the story API. The new
+real-DOM regression failed against the previous composer (**1 failure**, no
+contained full-screen canvas), then passed after the redesign.
+
+Verification: status-compose **11/11**, story-text-style **9/9**,
+story-text-layout DOM **2/2**, story-media-layout DOM **13/13**,
+story-rotation **7/7**, overlay-composition **5/5**, `tsc --noEmit`, production
+build (**85/85** pages), and `git diff --check`.
