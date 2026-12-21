@@ -518,6 +518,7 @@ async function run() {
 
   const photoStory = await mkStory({
     content: `photo caption ${rnd}`,
+    overlay_text: `photo overlay ${rnd}`,
     media_url: "/api/media/story-layout-e2e",
     media_mime: "image/jpeg",
     media_x: 32,
@@ -525,8 +526,19 @@ async function run() {
     media_scale: 0.65,
   }, authorC);
   assert.equal(photoStory.status, 201, `photo layout create failed: ${JSON.stringify(photoStory.data)}`);
+  const videoStory = await mkStory({
+    content: `video caption ${rnd}`,
+    overlay_text: `video overlay ${rnd}`,
+    media_url: "/api/media/story-video-layout-e2e",
+    media_mime: "video/mp4",
+  }, authorC);
+  assert.equal(videoStory.status, 201, `video status create failed: ${JSON.stringify(videoStory.data)}`);
   const photoRows = await api("/api/stories", {}, authorC);
   const createdPhotoLayout = photoRows.data.stories.find((s) => s.id === photoStory.data.id);
+  assert.equal(createdPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "photo overlay text must round-trip independently of its caption");
+  const createdVideoLayout = photoRows.data.stories.find((s) => s.id === videoStory.data.id);
+  assert.equal(createdVideoLayout?.media_mime, "video/mp4", "video media must round-trip as a status");
+  assert.equal(createdVideoLayout?.overlay_text, `video overlay ${rnd}`, "video overlay text must round-trip independently of its caption");
   assert.deepEqual(
     [createdPhotoLayout?.media_x, createdPhotoLayout?.media_y, createdPhotoLayout?.media_scale],
     [32, -21, 0.65],
@@ -540,6 +552,15 @@ async function run() {
   const photoRowsAfterEdit = await api("/api/stories", {}, authorC);
   const editedPhotoLayout = photoRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
   assert.deepEqual([editedPhotoLayout?.media_x, editedPhotoLayout?.media_y, editedPhotoLayout?.media_scale], [74, -48, 2.35]);
+  assert.equal(editedPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "a media-layout edit must preserve overlay text");
+  const photoOverlayEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3 }),
+  }, authorC);
+  assert.equal(photoOverlayEdit.status, 200, "PATCH must allow editing the overlay text and placement");
+  const overlayRowsAfterEdit = await api("/api/stories", {}, authorC);
+  const editedPhotoOverlay = overlayRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
+  assert.equal(editedPhotoOverlay?.overlay_text, `edited photo overlay ${rnd}`, "overlay edits must round-trip through GET");
   const photoCaptionOnlyEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
     body: JSON.stringify({ content: `photo caption ${rnd}` }),
@@ -551,6 +572,12 @@ async function run() {
     [preservedPhotoLayout?.media_x, preservedPhotoLayout?.media_y, preservedPhotoLayout?.media_scale],
     [74, -48, 2.35],
     "a caption-only edit must preserve photo position and zoom"
+  );
+  assert.equal(preservedPhotoLayout?.overlay_text, `edited photo overlay ${rnd}`, "caption-only edit must preserve overlay text");
+  assert.deepEqual(
+    [preservedPhotoLayout?.text_x, preservedPhotoLayout?.text_y, preservedPhotoLayout?.text_scale],
+    [67, 35, 1.3],
+    "caption-only edit must preserve the overlay placement"
   );
   const badPhotoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",

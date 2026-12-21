@@ -8,6 +8,7 @@ type StoryRow = {
   id: string;
   author_id: string;
   content: string;
+  overlay_text: string;
   media_url: string;
   media_mime: string;
   bg_color: string;
@@ -43,6 +44,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
 
   const content = has("content") ? String(body.content ?? "").trim().slice(0, 300) : story.content;
+  const overlayText = has("overlay_text") ? String(body.overlay_text ?? "").trim().slice(0, 300) : story.overlay_text;
   const mediaUrl = has("media_url") ? String(body.media_url ?? "").trim().slice(0, 300) : story.media_url;
   const mediaMime = has("media_mime") ? String(body.media_mime ?? "").trim().slice(0, 80) : story.media_mime;
   const bgColor = has("bg_color") ? String(body.bg_color ?? "#00a884").slice(0, 20) : story.bg_color;
@@ -74,8 +76,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, media_x = ?, media_y = ?, media_scale = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, media_x = ?, media_y = ?, media_scale = ? WHERE id = ?",
     content,
+    overlayText,
     mediaUrl,
     mediaMime,
     bgColor,

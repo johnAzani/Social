@@ -55,7 +55,7 @@ check("non-numeric layout input is refused instead of entering CSS or SQLite", (
 check("composer publishes the exact layout the member arranged", () => {
   assert.match(
     app,
-    /body: JSON\.stringify\(\{\s*content,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
+    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
     "the POST and PATCH payload must carry x, y and scale"
   );
   assert.match(app, /textLayout\.text_x !== initialTextLayout\.text_x/, "moving text makes an edit dirty");
@@ -63,8 +63,8 @@ check("composer publishes the exact layout the member arranged", () => {
 });
 
 check("canvas drag moves text, a two-pointer pinch moves and scales it, and arrows work too", () => {
-  assert.match(app, /onPointerDown=\{mediaUrl \? handleMediaPointerDown : handleStagePointerDown\}/, "canvas dispatches to the text gesture when no photo is present");
-  assert.match(app, /onPointerMove=\{mediaUrl \? handleMediaPointerMove : handleStagePointerMove\}/, "canvas dispatches text movement when no photo is present");
+  assert.match(app, /target\.closest\("\[data-story-text-overlay\]"\)\) handleMediaPointerDown\(event\);\s*else handleStagePointerDown\(event\)/, "media gestures leave the overlay text target free for text movement");
+  assert.match(app, /handleMediaPointerMove\(event\);\s*handleStagePointerMove\(event\);/, "media and overlay text gestures update independently");
   assert.match(app, /setPointerCapture\(event\.pointerId\)/, "the drag must continue when a finger leaves the text glyphs");
   assert.match(app, /text_x: gesture\.textX \+ \(\(center\.x - gesture\.center\.x\) \/ stage\.width\) \* 100/, "pinch center movement persists as normalized x");
   assert.match(app, /text_scale: gesture\.scale \* \(distance \/ gesture\.distance\)/, "pinch distance changes the saved scale");
@@ -83,7 +83,9 @@ check("text-only viewer paints the saved position and scale; photo captions stay
   assert.match(app, /left: `\$\{storyTextLayout\.text_x\}%`/, "viewer reads normalized x");
   assert.match(app, /top: `\$\{storyTextLayout\.text_y\}%`/, "viewer reads normalized y");
   assert.match(app, /scale\(\$\{storyTextLayout\.text_scale\}\)/, "viewer reads the saved scale");
-  assert.match(app, /text-center text-lg font-bold leading-snug px-3 mt-2/, "photo content remains a below-photo caption");
+  assert.match(app, /activeStory\.overlay_text && \(/, "photo/video text is painted on the media stage when supplied");
+  assert.match(app, /aria-label="Status text overlay"/, "the viewer exposes the overlaid text layer");
+  assert.match(app, /text-center text-lg font-bold leading-snug px-3 mt-2/, "the separate photo/video caption remains below the media canvas");
 });
 
 check("Story's type and the additive database migration carry all three layout fields", () => {
@@ -91,24 +93,28 @@ check("Story's type and the additive database migration carry all three layout f
     assert.match(types, new RegExp(`${field}\\?: number`), `Story must type ${field}`);
     assert.match(db, new RegExp(`ALTER TABLE stories ADD COLUMN ${field} REAL NOT NULL DEFAULT`), `stories must migrate ${field}`);
   }
+  assert.match(types, /overlay_text\?: string/, "Story exposes its optional media text overlay");
+  assert.match(db, /ALTER TABLE stories ADD COLUMN overlay_text TEXT NOT NULL DEFAULT ''/, "the separate overlay migrates without changing legacy captions");
 });
 
 check("POST validates, defaults and inserts the layout", () => {
   assert.match(createRoute, /normalizeStoryTextLayout\(body\)/, "POST uses the shared validator");
+  assert.match(createRoute, /const overlayText = String\(body\.overlay_text \|\| ""\)/, "POST accepts separate text overlay content");
   assert.match(createRoute, /text_x, text_y and text_scale must be finite numbers/, "invalid layout is a visible 400");
   assert.match(
     createRoute,
-    /INSERT INTO stories \(id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
+    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
     "POST writes placement/scale with the row"
   );
   assert.match(createRoute, /textLayout\.text_x,\s*textLayout\.text_y,\s*textLayout\.text_scale/, "INSERT values match those columns");
 });
 
 check("PATCH preserves omitted fields and updates layout atomically with the story", () => {
+  assert.match(editRoute, /has\("overlay_text"\).*story\.overlay_text/, "omitting overlay_text preserves the saved overlay");
   assert.match(editRoute, /normalizeStoryTextLayout\(body, \{\s*text_x: story\.text_x,\s*text_y: story\.text_y,\s*text_scale: story\.text_scale,\s*\}\)/, "an edit that changes only a caption keeps the current placement");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
     "PATCH persists geometry in the same update"
   );
 });

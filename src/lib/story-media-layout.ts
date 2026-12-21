@@ -3,7 +3,7 @@ export interface StoryMediaLayout {
   media_x: number;
   /** Vertical translation from the canvas center, as a percentage of canvas height. */
   media_y: number;
-  /** Multiplier applied to the photo's fit-to-canvas size. */
+  /** Multiplier applied to photo/video media's fit-to-canvas size. */
   media_scale: number;
 }
 
@@ -20,9 +20,9 @@ export const STORY_MEDIA_SCALE_MAX = 4;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
- * Validate a saved photo transform. Offsets are deliberately measured from the
- * centered fit position so a drag follows the finger 1:1 at every zoom level.
- * The composer additionally clamps them to the image's visible bounds; these
+ * Validate a saved photo/video transform. Offsets are deliberately measured
+ * from the centered fit position so a drag follows the finger 1:1 at every zoom level.
+ * The composer additionally clamps them to the media's visible bounds; these
  * wider API bounds keep malformed requests from becoming unbounded CSS.
  */
 export function normalizeStoryMediaLayout(

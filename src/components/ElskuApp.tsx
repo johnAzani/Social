@@ -10617,9 +10617,9 @@ function ElskuAppInner() {
               >
                 {activeStory.media_url ? (
                   <>
-                    {/* The viewport stays still while the contained photo stage
-                        gets the exact saved transform. Caption layout is below,
-                        outside this clipped image canvas. */}
+                    {/* The viewport stays still while the contained photo/video
+                        stage gets the exact saved transform. The optional text
+                        overlay is painted over it; the caption stays below. */}
                     <div
                       className="relative w-full flex-1 min-h-0 overflow-hidden rounded-2xl"
                       style={{ backgroundColor: activeStory.bg_color || "#000" }}
@@ -10647,6 +10647,25 @@ function ElskuAppInner() {
                           stageClassName="relative w-full h-full overflow-hidden"
                         />
                       </div>
+                      {activeStory.overlay_text && (
+                        <div
+                          aria-label="Status text overlay"
+                          className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                        >
+                          <div
+                            style={{
+                              left: `${storyTextLayout.text_x}%`,
+                              top: `${storyTextLayout.text_y}%`,
+                              transform: `translate(-50%, -50%) scale(${storyTextLayout.text_scale})`,
+                              transformOrigin: "center center",
+                              textShadow: "0 2px 8px rgba(0,0,0,.95)",
+                            }}
+                            className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug text-white"
+                          >
+                            {activeStory.overlay_text}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     {activeStory.content && (
                       <div className="text-center text-lg font-bold leading-snug px-3 mt-2">{activeStory.content}</div>
@@ -12171,6 +12190,7 @@ export function StoryCreateModal({
     media_scale: story?.media_scale ?? DEFAULT_STORY_MEDIA_LAYOUT.media_scale,
   }) || DEFAULT_STORY_MEDIA_LAYOUT;
   const [content, setContent] = useState(story?.content || "");
+  const [overlayText, setOverlayText] = useState(story?.overlay_text || "");
   const [textLayout, setTextLayout] = useState<StoryTextLayout>(initialTextLayout);
   const [mediaLayout, setMediaLayout] = useState<StoryMediaLayout>(initialMediaLayout);
   const [editingText, setEditingText] = useState(
@@ -12179,6 +12199,11 @@ export function StoryCreateModal({
   const [bgColor, setBgColor] = useState(story?.bg_color || "#00a884");
   const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
   const [mediaMime, setMediaMime] = useState(story?.media_mime || "");
+  const stageText = mediaUrl ? overlayText : content;
+  const updateStageText = (value: string) => {
+    if (mediaUrl) setOverlayText(value);
+    else setContent(value);
+  };
   const [audience, setAudience] = useState<string>(story?.audience || "all");
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -12222,7 +12247,8 @@ export function StoryCreateModal({
       };
   const textStageRef = useRef<HTMLDivElement>(null);
   const textPreviewRef = useRef<HTMLDivElement>(null);
-  const mediaPreviewRef = useRef<HTMLImageElement>(null);
+  const mediaImagePreviewRef = useRef<HTMLImageElement>(null);
+  const mediaVideoPreviewRef = useRef<HTMLVideoElement>(null);
   const textLayoutRef = useRef<StoryTextLayout>(initialTextLayout);
   const mediaLayoutRef = useRef<StoryMediaLayout>(initialMediaLayout);
   const mediaDimensionsRef = useRef({
@@ -12235,11 +12261,13 @@ export function StoryCreateModal({
   const mediaGestureRef = useRef<MediaGesture | null>(null);
 
   const initialContent = story?.content || "";
+  const initialOverlayText = story?.overlay_text || "";
   const initialMedia = story?.media_url || "";
   const initialBg = story?.bg_color || "#00a884";
   const initialAudience = story?.audience || "all";
   const dirty =
     content !== initialContent ||
+    overlayText !== initialOverlayText ||
     textLayout.text_x !== initialTextLayout.text_x ||
     textLayout.text_y !== initialTextLayout.text_y ||
     textLayout.text_scale !== initialTextLayout.text_scale ||
@@ -12272,10 +12300,13 @@ export function StoryCreateModal({
   const applyMediaLayout = useCallback((next: StoryMediaLayout) => {
     const normalized = normalizeStoryMediaLayout(next) || DEFAULT_STORY_MEDIA_LAYOUT;
     const stage = textStageRef.current?.getBoundingClientRect();
-    const loadedImage = mediaPreviewRef.current;
-    const dimensions = loadedImage?.naturalWidth && loadedImage.naturalHeight
-      ? { width: loadedImage.naturalWidth, height: loadedImage.naturalHeight }
-      : mediaDimensionsRef.current;
+    const loadedVideo = mediaVideoPreviewRef.current;
+    const loadedImage = mediaImagePreviewRef.current;
+    const dimensions = loadedVideo?.videoWidth && loadedVideo.videoHeight
+      ? { width: loadedVideo.videoWidth, height: loadedVideo.videoHeight }
+      : loadedImage?.naturalWidth && loadedImage.naturalHeight
+        ? { width: loadedImage.naturalWidth, height: loadedImage.naturalHeight }
+        : mediaDimensionsRef.current;
     let maxX = STORY_MEDIA_OFFSET_MAX;
     let maxY = STORY_MEDIA_OFFSET_MAX;
     if (stage?.width && stage.height) {
@@ -12302,23 +12333,25 @@ export function StoryCreateModal({
     setMediaLayout(bounded);
   }, []);
 
-  const handleMediaImageLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
+  const handleMediaLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement | HTMLVideoElement>) => {
+    const media = event.currentTarget;
     const dimensions = {
-      width: event.currentTarget.naturalWidth || 0,
-      height: event.currentTarget.naturalHeight || 0,
+      width: ("videoWidth" in media ? media.videoWidth : media.naturalWidth) || 0,
+      height: ("videoHeight" in media ? media.videoHeight : media.naturalHeight) || 0,
     };
     mediaDimensionsRef.current = dimensions;
-  }, []);
+    applyMediaLayout(mediaLayoutRef.current);
+  }, [applyMediaLayout]);
 
   useEffect(() => {
     // Recheck after text or mode changes, once the preview has real dimensions,
     // so even a long line or a larger scale stays inside the visible canvas.
-    if (mediaUrl || editingText || !content.trim()) return;
+    if (editingText || !stageText.trim()) return;
     applyTextLayout(textLayoutRef.current);
-  }, [applyTextLayout, content, editingText, mediaUrl]);
+  }, [applyTextLayout, editingText, stageText]);
 
   const handleStagePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (mediaUrl || editingText || !content.trim()) return;
+    if (editingText || !stageText.trim()) return;
     if ((event.target as Element).closest("button, input, label, textarea")) return;
     const point = { x: event.clientX, y: event.clientY };
     const points = pointersRef.current;
@@ -12349,7 +12382,7 @@ export function StoryCreateModal({
         scale: layout.text_scale,
       };
     }
-  }, [content, editingText, mediaUrl]);
+  }, [editingText, stageText]);
 
   const handleStagePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const points = pointersRef.current;
@@ -12406,7 +12439,7 @@ export function StoryCreateModal({
 
   const handleMediaPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (!mediaUrl) return;
-    if ((event.target as Element).closest("button, input, label, textarea")) return;
+    if ((event.target as Element).closest("button, input, label, textarea, video, [data-story-text-overlay]")) return;
     const point = { x: event.clientX, y: event.clientY };
     const points = mediaPointersRef.current;
     points.set(event.pointerId, point);
@@ -12520,11 +12553,13 @@ export function StoryCreateModal({
   ];
   const stickers = ["🔥", "❤️", "😂", "🎉", "🙌", "💯", "🇳🇬", "✨"];
 
-  const uploadPhoto = async (file: File) => {
+  const uploadMedia = async (file: File) => {
     setUploading(true);
     setErrorText("");
     try {
-      const ready = await compressImageFile(file);
+      // Photos are compressed on-device; MP4/WebM clips keep their original
+      // bytes and are subject to the server's 25 MB video upload limit.
+      const ready = file.type.startsWith("image/") ? await compressImageFile(file) : file;
       let uploadWidth = 0;
       let uploadHeight = 0;
       try {
@@ -12559,6 +12594,14 @@ export function StoryCreateModal({
             width: Number(d?.asset?.width) || uploadWidth,
             height: Number(d?.asset?.height) || uploadHeight,
           };
+          if (!mediaUrl && content.trim() && !overlayText.trim()) {
+            // If someone typed a text-only status before choosing media, keep
+            // those words as the new on-media overlay rather than burying them
+            // in the separate caption field.
+            const carriedText = content;
+            setOverlayText((current) => current.trim() ? current : carriedText);
+            setContent((current) => current === carriedText ? "" : current);
+          }
           mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
           setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
           mediaDimensionsRef.current = dimensions;
@@ -12582,7 +12625,7 @@ export function StoryCreateModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim() && !mediaUrl) return;
+    if (!content.trim() && !overlayText.trim() && !mediaUrl) return;
     setSaving(true);
     setErrorText("");
     try {
@@ -12591,6 +12634,7 @@ export function StoryCreateModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           content,
+          overlay_text: overlayText,
           bg_color: bgColor,
           media_url: mediaUrl,
           media_mime: mediaMime,
@@ -12622,7 +12666,9 @@ export function StoryCreateModal({
     if (dirty) {
       const ok = await confirm({
         title: "Discard this status?",
-        body: isEdit ? "Your edits will not be saved." : "Your text, placement, and any photo will be lost.",
+        body: isEdit
+          ? "Your edits will not be saved."
+          : "Your text, media, caption, and placement will be lost.",
         confirmLabel: "Discard",
         cancelLabel: "Keep editing",
         tone: "danger",
@@ -12692,12 +12738,8 @@ export function StoryCreateModal({
   };
 
   const focusTarget = () => {
-    if (mediaUrl) {
-      captionRef.current?.focus();
-      return;
-    }
     if (editingText) {
-      if (content.trim()) {
+      if (stageText.trim()) {
         setEditingText(false);
         canvasRef.current?.blur();
       } else {
@@ -12710,11 +12752,14 @@ export function StoryCreateModal({
   };
 
   const appendSticker = (em: string) => {
-    setContent((prev) => `${prev}${prev ? " " : ""}${em}`);
+    if (mediaUrl) setOverlayText((prev) => `${prev}${prev ? " " : ""}${em}`);
+    else setContent((prev) => `${prev}${prev ? " " : ""}${em}`);
   };
 
   const railBtn =
     "w-11 h-11 rounded-full bg-black/55 backdrop-blur text-white flex items-center justify-center active:scale-95 transition";
+  const mediaLabel = mediaMime.startsWith("video/") ? "video" : "photo";
+  const mediaZoomLabel = mediaMime.startsWith("video/") ? "Video zoom" : "Photo zoom";
 
   return (
     <form
@@ -12722,51 +12767,98 @@ export function StoryCreateModal({
       onSubmit={submit}
       className="fixed inset-0 z-50 bg-black text-white flex flex-col"
     >
-      {/* Stage: both the text object and photo transform are painted here and
+      {/* Stage: text overlay and photo/video transform are painted here and
           saved, so every gesture survives publishing and viewer rendering. */}
       <div className="relative flex-1 min-h-0" style={{ backgroundColor: bgColor }}>
         <div
           ref={textStageRef}
-          onPointerDown={mediaUrl ? handleMediaPointerDown : handleStagePointerDown}
-          onPointerMove={mediaUrl ? handleMediaPointerMove : handleStagePointerMove}
-          onPointerUp={mediaUrl ? handleMediaPointerEnd : handleStagePointerEnd}
-          onPointerCancel={mediaUrl ? handleMediaPointerEnd : handleStagePointerEnd}
-          role={mediaUrl || (!editingText && content.trim()) ? "group" : undefined}
+          onPointerDown={(event) => {
+            const target = event.target as Element;
+            if (mediaUrl && !target.closest("[data-story-text-overlay]")) handleMediaPointerDown(event);
+            else handleStagePointerDown(event);
+          }}
+          onPointerMove={(event) => {
+            handleMediaPointerMove(event);
+            handleStagePointerMove(event);
+          }}
+          onPointerUp={(event) => {
+            handleMediaPointerEnd(event);
+            handleStagePointerEnd(event);
+          }}
+          onPointerCancel={(event) => {
+            handleMediaPointerEnd(event);
+            handleStagePointerEnd(event);
+          }}
+          role={mediaUrl || (!editingText && stageText.trim()) ? "group" : undefined}
           aria-label={mediaUrl
-            ? "Drag the photo to move it; pinch or use Photo zoom to resize"
-            : !editingText && content.trim()
+            ? mediaMime.startsWith("video/")
+              ? `Use ${mediaZoomLabel} to resize the video; drag text to position it.`
+              : `Drag the photo to move it; pinch or use ${mediaZoomLabel} to resize. Drag text to position it.`
+            : !editingText && stageText.trim()
               ? "Drag the canvas to move your status text; pinch or use Text size to resize"
               : undefined}
-          style={{ touchAction: mediaUrl || (!editingText && content.trim()) ? "none" : "auto" }}
-          className={`absolute inset-0 overflow-hidden ${mediaUrl || (!editingText && content.trim()) ? "select-none" : ""}`}
+          style={{
+            touchAction: mediaUrl && mediaMime.startsWith("video/")
+              ? "auto"
+              : mediaUrl || (!editingText && stageText.trim())
+                ? "none"
+                : "auto",
+          }}
+          className={`absolute inset-0 overflow-hidden ${mediaUrl || (!editingText && stageText.trim()) ? "select-none" : ""}`}
         >
-          {mediaUrl ? (
+          {mediaUrl && (
             <>
               <div
                 className="absolute inset-0 overflow-hidden"
                 style={{ backgroundColor: bgColor }}
               >
-                <img
-                  ref={mediaPreviewRef}
-                  src={mediaUrl}
-                  alt="Status photo preview"
-                  draggable={false}
-                  onLoad={handleMediaImageLoad}
-                  style={{
-                    left: `calc(50% + ${mediaLayout.media_x}%)`,
-                    top: `calc(50% + ${mediaLayout.media_y}%)`,
-                    transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
-                    transformOrigin: "center center",
-                  }}
-                  className="pointer-events-none absolute h-full w-full object-contain"
-                />
+                {mediaMime.startsWith("video/") ? (
+                  <video
+                    ref={mediaVideoPreviewRef}
+                    src={mediaUrl}
+                    aria-label="Status video preview"
+                    muted
+                    playsInline
+                    controls
+                    preload="metadata"
+                    onLoadedMetadata={handleMediaLoad}
+                    style={{
+                      left: `calc(50% + ${mediaLayout.media_x}%)`,
+                      top: `calc(50% + ${mediaLayout.media_y}%)`,
+                      transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
+                      transformOrigin: "center center",
+                    }}
+                    className="absolute h-full w-full object-contain bg-black"
+                  />
+                ) : (
+                  <img
+                    ref={mediaImagePreviewRef}
+                    src={mediaUrl}
+                    alt="Status photo preview"
+                    draggable={false}
+                    onLoad={handleMediaLoad}
+                    style={{
+                      left: `calc(50% + ${mediaLayout.media_x}%)`,
+                      top: `calc(50% + ${mediaLayout.media_y}%)`,
+                      transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
+                      transformOrigin: "center center",
+                    }}
+                    className="pointer-events-none absolute h-full w-full object-contain"
+                  />
+                )}
               </div>
-              <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[10px] font-medium text-white/90 whitespace-nowrap">
-                Drag to move · pinch or use Photo zoom
-              </div>
+              {!mediaMime.startsWith("video/") && (
+                <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[10px] font-medium text-white/90 whitespace-nowrap">
+                  Drag to move · pinch or use {mediaZoomLabel}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
+                  if (overlayText.trim()) {
+                    setContent((current) => [overlayText.trim(), current.trim()].filter(Boolean).join("\n").slice(0, 300));
+                    setOverlayText("");
+                  }
                   mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
                   setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
                   mediaDimensionsRef.current = { width: 0, height: 0 };
@@ -12777,51 +12869,58 @@ export function StoryCreateModal({
                 }}
                 className="absolute right-3 top-12 z-20 px-2.5 py-1 rounded-full bg-black/60 text-white text-[11px] font-semibold"
               >
-                Remove photo
+                Remove {mediaLabel}
               </button>
             </>
-          ) : (
-            <>
-              {editingText || !content.trim() ? (
-                <textarea
-                  ref={canvasRef}
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  placeholder="Type your status..."
-                  maxLength={300}
-                  rows={4}
-                  aria-label="Status text"
-                  style={{
-                    left: `${textLayout.text_x}%`,
-                    top: `${textLayout.text_y}%`,
-                    transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
-                    transformOrigin: "center center",
-                  }}
-                  className="absolute w-[88%] max-h-[72%] bg-transparent text-center font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
-                />
-              ) : (
-                <div
-                  ref={textPreviewRef}
-                  tabIndex={0}
-                  onKeyDown={handleTextNudge}
-                  aria-label="Status text. Drag the canvas or use arrow keys to move it; pinch or use Text size to resize."
-                  style={{
-                    left: `${textLayout.text_x}%`,
-                    top: `${textLayout.text_y}%`,
-                    transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
-                    transformOrigin: "center center",
-                  }}
-                  className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                >
-                  {content}
-                </div>
-              )}
-              {content.trim() && (
-                <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[10px] font-medium text-white/80 whitespace-nowrap">
-                  {editingText ? "Tap Aa to move · use Text size to resize" : "Drag to move · pinch or use Text size to resize"}
-                </div>
-              )}
-            </>
+          )}
+          {editingText || (!mediaUrl && !stageText.trim()) ? (
+            <textarea
+              ref={canvasRef}
+              data-story-text-overlay
+              value={stageText}
+              onChange={(e) => updateStageText(e.target.value)}
+              placeholder={mediaUrl ? "Add text over your media..." : "Type your status..."}
+              maxLength={300}
+              rows={4}
+              aria-label={mediaUrl ? "Text overlay" : "Status text"}
+              style={{
+                left: `${textLayout.text_x}%`,
+                top: `${textLayout.text_y}%`,
+                transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                transformOrigin: "center center",
+                textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
+                touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
+              }}
+              className="absolute z-10 w-[88%] max-h-[72%] bg-transparent text-center font-bold text-2xl leading-snug px-2 outline-none resize-none placeholder-white/60"
+            />
+          ) : stageText.trim() ? (
+            <div
+              ref={textPreviewRef}
+              data-story-text-overlay
+              tabIndex={0}
+              onKeyDown={handleTextNudge}
+              aria-label={mediaUrl
+                ? "Status text overlay. Drag to move it or use arrow keys; pinch or use Text size to resize."
+                : "Status text. Drag the canvas or use arrow keys to move it; pinch or use Text size to resize."}
+              style={{
+                left: `${textLayout.text_x}%`,
+                top: `${textLayout.text_y}%`,
+                transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                transformOrigin: "center center",
+                textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
+                touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
+              }}
+              className="absolute z-10 max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              {stageText}
+            </div>
+          ) : null}
+          {stageText.trim() && (
+            <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[10px] font-medium text-white/80 whitespace-nowrap">
+              {editingText
+                ? "Tap Aa to finish editing · use Text size to resize"
+                : "Drag text to move · pinch or use Text size to resize"}
+            </div>
           )}
         </div>
 
@@ -12836,14 +12935,15 @@ export function StoryCreateModal({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <label className="px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[11px] font-semibold cursor-pointer active:scale-95 transition">
-            {uploading ? "Uploading..." : "\ud83d\udcf7 Photo"}
+            {uploading ? "Uploading..." : "\ud83d\udcf7 Photo / video"}
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,video/mp4,video/webm"
+              aria-label="Choose a status photo or video"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) void uploadPhoto(f);
+                if (f) void uploadMedia(f);
                 e.target.value = "";
               }}
             />
@@ -12856,8 +12956,8 @@ export function StoryCreateModal({
         <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-3">
           <button
             type="button"
-            aria-label={mediaUrl ? "Add text" : editingText && content.trim() ? "Move text" : "Edit text"}
-            aria-pressed={!mediaUrl && editingText}
+            aria-label={editingText && stageText.trim() ? "Move text" : mediaUrl && !stageText.trim() ? "Add text" : "Edit text"}
+            aria-pressed={editingText}
             onClick={focusTarget}
             className={railBtn}
           >
@@ -12915,7 +13015,7 @@ export function StoryCreateModal({
           </div>
         )}
 
-        {!mediaUrl && content.trim() && (
+        {stageText.trim() && (
           <div className="flex items-center gap-2 rounded-2xl bg-white/10 px-3 py-2">
             <span className="shrink-0 text-[11px] font-semibold text-white/75">Text size</span>
             <button
@@ -12954,10 +13054,10 @@ export function StoryCreateModal({
 
         {mediaUrl && (
           <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-2">
-            <span className="shrink-0 text-[11px] font-semibold text-white/75">Photo zoom</span>
+            <span className="shrink-0 text-[11px] font-semibold text-white/75">{mediaZoomLabel}</span>
             <button
               type="button"
-              aria-label="Zoom out photo"
+              aria-label={`Zoom out ${mediaLabel}`}
               disabled={mediaLayout.media_scale <= STORY_MEDIA_SCALE_MIN}
               onClick={() => applyMediaLayout({
                 ...mediaLayoutRef.current,
@@ -12969,7 +13069,7 @@ export function StoryCreateModal({
             </button>
             <input
               type="range"
-              aria-label="Photo zoom"
+              aria-label={mediaZoomLabel}
               min={STORY_MEDIA_SCALE_MIN}
               max={STORY_MEDIA_SCALE_MAX}
               step="0.05"
@@ -12979,7 +13079,7 @@ export function StoryCreateModal({
             />
             <button
               type="button"
-              aria-label="Zoom in photo"
+              aria-label={`Zoom in ${mediaLabel}`}
               disabled={mediaLayout.media_scale >= STORY_MEDIA_SCALE_MAX}
               onClick={() => applyMediaLayout({
                 ...mediaLayoutRef.current,
@@ -12994,8 +13094,8 @@ export function StoryCreateModal({
             </span>
             <button
               type="button"
-              aria-label="Reset photo position and zoom"
-              title="Reset photo"
+              aria-label={`Reset ${mediaLabel} position and zoom`}
+              title={`Reset ${mediaLabel}`}
               onClick={() => applyMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT)}
               className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
             >
@@ -13041,7 +13141,7 @@ export function StoryCreateModal({
           <button
             type="submit"
             aria-label={isEdit ? "Save status" : "Publish status"}
-            disabled={uploading || saving || (!content.trim() && !mediaUrl)}
+            disabled={uploading || saving || (!content.trim() && !overlayText.trim() && !mediaUrl)}
             className="ml-auto w-12 h-12 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center transition disabled:opacity-50 active:scale-95"
           >
             {saving ? (

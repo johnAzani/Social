@@ -19,9 +19,10 @@ export const STORY_TEXT_SCALE_MAX = 3;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /**
- * Validate the serialized layout at the API boundary. Missing fields inherit
- * the supplied layout (or the screenshot-matching default); finite numbers are
- * bounded so a malformed client cannot paint text outside the supported scale.
+ * Validate the serialized layout at the API boundary. The same saved text
+ * geometry positions text-only statuses and optional photo/video overlays.
+ * Missing fields inherit the supplied layout (or the centered default); finite
+ * numbers are bounded so a malformed client cannot paint outside the scale.
  */
 export function normalizeStoryTextLayout(
   input: unknown,

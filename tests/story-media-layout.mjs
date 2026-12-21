@@ -68,8 +68,8 @@ check("photo layout participates in edit dirtiness and the publish payload", () 
 });
 
 check("drag and pinch manipulate the photo with pointer capture and 1:1 normalized movement", () => {
-  assert.match(app, /onPointerDown=\{mediaUrl \? handleMediaPointerDown : handleStagePointerDown\}/, "photo mode owns the canvas pointer");
-  assert.match(app, /onPointerMove=\{mediaUrl \? handleMediaPointerMove : handleStagePointerMove\}/, "photo mode updates the transform");
+  assert.match(app, /target\.closest\("\[data-story-text-overlay\]"\)\) handleMediaPointerDown\(event\)/, "photo/video pan gestures leave a text overlay target alone");
+  assert.match(app, /handleMediaPointerMove\(event\);\s*handleStagePointerMove\(event\);/, "media pan and text overlay movement share the canvas");
   assert.match(app, /setPointerCapture\(event\.pointerId\)/, "drag continues when a finger leaves the photo");
   assert.match(app, /media_x: gesture\.mediaX \+ \(\(event\.clientX - gesture\.pointer\.x\) \/ stage\.width\) \* 100/, "single-finger drag moves x with the finger");
   assert.match(app, /media_y: gesture\.mediaY \+ \(\(event\.clientY - gesture\.pointer\.y\) \/ stage\.height\) \* 100/, "single-finger drag moves y with the finger");
@@ -77,13 +77,14 @@ check("drag and pinch manipulate the photo with pointer capture and 1:1 normaliz
 });
 
 check("photo controls include zoom-out, zoom-in, an accessible range and reset", () => {
-  assert.match(app, /aria-label="Photo zoom"/, "the slider has an accessible name");
+  assert.match(app, /mediaZoomLabel = mediaMime\.startsWith\("video\/"\) \? "Video zoom" : "Photo zoom"/, "the same accessible slider is named for either media type");
+  assert.match(app, /aria-label=\{mediaZoomLabel\}/, "the zoom slider has an accessible name");
   assert.match(app, /min=\{STORY_MEDIA_SCALE_MIN\}/, "zoom out is bounded at the minimum");
   assert.match(app, /max=\{STORY_MEDIA_SCALE_MAX\}/, "zoom in is bounded at the maximum");
-  assert.match(app, /aria-label="Zoom out photo"/, "there is a direct zoom-out control");
-  assert.match(app, /aria-label="Zoom in photo"/, "there is a direct zoom-in control");
-  assert.match(app, /aria-label="Reset photo position and zoom"/, "the photo can return to fit/center");
-  assert.match(app, /Drag to move · pinch or use Photo zoom/, "the canvas explains the gestures");
+  assert.match(app, /aria-label=\{`Zoom out \$\{mediaLabel\}`\}/, "there is a direct zoom-out control for photo and video");
+  assert.match(app, /aria-label=\{`Zoom in \$\{mediaLabel\}`\}/, "there is a direct zoom-in control for photo and video");
+  assert.match(app, /aria-label=\{`Reset \$\{mediaLabel\} position and zoom`\}/, "media can return to fit/center");
+  assert.match(app, /Drag to move · pinch or use \{mediaZoomLabel\}/, "the canvas explains the gestures");
 });
 
 check("photo stays inside its canvas bounds while it is moved and zoomed out", () => {
@@ -99,11 +100,20 @@ check("photo upload sends decoded dimensions for a stable viewer frame", () => {
   assert.match(createRoute, /SELECT width, height, lqip FROM media_assets WHERE id = \?/, "story creation inherits measured asset dimensions");
 });
 
+check("status media accepts video uploads, measures the clip and previews it inline", () => {
+  assert.match(app, /accept="image\/\*,video\/mp4,video\/webm"/, "the status picker includes common supported video formats");
+  assert.match(app, /const uploadMedia = async \(file: File\)/, "photos and videos use the status upload flow");
+  assert.match(app, /file\.type\.startsWith\("image\/"\) \? await compressImageFile\(file\) : file/, "video bytes are not sent through image compression");
+  assert.match(app, /aria-label="Status video preview"/, "the selected video has a visible preview");
+  assert.match(app, /mediaMime\.startsWith\("video\/"\)/, "video rendering follows the uploaded MIME type");
+});
+
 check("viewer paints the saved image transform without moving the caption", () => {
   assert.match(app, /left: `calc\(50% \+ \$\{storyMediaLayout\.media_x\}%\)`/, "viewer uses saved horizontal translation");
   assert.match(app, /top: `calc\(50% \+ \$\{storyMediaLayout\.media_y\}%\)`/, "viewer uses saved vertical translation");
   assert.match(app, /scale\(\$\{storyMediaLayout\.media_scale\}\)/, "viewer uses saved zoom");
-  assert.match(app, /text-center text-lg font-bold leading-snug px-3 mt-2/, "photo caption remains below the image canvas");
+  assert.match(app, /activeStory\.overlay_text && \(/, "text overlays paint above either photo or video media");
+  assert.match(app, /text-center text-lg font-bold leading-snug px-3 mt-2/, "the separate photo/video caption remains below the media canvas");
 });
 
 check("Story type and additive schema migration carry photo position and zoom", () => {
@@ -118,13 +128,13 @@ check("POST validates/defaults/inserts photo geometry, PATCH preserves and updat
   assert.match(createRoute, /media_x, media_y and media_scale must be finite numbers/, "invalid photo geometry is a visible 400");
   assert.match(
     createRoute,
-    /INSERT INTO stories \(id, author_id, content, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
+    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
     "POST stores photo layout with the status"
   );
   assert.match(editRoute, /normalizeStoryMediaLayout\(body, \{\s*media_x: story\.media_x,\s*media_y: story\.media_y,\s*media_scale: story\.media_scale,\s*\}\)/, "PATCH inherits omitted photo geometry");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
     "PATCH writes photo position and zoom with the rest of the status"
   );
 });

@@ -5432,3 +5432,21 @@ where its author placed it.
 Verification: `test:story-text-layout` **9/9**; real composer DOM test **2/2**
 (the empty prompt and typed text both render at 50% / 50%); API E2E **14/14**;
 TypeScript and production build clean.
+
+### r243 — video statuses and text overlays on photos/videos
+
+The status picker now accepts the image formats plus MP4 and WebM video. Photos
+still compress on-device; video bytes go through the existing story media upload
+limits and the selected clip previews with native controls. The measured media
+frame dimensions are saved so the full-screen viewer can reserve the right box.
+
+Aa opens a separate overlay-text editor on a selected photo or video. Text can
+be dragged, pinched, and resized, then the viewer paints it over the same media
+canvas. Existing `content` remains an optional caption below the media, so old
+photo captions stay in place and users can use both at once. The additive
+`stories.overlay_text` column defaults empty for existing statuses; text position
+and size reuse the existing `text_x`, `text_y`, and `text_scale` fields.
+
+Verification: story-media-layout **11/11**, photo/video overlay + media composer
+DOM **7/7**, story-text-layout **9/9**, centered text DOM **2/2**,
+status-compose **10/10**, API E2E **14/14**, TypeScript and production build.
