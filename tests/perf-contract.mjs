@@ -52,7 +52,7 @@ check("the hot-path indexes are all created by the schema", () => {
 
 check("the chat list descends the messages index once per row, not once per column", () => {
   const descents =
-    (listRoute.match(/FROM messages m\d?\s+WHERE m\d?\.conversation_id = c\.id ORDER BY m\d?\.created_at DESC LIMIT 1/g) || [])
+    (listRoute.match(/FROM messages m\d?\s+WHERE m\d?\.conversation_id = c\.id\s+ORDER BY m\d?\.created_at DESC,\s*m\d?\.rowid DESC LIMIT 1/g) || [])
       .length;
   assert.equal(descents, 1, `expected exactly one head-message descent, found ${descents}`);
   assert.match(listRoute, /LEFT JOIN messages lm/, "the head message is no longer a single joined row");

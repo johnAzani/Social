@@ -2613,7 +2613,7 @@ function ElskuAppInner() {
         try {
           // Timed like every other read: this fires every 30s, so a request that
           // hangs forever quietly stacks up behind itself on a bad connection.
-          const res = await fetchWithTimeout("/api/conversations");
+          const res = await fetchWithTimeout("/api/conversations", { cache: "no-store" });
           if (!res.ok) return;
           const data = await res.json();
           convs = data.conversations || [];
@@ -2790,7 +2790,7 @@ function ElskuAppInner() {
     }
     if (!convsDidLoadRef.current || opts?.force) setConvsLoading(true);
     try {
-      const res = await fetchWithTimeout("/api/conversations");
+      const res = await fetchWithTimeout("/api/conversations", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         // Forced loads can overlap an older poll. Ignore the stale completion
