@@ -134,6 +134,7 @@ import {
   silentPickMessage,
   sniffMime,
 } from "@/lib/pick-speech";
+import { hasPostComposerDraft } from "@/lib/post-composer";
 import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { useFailureAutoRetry } from "@/lib/failureRetry";
@@ -1099,11 +1100,11 @@ function ElskuAppInner() {
   }, [refreshQueuedPosts]);
   const [recording, setRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const discardedVoiceRecordersRef = useRef(new WeakSet<MediaRecorder>());
   const recordStartedAtRef = useRef(0);
   const [recordElapsed, setRecordElapsed] = useState(0);
   const [voicePreview, setVoicePreview] = useState<{ url: string; blob: Blob; mime: string; durationSec: number } | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const audioChunksRef = useRef<Blob[]>([]);
   // One input per media INTENT, not one input for everything. A single shared
   // picker accepting image/* AND video/* meant the film icon — "Upload short
   // video" — happily handed back a photograph, which then published as a photo:
@@ -4902,14 +4903,19 @@ function ElskuAppInner() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mr = new MediaRecorder(stream);
-      audioChunksRef.current = [];
+      const chunks: Blob[] = [];
       mr.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
       mr.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (mediaRecorderRef.current === mr) mediaRecorderRef.current = null;
+        if (discardedVoiceRecordersRef.current.has(mr)) {
+          discardedVoiceRecordersRef.current.delete(mr);
+          return;
+        }
         const mime = mr.mimeType || "audio/webm";
-        const blob = new Blob(audioChunksRef.current, { type: mime });
+        const blob = new Blob(chunks, { type: mime });
         if (blob.size < 800) {
           showToast("That recording was too short — try again");
           return;
@@ -5083,6 +5089,60 @@ function ElskuAppInner() {
   const closeComposer = () => {
     clearComposerMedia();
     setComposerModalOpen(false);
+  };
+
+  const discardComposerDraft = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      // A stop event can arrive after the screen closes. Mark this exact take so
+      // it releases the microphone without resurfacing as a fresh voice preview.
+      discardedVoiceRecordersRef.current.add(recorder);
+      if (recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          // The browser may already have stopped it; the discard mark still wins.
+        }
+      }
+    }
+    mediaRecorderRef.current = null;
+    setRecording(false);
+    if (voicePreview?.url.startsWith("blob:")) URL.revokeObjectURL(voicePreview.url);
+    setVoicePreview(null);
+    setComposerText("");
+    setComposerCommunity("");
+    setShowPollBuilder(false);
+    setPollOptions(["", ""]);
+    setPickFallback(null);
+    if (pickWatchdogRef.current) clearTimeout(pickWatchdogRef.current);
+    pickWatchdogRef.current = null;
+    pickIntentRef.current = null;
+  };
+
+  const requestComposerClose = async () => {
+    if (posting || voiceBusy) return;
+    const dirty = hasPostComposerDraft({
+      content: composerText,
+      communityId: composerCommunity,
+      mediaCount: composerMediaList.length,
+      asideMediaCount: setAsideMediaRef.current?.length || 0,
+      pollOpen: showPollBuilder,
+      pollOptions,
+      hasVoicePreview: Boolean(voicePreview),
+      recording: recording || Boolean(mediaRecorderRef.current),
+    });
+    if (dirty) {
+      const ok = await confirm({
+        title: "Discard this post?",
+        body: "Your text, media, poll options, and voice note will be lost.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        tone: "danger",
+      });
+      if (!ok) return;
+      discardComposerDraft();
+    }
+    closeComposer();
   };
 
   /** Fetch the just-published post as a feed-shaped card (the same shape the
@@ -10045,24 +10105,41 @@ function ElskuAppInner() {
       {/* A shell that admits when it is a copy: see OfflineCopyBanner. */}
       <OfflineCopyBanner />
 
-      {/* Create Post Modal */}
+      {/* Full-screen Create Post composer with the Status composer Back rhythm. */}
       {composerModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => {
-                    e.stopPropagation();
-          if (e.target === e.currentTarget) closeComposer();
-        }}>
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreatePost}
-            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border p-5 space-y-3 max-h-full sm:max-h-[90vh] overflow-y-auto ${"bg-white border-zinc-200 text-zinc-900 dark:bg-[#111b21] dark:border-[#222e35] dark:text-zinc-100"}`}
+        <form
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={handleCreatePost}
+          aria-label="Create Post composer"
+          className={`fixed inset-0 z-50 flex flex-col overscroll-contain ${dark ? "bg-[#111b21] text-zinc-100" : "bg-white text-zinc-900"}`}
+        >
+          <header
+            className={`shrink-0 border-b backdrop-blur ${dark ? "border-[#222e35] bg-[#111b21]/95" : "border-zinc-200 bg-white/95"}`}
+            style={{ paddingTop: "env(safe-area-inset-top)" }}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Create Post</h3>
-              <button type="button" onClick={() => closeComposer()} aria-label="Close Create Post">
-                <X className="w-5 h-5" />
+            <div className="mx-auto flex w-full max-w-2xl items-center gap-3 px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => void requestComposerClose()}
+                disabled={posting || voiceBusy}
+                aria-label="Back"
+                title="Back"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 text-zinc-600 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-white/10"
+              >
+                <ArrowLeft className="h-5 w-5" />
               </button>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-bold text-base">Create Post</h3>
+                <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Share a thought, photo, video, voice note, or poll
+                </p>
+              </div>
+              {posting && <span className="shrink-0 text-[11px] font-semibold text-emerald-500">Posting…</span>}
+              {!posting && voiceBusy && <span className="shrink-0 text-[11px] font-semibold text-emerald-500">Attaching…</span>}
             </div>
+          </header>
 
+          <div data-post-composer-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain mx-auto w-full max-w-2xl space-y-3 px-4 py-4">
             {/* Inline Live Hashtag-Highlighting Editor */}
             <div className={`relative rounded-xl border focus-within:border-emerald-500 overflow-hidden ${inputBg}`}>
               <div
@@ -10383,97 +10460,102 @@ function ElskuAppInner() {
                 )}
               </div>
             )}
+          </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => handlePickComposerFile(e, "image")}
-                  className="hidden"
-                />
-                <input
-                  ref={videoInputRef}
-                  type="file"
-                  accept="video/mp4,video/webm"
-                  onChange={(e) => handlePickComposerFile(e, "video")}
-                  className="hidden"
-                />
-                <input
-                  ref={singleImageInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  onChange={(e) => handlePickComposerFile(e, "image")}
-                  className="hidden"
-                />
+          <footer
+            data-post-composer-dock
+            className={`shrink-0 border-t px-4 pt-3 ${dark ? "border-[#222e35] bg-[#111b21]" : "border-zinc-200 bg-white"}`}
+            style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}
+          >
+            <div className="mx-auto w-full max-w-2xl space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => handlePickComposerFile(e, "image")}
+                    className="hidden"
+                  />
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/mp4,video/webm"
+                    onChange={(e) => handlePickComposerFile(e, "video")}
+                    className="hidden"
+                  />
+                  <input
+                    ref={singleImageInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={(e) => handlePickComposerFile(e, "image")}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openPick("image")}
+                    title="Upload photos — up to seven per post"
+                    aria-label="Upload photos — up to seven per post"
+                    className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openPick("video")}
+                    title="Upload a Short (MP4 or WebM video)"
+                    aria-label="Upload a Short (MP4 or WebM video)"
+                    className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
+                  >
+                    <Film className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleVoiceRecord}
+                    disabled={voiceBusy}
+                    title={recording ? "Stop recording" : "Record voice note"}
+                    aria-label={recording ? "Stop recording" : "Record voice note"}
+                    className={`p-2 rounded-xl disabled:opacity-50 ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-emerald-500/15 text-emerald-400"}`}
+                  >
+                    {recording ? <Square className="w-5 h-5" fill="currentColor" /> : <Mic className="w-5 h-5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={togglePollBuilder}
+                    title="Create poll"
+                    className={`p-2 rounded-xl ${showPollBuilder ? "bg-emerald-500/20 text-emerald-300" : "hover:bg-emerald-500/15 text-emerald-400"}`}
+                  >
+                    <BarChart3 className="w-5 h-5" />
+                  </button>
+                </div>
+
                 <button
-                  type="button"
-                  onClick={() => openPick("image")}
-                  title="Upload photos — up to seven per post"
-                  aria-label="Upload photos — up to seven per post"
-                  className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
+                  type="submit"
+                  disabled={posting || recording || voiceBusy || Boolean(voicePreview)}
+                  title={voicePreview ? "Use or delete the voice preview first" : recording ? "Stop recording first" : undefined}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
                 >
-                  <ImageIcon className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openPick("video")}
-                  title="Upload a Short (MP4 or WebM video)"
-                  aria-label="Upload a Short (MP4 or WebM video)"
-                  className="p-2 rounded-xl hover:bg-emerald-500/15 text-emerald-400"
-                >
-                  <Film className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleVoiceRecord}
-                  disabled={voiceBusy}
-                  title={recording ? "Stop recording" : "Record voice note"}
-                  aria-label={recording ? "Stop recording" : "Record voice note"}
-                  className={`p-2 rounded-xl disabled:opacity-50 ${recording ? "bg-rose-500 text-white animate-pulse" : "hover:bg-emerald-500/15 text-emerald-400"}`}
-                >
-                  {recording ? <Square className="w-5 h-5" fill="currentColor" /> : <Mic className="w-5 h-5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={togglePollBuilder}
-                  title="Create poll"
-                  className={`p-2 rounded-xl ${showPollBuilder ? "bg-emerald-500/20 text-emerald-300" : "hover:bg-emerald-500/15 text-emerald-400"}`}
-                >
-                  <BarChart3 className="w-5 h-5" />
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {posting ? "Posting..." : "Post"}
                 </button>
               </div>
-
-              <button
-                type="submit"
-                disabled={posting || recording || voiceBusy || Boolean(voicePreview)}
-                title={voicePreview ? "Use or delete the voice preview first" : recording ? "Stop recording first" : undefined}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {posting ? "Posting..." : "Post"}
-              </button>
+              {/* Build stamp stays in the dock so failure screenshots identify this code. */}
+              <div data-build-stamp className="select-none pt-1 text-center text-[9px] opacity-40">
+                build {BUILD_ID}
+              </div>
+              {/* A permanent door to the instrument. The APK shell has no address
+                  bar, and the stall line only speaks when the stage is silent —
+                  so the composer's foot, which every failure report already
+                  photographs, also carries the probe's door. */}
+              <div className="select-none pb-1 text-center text-[9px] opacity-40">
+                <a href="/diagnostics/video" data-probe-door className="underline">
+                  video not playing? run the probe
+                </a>
+              </div>
             </div>
-                      {/* Nine-point type at the foot of the sheet: the one place a
-                screenshot of a failure also carries the identity of the code that
-                failed. Deliberately quiet — it is for the report, not for the
-                person. */}
-            <div data-build-stamp className="select-none pt-1 text-center text-[9px] opacity-40">
-              build {BUILD_ID}
-            </div>
-            {/* A permanent door to the instrument. The APK shell has no address
-                bar, and the stall line only speaks when the stage is silent —
-                so the composer's foot, which every failure report already
-                photographs, also carries the probe's door. */}
-            <div className="select-none pb-1 text-center text-[9px] opacity-40">
-              <a href="/diagnostics/video" data-probe-door className="underline">
-                video not playing? run the probe
-              </a>
-            </div>
-</form>
-        </div>
+          </footer>
+        </form>
       )}
 
       {showStoryAd && <StoryAdSlide onDone={() => setShowStoryAd(false)} />}

@@ -103,14 +103,14 @@ await check("the banner is mounted where the whole app can see it", async () => 
   assert.match(appSource, /<OfflineCopyBanner/, "rendered by the app shell, not hidden in a settings page");
 });
 
-await check("the Create Post sheet carries its build id where a screenshot will catch it", async () => {
-  const sheetAt = appSource.indexOf("<h3 className=\"font-bold text-base\">Create Post</h3>");
-  assert.ok(sheetAt !== -1);
-  // The whole sheet: header to closing form tag is ~12k chars of JSX.
-  const sheet = appSource.slice(sheetAt, sheetAt + 22000);
-  const stamp = sheet.indexOf("data-build-stamp");
+await check("the full-screen Create Post composer carries its build id where a screenshot will catch it", async () => {
+  const composerAt = appSource.indexOf("<h3 className=\"font-bold text-base\">Create Post</h3>");
+  assert.ok(composerAt !== -1);
+  // The full composer: header through the persistent dock is ~12k chars of JSX.
+  const composer = appSource.slice(composerAt, composerAt + 22000);
+  const stamp = composer.indexOf("data-build-stamp");
   assert.ok(stamp !== -1, "a stamp a test — and a screenshot — can find");
-  assert.match(sheet.slice(stamp, stamp + 200), /BUILD_ID/, "carrying the real id, not a label");
+  assert.match(composer.slice(stamp, stamp + 200), /BUILD_ID/, "carrying the real id, not a label");
 });
 
 await check("a stale check that fails on flaky 4G gets another chance", async () => {
