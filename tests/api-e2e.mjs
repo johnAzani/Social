@@ -519,6 +519,10 @@ async function run() {
   const photoStory = await mkStory({
     content: `photo caption ${rnd}`,
     overlay_text: `photo overlay ${rnd}`,
+    text_color: "#ff6b9d",
+    text_font: "serif",
+    text_rotation: -35,
+    media_rotation: 24,
     media_url: "/api/media/story-layout-e2e",
     media_mime: "image/jpeg",
     media_x: 32,
@@ -536,9 +540,13 @@ async function run() {
   const photoRows = await api("/api/stories", {}, authorC);
   const createdPhotoLayout = photoRows.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(createdPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "photo overlay text must round-trip independently of its caption");
+  assert.deepEqual([createdPhotoLayout?.text_color, createdPhotoLayout?.text_font], ["#ff6b9d", "serif"], "photo overlay color and font must round-trip");
+  assert.deepEqual([createdPhotoLayout?.text_rotation, createdPhotoLayout?.media_rotation], [-35, 24], "text and image rotation must round-trip");
   const createdVideoLayout = photoRows.data.stories.find((s) => s.id === videoStory.data.id);
   assert.equal(createdVideoLayout?.media_mime, "video/mp4", "video media must round-trip as a status");
   assert.equal(createdVideoLayout?.overlay_text, `video overlay ${rnd}`, "video overlay text must round-trip independently of its caption");
+  assert.deepEqual([createdVideoLayout?.text_color, createdVideoLayout?.text_font], ["#ffffff", "classic"], "video overlays default to white classic text");
+  assert.deepEqual([createdVideoLayout?.text_rotation, createdVideoLayout?.media_rotation], [0, 0], "new statuses default to upright text and media");
   assert.deepEqual(
     [createdPhotoLayout?.media_x, createdPhotoLayout?.media_y, createdPhotoLayout?.media_scale],
     [32, -21, 0.65],
@@ -546,21 +554,24 @@ async function run() {
   );
   const photoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ media_x: 74, media_y: -48, media_scale: 2.35 }),
+    body: JSON.stringify({ media_x: 74, media_y: -48, media_scale: 2.35, media_rotation: 47 }),
   }, authorC);
   assert.equal(photoLayoutEdit.status, 200, `photo layout edit failed: ${JSON.stringify(photoLayoutEdit.data)}`);
   const photoRowsAfterEdit = await api("/api/stories", {}, authorC);
   const editedPhotoLayout = photoRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
   assert.deepEqual([editedPhotoLayout?.media_x, editedPhotoLayout?.media_y, editedPhotoLayout?.media_scale], [74, -48, 2.35]);
+  assert.equal(editedPhotoLayout?.media_rotation, 47, "media rotation edits must round-trip");
   assert.equal(editedPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "a media-layout edit must preserve overlay text");
   const photoOverlayEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3 }),
+    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3, text_color: "#74c0fc", text_font: "typewriter", text_rotation: -61 }),
   }, authorC);
   assert.equal(photoOverlayEdit.status, 200, "PATCH must allow editing the overlay text and placement");
   const overlayRowsAfterEdit = await api("/api/stories", {}, authorC);
   const editedPhotoOverlay = overlayRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(editedPhotoOverlay?.overlay_text, `edited photo overlay ${rnd}`, "overlay edits must round-trip through GET");
+  assert.deepEqual([editedPhotoOverlay?.text_color, editedPhotoOverlay?.text_font], ["#74c0fc", "typewriter"], "overlay style edits must round-trip through GET");
+  assert.equal(editedPhotoOverlay?.text_rotation, -61, "overlay rotation edits must round-trip through GET");
   const photoCaptionOnlyEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
     body: JSON.stringify({ content: `photo caption ${rnd}` }),
@@ -579,11 +590,33 @@ async function run() {
     [67, 35, 1.3],
     "caption-only edit must preserve the overlay placement"
   );
+  assert.deepEqual([preservedPhotoLayout?.text_color, preservedPhotoLayout?.text_font], ["#74c0fc", "typewriter"], "caption-only edit must preserve overlay typography");
+  assert.deepEqual([preservedPhotoLayout?.text_rotation, preservedPhotoLayout?.media_rotation], [-61, 47], "caption-only edit must preserve both rotations");
   const badPhotoLayoutEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
     body: JSON.stringify({ media_scale: "far" }),
   }, authorC);
   assert.equal(badPhotoLayoutEdit.status, 400, "PATCH must reject non-numeric photo geometry");
+  const badTextColorEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_color: "red; background:url(javascript:alert(1))" }),
+  }, authorC);
+  assert.equal(badTextColorEdit.status, 400, "PATCH must reject arbitrary CSS for the text color");
+  const badTextFontEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_font: "serif; background:url(javascript:alert(1))" }),
+  }, authorC);
+  assert.equal(badTextFontEdit.status, 400, "PATCH must reject unapproved font names");
+  const badTextRotationEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_rotation: "sideways" }),
+  }, authorC);
+  assert.equal(badTextRotationEdit.status, 400, "PATCH must reject non-numeric text rotation");
+  const badMediaRotationEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ media_rotation: "clockwise" }),
+  }, authorC);
+  assert.equal(badMediaRotationEdit.status, 400, "PATCH must reject non-numeric image rotation");
 
   const storyClose = await mkStory({ content: `close ${rnd}`, audience: "close" }, authorC);
   assert.equal(storyClose.status, 201, `close-status failed: ${JSON.stringify(storyClose.data)}`);
@@ -599,6 +632,8 @@ async function run() {
     [0, 0, 1],
     "a caller that omits photo geometry gets the centered fit-size default"
   );
+  assert.deepEqual([defaultLayoutStory?.text_color, defaultLayoutStory?.text_font], ["#ffffff", "classic"], "omitted text styles receive the compatible defaults");
+  assert.deepEqual([defaultLayoutStory?.text_rotation, defaultLayoutStory?.media_rotation], [0, 0], "omitted rotations default to upright");
   const storyTypo = await mkStory({ content: `typo ${rnd}`, audience: "everyone" }, authorC);
   assert.equal(storyTypo.status, 400, "an unknown audience must be a 400, never a silent 'all'");
 

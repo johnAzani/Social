@@ -491,6 +491,16 @@ jobs:
       - name: Story text layout suite
         run: npm run test:story-text-layout
 
+      # Text colors and font choices are validated, stored on statuses, and
+      # painted identically by the composer and viewer.
+      - name: Story text style suite
+        run: npm run test:story-text-style
+
+      # Status media and its overlay rotate independently and persist through
+      # the API to the published viewer.
+      - name: Story rotation suite
+        run: npm run test:story-rotation
+
       # Verify the actual empty prompt and newly typed text start centered in a
       # mounted composer DOM, not just in the layout constant.
       - name: Story text layout DOM suite

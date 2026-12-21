@@ -5,6 +5,13 @@ import { getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
 import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
+import { normalizeStoryRotation } from "@/lib/story-rotation";
+import {
+  DEFAULT_STORY_TEXT_COLOR,
+  DEFAULT_STORY_TEXT_FONT,
+  normalizeStoryTextColor,
+  normalizeStoryTextFont,
+} from "@/lib/story-text-style";
 
 export async function GET() {
   const me = await getCurrentUser();
@@ -54,6 +61,26 @@ export async function POST(req: Request) {
   if (!textLayout) {
     return NextResponse.json({ error: "text_x, text_y and text_scale must be finite numbers" }, { status: 400 });
   }
+  const textColor = body.text_color === undefined
+    ? DEFAULT_STORY_TEXT_COLOR
+    : normalizeStoryTextColor(body.text_color);
+  if (!textColor) {
+    return NextResponse.json({ error: "text_color must be a six-digit hex color" }, { status: 400 });
+  }
+  const textFont = body.text_font === undefined
+    ? DEFAULT_STORY_TEXT_FONT
+    : normalizeStoryTextFont(body.text_font);
+  if (!textFont) {
+    return NextResponse.json({ error: "text_font is not supported" }, { status: 400 });
+  }
+  const textRotation = normalizeStoryRotation(body.text_rotation);
+  if (textRotation === null) {
+    return NextResponse.json({ error: "text_rotation must be a finite number" }, { status: 400 });
+  }
+  const mediaRotation = normalizeStoryRotation(body.media_rotation);
+  if (mediaRotation === null) {
+    return NextResponse.json({ error: "media_rotation must be a finite number" }, { status: 400 });
+  }
   const mediaLayout = normalizeStoryMediaLayout(body);
   if (!mediaLayout) {
     return NextResponse.json({ error: "media_x, media_y and media_scale must be finite numbers" }, { status: 400 });
@@ -86,8 +113,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -102,9 +129,13 @@ export async function POST(req: Request) {
     textLayout.text_x,
     textLayout.text_y,
     textLayout.text_scale,
+    textColor,
+    textFont,
+    textRotation,
     mediaLayout.media_x,
     mediaLayout.media_y,
     mediaLayout.media_scale,
+    mediaRotation,
     expiresAt,
     now
   );

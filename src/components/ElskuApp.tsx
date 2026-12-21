@@ -11,6 +11,23 @@ import {
   type StoryTextLayout,
 } from "@/lib/story-text-layout";
 import {
+  DEFAULT_STORY_TEXT_COLOR,
+  DEFAULT_STORY_TEXT_FONT,
+  STORY_TEXT_COLOR_SWATCHES,
+  STORY_TEXT_FONT_OPTIONS,
+  getStoryTextFontFamily,
+  normalizeStoryTextColor,
+  normalizeStoryTextFont,
+  type StoryTextFont,
+} from "@/lib/story-text-style";
+import {
+  DEFAULT_STORY_ROTATION,
+  STORY_ROTATION_MAX,
+  STORY_ROTATION_MIN,
+  addStoryRotation,
+  normalizeStoryRotation,
+} from "@/lib/story-rotation";
+import {
   DEFAULT_STORY_MEDIA_LAYOUT,
   STORY_MEDIA_OFFSET_MAX,
   STORY_MEDIA_SCALE_MAX,
@@ -10462,6 +10479,11 @@ function ElskuAppInner() {
           text_y: activeStory.text_y ?? DEFAULT_STORY_TEXT_LAYOUT.text_y,
           text_scale: activeStory.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
         }) || DEFAULT_STORY_TEXT_LAYOUT;
+        const storyTextColor = normalizeStoryTextColor(activeStory.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
+        const storyTextFont = normalizeStoryTextFont(activeStory.text_font) ?? DEFAULT_STORY_TEXT_FONT;
+        const storyTextFontFamily = getStoryTextFontFamily(storyTextFont);
+        const storyTextRotation = normalizeStoryRotation(activeStory.text_rotation) ?? DEFAULT_STORY_ROTATION;
+        const storyMediaRotation = normalizeStoryRotation(activeStory.media_rotation) ?? DEFAULT_STORY_ROTATION;
         const storyMediaLayout = normalizeStoryMediaLayout({
           media_x: activeStory.media_x ?? DEFAULT_STORY_MEDIA_LAYOUT.media_x,
           media_y: activeStory.media_y ?? DEFAULT_STORY_MEDIA_LAYOUT.media_y,
@@ -10631,7 +10653,7 @@ function ElskuAppInner() {
                           height: "100%",
                           left: `calc(50% + ${storyMediaLayout.media_x}%)`,
                           top: `calc(50% + ${storyMediaLayout.media_y}%)`,
-                          transform: `translate(-50%, -50%) scale(${storyMediaLayout.media_scale})`,
+                          transform: `translate(-50%, -50%) rotate(${storyMediaRotation}deg) scale(${storyMediaLayout.media_scale})`,
                           transformOrigin: "center center",
                         }}
                       >
@@ -10656,8 +10678,10 @@ function ElskuAppInner() {
                             style={{
                               left: `${storyTextLayout.text_x}%`,
                               top: `${storyTextLayout.text_y}%`,
-                              transform: `translate(-50%, -50%) scale(${storyTextLayout.text_scale})`,
+                              transform: `translate(-50%, -50%) rotate(${storyTextRotation}deg) scale(${storyTextLayout.text_scale})`,
                               transformOrigin: "center center",
+                              color: storyTextColor,
+                              fontFamily: storyTextFontFamily,
                               textShadow: "0 2px 8px rgba(0,0,0,.95)",
                             }}
                             className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug text-white"
@@ -10678,8 +10702,10 @@ function ElskuAppInner() {
                       style={{
                         left: `${storyTextLayout.text_x}%`,
                         top: `${storyTextLayout.text_y}%`,
-                        transform: `translate(-50%, -50%) scale(${storyTextLayout.text_scale})`,
+                        transform: `translate(-50%, -50%) rotate(${storyTextRotation}deg) scale(${storyTextLayout.text_scale})`,
                         transformOrigin: "center center",
+                        color: storyTextColor,
+                        fontFamily: storyTextFontFamily,
                       }}
                       className="absolute max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-center text-2xl font-bold leading-snug"
                     >
@@ -12189,8 +12215,16 @@ export function StoryCreateModal({
     media_y: story?.media_y ?? DEFAULT_STORY_MEDIA_LAYOUT.media_y,
     media_scale: story?.media_scale ?? DEFAULT_STORY_MEDIA_LAYOUT.media_scale,
   }) || DEFAULT_STORY_MEDIA_LAYOUT;
+  const initialTextColor = normalizeStoryTextColor(story?.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
+  const initialTextFont = normalizeStoryTextFont(story?.text_font) ?? DEFAULT_STORY_TEXT_FONT;
+  const initialTextRotation = normalizeStoryRotation(story?.text_rotation) ?? DEFAULT_STORY_ROTATION;
+  const initialMediaRotation = normalizeStoryRotation(story?.media_rotation) ?? DEFAULT_STORY_ROTATION;
   const [content, setContent] = useState(story?.content || "");
   const [overlayText, setOverlayText] = useState(story?.overlay_text || "");
+  const [textColor, setTextColor] = useState(initialTextColor);
+  const [textFont, setTextFont] = useState<StoryTextFont>(initialTextFont);
+  const [textRotation, setTextRotation] = useState(initialTextRotation);
+  const [mediaRotation, setMediaRotation] = useState(initialMediaRotation);
   const [textLayout, setTextLayout] = useState<StoryTextLayout>(initialTextLayout);
   const [mediaLayout, setMediaLayout] = useState<StoryMediaLayout>(initialMediaLayout);
   const [editingText, setEditingText] = useState(
@@ -12208,7 +12242,7 @@ export function StoryCreateModal({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState("");
-  const [panel, setPanel] = useState<"none" | "stickers" | "colors">("none");
+  const [panel, setPanel] = useState<"none" | "stickers" | "colors" | "textStyle">("none");
 
   // Close-friends picker: the list is the author's own (PUT /api/close-friends),
   // the candidates are the accounts this member follows — the same source the
@@ -12251,6 +12285,8 @@ export function StoryCreateModal({
   const mediaVideoPreviewRef = useRef<HTMLVideoElement>(null);
   const textLayoutRef = useRef<StoryTextLayout>(initialTextLayout);
   const mediaLayoutRef = useRef<StoryMediaLayout>(initialMediaLayout);
+  const textRotationRef = useRef(initialTextRotation);
+  const mediaRotationRef = useRef(initialMediaRotation);
   const mediaDimensionsRef = useRef({
     width: Number(story?.media_width) || 0,
     height: Number(story?.media_height) || 0,
@@ -12268,6 +12304,10 @@ export function StoryCreateModal({
   const dirty =
     content !== initialContent ||
     overlayText !== initialOverlayText ||
+    textColor !== initialTextColor ||
+    textFont !== initialTextFont ||
+    textRotation !== initialTextRotation ||
+    mediaRotation !== initialMediaRotation ||
     textLayout.text_x !== initialTextLayout.text_x ||
     textLayout.text_y !== initialTextLayout.text_y ||
     textLayout.text_scale !== initialTextLayout.text_scale ||
@@ -12282,11 +12322,16 @@ export function StoryCreateModal({
     const normalized = normalizeStoryTextLayout(next) || DEFAULT_STORY_TEXT_LAYOUT;
     const stage = textStageRef.current?.getBoundingClientRect();
     const preview = textPreviewRef.current;
+    const textAngle = (textRotationRef.current * Math.PI) / 180;
+    const baseWidth = preview ? preview.offsetWidth * normalized.text_scale : 0;
+    const baseHeight = preview ? preview.offsetHeight * normalized.text_scale : 0;
+    const rotatedWidth = Math.abs(baseWidth * Math.cos(textAngle)) + Math.abs(baseHeight * Math.sin(textAngle));
+    const rotatedHeight = Math.abs(baseWidth * Math.sin(textAngle)) + Math.abs(baseHeight * Math.cos(textAngle));
     const halfWidth = stage?.width && preview
-      ? Math.min(50, (preview.offsetWidth * normalized.text_scale / stage.width) * 50)
+      ? Math.min(50, (rotatedWidth / stage.width) * 50)
       : 0;
     const halfHeight = stage?.height && preview
-      ? Math.min(50, (preview.offsetHeight * normalized.text_scale / stage.height) * 50)
+      ? Math.min(50, (rotatedHeight / stage.height) * 50)
       : 0;
     const bounded: StoryTextLayout = {
       ...normalized,
@@ -12315,13 +12360,16 @@ export function StoryCreateModal({
         : 1;
       const imageWidth = dimensions.width > 0 ? dimensions.width * fit : stage.width;
       const imageHeight = dimensions.height > 0 ? dimensions.height * fit : stage.height;
+      const mediaAngle = (mediaRotationRef.current * Math.PI) / 180;
+      const rotatedWidth = Math.abs(imageWidth * Math.cos(mediaAngle)) + Math.abs(imageHeight * Math.sin(mediaAngle));
+      const rotatedHeight = Math.abs(imageWidth * Math.sin(mediaAngle)) + Math.abs(imageHeight * Math.cos(mediaAngle));
       maxX = Math.min(
         STORY_MEDIA_OFFSET_MAX,
-        (Math.abs(imageWidth * normalized.media_scale - stage.width) / (2 * stage.width)) * 100
+        (Math.abs(rotatedWidth * normalized.media_scale - stage.width) / (2 * stage.width)) * 100
       );
       maxY = Math.min(
         STORY_MEDIA_OFFSET_MAX,
-        (Math.abs(imageHeight * normalized.media_scale - stage.height) / (2 * stage.height)) * 100
+        (Math.abs(rotatedHeight * normalized.media_scale - stage.height) / (2 * stage.height)) * 100
       );
     }
     const bounded: StoryMediaLayout = {
@@ -12332,6 +12380,22 @@ export function StoryCreateModal({
     mediaLayoutRef.current = bounded;
     setMediaLayout(bounded);
   }, []);
+
+  const applyTextRotation = useCallback((value: number) => {
+    const normalized = normalizeStoryRotation(value);
+    if (normalized === null) return;
+    textRotationRef.current = normalized;
+    setTextRotation(normalized);
+    applyTextLayout(textLayoutRef.current);
+  }, [applyTextLayout]);
+
+  const applyMediaRotation = useCallback((value: number) => {
+    const normalized = normalizeStoryRotation(value);
+    if (normalized === null) return;
+    mediaRotationRef.current = normalized;
+    setMediaRotation(normalized);
+    applyMediaLayout(mediaLayoutRef.current);
+  }, [applyMediaLayout]);
 
   const handleMediaLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement | HTMLVideoElement>) => {
     const media = event.currentTarget;
@@ -12604,6 +12668,8 @@ export function StoryCreateModal({
           }
           mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
           setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
+          mediaRotationRef.current = DEFAULT_STORY_ROTATION;
+          setMediaRotation(DEFAULT_STORY_ROTATION);
           mediaDimensionsRef.current = dimensions;
           mediaPointersRef.current.clear();
           mediaGestureRef.current = null;
@@ -12635,6 +12701,10 @@ export function StoryCreateModal({
         body: JSON.stringify({
           content,
           overlay_text: overlayText,
+          text_color: textColor,
+          text_font: textFont,
+          text_rotation: textRotation,
+          media_rotation: mediaRotation,
           bg_color: bgColor,
           media_url: mediaUrl,
           media_mime: mediaMime,
@@ -12760,6 +12830,7 @@ export function StoryCreateModal({
     "w-11 h-11 rounded-full bg-black/55 backdrop-blur text-white flex items-center justify-center active:scale-95 transition";
   const mediaLabel = mediaMime.startsWith("video/") ? "video" : "photo";
   const mediaZoomLabel = mediaMime.startsWith("video/") ? "Video zoom" : "Photo zoom";
+  const mediaRotationLabel = mediaMime.startsWith("video/") ? "Video rotation" : "Photo rotation";
 
   return (
     <form
@@ -12825,7 +12896,7 @@ export function StoryCreateModal({
                     style={{
                       left: `calc(50% + ${mediaLayout.media_x}%)`,
                       top: `calc(50% + ${mediaLayout.media_y}%)`,
-                      transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
+                      transform: `translate(-50%, -50%) rotate(${mediaRotation}deg) scale(${mediaLayout.media_scale})`,
                       transformOrigin: "center center",
                     }}
                     className="absolute h-full w-full object-contain bg-black"
@@ -12840,7 +12911,7 @@ export function StoryCreateModal({
                     style={{
                       left: `calc(50% + ${mediaLayout.media_x}%)`,
                       top: `calc(50% + ${mediaLayout.media_y}%)`,
-                      transform: `translate(-50%, -50%) scale(${mediaLayout.media_scale})`,
+                      transform: `translate(-50%, -50%) rotate(${mediaRotation}deg) scale(${mediaLayout.media_scale})`,
                       transformOrigin: "center center",
                     }}
                     className="pointer-events-none absolute h-full w-full object-contain"
@@ -12861,6 +12932,8 @@ export function StoryCreateModal({
                   }
                   mediaLayoutRef.current = DEFAULT_STORY_MEDIA_LAYOUT;
                   setMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT);
+                  mediaRotationRef.current = DEFAULT_STORY_ROTATION;
+                  setMediaRotation(DEFAULT_STORY_ROTATION);
                   mediaDimensionsRef.current = { width: 0, height: 0 };
                   mediaPointersRef.current.clear();
                   mediaGestureRef.current = null;
@@ -12886,8 +12959,10 @@ export function StoryCreateModal({
               style={{
                 left: `${textLayout.text_x}%`,
                 top: `${textLayout.text_y}%`,
-                transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                transform: `translate(-50%, -50%) rotate(${textRotation}deg) scale(${textLayout.text_scale})`,
                 transformOrigin: "center center",
+                color: textColor,
+                fontFamily: getStoryTextFontFamily(textFont),
                 textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
@@ -12905,8 +12980,10 @@ export function StoryCreateModal({
               style={{
                 left: `${textLayout.text_x}%`,
                 top: `${textLayout.text_y}%`,
-                transform: `translate(-50%, -50%) scale(${textLayout.text_scale})`,
+                transform: `translate(-50%, -50%) rotate(${textRotation}deg) scale(${textLayout.text_scale})`,
                 transformOrigin: "center center",
+                color: textColor,
+                fontFamily: getStoryTextFontFamily(textFont),
                 textShadow: mediaUrl ? "0 2px 8px rgba(0,0,0,.95)" : undefined,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
@@ -12965,6 +13042,15 @@ export function StoryCreateModal({
           </button>
           <button
             type="button"
+            aria-label="Text style"
+            aria-pressed={panel === "textStyle"}
+            onClick={() => setPanel((p) => (p === "textStyle" ? "none" : "textStyle"))}
+            className={railBtn}
+          >
+            <span style={{ color: textColor, fontFamily: getStoryTextFontFamily(textFont) }} className="text-sm font-black">Tt</span>
+          </button>
+          <button
+            type="button"
             aria-label="Stickers"
             onClick={() => setPanel((p) => (p === "stickers" ? "none" : "stickers"))}
             className={railBtn}
@@ -12996,6 +13082,52 @@ export function StoryCreateModal({
                 {em}
               </button>
             ))}
+          </div>
+        )}
+        {panel === "textStyle" && (
+          <div className="space-y-2 rounded-2xl bg-white/10 px-3 py-2">
+            <div role="group" aria-label="Text colour" className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-[11px] font-semibold text-white/75">Colour</span>
+              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+                {STORY_TEXT_COLOR_SWATCHES.map(({ label, value }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-label={`Text colour ${label}`}
+                    aria-pressed={textColor === value}
+                    title={label}
+                    onClick={() => setTextColor(value)}
+                    style={{ backgroundColor: value }}
+                    className={`h-7 w-7 shrink-0 rounded-full border transition ${textColor === value ? "border-white ring-2 ring-emerald-400" : "border-white/30"}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="Custom text colour"
+                  value={textColor}
+                  onChange={(event) => setTextColor(event.target.value)}
+                  className="h-8 w-8 shrink-0 cursor-pointer rounded-full border border-white/30 bg-transparent p-0"
+                />
+              </div>
+            </div>
+            <div role="group" aria-label="Text font" className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-[11px] font-semibold text-white/75">Font</span>
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
+                {STORY_TEXT_FONT_OPTIONS.map((font) => (
+                  <button
+                    key={font.value}
+                    type="button"
+                    aria-label={`Font ${font.label}`}
+                    aria-pressed={textFont === font.value}
+                    onClick={() => setTextFont(font.value)}
+                    style={{ fontFamily: font.family }}
+                    className={`shrink-0 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${textFont === font.value ? "bg-white text-black" : "bg-black/25 text-white/85"}`}
+                  >
+                    {font.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
         {panel === "colors" && (
@@ -13052,6 +13184,47 @@ export function StoryCreateModal({
           </div>
         )}
 
+        {stageText.trim() && (
+          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-1.5">
+            <span className="w-16 shrink-0 text-[11px] font-semibold text-white/75">Text angle</span>
+            <button
+              type="button"
+              aria-label="Rotate text counterclockwise"
+              onClick={() => applyTextRotation(addStoryRotation(textRotationRef.current, -15))}
+              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
+            >
+              ↶
+            </button>
+            <input
+              type="range"
+              aria-label="Text rotation"
+              min={STORY_ROTATION_MIN}
+              max={STORY_ROTATION_MAX}
+              step="1"
+              value={textRotation}
+              onChange={(event) => applyTextRotation(Number(event.target.value))}
+              className="min-w-0 flex-1 accent-emerald-500"
+            />
+            <button
+              type="button"
+              aria-label="Rotate text clockwise"
+              onClick={() => applyTextRotation(addStoryRotation(textRotationRef.current, 15))}
+              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
+            >
+              ↷
+            </button>
+            <button
+              type="button"
+              aria-label="Reset text rotation"
+              onClick={() => applyTextRotation(DEFAULT_STORY_ROTATION)}
+              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
+            >
+              Reset
+            </button>
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">{Math.round(textRotation)}°</span>
+          </div>
+        )}
+
         {mediaUrl && (
           <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-2">
             <span className="shrink-0 text-[11px] font-semibold text-white/75">{mediaZoomLabel}</span>
@@ -13101,6 +13274,47 @@ export function StoryCreateModal({
             >
               Reset
             </button>
+          </div>
+        )}
+
+        {mediaUrl && (
+          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-1.5">
+            <span className="w-16 shrink-0 text-[11px] font-semibold text-white/75">Media angle</span>
+            <button
+              type="button"
+              aria-label={`Rotate ${mediaLabel} counterclockwise`}
+              onClick={() => applyMediaRotation(addStoryRotation(mediaRotationRef.current, -15))}
+              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
+            >
+              ↶
+            </button>
+            <input
+              type="range"
+              aria-label={mediaRotationLabel}
+              min={STORY_ROTATION_MIN}
+              max={STORY_ROTATION_MAX}
+              step="1"
+              value={mediaRotation}
+              onChange={(event) => applyMediaRotation(Number(event.target.value))}
+              className="min-w-0 flex-1 accent-emerald-500"
+            />
+            <button
+              type="button"
+              aria-label={`Rotate ${mediaLabel} clockwise`}
+              onClick={() => applyMediaRotation(addStoryRotation(mediaRotationRef.current, 15))}
+              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
+            >
+              ↷
+            </button>
+            <button
+              type="button"
+              aria-label={`Reset ${mediaLabel} rotation`}
+              onClick={() => applyMediaRotation(DEFAULT_STORY_ROTATION)}
+              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
+            >
+              Reset
+            </button>
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">{Math.round(mediaRotation)}°</span>
           </div>
         )}
 
