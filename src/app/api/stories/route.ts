@@ -7,6 +7,7 @@ import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
 import { normalizeStoryRotation } from "@/lib/story-rotation";
 import {
+  DEFAULT_STORY_TEXT_BACKGROUND_COLOR,
   DEFAULT_STORY_TEXT_COLOR,
   DEFAULT_STORY_TEXT_FONT,
   normalizeStoryTextColor,
@@ -68,6 +69,12 @@ export async function POST(req: Request) {
   if (!textColor) {
     return NextResponse.json({ error: "text_color must be a six-digit hex color" }, { status: 400 });
   }
+  const textBackgroundColor = body.text_background_color === undefined
+    ? DEFAULT_STORY_TEXT_BACKGROUND_COLOR
+    : normalizeStoryTextColor(body.text_background_color);
+  if (!textBackgroundColor) {
+    return NextResponse.json({ error: "text_background_color must be a six-digit hex color" }, { status: 400 });
+  }
   const textFont = body.text_font === undefined
     ? DEFAULT_STORY_TEXT_FONT
     : normalizeStoryTextFont(body.text_font);
@@ -118,8 +125,8 @@ export async function POST(req: Request) {
   }
 
   await db.run(
-    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stories (id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_background_color, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     content,
@@ -140,6 +147,7 @@ export async function POST(req: Request) {
     Number(textFormat.outline),
     textFormat.alignment,
     Number(textFormat.background),
+    textBackgroundColor,
     Number(textFormat.glow),
     textRotation,
     mediaLayout.media_x,

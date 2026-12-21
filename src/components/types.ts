@@ -221,6 +221,7 @@ export interface Story {
   text_outline?: number;
   text_align?: string;
   text_background?: number;
+  text_background_color?: string;
   text_glow?: number;
   text_rotation?: number;
   /** Photo/video translation from canvas center and fit-size multiplier. */

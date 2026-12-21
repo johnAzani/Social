@@ -9,9 +9,11 @@ import {
   type StoryTextLayout,
 } from "@/lib/story-text-layout";
 import {
+  DEFAULT_STORY_TEXT_BACKGROUND_COLOR,
   DEFAULT_STORY_TEXT_COLOR,
   DEFAULT_STORY_TEXT_FONT,
   DEFAULT_STORY_TEXT_FORMAT,
+  STORY_TEXT_BACKGROUND_COLOR_SWATCHES,
   STORY_TEXT_COLOR_SWATCHES,
   STORY_TEXT_FONT_OPTIONS,
   getStoryTextFontFamily,
@@ -10592,13 +10594,15 @@ function ElskuAppInner() {
           text_scale: activeStory.text_scale ?? DEFAULT_STORY_TEXT_LAYOUT.text_scale,
         }) || DEFAULT_STORY_TEXT_LAYOUT;
         const storyTextColor = normalizeStoryTextColor(activeStory.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
+        const storyTextBackgroundColor = normalizeStoryTextColor(activeStory.text_background_color) ?? DEFAULT_STORY_TEXT_BACKGROUND_COLOR;
         const storyTextFont = normalizeStoryTextFont(activeStory.text_font) ?? DEFAULT_STORY_TEXT_FONT;
         const storyTextFontFamily = getStoryTextFontFamily(storyTextFont);
         const storyTextFormat = normalizeStoryTextFormat(activeStory) ?? DEFAULT_STORY_TEXT_FORMAT;
         const storyTextFormatStyles = getStoryTextFormatStyles(
           storyTextFormat,
           storyTextColor,
-          Boolean(activeStory.media_url)
+          Boolean(activeStory.media_url),
+          storyTextBackgroundColor
         );
         const storyTextRotation = normalizeStoryRotation(activeStory.text_rotation) ?? DEFAULT_STORY_ROTATION;
         const storyMediaRotation = normalizeStoryRotation(activeStory.media_rotation) ?? DEFAULT_STORY_ROTATION;
@@ -12335,6 +12339,7 @@ export function StoryCreateModal({
     media_scale: story?.media_scale ?? DEFAULT_STORY_MEDIA_LAYOUT.media_scale,
   }) || DEFAULT_STORY_MEDIA_LAYOUT;
   const initialTextColor = normalizeStoryTextColor(story?.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
+  const initialTextBackgroundColor = normalizeStoryTextColor(story?.text_background_color) ?? DEFAULT_STORY_TEXT_BACKGROUND_COLOR;
   const initialTextFont = normalizeStoryTextFont(story?.text_font) ?? DEFAULT_STORY_TEXT_FONT;
   const initialTextFormat = normalizeStoryTextFormat(story) ?? DEFAULT_STORY_TEXT_FORMAT;
   const initialTextRotation = normalizeStoryRotation(story?.text_rotation) ?? DEFAULT_STORY_ROTATION;
@@ -12342,6 +12347,7 @@ export function StoryCreateModal({
   const [content, setContent] = useState(story?.content || "");
   const [overlayText, setOverlayText] = useState(story?.overlay_text || "");
   const [textColor, setTextColor] = useState(initialTextColor);
+  const [textBackgroundColor, setTextBackgroundColor] = useState(initialTextBackgroundColor);
   const [textFont, setTextFont] = useState<StoryTextFont>(initialTextFont);
   const [textFormat, setTextFormat] = useState<StoryTextFormat>(initialTextFormat);
   const [textRotation, setTextRotation] = useState(initialTextRotation);
@@ -12355,7 +12361,12 @@ export function StoryCreateModal({
   const [mediaUrl, setMediaUrl] = useState(story?.media_url || "");
   const [mediaMime, setMediaMime] = useState(story?.media_mime || "");
   const stageText = mediaUrl ? overlayText : content;
-  const textFormatStyles = getStoryTextFormatStyles(textFormat, textColor, Boolean(mediaUrl));
+  const textFormatStyles = getStoryTextFormatStyles(
+    textFormat,
+    textColor,
+    Boolean(mediaUrl),
+    textBackgroundColor
+  );
   const updateStageText = (value: string) => {
     if (mediaUrl) setOverlayText(value);
     else setContent(value);
@@ -12443,6 +12454,7 @@ export function StoryCreateModal({
     textFormat.outline !== initialTextFormat.outline ||
     textFormat.alignment !== initialTextFormat.alignment ||
     textFormat.background !== initialTextFormat.background ||
+    textBackgroundColor !== initialTextBackgroundColor ||
     textFormat.glow !== initialTextFormat.glow ||
     textRotation !== initialTextRotation ||
     mediaRotation !== initialMediaRotation ||
@@ -12888,6 +12900,7 @@ export function StoryCreateModal({
           text_outline: textFormat.outline,
           text_align: textFormat.alignment,
           text_background: textFormat.background,
+          text_background_color: textBackgroundColor,
           text_glow: textFormat.glow,
           text_rotation: textRotation,
           media_rotation: mediaRotation,
@@ -13019,9 +13032,13 @@ export function StoryCreateModal({
   return (
     <form
       onClick={(e) => e.stopPropagation()}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("textarea, input[type='text'], input:not([type]), [contenteditable='true']")) return;
+        event.preventDefault();
+      }}
       onSubmit={submit}
-      className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden select-none"
+      className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"
     >
       {/* Stage: text overlay and photo/video transform are painted here and
           saved, so every gesture survives publishing and viewer rendering. */}
@@ -13144,7 +13161,8 @@ export function StoryCreateModal({
               onChange={(e) => updateStageText(e.target.value)}
               placeholder={mediaUrl ? "Add text over your media..." : "Type your status..."}
               maxLength={300}
-              rows={4}
+              rows={1}
+              cols={10}
               aria-label={mediaUrl ? "Text overlay" : "Status text"}
               style={{
                 left: `${textLayout.text_x}%`,
@@ -13156,7 +13174,7 @@ export function StoryCreateModal({
                 ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 max-h-[72%] w-[88%] resize-none select-none bg-transparent px-2 text-3xl font-bold leading-snug placeholder-white/65 outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-4xl"
+              className="status-text-editor absolute z-10 resize-none select-text bg-transparent px-2 text-3xl font-bold leading-snug placeholder-white/65 outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-4xl"
             />
           ) : stageText.trim() ? (
             <div
@@ -13340,7 +13358,7 @@ export function StoryCreateModal({
               type="button"
               aria-label="Text colour"
               aria-pressed={panel === "textStyle"}
-              title="Choose text colour"
+              title="Choose text and highlight colours"
               onClick={() => setPanel((p) => (p === "textStyle" ? "none" : "textStyle"))}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${panel === "textStyle" ? "bg-white/25" : "hover:bg-white/15"}`}
             >
@@ -13394,8 +13412,11 @@ export function StoryCreateModal({
               type="button"
               aria-label="Text background"
               aria-pressed={textFormat.background}
-              title="Text background"
-              onClick={() => setTextFormat((current) => ({ ...current, background: !current.background }))}
+              title="Toggle highlight and choose its colour"
+              onClick={() => {
+                setTextFormat((current) => ({ ...current, background: !current.background }));
+                setPanel("textStyle");
+              }}
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 active:scale-95 ${textFormat.background ? "bg-white text-zinc-950" : "text-white hover:bg-white/15"}`}
             >
               <span className={`flex h-7 w-7 items-center justify-center rounded-md text-lg font-black ${textFormat.background ? "bg-zinc-950 text-white" : "bg-white text-zinc-950"}`}>A</span>
@@ -13436,9 +13457,9 @@ export function StoryCreateModal({
           </div>
         )}
         {panel === "textStyle" && (
-          <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2">
+          <div className="max-h-[24vh] space-y-1.5 overflow-y-auto rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-2">
             <div role="group" aria-label="Text colour" className="flex items-center gap-2">
-              <span className="w-14 shrink-0 text-xs font-semibold text-white/75">Colour</span>
+              <span className="w-20 shrink-0 text-xs font-semibold text-white/75">Text colour</span>
               <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
                 {STORY_TEXT_COLOR_SWATCHES.map(({ label, value }) => (
                   <button
@@ -13457,6 +13478,36 @@ export function StoryCreateModal({
                   aria-label="Custom text colour"
                   value={textColor}
                   onChange={(event) => setTextColor(event.target.value)}
+                  className="h-8 w-8 shrink-0 cursor-pointer rounded-full border border-white/30 bg-transparent p-0"
+                />
+              </div>
+            </div>
+            <div role="group" aria-label="Text background colour" className="flex items-center gap-2 border-t border-white/10 pt-1.5">
+              <span className="w-20 shrink-0 text-xs font-semibold text-white/75">Highlight</span>
+              <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+                {STORY_TEXT_BACKGROUND_COLOR_SWATCHES.map(({ label, value }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-label={`Text background colour ${label}`}
+                    aria-pressed={textBackgroundColor === value}
+                    title={`${label} highlight`}
+                    onClick={() => {
+                      setTextBackgroundColor(value);
+                      setTextFormat((current) => ({ ...current, background: true }));
+                    }}
+                    style={{ backgroundColor: value }}
+                    className={`h-7 w-7 shrink-0 rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${textBackgroundColor === value ? "border-white ring-2 ring-emerald-400" : "border-white/30"}`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="Custom text background colour"
+                  value={textBackgroundColor}
+                  onChange={(event) => {
+                    setTextBackgroundColor(event.target.value);
+                    setTextFormat((current) => ({ ...current, background: true }));
+                  }}
                   className="h-8 w-8 shrink-0 cursor-pointer rounded-full border border-white/30 bg-transparent p-0"
                 />
               </div>

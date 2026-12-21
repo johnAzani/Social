@@ -53,6 +53,20 @@
   scrollbar-width: none;
 }
 
+/* Let the editable status field grow with its words rather than painting its
+   four-row, canvas-wide input box as a giant highlight. Modern Android/WebView
+   engines size the field to its content; the 10-column native width is a small,
+   usable fallback on engines without `field-sizing`. */
+.status-text-editor {
+  field-sizing: content;
+  max-width: 88%;
+  max-height: 72%;
+}
+
+.status-text-editor:placeholder-shown {
+  min-width: min(88%, 10ch);
+}
+
 /**
  * The theme, before hydration.
  *

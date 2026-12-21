@@ -47,7 +47,8 @@ const check = (label, fn) => {
 };
 
 check("the composer is the full screen the screenshot asked for", () => {
-  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden select-none"/, "compose surface must be full-screen and suppress accidental text selection");
+  assert.match(appSource, /className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"/, "compose surface must be full-screen without disabling editable-field selection");
+  assert.match(appSource, /className="status-text-editor[^\"]*select-text/, "status text remains selectable while editing");
   assert.match(appSource, /aria-label="Back"/, "a Back button must exist");
   assert.match(appSource, /Discard this status\?/, "Back with work on screen must cost a word first");
   assert.match(appSource, /placeholder="Add a caption\.\.\."/, "the caption field is the screenshot's bottom input");
@@ -65,7 +66,7 @@ check("the composer uses a clean, safe-area-aware responsive layout with accessi
   assert.match(appSource, /aria-checked=\{audience === "close"\}/, "Close Friends exposes its selected state");
   assert.match(appSource, /aria-label="Text tools"/, "a side-rail control reveals text tools on demand");
   assert.match(appSource, /const \[showTextTools, setShowTextTools\] = useState\(false\)/, "formatting controls start hidden");
-  assert.match(appSource, /onContextMenu=\{\(event\) => event\.preventDefault\(\)\}/, "Android's long-press copy/search menu is suppressed on the composer");
+  assert.match(appSource, /onContextMenu=\{\(event\) => \{[\s\S]*?target\.closest\("textarea, input\[type='text'\], input:not\(\[type\]\), \[contenteditable='true'\]"\)[\s\S]*?event\.preventDefault\(\);/, "Android's native menu is suppressed on canvas controls but left available in editable fields");
   assert.match(appSource, /role="toolbar"\s+aria-label="Text formatting"/, "the compact formatting toolbar stays labelled when expanded");
 });
 
@@ -79,7 +80,7 @@ check("status media picker accepts images plus MP4/WebM videos and previews clip
 check("the composer sends the audience with the status", () => {
   assert.match(
     appSource,
-    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*text_color: textColor,\s*text_font: textFont,\s*text_italic: textFormat\.italic,\s*text_outline: textFormat\.outline,\s*text_align: textFormat\.alignment,\s*text_background: textFormat\.background,\s*text_glow: textFormat\.glow,\s*text_rotation: textRotation,\s*media_rotation: mediaRotation,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
+    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*text_color: textColor,\s*text_font: textFont,\s*text_italic: textFormat\.italic,\s*text_outline: textFormat\.outline,\s*text_align: textFormat\.alignment,\s*text_background: textFormat\.background,\s*text_background_color: textBackgroundColor,\s*text_glow: textFormat\.glow,\s*text_rotation: textRotation,\s*media_rotation: mediaRotation,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
     "POST/PATCH must carry content, bg, media, mime, audience, placement and scale"
   );
 });
@@ -101,7 +102,8 @@ check("media captions stay below while optional text overlays are editable and p
 check("POST validates the audience instead of coercing it", () => {
   assert.match(storiesRoute, /audience must be 'all' or 'close'/, "an unknown audience must 400");
   assert.match(storiesRoute, /body\.audience === undefined \? "all" : String\(body\.audience\)/, "absent means all; present is taken literally");
-  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/, "the INSERT writes overlay text, audience, text layout, and media layout");
+  assert.match(storiesRoute, /text_background_color must be a six-digit hex color/, "the editable highlight color must be validated");
+  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_italic, text_outline, text_align, text_background, text_background_color, text_glow, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/, "the INSERT writes overlay text, audience, text layout, and media layout");
 });
 
 check("the feed shows a close status only to its people", () => {
@@ -131,7 +133,7 @@ check("the view recorder refuses a viewer the feed would hide", () => {
 
 check("PATCH keeps the audience honest too", () => {
   assert.match(storyIdRoute, /audience must be 'all' or 'close'/, "edit path validates like the create path");
-  assert.match(storyIdRoute, /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, media_width = \?, media_height = \?, media_lqip = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_glow = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/, "the UPDATE writes caption, overlay, media preview metadata, audience, text layout, and media layout");
+  assert.match(storyIdRoute, /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, media_width = \?, media_height = \?, media_lqip = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_italic = \?, text_outline = \?, text_align = \?, text_background = \?, text_background_color = \?, text_glow = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/, "the UPDATE writes caption, overlay, media preview metadata, audience, text layout, and media layout");
 });
 
 check("the close-friends API only accepts people you follow", () => {
@@ -145,6 +147,7 @@ check("the schema and the deletion path carry the new table", () => {
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'/, "stories gain the audience column");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN overlay_text TEXT NOT NULL DEFAULT ''/, "stories gain a separate optional text-overlay column");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_color TEXT NOT NULL DEFAULT '#ffffff'/, "legacy stories keep the default text color");
+  assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_background_color TEXT NOT NULL DEFAULT '#000000'/, "legacy stories keep the black highlight default");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_font TEXT NOT NULL DEFAULT 'classic'/, "legacy stories keep the default text font");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_rotation REAL NOT NULL DEFAULT 0/, "legacy text stays upright by default");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN media_rotation REAL NOT NULL DEFAULT 0/, "legacy media stays upright by default");

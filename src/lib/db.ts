@@ -1353,6 +1353,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE stories ADD COLUMN text_outline INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE stories ADD COLUMN text_align TEXT NOT NULL DEFAULT 'center'",
     "ALTER TABLE stories ADD COLUMN text_background INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN text_background_color TEXT NOT NULL DEFAULT '#000000'",
     "ALTER TABLE stories ADD COLUMN text_glow INTEGER NOT NULL DEFAULT 0",
     // Independent canvas rotations, bounded to half-turns on both sides.
     "ALTER TABLE stories ADD COLUMN text_rotation REAL NOT NULL DEFAULT 0",
