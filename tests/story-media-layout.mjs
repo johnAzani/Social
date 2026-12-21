@@ -67,24 +67,15 @@ check("photo layout participates in edit dirtiness and the publish payload", () 
   );
 });
 
-check("drag and pinch manipulate the photo with pointer capture and 1:1 normalized movement", () => {
-  assert.match(app, /target\.closest\("\[data-story-text-overlay\]"\)\) handleMediaPointerDown\(event\)/, "photo/video pan gestures leave a text overlay target alone");
-  assert.match(app, /handleMediaPointerMove\(event\);\s*handleStagePointerMove\(event\);/, "media pan and text overlay movement share the canvas");
+check("drag, pinch and twist manipulate photo/video through one locked touch target", () => {
+  assert.match(app, /const owner = gestureTargetRef\.current \?\?/, "the first touched layer owns the whole multi-touch gesture");
+  assert.match(app, /handleMediaPointerMove\(event\);\s*handleStagePointerMove\(event\);/, "each active layer receives its captured pointer stream");
   assert.match(app, /setPointerCapture\(event\.pointerId\)/, "drag continues when a finger leaves the photo");
   assert.match(app, /media_x: gesture\.mediaX \+ \(\(event\.clientX - gesture\.pointer\.x\) \/ stage\.width\) \* 100/, "single-finger drag moves x with the finger");
   assert.match(app, /media_y: gesture\.mediaY \+ \(\(event\.clientY - gesture\.pointer\.y\) \/ stage\.height\) \* 100/, "single-finger drag moves y with the finger");
   assert.match(app, /media_scale: gesture\.scale \* \(distance \/ gesture\.distance\)/, "pinch distance changes photo zoom");
-});
-
-check("photo controls include zoom-out, zoom-in, an accessible range and reset", () => {
-  assert.match(app, /mediaZoomLabel = mediaMime\.startsWith\("video\/"\) \? "Video zoom" : "Photo zoom"/, "the same accessible slider is named for either media type");
-  assert.match(app, /aria-label=\{mediaZoomLabel\}/, "the zoom slider has an accessible name");
-  assert.match(app, /min=\{STORY_MEDIA_SCALE_MIN\}/, "zoom out is bounded at the minimum");
-  assert.match(app, /max=\{STORY_MEDIA_SCALE_MAX\}/, "zoom in is bounded at the maximum");
-  assert.match(app, /aria-label=\{`Zoom out \$\{mediaLabel\}`\}/, "there is a direct zoom-out control for photo and video");
-  assert.match(app, /aria-label=\{`Zoom in \$\{mediaLabel\}`\}/, "there is a direct zoom-in control for photo and video");
-  assert.match(app, /aria-label=\{`Reset \$\{mediaLabel\} position and zoom`\}/, "media can return to fit/center");
-  assert.match(app, /Drag to move · pinch or use \{mediaZoomLabel\}/, "the canvas explains the gestures");
+  assert.match(app, /shortestStoryRotationDelta\(gesture\.angle, angle\)/, "twisting fingers changes the active layer rotation");
+  assert.doesNotMatch(app, /type="range"/, "the composer no longer renders adjustment sliders");
 });
 
 check("photo stays inside its canvas bounds while it is moved and zoomed out", () => {

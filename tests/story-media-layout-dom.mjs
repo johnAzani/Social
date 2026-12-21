@@ -1,5 +1,5 @@
 // Mount the actual status composer in jsdom and exercise saved rotation,
-// independent text/media angles, image drag, pinch, zoom-out and PATCH payload.
+// independent text/media touch transforms, drag, pinch, and the PATCH payload.
 //
 // Run: npm run test:story-media-layout-dom
 
@@ -74,7 +74,9 @@ const view = await mount(
   )
 );
 
+let checks = 0;
 const check = async (label, fn) => {
+  checks += 1;
   try {
     await fn();
     console.log(`  ok  ${label}`);
@@ -84,7 +86,7 @@ const check = async (label, fn) => {
   }
 };
 
-const stage = () => view.container.querySelector('[role="group"][aria-label^="Drag the photo"]');
+const stage = () => view.container.querySelector('[role="group"][aria-label^="Touch the photo"]');
 const photo = () => view.container.querySelector('img[alt="Status photo preview"]');
 const pointer = (target, type, pointerId, clientX, clientY) => {
   const event = new window.MouseEvent(type, {
@@ -105,8 +107,8 @@ await check("photo preview, saved text overlay and separate caption load togethe
   assert.ok(savedOverlay, "saved text should render over the photo");
   assert.match(photo().style.transform, /rotate\(28deg\)/, "saved photo rotation should be restored in the composer");
   assert.match(savedOverlay.style.transform, /rotate\(-12deg\)/, "saved overlay rotation should be restored independently");
-  assert.equal(view.container.querySelector('input[aria-label="Photo rotation"]').value, "28");
-  assert.equal(view.container.querySelector('input[aria-label="Text rotation"]').value, "-12");
+  assert.equal(view.container.querySelectorAll('input[type="range"]').length, 0, "transform sliders should be replaced by touch gestures");
+  assert.doesNotMatch(view.container.textContent, /Text size|Text angle|Media angle|Photo zoom|Video zoom/);
   assert.equal(view.container.querySelector('[placeholder="Add a caption..."]').value, "A photo caption", "caption remains independently editable below the canvas");
   Object.defineProperty(photo(), "naturalWidth", { configurable: true, value: 900 });
   Object.defineProperty(photo(), "naturalHeight", { configurable: true, value: 1300 });
@@ -126,6 +128,23 @@ await check("dragging overlay text moves its saved position without editing the 
   await flush();
   assert.notEqual(overlay.style.left, startingLeft, "drag should move only the overlay text");
   assert.equal(view.container.querySelector('[placeholder="Add a caption..."]').value, "A photo caption", "caption text should remain untouched");
+});
+
+await check("two-finger pinch and twist resize and rotate overlay text independently", async () => {
+  const overlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
+  await act(async () => {
+    pointer(overlay, "pointerdown", 10, 100, 100);
+    pointer(stage(), "pointerdown", 11, 200, 100);
+    pointer(stage(), "pointermove", 10, 150, 30);
+    pointer(stage(), "pointermove", 11, 150, 170);
+    pointer(stage(), "pointerup", 11, 150, 170);
+    pointer(stage(), "pointerup", 10, 150, 30);
+  });
+  await flush();
+  assert.match(overlay.style.transform, /rotate\(78deg\)/, `twist should add 90 degrees to the saved -12 degree text angle; got ${overlay.style.transform}`);
+  assert.match(overlay.style.transform, /scale\(1\.4\)/, `pinch should enlarge the overlay; got ${overlay.style.transform}`);
+  assert.match(photo().style.transform, /rotate\(28deg\)/, "text rotation must not rotate the media");
+  assert.equal(view.container.querySelector('[placeholder="Add a caption..."]').value, "A photo caption", "touching overlay text must not edit the separate caption");
 });
 
 await check("text style controls update the overlay preview and saved payload", async () => {
@@ -153,41 +172,47 @@ await check("single-finger drag moves the image on the real canvas", async () =>
   assert.match(photo().style.left, /calc\(57\.6/, `expected a visible horizontal drag; got ${photo().style.left}`);
 });
 
-await check("two-pointer pinch moves and zooms the image together", async () => {
+await check("two-finger twist rotates the photo without rotating overlay text", async () => {
   await act(async () => {
-    pointer(stage(), "pointerdown", 2, 100, 100);
-    pointer(stage(), "pointerdown", 3, 200, 100);
-    pointer(stage(), "pointermove", 3, 260, 120);
-    pointer(stage(), "pointerup", 3, 260, 120);
-    pointer(stage(), "pointerup", 2, 100, 100);
+    pointer(stage(), "pointerdown", 12, 100, 100);
+    pointer(stage(), "pointerdown", 13, 200, 100);
+    pointer(stage(), "pointermove", 12, 150, 50);
+    pointer(stage(), "pointermove", 13, 150, 150);
+    pointer(stage(), "pointerup", 13, 150, 150);
+    pointer(stage(), "pointerup", 12, 150, 50);
   });
   await flush();
-  assert.ok(Number(photo().style.transform.match(/scale\(([^)]+)\)/)?.[1]) > 1.5, `pinch should zoom in; got ${photo().style.transform}`);
+  assert.match(photo().style.transform, /rotate\(118deg\)/, `90-degree twist should add to the photo's saved 28-degree angle; got ${photo().style.transform}`);
+  const overlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
+  assert.match(overlay.style.transform, /rotate\(78deg\)/, "the media gesture must leave the overlay's independent angle unchanged");
+  assert.match(photo().style.transform, /scale\(1\)/, "a twist at a constant finger distance should not zoom the photo");
 });
 
-await check("Photo zoom can reduce the picture below fit and publish the saved framing", async () => {
-  const zoom = view.container.querySelector('input[aria-label="Photo zoom"]');
-  assert.ok(zoom, "accessible zoom slider should render");
+await check("pinch gestures zoom in and out and preserve pan for the saved payload", async () => {
   await act(async () => {
-    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-    setValue.call(zoom, "0.5");
-    zoom.dispatchEvent(new window.Event("input", { bubbles: true }));
+    pointer(stage(), "pointerdown", 20, 100, 100);
+    pointer(stage(), "pointerdown", 21, 200, 100);
+    pointer(stage(), "pointermove", 20, 150, 110);
+    pointer(stage(), "pointermove", 21, 350, 110);
+    pointer(stage(), "pointerup", 21, 350, 110);
+    pointer(stage(), "pointerup", 20, 150, 110);
   });
   await flush();
-  assert.equal(Number(photo().style.transform.match(/scale\(([^)]+)\)/)?.[1]), 0.5, "range should zoom out to 50%");
-  const textRotation = view.container.querySelector('input[aria-label="Text rotation"]');
-  const mediaRotation = view.container.querySelector('input[aria-label="Photo rotation"]');
+  assert.equal(Number(photo().style.transform.match(/scale\(([^)]+)\)/)?.[1]), 2, `pinch should zoom in to 200%; got ${photo().style.transform}`);
+
   await act(async () => {
-    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-    setValue.call(textRotation, "-25");
-    textRotation.dispatchEvent(new window.Event("input", { bubbles: true }));
-    setValue.call(mediaRotation, "90");
-    mediaRotation.dispatchEvent(new window.Event("input", { bubbles: true }));
+    pointer(stage(), "pointerdown", 22, 100, 100);
+    pointer(stage(), "pointerdown", 23, 200, 100);
+    pointer(stage(), "pointermove", 23, 125, 100);
+    pointer(stage(), "pointerup", 23, 125, 100);
+    pointer(stage(), "pointerup", 22, 100, 100);
   });
   await flush();
-  assert.match(photo().style.transform, /rotate\(90deg\)/, "the photo preview should rotate independently");
-  const rotatedOverlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
-  assert.match(rotatedOverlay.style.transform, /rotate\(-25deg\)/, "the overlay preview should rotate independently");
+  assert.equal(Number(photo().style.transform.match(/scale\(([^)]+)\)/)?.[1]), 0.5, `pinch should zoom back out to 50%; got ${photo().style.transform}`);
+  assert.match(photo().style.transform, /rotate\(118deg\)/, "pinching at a constant angle should preserve the photo rotation");
+  const overlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
+  assert.match(overlay.style.transform, /rotate\(78deg\)/, "pinching media should preserve the text rotation");
+  assert.match(overlay.style.transform, /scale\(1\.4\)/, "media zoom should preserve the overlay scale");
 
   await act(async () => {
     view.container.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
@@ -196,13 +221,14 @@ await check("Photo zoom can reduce the picture below fit and publish the saved f
   assert.equal(created, 1, "successful PATCH should finish the edit");
   assert.equal(submitted?.media_scale, 0.5, "the saved payload should include the zoomed-out scale");
   assert.ok(submitted.media_x > 0, "the saved payload should include the dragged horizontal position");
-  assert.ok(submitted.media_y > 0, "the pinch center movement should be saved vertically");
+  assert.ok(submitted.media_y > 0, "pinch-center movement should be saved vertically");
   assert.equal(submitted?.content, "A photo caption", "caption remains separate in the saved payload");
   assert.equal(submitted?.overlay_text, "On-image words", "overlay text is persisted independently");
   assert.equal(submitted?.text_color, "#ff6b9d", "chosen overlay color is persisted");
   assert.equal(submitted?.text_font, "serif", "chosen overlay font is persisted");
-  assert.equal(submitted?.text_rotation, -25, "chosen overlay rotation is persisted");
-  assert.equal(submitted?.media_rotation, 90, "chosen photo rotation is persisted");
+  assert.equal(submitted?.text_scale, 1.4, "the overlay pinch scale is persisted");
+  assert.equal(submitted?.text_rotation, 78, "the overlay twist rotation is persisted");
+  assert.equal(submitted?.media_rotation, 118, "the photo twist rotation is persisted");
 });
 
 await view.unmount();
@@ -228,14 +254,32 @@ const videoView = await mount(
   )
 );
 
-await check("video status shows its player, overlay editor and separate caption", async () => {
+await check("video status keeps its player and caption while dropping transform sliders", async () => {
   const video = videoView.container.querySelector('video[aria-label="Status video preview"]');
   assert.ok(video, "video stories should preview in the composer");
   assert.ok(video.hasAttribute("controls"), "the author can preview and seek the selected clip");
-  assert.ok(videoView.container.querySelector('input[aria-label="Video zoom"]'), "video framing controls should render");
-  assert.ok(videoView.container.querySelector('input[aria-label="Video rotation"]'), "video rotation control should render alongside photo rotation");
+  assert.equal(videoView.container.querySelectorAll('input[type="range"]').length, 0, "video transform sliders should be removed");
+  assert.doesNotMatch(videoView.container.textContent, /Video zoom|Video rotation|Media angle/);
   assert.ok(videoView.container.querySelector('[data-story-text-overlay]'), "the saved overlay should paint on the video stage");
   assert.equal(videoView.container.querySelector('[placeholder="Add a caption..."]').value, "Video caption", "video caption remains separate");
+});
+
+await check("video rotates by touch independently from its overlay", async () => {
+  const video = videoView.container.querySelector('video[aria-label="Status video preview"]');
+  const videoStage = videoView.container.querySelector('[role="group"][aria-label^="Touch the video"]');
+  await act(async () => {
+    pointer(video, "pointerdown", 30, 100, 100);
+    pointer(video, "pointerdown", 31, 200, 100);
+    pointer(video, "pointermove", 30, 150, 50);
+    pointer(video, "pointermove", 31, 150, 150);
+    pointer(video, "pointerup", 31, 150, 150);
+    pointer(video, "pointerup", 30, 150, 50);
+  });
+  await flush();
+  assert.ok(videoStage, "video gesture layer should expose its touch instructions");
+  assert.match(video.style.transform, /rotate\(118deg\)/, `a two-finger twist should rotate video; got ${video.style.transform}`);
+  const overlay = videoView.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
+  assert.match(overlay.style.transform, /rotate\(-12deg\)/, "video rotation should not rotate its text overlay");
 });
 
 await videoView.unmount();
@@ -295,9 +339,9 @@ await check("selecting a video uploads it as story media and shows the clip prev
   assert.equal(uploadedFile?.type, "video/mp4", "video bytes keep their video MIME through upload");
   assert.equal(uploadedFile?.name, "clip.mp4", "the picked video file is uploaded unchanged");
   assert.ok(uploadView.container.querySelector('video[aria-label="Status video preview"]'), "the uploaded clip should appear in the composer");
-  assert.equal(uploadView.container.querySelector('input[aria-label="Video zoom"]')?.value, "1", "video framing tools should be ready");
+  assert.equal(uploadView.container.querySelectorAll('input[type="range"]').length, 0, "video transforms should use touch instead of range controls");
 });
 
 await uploadView.unmount();
 window.document.createElement = originalCreateElement;
-console.log("\n8/8 story-media-layout DOM checks passed");
+console.log(`\n${checks}/${checks} story-media-layout DOM checks passed`);

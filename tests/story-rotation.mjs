@@ -15,6 +15,7 @@ const {
   STORY_ROTATION_MAX,
   addStoryRotation,
   normalizeStoryRotation,
+  shortestStoryRotationDelta,
 } = await import("../src/lib/story-rotation.ts");
 const app = await readFile(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const types = await readFile(new URL("../src/components/types.ts", import.meta.url), "utf8");
@@ -47,19 +48,32 @@ check("rotation defaults upright and stays within a half-turn", () => {
   assert.equal(normalizeStoryRotation(Number.NaN), null);
 });
 
-check("rotate buttons wrap at the circle boundaries", () => {
+check("touch rotation uses the shortest wraparound turn and stays bounded", () => {
   assert.equal(addStoryRotation(170, 15), -175);
   assert.equal(addStoryRotation(-170, -15), 175);
   assert.equal(addStoryRotation(0, 15), 15);
+  assert.equal(shortestStoryRotationDelta(179, -179), 2);
+  assert.equal(shortestStoryRotationDelta(-179, 179), -2);
+  assert.equal(shortestStoryRotationDelta(0, 45), 45);
 });
 
-check("the composer exposes independent accessible rotation sliders", () => {
-  assert.match(app, /aria-label="Text rotation"/);
-  assert.match(app, /aria-label=\{mediaRotationLabel\}/);
-  assert.match(app, /aria-label="Rotate text counterclockwise"/);
-  assert.match(app, /aria-label=\{`Rotate \$\{mediaLabel\} clockwise`\}/);
-  assert.match(app, /aria-label="Reset text rotation"/);
-  assert.match(app, /aria-label=\{`Reset \$\{mediaLabel\} rotation`\}/);
+check("the composer removes sliders and routes every touch in a gesture to one layer", () => {
+  assert.doesNotMatch(app, /type="range"/, "status editing uses touch gestures instead of range sliders");
+  assert.doesNotMatch(app, /Text size|Text angle|Media angle|Photo zoom|Video zoom/);
+  assert.match(app, /const gestureTargetRef = useRef<GestureTarget \| null>\(null\)/);
+  assert.match(app, /const owner = gestureTargetRef\.current \?\?/);
+  assert.match(app, /gestureTargetRef\.current = "media"/);
+  assert.match(app, /gestureTargetRef\.current = "text"/);
+  assert.match(app, /gestureTargetRef\.current = null/);
+  assert.match(app, /touchAction: mediaUrl \|\| \(!editingText && stageText\.trim\(\)\) \? "none" : "auto"/);
+});
+
+check("two-finger pinch and twist independently update text and media angles", () => {
+  assert.match(app, /mode: "transform"/);
+  assert.match(app, /angle: pointerPairAngle\(a, b\)/);
+  assert.match(app, /shortestStoryRotationDelta\(gesture\.angle, angle\)/);
+  assert.match(app, /applyTextTransform\([\s\S]*?text_scale: gesture\.scale \* \(distance \/ gesture\.distance\),[\s\S]*?\}, rotation\);/);
+  assert.match(app, /applyMediaTransform\([\s\S]*?media_scale: gesture\.scale \* \(distance \/ gesture\.distance\),[\s\S]*?\}, rotation\);/);
   assert.match(app, /text_rotation: textRotation/);
   assert.match(app, /media_rotation: mediaRotation/);
 });

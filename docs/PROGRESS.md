@@ -5486,3 +5486,31 @@ story-media-layout **11/11**, story-text-layout **9/9**, status-compose
 passed create/edit/readback, caption-only preservation, validation, and delete;
 the broader API E2E could not see its `amara_dev` fixture in the local D1
 runtime and stopped before its workflows.
+
+### r246 — status transforms use touch, and twisting finally rotates
+
+The screenshot's four transform rows — text size, text angle, photo/video zoom,
+and media angle — are gone. They were four separate controls for one spatial
+task, and rotation by touch was the missing behaviour the user called out.
+The canvas now treats the first touch as selecting a layer: fingers that begin
+on overlay text keep adjusting the text even if another finger lands on the
+media; fingers that begin on the media keep adjusting the media. One finger
+drags, two fingers pan and pinch, and the change in the pair's angle applies a
+shortest-turn rotation. Photo/video and overlay text keep separate rotation,
+scale and position state, so transforming one never rotates the other. Video
+native controls, text styling, and the caption below media remain available.
+
+Chosen: remove the rows entirely and make the canvas gestures the transform
+interface, as requested. Rejected: keeping sliders as a non-touch fallback in
+the same dock — that would leave the four rows the screenshot asked to remove.
+Text's existing arrow-key nudging remains; there are no longer on-screen size
+or angle controls.
+
+Rule 4 fail-first: with the pre-change source mounted in the real DOM, the new
+text twist probe failed exactly at rotation — a +90° finger-pair turn left the
+overlay at `rotate(-12deg)` while pinch still changed scale to `1.4`. After the
+fix, story-rotation **7/7**, story-text-layout **9/9**, story-media-layout
+**10/10**, the photo/video composer DOM **10/10** (including independent text,
+photo and video twist, pinch in/out, saved payload and caption), text-layout
+DOM **2/2**, text-style **6/6**, and status-compose **10/10**. `tsc --noEmit`
+clean; production build generated **86/86** pages.

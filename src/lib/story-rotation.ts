@@ -10,7 +10,14 @@ export function normalizeStoryRotation(value: unknown): number | null {
   return Object.is(bounded, -0) ? 0 : bounded;
 }
 
-/** Wrap a rotate-button step around the full circle while keeping storage bounded. */
+/** Return the signed shortest turn from one finger-pair angle to the next. */
+export function shortestStoryRotationDelta(previous: number, next: number): number {
+  if (!Number.isFinite(previous) || !Number.isFinite(next)) return 0;
+  const delta = ((next - previous + 540) % 360) - 180;
+  return Object.is(delta, -0) ? 0 : delta;
+}
+
+/** Wrap a touch-gesture turn around the full circle while keeping storage bounded. */
 export function addStoryRotation(current: number, delta: number): number {
   const angle = normalizeStoryRotation(current) ?? DEFAULT_STORY_ROTATION;
   const step = Number.isFinite(delta) ? delta : 0;
