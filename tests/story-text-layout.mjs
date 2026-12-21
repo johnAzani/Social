@@ -33,7 +33,7 @@ const check = (label, fn) => {
 };
 
 check("layout has a stable default and clamps every axis/size to its contract", () => {
-  assert.deepEqual(DEFAULT_STORY_TEXT_LAYOUT, { text_x: 50, text_y: 18, text_scale: 1 });
+  assert.deepEqual(DEFAULT_STORY_TEXT_LAYOUT, { text_x: 50, text_y: 50, text_scale: 1 });
   assert.deepEqual(normalizeStoryTextLayout({}), DEFAULT_STORY_TEXT_LAYOUT);
   assert.deepEqual(
     normalizeStoryTextLayout({ text_x: -12, text_y: 145, text_scale: 9 }),

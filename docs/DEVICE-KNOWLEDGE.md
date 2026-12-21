@@ -2493,3 +2493,16 @@ and API persistence); the actual composer DOM flow is **4/4** (drag, pinch,
 zoom-out, and saved PATCH payload). Story-text-layout and status-compose remain
 **9/9**; api-e2e passes **14/14**, including photo create/edit/read and
 caption-only layout preservation; TypeScript and production build are clean.
+
+---
+
+## 45. A new text-only status opens with its prompt centred
+
+The latest composer screenshot placed “Type your status...” near the top of
+the canvas. The request is to put it at the centre. Text-only statuses now
+start at 50% / 50% by default, so the empty prompt and the text typed into it
+share the same centred anchor. This is only the starting position: statuses
+with saved custom coordinates keep their existing placement.
+
+Verification: story-text-layout **9/9**, real composer DOM **2/2**, API E2E
+**14/14**, and TypeScript / production build pass.

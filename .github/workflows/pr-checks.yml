@@ -491,6 +491,11 @@ jobs:
       - name: Story text layout suite
         run: npm run test:story-text-layout
 
+      # Verify the actual empty prompt and newly typed text start centered in a
+      # mounted composer DOM, not just in the layout constant.
+      - name: Story text layout DOM suite
+        run: npm run test:story-text-layout-dom
+
       # Photo statuses can be dragged and zoomed out/in; their layout survives
       # create/edit and the status viewer paints the same transform.
       - name: Story media layout suite
