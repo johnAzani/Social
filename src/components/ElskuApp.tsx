@@ -12365,6 +12365,7 @@ export function StoryCreateModal({
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [panel, setPanel] = useState<"none" | "stickers" | "colors" | "textStyle">("none");
+  const [showTextTools, setShowTextTools] = useState(false);
 
   // Close-friends picker: the list is the author's own (PUT /api/close-friends),
   // the candidates are the accounts this member follows — the same source the
@@ -13018,8 +13019,9 @@ export function StoryCreateModal({
   return (
     <form
       onClick={(e) => e.stopPropagation()}
+      onContextMenu={(event) => event.preventDefault()}
       onSubmit={submit}
-      className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"
+      className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden select-none"
     >
       {/* Stage: text overlay and photo/video transform are painted here and
           saved, so every gesture survives publishing and viewer rendering. */}
@@ -13154,7 +13156,7 @@ export function StoryCreateModal({
                 ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 max-h-[72%] w-[88%] resize-none bg-transparent px-2 text-3xl font-bold leading-snug placeholder-white/65 outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-4xl"
+              className="absolute z-10 max-h-[72%] w-[88%] resize-none select-none bg-transparent px-2 text-3xl font-bold leading-snug placeholder-white/65 outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:text-4xl"
             />
           ) : stageText.trim() ? (
             <div
@@ -13175,7 +13177,7 @@ export function StoryCreateModal({
                 ...textFormatStyles,
                 touchAction: mediaUrl && mediaMime.startsWith("video/") ? "none" : undefined,
               }}
-              className="absolute z-10 max-w-[88%] max-h-[88%] whitespace-pre-wrap break-words text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              className="absolute z-10 max-w-[88%] max-h-[88%] select-none whitespace-pre-wrap break-words text-2xl font-bold leading-snug outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               {stageText}
             </div>
@@ -13193,7 +13195,7 @@ export function StoryCreateModal({
           )}
         </div>
 
-        {/* Safe-area-aware header and type presets. */}
+        {/* Safe-area-aware header; type presets live behind the side-rail toggle. */}
         <div className="absolute inset-x-0 top-0 z-20 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5">
           <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2">
             <button
@@ -13229,52 +13231,73 @@ export function StoryCreateModal({
             </label>
           </div>
 
-          <div
-            role="radiogroup"
-            aria-label="Text styles"
-            className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1 pt-0.5"
-          >
-            {STORY_TEXT_FONT_OPTIONS.map((font) => (
-              <button
-                key={font.value}
-                type="button"
-                role="radio"
-                aria-label={`Font ${font.label}`}
-                aria-checked={textFont === font.value}
-                tabIndex={textFont === font.value ? 0 : -1}
-                onClick={() => setTextFont(font.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                  event.preventDefault();
-                  const currentIndex = STORY_TEXT_FONT_OPTIONS.findIndex((option) => option.value === font.value);
-                  const direction = event.key === "ArrowRight" ? 1 : -1;
-                  const nextIndex = (currentIndex + direction + STORY_TEXT_FONT_OPTIONS.length) % STORY_TEXT_FONT_OPTIONS.length;
-                  setTextFont(STORY_TEXT_FONT_OPTIONS[nextIndex].value);
-                  const nextTab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[nextIndex];
-                  nextTab?.focus();
-                }}
-                style={{ fontFamily: font.family }}
-                className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
-                  textFont === font.value
-                    ? "border-white bg-white text-black shadow-md"
-                    : "border-white/20 bg-black/30 text-white/90 hover:bg-black/50"
-                }`}
-              >
-                {font.label}
-              </button>
-            ))}
-          </div>
+          {showTextTools && (
+            <div
+              id="status-text-presets"
+              role="radiogroup"
+              aria-label="Text styles"
+              className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1 pt-0.5"
+            >
+              {STORY_TEXT_FONT_OPTIONS.map((font) => (
+                <button
+                  key={font.value}
+                  type="button"
+                  role="radio"
+                  aria-label={`Font ${font.label}`}
+                  aria-checked={textFont === font.value}
+                  tabIndex={textFont === font.value ? 0 : -1}
+                  onClick={() => setTextFont(font.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    const currentIndex = STORY_TEXT_FONT_OPTIONS.findIndex((option) => option.value === font.value);
+                    const direction = event.key === "ArrowRight" ? 1 : -1;
+                    const nextIndex = (currentIndex + direction + STORY_TEXT_FONT_OPTIONS.length) % STORY_TEXT_FONT_OPTIONS.length;
+                    setTextFont(STORY_TEXT_FONT_OPTIONS[nextIndex].value);
+                    const nextTab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[nextIndex];
+                    nextTab?.focus();
+                  }}
+                  style={{ fontFamily: font.family }}
+                  className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                    textFont === font.value
+                      ? "border-white bg-white text-black shadow-md"
+                      : "border-white/20 bg-black/30 text-white/90 hover:bg-black/50"
+                  }`}
+                >
+                  {font.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Keep non-text helpers out of the formatting toolbar: stickers join
-            the content and this palette controls the canvas background. */}
+        {/* A small side rail keeps editing tools one tap away without covering the canvas. */}
         <div className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-2.5">
+          <button
+            type="button"
+            aria-label="Text tools"
+            aria-pressed={showTextTools}
+            aria-expanded={showTextTools}
+            aria-controls="status-text-presets status-text-toolbar"
+            title={showTextTools ? "Hide text tools" : "Show text tools"}
+            onClick={() => {
+              const next = !showTextTools;
+              setShowTextTools(next);
+              if (next || panel === "textStyle") setPanel("none");
+            }}
+            className={`${railBtn} ${showTextTools ? "ring-2 ring-emerald-200" : ""}`}
+          >
+            <span className="text-sm font-bold tracking-tight">Aa</span>
+          </button>
           <button
             type="button"
             aria-label="Stickers"
             aria-pressed={panel === "stickers"}
             title="Add a sticker"
-            onClick={() => setPanel((p) => (p === "stickers" ? "none" : "stickers"))}
+            onClick={() => {
+              setShowTextTools(false);
+              setPanel((p) => (p === "stickers" ? "none" : "stickers"));
+            }}
             className={railBtn}
           >
             <Smile className="h-5 w-5" />
@@ -13284,17 +13307,22 @@ export function StoryCreateModal({
             aria-label="Background colour"
             aria-pressed={panel === "colors"}
             title="Change background"
-            onClick={() => setPanel((p) => (p === "colors" ? "none" : "colors"))}
+            onClick={() => {
+              setShowTextTools(false);
+              setPanel((p) => (p === "colors" ? "none" : "colors"));
+            }}
             className={railBtn}
           >
             <Palette className="h-5 w-5" />
           </button>
         </div>
 
-        <div
-          role="toolbar"
-          aria-label="Text formatting"
-          aria-orientation="horizontal"
+        {showTextTools && (
+          <div
+            id="status-text-toolbar"
+            role="toolbar"
+            aria-label="Text formatting"
+            aria-orientation="horizontal"
           className="no-scrollbar absolute bottom-3 left-3 right-3 z-30 mx-auto flex w-fit max-w-full items-center overflow-x-auto rounded-full border border-white/20 bg-[#07110f]/70 p-1.5 shadow-2xl backdrop-blur-xl"
         >
           <div className="flex min-w-max items-center gap-1">
@@ -13387,6 +13415,7 @@ export function StoryCreateModal({
             </button>
           </div>
         </div>
+        )}
       </div>
 
       {/* Compact dock: editing tools above, audience and publish action below. */}

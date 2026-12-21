@@ -39,11 +39,18 @@ const check = async (label, fn) => {
   }
 };
 
-await check("the empty Type your status prompt is centered on the canvas", async () => {
+await check("the empty canvas is centered, quiet, and blocks Android long-press selection UI", async () => {
   const input = view.container.querySelector('textarea[placeholder="Type your status..."]');
   assert.ok(input, "empty status composer should show its prompt");
   assert.equal(input.style.left, "50%");
   assert.equal(input.style.top, "50%");
+  assert.ok(input.classList.contains("select-none"), "the status text field should not trigger native copy handles on long press");
+  assert.equal(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), null, "formatting controls start hidden");
+  const textTools = view.container.querySelector('button[aria-label="Text tools"]');
+  assert.equal(textTools.getAttribute("aria-expanded"), "false", "side access reports its collapsed state");
+  const contextMenu = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  input.dispatchEvent(contextMenu);
+  assert.equal(contextMenu.defaultPrevented, true, "long press must not open Copy / Select All / Web search");
 });
 
 await check("typing and switching to arrange mode keeps the new status centered", async () => {
@@ -56,11 +63,18 @@ await check("typing and switching to arrange mode keeps the new status centered"
   await flush();
   assert.equal(input.value, "Happy birthday");
 
+  const textTools = view.container.querySelector('button[aria-label="Text tools"]');
+  await dom.tap(textTools);
+  assert.ok(view.container.querySelector('[role="radiogroup"][aria-label="Text styles"]'), "type presets appear only after opening the side tool");
   await dom.tap(view.container.querySelector('button[aria-label="Move text"]'));
   const preview = view.container.querySelector('[aria-label^="Status text. Drag"]');
   assert.ok(preview, "arranging mode should render the typed text");
   assert.equal(preview.style.left, "50%");
   assert.equal(preview.style.top, "50%");
+  assert.ok(preview.classList.contains("select-none"), "arranged text should not be selectable as page content");
+  const contextMenu = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  preview.dispatchEvent(contextMenu);
+  assert.equal(contextMenu.defaultPrevented, true, "the arranged text must suppress Android's selection menu too");
 });
 
 await view.unmount();

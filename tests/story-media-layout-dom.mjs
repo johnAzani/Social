@@ -105,10 +105,13 @@ await check("photo preview, saved text overlay and separate caption load togethe
   assert.ok(photo(), "photo preview should render");
   const savedOverlay = view.container.querySelector('[data-story-text-overlay][aria-label^="Status text overlay"]');
   assert.ok(savedOverlay, "saved text should render over the photo");
-  assert.ok(view.container.querySelector('[role="radiogroup"][aria-label="Text styles"]'), "font presets should be available as a horizontal carousel");
-  assert.ok(view.container.querySelector('button[aria-label="Font Poster"]'), "the status editor should expose the Poster font preset");
-  assert.ok(view.container.querySelector('button[aria-label="Font Bubble"]'), "the status editor should expose the Bubble font preset");
-  assert.ok(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), "color, emphasis, alignment, background and glow tools should be available on the canvas");
+  assert.equal(view.container.querySelector('[role="radiogroup"][aria-label="Text styles"]'), null, "font presets start tucked away");
+  assert.equal(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), null, "the formatting toolbar starts hidden");
+  assert.equal(view.container.querySelector('button[aria-label="Text tools"]').getAttribute("aria-expanded"), "false", "text tools are available from a collapsed side button");
+  assert.ok(savedOverlay.classList.contains("select-none"), "the arranged overlay cannot trigger Android text-selection handles");
+  const contextMenu = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  savedOverlay.dispatchEvent(contextMenu);
+  assert.equal(contextMenu.defaultPrevented, true, "long pressing the overlay must not open the native copy/search menu");
   assert.match(photo().style.transform, /rotate\(28deg\)/, "saved photo rotation should be restored in the composer");
   assert.match(savedOverlay.style.transform, /rotate\(-12deg\)/, "saved overlay rotation should be restored independently");
   assert.equal(view.container.querySelectorAll('input[type="range"]').length, 0, "transform sliders should be replaced by touch gestures");
@@ -131,7 +134,17 @@ await check("the live composer presents safe-area-aware controls and a clear aud
   assert.equal(audienceOptions[0].getAttribute("aria-checked"), "true", "the active audience is announced");
   assert.equal(audienceOptions[0].tabIndex, 0, "the selected audience is the group's keyboard entry point");
   assert.equal(audienceOptions[1].tabIndex, -1, "arrow navigation keeps a single radio in the tab order");
-  assert.ok(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), "formatting stays available in the compact toolbar");
+  const textTools = view.container.querySelector('button[aria-label="Text tools"]');
+  assert.equal(textTools.getAttribute("aria-expanded"), "false", "the canvas starts without the text tool clutter");
+  await dom.tap(textTools);
+  await flush();
+  assert.equal(textTools.getAttribute("aria-expanded"), "true", "the side button opens the text tools on demand");
+  assert.ok(view.container.querySelector('button[aria-label="Font Poster"]'), "font presets should be available when expanded");
+  assert.ok(view.container.querySelector('button[aria-label="Font Bubble"]'), "the Bubble preset should be available when expanded");
+  assert.ok(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), "formatting stays available when expanded");
+  await dom.tap(textTools);
+  await flush();
+  assert.equal(view.container.querySelector('[role="toolbar"][aria-label="Text formatting"]'), null, "the side button hides the tools again");
   assert.ok(view.container.querySelector('button[aria-label="Save status"]'), "the dock keeps a clearly labelled save action while editing");
 });
 
@@ -167,6 +180,9 @@ await check("two-finger pinch and twist resize and rotate overlay text independe
 });
 
 await check("font style presets support keyboard arrow navigation", async () => {
+  const textTools = view.container.querySelector('button[aria-label="Text tools"]');
+  if (textTools.getAttribute("aria-expanded") !== "true") await dom.tap(textTools);
+  await flush();
   const poster = view.container.querySelector('button[aria-label="Font Poster"]');
   poster.focus();
   await act(async () => poster.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
@@ -180,6 +196,9 @@ await check("font style presets support keyboard arrow navigation", async () => 
 });
 
 await check("status editing tools update the overlay preview and persist every control", async () => {
+  const textTools = view.container.querySelector('button[aria-label="Text tools"]');
+  if (textTools.getAttribute("aria-expanded") !== "true") await dom.tap(textTools);
+  await flush();
   const colorButton = view.container.querySelector('button[aria-label="Text colour"]');
   assert.ok(colorButton, "the color-wheel tool should be accessible in the canvas toolbar");
   await dom.tap(colorButton);
