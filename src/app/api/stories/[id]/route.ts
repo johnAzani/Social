@@ -6,6 +6,7 @@ import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
 import { normalizeStoryRotation } from "@/lib/story-rotation";
 import {
+  DEFAULT_STORY_TEXT_BACKGROUND_COLOR,
   DEFAULT_STORY_TEXT_COLOR,
   DEFAULT_STORY_TEXT_FONT,
   normalizeStoryTextColor,
@@ -34,6 +35,7 @@ type StoryRow = {
   text_outline: number;
   text_align: string;
   text_background: number;
+  text_background_color: string;
   text_glow: number;
   text_rotation: number;
   media_x: number;
@@ -88,6 +90,12 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     : normalizeStoryTextColor(story.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
   if (!textColor) {
     return NextResponse.json({ error: "text_color must be a six-digit hex color" }, { status: 400 });
+  }
+  const textBackgroundColor = has("text_background_color")
+    ? normalizeStoryTextColor(body.text_background_color)
+    : normalizeStoryTextColor(story.text_background_color) ?? DEFAULT_STORY_TEXT_BACKGROUND_COLOR;
+  if (!textBackgroundColor) {
+    return NextResponse.json({ error: "text_background_color must be a six-digit hex color" }, { status: 400 });
   }
   const textFont = has("text_font")
     ? normalizeStoryTextFont(body.text_font)
@@ -147,7 +155,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, media_width = ?, media_height = ?, media_lqip = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, text_color = ?, text_font = ?, text_italic = ?, text_outline = ?, text_align = ?, text_background = ?, text_glow = ?, text_rotation = ?, media_x = ?, media_y = ?, media_scale = ?, media_rotation = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, media_width = ?, media_height = ?, media_lqip = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, text_color = ?, text_font = ?, text_italic = ?, text_outline = ?, text_align = ?, text_background = ?, text_background_color = ?, text_glow = ?, text_rotation = ?, media_x = ?, media_y = ?, media_scale = ?, media_rotation = ? WHERE id = ?",
     content,
     overlayText,
     mediaUrl,
@@ -166,6 +174,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     Number(textFormat.outline),
     textFormat.alignment,
     Number(textFormat.background),
+    textBackgroundColor,
     Number(textFormat.glow),
     textRotation,
     mediaLayout.media_x,

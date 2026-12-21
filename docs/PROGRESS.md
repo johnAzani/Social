@@ -5663,3 +5663,21 @@ Verification: status-compose **11/11**, story-text-style **9/9**,
 story-text-layout DOM **2/2**, story-media-layout DOM **13/13**,
 story-rotation **7/7**, overlay-composition **5/5**, `tsc --noEmit`, production
 build, and `git diff --check`.
+
+### Status text highlight sizing and colour — December 2026
+
+The editor now sizes its textarea to the entered words instead of filling a large
+four-row canvas box, so an enabled highlight sits around the text. The text colour
+and highlight colour are independent: the highlight has its own palette and custom
+colour picker, and its selected hex value is validated and persisted through POST,
+PATCH, the story row, and the published viewer. Existing statuses keep the black
+highlight default. Selecting a highlight swatch enables the highlight immediately.
+
+Follow-up accessibility fix: selection suppression and the long-press context-menu
+block now apply only to non-editable canvas elements. Textareas and text inputs keep
+native selection and copy/paste menus, including while editing a status on Android.
+
+Verification: `test:api` **14 workflows passed**, status-compose **11/11**,
+story-text-style **9/9**, story-text-layout **9/9**, story-text-layout DOM **2/2**,
+story-media-layout **10/10**, story-media-layout DOM **13/13**, `tsc --noEmit`,
+production build, Cloudflare build, and `git diff --check`.

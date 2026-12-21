@@ -572,6 +572,8 @@ async function run() {
   assert.equal(badLayoutEdit.status, 400, "PATCH must reject non-numeric geometry too");
   const badLayout = await mkStory({ content: `bad layout ${rnd}`, text_x: "25" }, authorC);
   assert.equal(badLayout.status, 400, "non-numeric layout input must not be persisted");
+  const badHighlightColor = await mkStory({ content: `bad highlight ${rnd}`, text_background_color: "red" }, authorC);
+  assert.equal(badHighlightColor.status, 400, "POST must reject unsupported highlight colors");
 
   const photoStory = await mkStory({
     content: `photo caption ${rnd}`,
@@ -582,6 +584,7 @@ async function run() {
     text_outline: true,
     text_align: "left",
     text_background: true,
+    text_background_color: "#2563eb",
     text_glow: true,
     text_rotation: -35,
     media_rotation: 24,
@@ -603,6 +606,7 @@ async function run() {
   const createdPhotoLayout = photoRows.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(createdPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "photo overlay text must round-trip independently of its caption");
   assert.deepEqual([createdPhotoLayout?.text_color, createdPhotoLayout?.text_font], ["#ff6b9d", "serif"], "photo overlay color and font must round-trip");
+  assert.equal(createdPhotoLayout?.text_background_color, "#2563eb", "photo highlight color must round-trip independently of its text color");
   assert.deepEqual(
     [createdPhotoLayout?.text_italic, createdPhotoLayout?.text_outline, createdPhotoLayout?.text_align, createdPhotoLayout?.text_background, createdPhotoLayout?.text_glow],
     [1, 1, "left", 1, 1],
@@ -613,6 +617,7 @@ async function run() {
   assert.equal(createdVideoLayout?.media_mime, "video/mp4", "video media must round-trip as a status");
   assert.equal(createdVideoLayout?.overlay_text, `video overlay ${rnd}`, "video overlay text must round-trip independently of its caption");
   assert.deepEqual([createdVideoLayout?.text_color, createdVideoLayout?.text_font], ["#ffffff", "classic"], "video overlays default to white Editor text");
+  assert.equal(createdVideoLayout?.text_background_color, "#000000", "video highlights default to black");
   assert.deepEqual(
     [createdVideoLayout?.text_italic, createdVideoLayout?.text_outline, createdVideoLayout?.text_align, createdVideoLayout?.text_background, createdVideoLayout?.text_glow],
     [0, 0, "center", 0, 0],
@@ -636,13 +641,14 @@ async function run() {
   assert.equal(editedPhotoLayout?.overlay_text, `photo overlay ${rnd}`, "a media-layout edit must preserve overlay text");
   const photoOverlayEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3, text_color: "#74c0fc", text_font: "typewriter", text_italic: false, text_outline: false, text_align: "right", text_background: false, text_glow: false, text_rotation: -61 }),
+    body: JSON.stringify({ overlay_text: `edited photo overlay ${rnd}`, text_x: 67, text_y: 35, text_scale: 1.3, text_color: "#74c0fc", text_font: "typewriter", text_italic: false, text_outline: false, text_align: "right", text_background: false, text_background_color: "#db2777", text_glow: false, text_rotation: -61 }),
   }, authorC);
   assert.equal(photoOverlayEdit.status, 200, "PATCH must allow editing the overlay text and placement");
   const overlayRowsAfterEdit = await api("/api/stories", {}, authorC);
   const editedPhotoOverlay = overlayRowsAfterEdit.data.stories.find((s) => s.id === photoStory.data.id);
   assert.equal(editedPhotoOverlay?.overlay_text, `edited photo overlay ${rnd}`, "overlay edits must round-trip through GET");
   assert.deepEqual([editedPhotoOverlay?.text_color, editedPhotoOverlay?.text_font], ["#74c0fc", "typewriter"], "overlay style edits must round-trip through GET");
+  assert.equal(editedPhotoOverlay?.text_background_color, "#db2777", "highlight color edits must round-trip independently");
   assert.deepEqual(
     [editedPhotoOverlay?.text_italic, editedPhotoOverlay?.text_outline, editedPhotoOverlay?.text_align, editedPhotoOverlay?.text_background, editedPhotoOverlay?.text_glow],
     [0, 0, "right", 0, 0],
@@ -668,6 +674,7 @@ async function run() {
     "caption-only edit must preserve the overlay placement"
   );
   assert.deepEqual([preservedPhotoLayout?.text_color, preservedPhotoLayout?.text_font], ["#74c0fc", "typewriter"], "caption-only edit must preserve overlay typography");
+  assert.equal(preservedPhotoLayout?.text_background_color, "#db2777", "caption-only edit must preserve the highlight color");
   assert.deepEqual(
     [preservedPhotoLayout?.text_italic, preservedPhotoLayout?.text_outline, preservedPhotoLayout?.text_align, preservedPhotoLayout?.text_background, preservedPhotoLayout?.text_glow],
     [0, 0, "right", 0, 0],
@@ -684,6 +691,11 @@ async function run() {
     body: JSON.stringify({ text_color: "red; background:url(javascript:alert(1))" }),
   }, authorC);
   assert.equal(badTextColorEdit.status, 400, "PATCH must reject arbitrary CSS for the text color");
+  const badTextBackgroundColorEdit = await api(`/api/stories/${photoStory.data.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ text_background_color: "transparent" }),
+  }, authorC);
+  assert.equal(badTextBackgroundColorEdit.status, 400, "PATCH must reject non-hex highlight colors");
   const badTextFontEdit = await api(`/api/stories/${photoStory.data.id}`, {
     method: "PATCH",
     body: JSON.stringify({ text_font: "serif; background:url(javascript:alert(1))" }),
@@ -720,6 +732,7 @@ async function run() {
     "a caller that omits photo geometry gets the centered fit-size default"
   );
   assert.deepEqual([defaultLayoutStory?.text_color, defaultLayoutStory?.text_font], ["#ffffff", "classic"], "omitted text styles receive the compatible defaults");
+  assert.equal(defaultLayoutStory?.text_background_color, "#000000", "omitted highlight color defaults to black");
   assert.deepEqual(
     [defaultLayoutStory?.text_italic, defaultLayoutStory?.text_outline, defaultLayoutStory?.text_align, defaultLayoutStory?.text_background, defaultLayoutStory?.text_glow],
     [0, 0, "center", 0, 0],

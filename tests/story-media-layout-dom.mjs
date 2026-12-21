@@ -201,14 +201,18 @@ await check("status editing tools update the overlay preview and persist every c
   await flush();
   const colorButton = view.container.querySelector('button[aria-label="Text colour"]');
   assert.ok(colorButton, "the color-wheel tool should be accessible in the canvas toolbar");
-  await dom.tap(colorButton);
+  const backgroundButton = view.container.querySelector('button[aria-label="Text background"]');
+  await dom.tap(backgroundButton);
+  await flush();
+  assert.equal(backgroundButton.getAttribute("aria-pressed"), "true", "the highlight toggle enables the text backing");
+  assert.ok(view.container.querySelector('[role="group"][aria-label="Text background colour"]'), "tapping the highlight control opens its color choices");
   await dom.tap(view.container.querySelector('button[aria-label="Text colour Pink"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Font Poster"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Italic text"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Text outline"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Text alignment center"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Text alignment right"]'));
-  await dom.tap(view.container.querySelector('button[aria-label="Text background"]'));
+  await dom.tap(view.container.querySelector('button[aria-label="Text background colour Blue"]'));
   await dom.tap(view.container.querySelector('button[aria-label="Text glow"]'));
   await flush();
 
@@ -217,7 +221,7 @@ await check("status editing tools update the overlay preview and persist every c
   assert.equal(overlay.style.fontFamily, "Georgia, Times New Roman, serif", "Poster selection should update the overlay immediately");
   assert.equal(overlay.style.fontStyle, "italic", "italic should update the preview immediately");
   assert.equal(overlay.style.textAlign, "left", "alignment should cycle from center to right to left");
-  assert.equal(overlay.style.backgroundColor, "rgba(0, 0, 0, 0.68)", "background highlighting should paint behind text");
+  assert.equal(overlay.style.backgroundColor, "rgba(37, 99, 235, 0.68)", "highlight should wrap the text in its chosen blue rather than a fixed black");
   assert.ok(overlay.style.WebkitTextStroke.includes("rgba(0, 0, 0"), "outline should be visible on the text preview");
   assert.ok(overlay.style.textShadow.includes("0px 0px 14px"), `the sparkle control should add a glow; got ${overlay.style.textShadow}`);
   assert.equal(view.container.querySelector('button[aria-label="Text colour Pink"]').getAttribute("aria-pressed"), "true");
@@ -225,6 +229,8 @@ await check("status editing tools update the overlay preview and persist every c
   assert.equal(view.container.querySelector('button[aria-label="Italic text"]').getAttribute("aria-pressed"), "true");
   assert.equal(view.container.querySelector('button[aria-label="Text outline"]').getAttribute("aria-pressed"), "true");
   assert.equal(view.container.querySelector('button[aria-label="Text background"]').getAttribute("aria-pressed"), "true");
+  assert.equal(view.container.querySelector('button[aria-label="Text background colour Blue"]').getAttribute("aria-pressed"), "true");
+  assert.ok(view.container.querySelector('input[aria-label="Custom text background colour"]'), "custom highlight colors are available alongside swatches");
   assert.equal(view.container.querySelector('button[aria-label="Text glow"]').getAttribute("aria-pressed"), "true");
 });
 
@@ -296,6 +302,7 @@ await check("pinch gestures zoom in and out and preserve pan for the saved paylo
   assert.equal(submitted?.text_outline, true, "outline is persisted");
   assert.equal(submitted?.text_align, "left", "alignment is persisted");
   assert.equal(submitted?.text_background, true, "text background is persisted");
+  assert.equal(submitted?.text_background_color, "#2563eb", "the chosen independent highlight color is persisted");
   assert.equal(submitted?.text_glow, true, "glow is persisted");
   assert.equal(submitted?.text_scale, 1.4, "the overlay pinch scale is persisted");
   assert.equal(submitted?.text_rotation, 78, "the overlay twist rotation is persisted");
