@@ -5,8 +5,6 @@ import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, undecodableMessage, type MediaKind } from "@/lib/media-format";
 import {
   DEFAULT_STORY_TEXT_LAYOUT,
-  STORY_TEXT_SCALE_MAX,
-  STORY_TEXT_SCALE_MIN,
   normalizeStoryTextLayout,
   type StoryTextLayout,
 } from "@/lib/story-text-layout";
@@ -22,16 +20,13 @@ import {
 } from "@/lib/story-text-style";
 import {
   DEFAULT_STORY_ROTATION,
-  STORY_ROTATION_MAX,
-  STORY_ROTATION_MIN,
   addStoryRotation,
   normalizeStoryRotation,
+  shortestStoryRotationDelta,
 } from "@/lib/story-rotation";
 import {
   DEFAULT_STORY_MEDIA_LAYOUT,
   STORY_MEDIA_OFFSET_MAX,
-  STORY_MEDIA_SCALE_MAX,
-  STORY_MEDIA_SCALE_MIN,
   normalizeStoryMediaLayout,
   type StoryMediaLayout,
 } from "@/lib/story-media-layout";
@@ -12262,23 +12257,28 @@ export function StoryCreateModal({
   type TextGesture =
     | { mode: "drag"; pointer: TextPoint; textX: number; textY: number }
     | {
-        mode: "pinch";
+        mode: "transform";
         distance: number;
+        angle: number;
         center: TextPoint;
         textX: number;
         textY: number;
         scale: number;
+        rotation: number;
       };
   type MediaGesture =
     | { mode: "drag"; pointer: TextPoint; mediaX: number; mediaY: number }
     | {
-        mode: "pinch";
+        mode: "transform";
         distance: number;
+        angle: number;
         center: TextPoint;
         mediaX: number;
         mediaY: number;
         scale: number;
+        rotation: number;
       };
+  type GestureTarget = "text" | "media";
   const textStageRef = useRef<HTMLDivElement>(null);
   const textPreviewRef = useRef<HTMLDivElement>(null);
   const mediaImagePreviewRef = useRef<HTMLImageElement>(null);
@@ -12295,6 +12295,11 @@ export function StoryCreateModal({
   const gestureRef = useRef<TextGesture | null>(null);
   const mediaPointersRef = useRef(new Map<number, TextPoint>());
   const mediaGestureRef = useRef<MediaGesture | null>(null);
+  const gestureTargetRef = useRef<GestureTarget | null>(null);
+  const pointerPairAngle = useCallback(
+    (a: TextPoint, b: TextPoint) => Math.atan2(b.y - a.y, b.x - a.x) * (180 / Math.PI),
+    []
+  );
 
   const initialContent = story?.content || "";
   const initialOverlayText = story?.overlay_text || "";
@@ -12381,20 +12386,20 @@ export function StoryCreateModal({
     setMediaLayout(bounded);
   }, []);
 
-  const applyTextRotation = useCallback((value: number) => {
-    const normalized = normalizeStoryRotation(value);
-    if (normalized === null) return;
-    textRotationRef.current = normalized;
-    setTextRotation(normalized);
-    applyTextLayout(textLayoutRef.current);
+  const applyTextTransform = useCallback((next: StoryTextLayout, rotation: number) => {
+    const normalizedRotation = normalizeStoryRotation(rotation);
+    if (normalizedRotation === null) return;
+    textRotationRef.current = normalizedRotation;
+    setTextRotation(normalizedRotation);
+    applyTextLayout(next);
   }, [applyTextLayout]);
 
-  const applyMediaRotation = useCallback((value: number) => {
-    const normalized = normalizeStoryRotation(value);
-    if (normalized === null) return;
-    mediaRotationRef.current = normalized;
-    setMediaRotation(normalized);
-    applyMediaLayout(mediaLayoutRef.current);
+  const applyMediaTransform = useCallback((next: StoryMediaLayout, rotation: number) => {
+    const normalizedRotation = normalizeStoryRotation(rotation);
+    if (normalizedRotation === null) return;
+    mediaRotationRef.current = normalizedRotation;
+    setMediaRotation(normalizedRotation);
+    applyMediaLayout(next);
   }, [applyMediaLayout]);
 
   const handleMediaLoad = useCallback((event: React.SyntheticEvent<HTMLImageElement | HTMLVideoElement>) => {
@@ -12438,15 +12443,17 @@ export function StoryCreateModal({
     } else if (active.length >= 2) {
       const [a, b] = active;
       gestureRef.current = {
-        mode: "pinch",
+        mode: "transform",
         distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        angle: pointerPairAngle(a, b),
         center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         textX: layout.text_x,
         textY: layout.text_y,
         scale: layout.text_scale,
+        rotation: textRotationRef.current,
       };
     }
-  }, [editingText, stageText]);
+  }, [editingText, pointerPairAngle, stageText]);
 
   const handleStagePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const points = pointersRef.current;
@@ -12462,17 +12469,23 @@ export function StoryCreateModal({
         text_x: gesture.textX + ((event.clientX - gesture.pointer.x) / stage.width) * 100,
         text_y: gesture.textY + ((event.clientY - gesture.pointer.y) / stage.height) * 100,
       });
-    } else if (gesture?.mode === "pinch" && active.length >= 2) {
+    } else if (gesture?.mode === "transform" && active.length >= 2) {
       const [a, b] = active;
       const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+      const angle = pointerPairAngle(a, b);
       const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      applyTextLayout({
+      const rotation = addStoryRotation(
+        gesture.rotation,
+        shortestStoryRotationDelta(gesture.angle, angle)
+      );
+      gestureRef.current = { ...gesture, angle, rotation };
+      applyTextTransform({
         text_x: gesture.textX + ((center.x - gesture.center.x) / stage.width) * 100,
         text_y: gesture.textY + ((center.y - gesture.center.y) / stage.height) * 100,
         text_scale: gesture.scale * (distance / gesture.distance),
-      });
+      }, rotation);
     }
-  }, [applyTextLayout]);
+  }, [applyTextLayout, applyTextTransform, pointerPairAngle]);
 
   const handleStagePointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const points = pointersRef.current;
@@ -12491,27 +12504,33 @@ export function StoryCreateModal({
     } else {
       const [a, b] = active;
       gestureRef.current = {
-        mode: "pinch",
+        mode: "transform",
         distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        angle: pointerPairAngle(a, b),
         center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         textX: layout.text_x,
         textY: layout.text_y,
         scale: layout.text_scale,
+        rotation: textRotationRef.current,
       };
     }
-  }, []);
+  }, [pointerPairAngle]);
 
   const handleMediaPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (!mediaUrl) return;
-    if ((event.target as Element).closest("button, input, label, textarea, video, [data-story-text-overlay]")) return;
+    if ((event.target as Element).closest("button, input, label")) return;
     const point = { x: event.clientX, y: event.clientY };
     const points = mediaPointersRef.current;
     points.set(event.pointerId, point);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Keep moving when the pointer leaves the photo; supported touch browsers
-      // capture it on the full-canvas stage.
+    // Let native video controls receive their taps. For media gestures, the
+    // stage still sees the pointer moves while the fingers remain over video.
+    if (!(event.target as Element).closest("video")) {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Keep moving when the pointer leaves the photo; supported touch browsers
+        // capture it on the full-canvas stage.
+      }
     }
     const active = [...points.values()];
     const layout = mediaLayoutRef.current;
@@ -12525,15 +12544,17 @@ export function StoryCreateModal({
     } else if (active.length >= 2) {
       const [a, b] = active;
       mediaGestureRef.current = {
-        mode: "pinch",
+        mode: "transform",
         distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        angle: pointerPairAngle(a, b),
         center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         mediaX: layout.media_x,
         mediaY: layout.media_y,
         scale: layout.media_scale,
+        rotation: mediaRotationRef.current,
       };
     }
-  }, [mediaUrl]);
+  }, [mediaUrl, pointerPairAngle]);
 
   const handleMediaPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const points = mediaPointersRef.current;
@@ -12549,17 +12570,23 @@ export function StoryCreateModal({
         media_x: gesture.mediaX + ((event.clientX - gesture.pointer.x) / stage.width) * 100,
         media_y: gesture.mediaY + ((event.clientY - gesture.pointer.y) / stage.height) * 100,
       });
-    } else if (gesture?.mode === "pinch" && active.length >= 2) {
+    } else if (gesture?.mode === "transform" && active.length >= 2) {
       const [a, b] = active;
       const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+      const angle = pointerPairAngle(a, b);
       const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      applyMediaLayout({
+      const rotation = addStoryRotation(
+        gesture.rotation,
+        shortestStoryRotationDelta(gesture.angle, angle)
+      );
+      mediaGestureRef.current = { ...gesture, angle, rotation };
+      applyMediaTransform({
         media_x: gesture.mediaX + ((center.x - gesture.center.x) / stage.width) * 100,
         media_y: gesture.mediaY + ((center.y - gesture.center.y) / stage.height) * 100,
         media_scale: gesture.scale * (distance / gesture.distance),
-      });
+      }, rotation);
     }
-  }, [applyMediaLayout]);
+  }, [applyMediaLayout, applyMediaTransform, pointerPairAngle]);
 
   const handleMediaPointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const points = mediaPointersRef.current;
@@ -12578,15 +12605,17 @@ export function StoryCreateModal({
     } else {
       const [a, b] = active;
       mediaGestureRef.current = {
-        mode: "pinch",
+        mode: "transform",
         distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        angle: pointerPairAngle(a, b),
         center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
         mediaX: layout.media_x,
         mediaY: layout.media_y,
         scale: layout.media_scale,
+        rotation: mediaRotationRef.current,
       };
     }
-  }, []);
+  }, [pointerPairAngle]);
 
   const handleTextNudge = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 5 : 1;
@@ -12829,8 +12858,6 @@ export function StoryCreateModal({
   const railBtn =
     "w-11 h-11 rounded-full bg-black/55 backdrop-blur text-white flex items-center justify-center active:scale-95 transition";
   const mediaLabel = mediaMime.startsWith("video/") ? "video" : "photo";
-  const mediaZoomLabel = mediaMime.startsWith("video/") ? "Video zoom" : "Photo zoom";
-  const mediaRotationLabel = mediaMime.startsWith("video/") ? "Video rotation" : "Photo rotation";
 
   return (
     <form
@@ -12845,8 +12872,16 @@ export function StoryCreateModal({
           ref={textStageRef}
           onPointerDown={(event) => {
             const target = event.target as Element;
-            if (mediaUrl && !target.closest("[data-story-text-overlay]")) handleMediaPointerDown(event);
-            else handleStagePointerDown(event);
+            const owner = gestureTargetRef.current ?? (
+              mediaUrl && !target.closest("[data-story-text-overlay]") ? "media" : "text"
+            );
+            if (owner === "media") {
+              handleMediaPointerDown(event);
+              if (mediaPointersRef.current.has(event.pointerId)) gestureTargetRef.current = "media";
+            } else {
+              handleStagePointerDown(event);
+              if (pointersRef.current.has(event.pointerId)) gestureTargetRef.current = "text";
+            }
           }}
           onPointerMove={(event) => {
             handleMediaPointerMove(event);
@@ -12855,25 +12890,21 @@ export function StoryCreateModal({
           onPointerUp={(event) => {
             handleMediaPointerEnd(event);
             handleStagePointerEnd(event);
+            if (!mediaPointersRef.current.size && !pointersRef.current.size) gestureTargetRef.current = null;
           }}
           onPointerCancel={(event) => {
             handleMediaPointerEnd(event);
             handleStagePointerEnd(event);
+            if (!mediaPointersRef.current.size && !pointersRef.current.size) gestureTargetRef.current = null;
           }}
           role={mediaUrl || (!editingText && stageText.trim()) ? "group" : undefined}
           aria-label={mediaUrl
-            ? mediaMime.startsWith("video/")
-              ? `Use ${mediaZoomLabel} to resize the video; drag text to position it.`
-              : `Drag the photo to move it; pinch or use ${mediaZoomLabel} to resize. Drag text to position it.`
+            ? `Touch the ${mediaLabel} or overlay text: drag to move, pinch to resize, and twist to rotate.`
             : !editingText && stageText.trim()
-              ? "Drag the canvas to move your status text; pinch or use Text size to resize"
+              ? "Drag the canvas to move status text, pinch to resize, and twist to rotate."
               : undefined}
           style={{
-            touchAction: mediaUrl && mediaMime.startsWith("video/")
-              ? "auto"
-              : mediaUrl || (!editingText && stageText.trim())
-                ? "none"
-                : "auto",
+            touchAction: mediaUrl || (!editingText && stageText.trim()) ? "none" : "auto",
           }}
           className={`absolute inset-0 overflow-hidden ${mediaUrl || (!editingText && stageText.trim()) ? "select-none" : ""}`}
         >
@@ -12918,11 +12949,6 @@ export function StoryCreateModal({
                   />
                 )}
               </div>
-              {!mediaMime.startsWith("video/") && (
-                <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/45 px-3 py-1 text-[10px] font-medium text-white/90 whitespace-nowrap">
-                  Drag to move · pinch or use {mediaZoomLabel}
-                </div>
-              )}
               <button
                 type="button"
                 onClick={() => {
@@ -12975,8 +13001,8 @@ export function StoryCreateModal({
               tabIndex={0}
               onKeyDown={handleTextNudge}
               aria-label={mediaUrl
-                ? "Status text overlay. Drag to move it or use arrow keys; pinch or use Text size to resize."
-                : "Status text. Drag the canvas or use arrow keys to move it; pinch or use Text size to resize."}
+                ? "Status text overlay. Drag to move it or use arrow keys; pinch to resize and twist to rotate."
+                : "Status text. Drag the canvas or use arrow keys to move it; pinch to resize and twist to rotate."}
               style={{
                 left: `${textLayout.text_x}%`,
                 top: `${textLayout.text_y}%`,
@@ -12992,11 +13018,15 @@ export function StoryCreateModal({
               {stageText}
             </div>
           ) : null}
-          {stageText.trim() && (
-            <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[10px] font-medium text-white/80 whitespace-nowrap">
-              {editingText
-                ? "Tap Aa to finish editing · use Text size to resize"
-                : "Drag text to move · pinch or use Text size to resize"}
+          {(mediaUrl || stageText.trim()) && (
+            <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 text-center text-[10px] font-medium text-white/85 whitespace-normal">
+              {editingText && stageText.trim()
+                ? mediaUrl
+                  ? "Tap Aa to move text · drag, pinch or twist the media"
+                  : "Tap Aa to move text · drag, pinch or twist to adjust it"
+                : mediaUrl
+                  ? "Touch a layer · drag to move · pinch to resize · twist to rotate"
+                  : "Drag to move · pinch to resize · twist to rotate"}
             </div>
           )}
         </div>
@@ -13144,177 +13174,6 @@ export function StoryCreateModal({
                 }`}
               />
             ))}
-          </div>
-        )}
-
-        {stageText.trim() && (
-          <div className="flex items-center gap-2 rounded-2xl bg-white/10 px-3 py-2">
-            <span className="shrink-0 text-[11px] font-semibold text-white/75">Text size</span>
-            <button
-              type="button"
-              aria-label="Decrease text size"
-              disabled={textLayout.text_scale <= STORY_TEXT_SCALE_MIN}
-              onClick={() => applyTextLayout({ ...textLayoutRef.current, text_scale: textLayoutRef.current.text_scale - 0.1 })}
-              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              aria-label="Text size"
-              min={STORY_TEXT_SCALE_MIN}
-              max={STORY_TEXT_SCALE_MAX}
-              step="0.1"
-              value={textLayout.text_scale}
-              onChange={(e) => applyTextLayout({ ...textLayoutRef.current, text_scale: Number(e.target.value) })}
-              className="min-w-0 flex-1 accent-emerald-500"
-            />
-            <button
-              type="button"
-              aria-label="Increase text size"
-              disabled={textLayout.text_scale >= STORY_TEXT_SCALE_MAX}
-              onClick={() => applyTextLayout({ ...textLayoutRef.current, text_scale: textLayoutRef.current.text_scale + 0.1 })}
-              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
-            >
-              +
-            </button>
-            <span className="w-10 shrink-0 text-right text-[10px] tabular-nums text-white/65">
-              {Math.round(textLayout.text_scale * 100)}%
-            </span>
-          </div>
-        )}
-
-        {stageText.trim() && (
-          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-1.5">
-            <span className="w-16 shrink-0 text-[11px] font-semibold text-white/75">Text angle</span>
-            <button
-              type="button"
-              aria-label="Rotate text counterclockwise"
-              onClick={() => applyTextRotation(addStoryRotation(textRotationRef.current, -15))}
-              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
-            >
-              ↶
-            </button>
-            <input
-              type="range"
-              aria-label="Text rotation"
-              min={STORY_ROTATION_MIN}
-              max={STORY_ROTATION_MAX}
-              step="1"
-              value={textRotation}
-              onChange={(event) => applyTextRotation(Number(event.target.value))}
-              className="min-w-0 flex-1 accent-emerald-500"
-            />
-            <button
-              type="button"
-              aria-label="Rotate text clockwise"
-              onClick={() => applyTextRotation(addStoryRotation(textRotationRef.current, 15))}
-              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
-            >
-              ↷
-            </button>
-            <button
-              type="button"
-              aria-label="Reset text rotation"
-              onClick={() => applyTextRotation(DEFAULT_STORY_ROTATION)}
-              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
-            >
-              Reset
-            </button>
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">{Math.round(textRotation)}°</span>
-          </div>
-        )}
-
-        {mediaUrl && (
-          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-2">
-            <span className="shrink-0 text-[11px] font-semibold text-white/75">{mediaZoomLabel}</span>
-            <button
-              type="button"
-              aria-label={`Zoom out ${mediaLabel}`}
-              disabled={mediaLayout.media_scale <= STORY_MEDIA_SCALE_MIN}
-              onClick={() => applyMediaLayout({
-                ...mediaLayoutRef.current,
-                media_scale: Math.max(STORY_MEDIA_SCALE_MIN, mediaLayoutRef.current.media_scale - 0.1),
-              })}
-              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              aria-label={mediaZoomLabel}
-              min={STORY_MEDIA_SCALE_MIN}
-              max={STORY_MEDIA_SCALE_MAX}
-              step="0.05"
-              value={mediaLayout.media_scale}
-              onChange={(e) => applyMediaLayout({ ...mediaLayoutRef.current, media_scale: Number(e.target.value) })}
-              className="min-w-0 flex-1 accent-emerald-500"
-            />
-            <button
-              type="button"
-              aria-label={`Zoom in ${mediaLabel}`}
-              disabled={mediaLayout.media_scale >= STORY_MEDIA_SCALE_MAX}
-              onClick={() => applyMediaLayout({
-                ...mediaLayoutRef.current,
-                media_scale: Math.min(STORY_MEDIA_SCALE_MAX, mediaLayoutRef.current.media_scale + 0.1),
-              })}
-              className="w-7 h-7 shrink-0 rounded-full bg-white/10 text-lg leading-none disabled:opacity-35"
-            >
-              +
-            </button>
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">
-              {Math.round(mediaLayout.media_scale * 100)}%
-            </span>
-            <button
-              type="button"
-              aria-label={`Reset ${mediaLabel} position and zoom`}
-              title={`Reset ${mediaLabel}`}
-              onClick={() => applyMediaLayout(DEFAULT_STORY_MEDIA_LAYOUT)}
-              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
-            >
-              Reset
-            </button>
-          </div>
-        )}
-
-        {mediaUrl && (
-          <div className="flex items-center gap-1.5 rounded-2xl bg-white/10 px-2 py-1.5">
-            <span className="w-16 shrink-0 text-[11px] font-semibold text-white/75">Media angle</span>
-            <button
-              type="button"
-              aria-label={`Rotate ${mediaLabel} counterclockwise`}
-              onClick={() => applyMediaRotation(addStoryRotation(mediaRotationRef.current, -15))}
-              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
-            >
-              ↶
-            </button>
-            <input
-              type="range"
-              aria-label={mediaRotationLabel}
-              min={STORY_ROTATION_MIN}
-              max={STORY_ROTATION_MAX}
-              step="1"
-              value={mediaRotation}
-              onChange={(event) => applyMediaRotation(Number(event.target.value))}
-              className="min-w-0 flex-1 accent-emerald-500"
-            />
-            <button
-              type="button"
-              aria-label={`Rotate ${mediaLabel} clockwise`}
-              onClick={() => applyMediaRotation(addStoryRotation(mediaRotationRef.current, 15))}
-              className="h-7 w-7 shrink-0 rounded-full bg-white/10 text-lg leading-none"
-            >
-              ↷
-            </button>
-            <button
-              type="button"
-              aria-label={`Reset ${mediaLabel} rotation`}
-              onClick={() => applyMediaRotation(DEFAULT_STORY_ROTATION)}
-              className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/80"
-            >
-              Reset
-            </button>
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-white/65">{Math.round(mediaRotation)}°</span>
           </div>
         )}
 

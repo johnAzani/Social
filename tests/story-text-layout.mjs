@@ -62,21 +62,21 @@ check("composer publishes the exact layout the member arranged", () => {
   assert.match(app, /textLayout\.text_scale !== initialTextLayout\.text_scale/, "resizing text makes an edit dirty");
 });
 
-check("canvas drag moves text, a two-pointer pinch moves and scales it, and arrows work too", () => {
-  assert.match(app, /target\.closest\("\[data-story-text-overlay\]"\)\) handleMediaPointerDown\(event\);\s*else handleStagePointerDown\(event\)/, "media gestures leave the overlay text target free for text movement");
+check("canvas drag and two-pointer pinch/twist adjust text without touching the caption", () => {
+  assert.match(app, /const owner = gestureTargetRef\.current \?\?/, "the first touched layer owns the complete gesture");
   assert.match(app, /handleMediaPointerMove\(event\);\s*handleStagePointerMove\(event\);/, "media and overlay text gestures update independently");
   assert.match(app, /setPointerCapture\(event\.pointerId\)/, "the drag must continue when a finger leaves the text glyphs");
   assert.match(app, /text_x: gesture\.textX \+ \(\(center\.x - gesture\.center\.x\) \/ stage\.width\) \* 100/, "pinch center movement persists as normalized x");
   assert.match(app, /text_scale: gesture\.scale \* \(distance \/ gesture\.distance\)/, "pinch distance changes the saved scale");
+  assert.match(app, /shortestStoryRotationDelta\(gesture\.angle, angle\)/, "two-finger twist updates text rotation");
+  assert.match(app, /applyTextTransform\([\s\S]*?\}, rotation\);/, "the text angle and pinch layout are applied together");
   assert.match(app, /event\.key === "ArrowLeft"/, "keyboard users can nudge the text");
 });
 
-check("text size is adjustable, bounded, and has accessible +/- controls", () => {
-  assert.match(app, /aria-label="Text size"/, "range has an accessible name");
-  assert.match(app, /min=\{STORY_TEXT_SCALE_MIN\}/, "the smallest supported scale is explicit");
-  assert.match(app, /max=\{STORY_TEXT_SCALE_MAX\}/, "the largest supported scale is explicit");
-  assert.match(app, /aria-label="Decrease text size"/, "a non-drag size control exists");
-  assert.match(app, /aria-label="Increase text size"/, "a non-drag size control exists");
+check("touch gestures replace the removed text-size and rotation controls", () => {
+  assert.doesNotMatch(app, /type="range"/, "the composer has no transform sliders");
+  assert.doesNotMatch(app, /Text size|Text angle|aria-label="Text rotation"/);
+  assert.match(app, /pinch to resize and twist to rotate/, "the canvas explains the touch gestures");
 });
 
 check("text-only viewer paints the saved position and scale; photo captions stay below the photo", () => {
