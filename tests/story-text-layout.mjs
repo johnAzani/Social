@@ -55,7 +55,7 @@ check("non-numeric layout input is refused instead of entering CSS or SQLite", (
 check("composer publishes the exact layout the member arranged", () => {
   assert.match(
     app,
-    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
+    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*text_color: textColor,\s*text_font: textFont,\s*text_rotation: textRotation,\s*media_rotation: mediaRotation,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
     "the POST and PATCH payload must carry x, y and scale"
   );
   assert.match(app, /textLayout\.text_x !== initialTextLayout\.text_x/, "moving text makes an edit dirty");
@@ -103,7 +103,7 @@ check("POST validates, defaults and inserts the layout", () => {
   assert.match(createRoute, /text_x, text_y and text_scale must be finite numbers/, "invalid layout is a visible 400");
   assert.match(
     createRoute,
-    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
+    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/,
     "POST writes placement/scale with the row"
   );
   assert.match(createRoute, /textLayout\.text_x,\s*textLayout\.text_y,\s*textLayout\.text_scale/, "INSERT values match those columns");
@@ -114,7 +114,7 @@ check("PATCH preserves omitted fields and updates layout atomically with the sto
   assert.match(editRoute, /normalizeStoryTextLayout\(body, \{\s*text_x: story\.text_x,\s*text_y: story\.text_y,\s*text_scale: story\.text_scale,\s*\}\)/, "an edit that changes only a caption keeps the current placement");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
     "PATCH persists geometry in the same update"
   );
 });

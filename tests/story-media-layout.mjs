@@ -88,8 +88,10 @@ check("photo controls include zoom-out, zoom-in, an accessible range and reset",
 });
 
 check("photo stays inside its canvas bounds while it is moved and zoomed out", () => {
-  assert.match(app, /Math\.abs\(imageWidth \* normalized\.media_scale - stage\.width\)/, "horizontal movement is bounded from image dimensions");
-  assert.match(app, /Math\.abs\(imageHeight \* normalized\.media_scale - stage\.height\)/, "vertical movement is bounded from image dimensions");
+  assert.match(app, /rotatedWidth = Math\.abs\(imageWidth \* Math\.cos\(mediaAngle\)\) \+ Math\.abs\(imageHeight \* Math\.sin\(mediaAngle\)\)/, "horizontal bounds account for the rotated image dimensions");
+  assert.match(app, /rotatedHeight = Math\.abs\(imageWidth \* Math\.sin\(mediaAngle\)\) \+ Math\.abs\(imageHeight \* Math\.cos\(mediaAngle\)\)/, "vertical bounds account for the rotated image dimensions");
+  assert.match(app, /Math\.abs\(rotatedWidth \* normalized\.media_scale - stage\.width\)/, "horizontal movement is bounded after rotation");
+  assert.match(app, /Math\.abs\(rotatedHeight \* normalized\.media_scale - stage\.height\)/, "vertical movement is bounded after rotation");
   assert.match(app, /object-contain/, "the initial photo fit keeps the whole image available to zoom out");
 });
 
@@ -128,13 +130,13 @@ check("POST validates/defaults/inserts photo geometry, PATCH preserves and updat
   assert.match(createRoute, /media_x, media_y and media_scale must be finite numbers/, "invalid photo geometry is a visible 400");
   assert.match(
     createRoute,
-    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/,
+    /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/,
     "POST stores photo layout with the status"
   );
   assert.match(editRoute, /normalizeStoryMediaLayout\(body, \{\s*media_x: story\.media_x,\s*media_y: story\.media_y,\s*media_scale: story\.media_scale,\s*\}\)/, "PATCH inherits omitted photo geometry");
   assert.match(
     editRoute,
-    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/,
+    /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/,
     "PATCH writes photo position and zoom with the rest of the status"
   );
 });

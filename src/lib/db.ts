@@ -1343,6 +1343,13 @@ async function initSchema(db: DbClient) {
     // Optional text painted over a selected story photo or video. The existing
     // content field remains the separate below-media caption.
     "ALTER TABLE stories ADD COLUMN overlay_text TEXT NOT NULL DEFAULT ''",
+    // Canvas text and media overlays can set a safe, persisted color and font;
+    // the defaults preserve the existing white, system-sans appearance.
+    "ALTER TABLE stories ADD COLUMN text_color TEXT NOT NULL DEFAULT '#ffffff'",
+    "ALTER TABLE stories ADD COLUMN text_font TEXT NOT NULL DEFAULT 'classic'",
+    // Independent canvas rotations, bounded to half-turns on both sides.
+    "ALTER TABLE stories ADD COLUMN text_rotation REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE stories ADD COLUMN media_rotation REAL NOT NULL DEFAULT 0",
     // Photo/video statuses can be freely positioned and zoomed on the canvas. Offsets
     // are percentages from center; the scale defaults to the original fit size.
     "ALTER TABLE stories ADD COLUMN media_x REAL NOT NULL DEFAULT 0",

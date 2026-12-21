@@ -2532,3 +2532,43 @@ Verification: story-media-layout **11/11**, composer photo/video overlay DOM
 pan/pinch/zoom, video player, caption, and saved PATCH payload), story-text-layout **9/9**, centered prompt DOM **2/2**,
 status-compose **10/10**, API E2E **14/14** with photo/video overlay persistence,
 TypeScript and production build clean.
+
+---
+
+## 47. Status text overlays support custom colour and font
+
+The composer adds a Text style tool with eight preset swatches, a native custom
+hex color picker, and four safe typeface choices (Classic, Serif, Typewriter,
+Cursive). Changes preview on the status canvas as they are selected. `text_color`
+and `text_font` are persisted with the status and rendered by the viewer for
+both media overlays and text-only statuses; the separate media caption is not
+restyled.
+
+The additive story columns default existing rows to white/Classic. The API
+validates custom colors as six-digit hex and font choices against the shipped
+allowlist, and PATCH preserves either field when omitted.
+
+Verification: story-text-style **6/6**, photo/video composer DOM **8/8** with
+style preview and saved payload, API E2E **14/14** with defaults, edit
+round-tripping and invalid-style rejection, TypeScript and production build.
+
+---
+
+## 48. Status media and overlay text rotate independently
+
+The status composer gives text and photo/video media separate angle sliders,
+15-degree rotate buttons, and reset actions. The preview rotates each layer
+around its own centre, and the saved angle is restored while editing and applied
+in the published viewer. Rotated text/media dimensions are included in canvas
+position bounds. The below-media caption remains a separate, unrotated field.
+
+`text_rotation` and `media_rotation` are additive story columns with a 0°
+default for existing statuses. The API validates finite numeric values bounded
+to -180°…180°; editing only a caption preserves both angles.
+
+Verification: story-rotation **6/6**, photo/video composer DOM **8/8**,
+story-media-layout **11/11**, story-text-layout **9/9**, status-compose
+**10/10**, TypeScript and production build. Focused rotation API integration
+passed create/edit/readback, caption-only preservation, validation, and delete.
+The broader API E2E was blocked because the local D1 runtime could not see its
+`amara_dev` fixture before reaching its workflows.

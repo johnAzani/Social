@@ -3,6 +3,13 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { normalizeStoryTextLayout } from "@/lib/story-text-layout";
 import { normalizeStoryMediaLayout } from "@/lib/story-media-layout";
+import { normalizeStoryRotation } from "@/lib/story-rotation";
+import {
+  DEFAULT_STORY_TEXT_COLOR,
+  DEFAULT_STORY_TEXT_FONT,
+  normalizeStoryTextColor,
+  normalizeStoryTextFont,
+} from "@/lib/story-text-style";
 
 type StoryRow = {
   id: string;
@@ -16,9 +23,13 @@ type StoryRow = {
   text_x: number;
   text_y: number;
   text_scale: number;
+  text_color: string;
+  text_font: string;
+  text_rotation: number;
   media_x: number;
   media_y: number;
   media_scale: number;
+  media_rotation: number;
   expires_at: number;
   created_at: number;
 };
@@ -62,6 +73,26 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (!textLayout) {
     return NextResponse.json({ error: "text_x, text_y and text_scale must be finite numbers" }, { status: 400 });
   }
+  const textColor = has("text_color")
+    ? normalizeStoryTextColor(body.text_color)
+    : normalizeStoryTextColor(story.text_color) ?? DEFAULT_STORY_TEXT_COLOR;
+  if (!textColor) {
+    return NextResponse.json({ error: "text_color must be a six-digit hex color" }, { status: 400 });
+  }
+  const textFont = has("text_font")
+    ? normalizeStoryTextFont(body.text_font)
+    : normalizeStoryTextFont(story.text_font) ?? DEFAULT_STORY_TEXT_FONT;
+  if (!textFont) {
+    return NextResponse.json({ error: "text_font is not supported" }, { status: 400 });
+  }
+  const textRotation = normalizeStoryRotation(has("text_rotation") ? body.text_rotation : story.text_rotation);
+  if (textRotation === null) {
+    return NextResponse.json({ error: "text_rotation must be a finite number" }, { status: 400 });
+  }
+  const mediaRotation = normalizeStoryRotation(has("media_rotation") ? body.media_rotation : story.media_rotation);
+  if (mediaRotation === null) {
+    return NextResponse.json({ error: "media_rotation must be a finite number" }, { status: 400 });
+  }
   const mediaLayout = normalizeStoryMediaLayout(body, {
     media_x: story.media_x,
     media_y: story.media_y,
@@ -76,7 +107,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   }
 
   await db.run(
-    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, media_x = ?, media_y = ?, media_scale = ? WHERE id = ?",
+    "UPDATE stories SET content = ?, overlay_text = ?, media_url = ?, media_mime = ?, bg_color = ?, audience = ?, text_x = ?, text_y = ?, text_scale = ?, text_color = ?, text_font = ?, text_rotation = ?, media_x = ?, media_y = ?, media_scale = ?, media_rotation = ? WHERE id = ?",
     content,
     overlayText,
     mediaUrl,
@@ -86,9 +117,13 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     textLayout.text_x,
     textLayout.text_y,
     textLayout.text_scale,
+    textColor,
+    textFont,
+    textRotation,
     mediaLayout.media_x,
     mediaLayout.media_y,
     mediaLayout.media_scale,
+    mediaRotation,
     id
   );
 

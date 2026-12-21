@@ -9,8 +9,9 @@
 // forgets to filter is a privacy hole wearing a green pill.
 //
 // Contract:
-//   * compose sends { content, overlay_text, bg_color, media_url, media_mime, audience,
-//     text_x, text_y, text_scale, media_x, media_y, media_scale } from a full-screen surface with Back
+//   * compose sends { content, overlay_text, text_color, text_font, bg_color,
+//     media_url, media_mime, audience, text_x, text_y, text_scale, rotations,
+//     media_x, media_y, media_scale } from a full-screen surface with Back
 //     (discard-confirm), the caption field, audience pills and one send;
 //   * POST/PATCH validate the audience — an unknown value is a 400, never a
 //     silent widening;
@@ -64,7 +65,7 @@ check("status media picker accepts images plus MP4/WebM videos and previews clip
 check("the composer sends the audience with the status", () => {
   assert.match(
     appSource,
-    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
+    /body: JSON\.stringify\(\{\s*content,\s*overlay_text: overlayText,\s*text_color: textColor,\s*text_font: textFont,\s*text_rotation: textRotation,\s*media_rotation: mediaRotation,\s*bg_color: bgColor,\s*media_url: mediaUrl,\s*media_mime: mediaMime,\s*audience,\s*text_x: textLayout\.text_x,\s*text_y: textLayout\.text_y,\s*text_scale: textLayout\.text_scale,\s*media_x: mediaLayout\.media_x,\s*media_y: mediaLayout\.media_y,\s*media_scale: mediaLayout\.media_scale,\s*\}\)/,
     "POST/PATCH must carry content, bg, media, mime, audience, placement and scale"
   );
 });
@@ -74,13 +75,18 @@ check("media captions stay below while optional text overlays are editable and p
   assert.match(appSource, /placeholder=\{mediaUrl \? "Add text over your media\.\.\." : "Type your status\.\.\."\}/, "Aa opens an on-media text editor for photo/video stories");
   assert.match(appSource, /overlay_text: overlayText/, "the overlay is sent separately from the caption");
   assert.match(appSource, /activeStory\.overlay_text/, "the viewer paints the saved overlay");
+  assert.match(appSource, /aria-label="Text style"/, "text color and font controls are available in the composer");
+  assert.match(appSource, /text_color: textColor/);
+  assert.match(appSource, /text_font: textFont/);
+  assert.match(appSource, /color: storyTextColor/);
+  assert.match(appSource, /fontFamily: storyTextFontFamily/);
   assert.match(appSource, /placeholder="Add a caption\.\.\."/, "the existing below-media caption remains available");
 });
 
 check("POST validates the audience instead of coercing it", () => {
   assert.match(storiesRoute, /audience must be 'all' or 'close'/, "an unknown audience must 400");
   assert.match(storiesRoute, /body\.audience === undefined \? "all" : String\(body\.audience\)/, "absent means all; present is taken literally");
-  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, media_x, media_y, media_scale, expires_at, created_at\)/, "the INSERT writes overlay text, audience, text layout, and media layout");
+  assert.match(storiesRoute, /INSERT INTO stories \(id, author_id, content, overlay_text, media_url, media_mime, bg_color, media_width, media_height, media_lqip, audience, text_x, text_y, text_scale, text_color, text_font, text_rotation, media_x, media_y, media_scale, media_rotation, expires_at, created_at\)/, "the INSERT writes overlay text, audience, text layout, and media layout");
 });
 
 check("the feed shows a close status only to its people", () => {
@@ -110,7 +116,7 @@ check("the view recorder refuses a viewer the feed would hide", () => {
 
 check("PATCH keeps the audience honest too", () => {
   assert.match(storyIdRoute, /audience must be 'all' or 'close'/, "edit path validates like the create path");
-  assert.match(storyIdRoute, /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, media_x = \?, media_y = \?, media_scale = \? WHERE id = \?/, "the UPDATE writes caption, overlay, audience, text layout, and media layout");
+  assert.match(storyIdRoute, /UPDATE stories SET content = \?, overlay_text = \?, media_url = \?, media_mime = \?, bg_color = \?, audience = \?, text_x = \?, text_y = \?, text_scale = \?, text_color = \?, text_font = \?, text_rotation = \?, media_x = \?, media_y = \?, media_scale = \?, media_rotation = \? WHERE id = \?/, "the UPDATE writes caption, overlay, audience, text layout, and media layout");
 });
 
 check("the close-friends API only accepts people you follow", () => {
@@ -123,6 +129,10 @@ check("the schema and the deletion path carry the new table", () => {
   assert.match(dbSource, /CREATE TABLE IF NOT EXISTS close_friends \(/, "close_friends lives in db.ts with the other shared tables");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'/, "stories gain the audience column");
   assert.match(dbSource, /ALTER TABLE stories ADD COLUMN overlay_text TEXT NOT NULL DEFAULT ''/, "stories gain a separate optional text-overlay column");
+  assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_color TEXT NOT NULL DEFAULT '#ffffff'/, "legacy stories keep the default text color");
+  assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_font TEXT NOT NULL DEFAULT 'classic'/, "legacy stories keep the default text font");
+  assert.match(dbSource, /ALTER TABLE stories ADD COLUMN text_rotation REAL NOT NULL DEFAULT 0/, "legacy text stays upright by default");
+  assert.match(dbSource, /ALTER TABLE stories ADD COLUMN media_rotation REAL NOT NULL DEFAULT 0/, "legacy media stays upright by default");
   assert.match(deletionSource, /\{ table: "close_friends", column: "user_id" \}/, "their own list dies with them");
   assert.match(deletionSource, /\{ table: "close_friends", column: "friend_id" \}/, "they drop off every list that named them (D1 enforces no FKs)");
 });
