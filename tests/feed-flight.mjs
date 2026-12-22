@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runFlight } from "../src/lib/feedFlight.ts";
+import { mergeFeedRefreshInVisibleOrder } from "../src/lib/feed-order.ts";
 
 let failures = 0;
 const check = async (label, fn) => {
@@ -92,6 +93,38 @@ await check("a FAILED flight clears its slot too, and every joiner feels the fai
   const log = { starts: 0, aborts: 0, signals: [] };
   await runFlight(slot, "feed/home/foryou", makeStart(log));
   assert.equal(log.starts, 1, "after a failure the same key must be able to try again");
+});
+
+await check("a ranked refresh updates visible rows without moving their current positions", async () => {
+  const current = [
+    { id: "post-a", like_count: 0 },
+    { id: "post-b", like_count: 2 },
+    { id: "post-c", like_count: 4 },
+  ];
+  const reranked = [
+    { id: "post-b", like_count: 3 },
+    { id: "post-a", like_count: 1 },
+    { id: "post-new", like_count: 0 },
+  ];
+  const merged = mergeFeedRefreshInVisibleOrder(current, reranked);
+  assert.deepEqual(merged.map((post) => post.id), ["post-a", "post-b", "post-c", "post-new"]);
+  assert.equal(merged[0].like_count, 1, "fresh interaction data should still update in place");
+  assert.equal(merged[1].like_count, 3, "the incoming response should refresh current rows");
+  assert.equal(merged[2].like_count, 4, "a post outside the refreshed ranking window stays in this session");
+});
+
+await check("a cold feed adopts the server's ranked order", async () => {
+  const incoming = [{ id: "post-b" }, { id: "post-a" }];
+  assert.deepEqual(mergeFeedRefreshInVisibleOrder([], incoming), incoming);
+});
+
+await check("loadFeed holds same-view order and caches the fresh ranking for a later view", async () => {
+  const app = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  assert.match(app, /sameFeedContext = feedOrderKeyRef\.current === feedOrderKey/);
+  assert.match(app, /feedInteractionRevisionRef\.current \+= 1/, "an interaction during an in-flight feed load is not detected");
+  assert.match(app, /sameFeedContext \|\| feedInteractionRevisionRef\.current !== interactionRevisionAtStart/);
+  assert.match(app, /landingOnPublishedPost \|\| !preserveCurrentOrder[\s\S]*?mergeFeedRefreshInVisibleOrder\(current, page\)/);
+  assert.match(app, /cacheSet\(cacheKey, page\)/, "the latest server ranking should be cached for the next feed session");
 });
 
 await check("source pins: the feed routes through the slot, the bare self-abort is gone, the messages loader keeps its discipline", async () => {

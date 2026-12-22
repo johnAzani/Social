@@ -5681,3 +5681,34 @@ Verification: `test:api` **14 workflows passed**, status-compose **11/11**,
 story-text-style **9/9**, story-text-layout **9/9**, story-text-layout DOM **2/2**,
 story-media-layout **10/10**, story-media-layout DOM **13/13**, `tsc --noEmit`,
 production build, Cloudflare build, and `git diff --check`.
+
+### Feed position stability during engagement — December 2026
+
+A ranked feed refresh no longer moves existing posts around while the reader is
+in the same feed context. Fresh server data updates matching cards in place,
+posts that fall outside the refreshed ranking slice remain in their current
+positions for the active view, and new candidates append below the visible list.
+An interaction that starts while a feed request is in flight also locks the
+current order for that response. The server's latest ranking is still cached for
+a later feed visit; an explicit new-post landing keeps its intentional top slot.
+
+Verification: feed-flight **8 checks passed**, `tsc --noEmit`, and
+`git diff --check`.
+
+### Notification badge clears when Activity is opened — December 2026
+
+Opening Activity now acknowledges the notifications that existed at the tap, so
+the unread badge clears. Notifications created after that cutoff remain unread
+and the normal poll raises the count again (1, 2, and so on). Clicking an
+individual unread row also marks only that row as read. Read actions are scoped
+to the signed-in account. Request sequencing discards stale responses, and polls
+are deferred while a read write is in flight so an old count cannot reappear.
+
+The Activity screen now has a clear Notifications header, a direct preferences
+shortcut, horizontally scrollable All / People you follow / Comments / Follows
+filters, verified-account markers, and post-image previews. The followed-person
+filter uses the signed-in account's actual follow graph. Rows open their related
+post or profile, and request actions retain accessible, touch-sized controls.
+
+Verification: requests **36/36**, push-visuals **6/6**, `tsc --noEmit`,
+production build, Cloudflare build, and `git diff --check`.

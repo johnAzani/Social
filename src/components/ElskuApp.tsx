@@ -141,6 +141,7 @@ import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { useFailureAutoRetry } from "@/lib/failureRetry";
 import { runFlight, type FlightSlot } from "@/lib/feedFlight";
+import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
@@ -277,6 +278,14 @@ type NavView =
   | "settings"
   | "admin";
 
+type NotificationFilter = "all" | "following" | "comments" | "follows";
+const NOTIFICATION_FILTERS: { id: NotificationFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "following", label: "People you follow" },
+  { id: "comments", label: "Comments" },
+  { id: "follows", label: "Follows" },
+];
+
 type StoryViewer = {
   id: string;
   username: string;
@@ -355,8 +364,15 @@ function timeAgo(ts: number): string {
   return `${Math.floor(diff / 86400)}d`;
 }
 
-function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" | "lg" }) {
-  const sz = size === "sm" ? "w-8 h-8 text-xs" : size === "lg" ? "w-16 h-16 text-xl" : "w-10 h-10 text-sm";
+function Avatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" | "lg" | "notification" }) {
+  const sz =
+    size === "sm"
+      ? "w-8 h-8 text-xs"
+      : size === "lg"
+        ? "w-16 h-16 text-xl"
+        : size === "notification"
+          ? "w-12 h-12 sm:w-14 sm:h-14 text-sm"
+          : "w-10 h-10 text-sm";
   if (url) {
     return <img src={url} alt={name} loading="lazy" decoding="async" className={`${sz} rounded-full object-cover shrink-0 border border-white/10`} />;
   }
@@ -608,6 +624,8 @@ function ElskuAppInner() {
   const [hasMore, setHasMore] = useState(false);
   const feedCursorRef = useRef<string | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const feedOrderKeyRef = useRef<string | null>(null);
+  const feedInteractionRevisionRef = useRef(0);
   const feedReqIdRef = useRef(0);
   // One in-flight feed load per key; a re-trigger joins it, a key change
   // cancels it (§40). Aborting our own in-flight same-key load is what wrote
@@ -802,8 +820,19 @@ function ElskuAppInner() {
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const [notifLoading, setNotifLoading] = useState(true);
   const [notifFailure, setNotifFailure] = useState<NetFailure | null>(null);
+  const filteredNotifications = useMemo(
+    () =>
+      notifications.filter((notification) => {
+        if (notificationFilter === "following") return Boolean(Number(notification.actor_is_followed || 0));
+        if (notificationFilter === "comments") return notification.type === "comment";
+        if (notificationFilter === "follows") return notification.type === "follow" || notification.type === "follow_request";
+        return true;
+      }),
+    [notifications, notificationFilter]
+  );
   /** Only while the panel is otherwise empty — a background poll stays quiet. */
   const notifSlow = useSlowHint(notifLoading && notifications.length === 0);
   /**
@@ -1715,23 +1744,31 @@ function ElskuAppInner() {
   }, [me]);
 
   const loadFeed = useCallback(() => {
-    const flightKey = `feed/${view}/${feedTab}/${trendRange}/${trendCountry}/${activeHashtag || "all"}`;
+    const feedOrderKey = `${view}/${feedTab}/${trendRange}/${trendCountry}/${activeCommunityId || "all"}/${activeHashtag || "all"}`;
+    const sameFeedContext = feedOrderKeyRef.current === feedOrderKey;
+    const interactionRevisionAtStart = feedInteractionRevisionRef.current;
+    feedOrderKeyRef.current = feedOrderKey;
+    const flightKey = `feed/${feedOrderKey}`;
     return runFlight(feedFlightRef.current, flightKey, (registerCancel) => (async () => {
     const reqId = ++feedReqIdRef.current;
     const controller = new AbortController();
     registerCancel(() => controller.abort());
 
-    const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
-    // Instant tab switch: render this tab's cached posts immediately (even an empty
-    // array — a known-empty tab shows its empty state instantly), never the previous
-    // tab's posts. Cold cache → skeleton, not someone else's feed.
+    const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
+    const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
+    // On a genuinely new feed context, render its own cached posts immediately
+    // (even a known-empty array), never the previous tab's. A same-context
+    // revalidation leaves the live list alone so an in-flight response cannot
+    // reset the reader's order or optimistic interactions.
     const cached = cacheGet<Post[] | null>(cacheKey, null);
-    if (cached) {
-      setPosts(cached);
-      setLoadingPosts(false);
-    } else {
-      setPosts([]);
-      setLoadingPosts(true);
+    if (!sameFeedContext) {
+      if (cached) {
+        setPosts(cached);
+        setLoadingPosts(false);
+      } else {
+        setPosts([]);
+        setLoadingPosts(true);
+      }
     }
     setFeedRefreshing(true);
     // A failure describes the feed key it happened on. Carrying it into another tab
@@ -1780,6 +1817,7 @@ function ElskuAppInner() {
         // once and time-boxed, and a scoped feed is never seeded (a community
         // post belongs to its community's page, a hashtag feed to its tag).
         let page: Post[] = fresh;
+        let landingOnPublishedPost = false;
         const seedHold = publishedSeedRef.current;
         if (seedHold) {
           publishedSeedRef.current = null;
@@ -1787,7 +1825,10 @@ function ElskuAppInner() {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
             if (seed && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
-              if (!page.some((p) => p.id === seed.id)) page = [seed, ...fresh];
+              page = [seed, ...fresh.filter((p) => p.id !== seed.id)];
+              // Publishing is an explicit landing action: unlike an ordinary
+              // rank refresh, the new post intentionally takes the top slot.
+              landingOnPublishedPost = true;
               // Land the eye ON it: a post below the fold is not landed on.
               if (typeof window !== "undefined") window.scrollTo({ top: 0 });
             }
@@ -1796,13 +1837,23 @@ function ElskuAppInner() {
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (trendCountry === "auto" && data.meta?.activeCountry) {
           const resolved = String(data.meta.activeCountry).toUpperCase();
-          cacheSet(`feed_${view}_trending_${trendRange}_${resolved}_${activeHashtag || "all"}`, fresh);
+          cacheSet(`feed_${view}_trending_${trendRange}_${resolved}${communityCacheSuffix}_${activeHashtag || "all"}`, fresh);
           setTrendCountry(resolved);
         }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
-        setPosts((prev) => (JSON.stringify(prev) === JSON.stringify(page) ? prev : page));
+        setPosts((prev) => {
+          const current = feedOrderKeyRef.current === feedOrderKey ? prev : [];
+          const preserveCurrentOrder =
+            sameFeedContext || feedInteractionRevisionRef.current !== interactionRevisionAtStart;
+          const next = landingOnPublishedPost || !preserveCurrentOrder
+            ? page
+            : mergeFeedRefreshInVisibleOrder(current, page);
+          return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+        });
         feedCursorRef.current = typeof data.cursor === "string" ? data.cursor : null;
         setHasMore(Boolean(data.has_more));
+        // Cache the latest server ranking for a later feed session; the live
+        // list above keeps its existing order until the reader leaves this feed.
         cacheSet(cacheKey, page);
         recordSeenIds(page);
       } else {
@@ -1864,7 +1915,8 @@ function ElskuAppInner() {
       setPosts((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         const merged = [...prev, ...more.filter((p) => !seen.has(p.id))];
-        const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
+        const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
+        const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
         cacheSet(cacheKey, merged);
         return merged;
       });
@@ -1905,7 +1957,8 @@ function ElskuAppInner() {
       tabs
         .filter((t) => t !== feedTab || view !== "home")
         .map(async (t) => {
-          const key = `feed_${view}_${t}_${trendRange}_${trendCountry}_${activeHashtag || "all"}`;
+          const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
+          const key = `feed_${view}_${t}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
           if (cacheGet<Post[] | null>(key, null)) return; // already warm (even if empty)
           const params = new URLSearchParams();
           params.set("tab", t);
@@ -1913,6 +1966,7 @@ function ElskuAppInner() {
             params.set("range", trendRange);
             params.set("country", trendCountry);
           }
+          if (activeCommunityId) params.set("communityId", activeCommunityId);
           if (activeHashtag) params.set("hashtag", activeHashtag);
           const seen = getSeenIds();
           if (seen.length > 0) params.set("seen", seen.slice(0, 100).join(","));
@@ -1926,7 +1980,7 @@ function ElskuAppInner() {
           }
         })
     );
-  }, [view, feedTab, trendRange, trendCountry, activeHashtag, getSeenIds]);
+  }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds]);
 
   useEffect(() => {
     if (view !== "home") return;
@@ -2099,6 +2153,8 @@ function ElskuAppInner() {
   }, []);
 
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifReqIdRef = useRef(0);
+  const notifReadMutationsRef = useRef(0);
   const seenChatTimesRef = useRef<Map<string, number>>(new Map());
   const notifInitializedRef = useRef(false);
   const chatInitializedRef = useRef(false);
@@ -2311,6 +2367,7 @@ function ElskuAppInner() {
 
   // Reset notification tracking when user signs out or switches account
   useEffect(() => {
+    notifReqIdRef.current += 1;
     seenNotifIdsRef.current.clear();
     seenChatTimesRef.current.clear();
     notifInitializedRef.current = false;
@@ -2536,6 +2593,10 @@ function ElskuAppInner() {
   );
 
   const loadNotifications = useCallback(async () => {
+    // Do not let a background poll race a read mutation. The mutation will
+    // trigger a fresh load as soon as its server write has completed.
+    if (notifReadMutationsRef.current > 0) return;
+    const reqId = ++notifReqIdRef.current;
     // Same flicker rule as the chats: the 30s poll must not repaint an empty
     // inbox into a skeleton on every tick. Loading describes the first load —
     // and stays truthful after a failure until a load finally succeeds, since
@@ -2543,6 +2604,7 @@ function ElskuAppInner() {
     if (!notifInitializedRef.current) setNotifLoading(true);
     try {
       const res = await fetchWithTimeout("/api/notifications");
+      if (reqId !== notifReqIdRef.current || notifReadMutationsRef.current > 0) return;
       if (!res.ok) {
         // Used to `return` here, which left the panel saying "You're all caught
         // up" after a 500 — an empty inbox is a fact, a failed request is not.
@@ -2551,6 +2613,7 @@ function ElskuAppInner() {
         return;
       }
       const data = await res.json();
+      if (reqId !== notifReqIdRef.current || notifReadMutationsRef.current > 0) return;
       const list: NotificationItem[] = data.notifications || [];
       if (notifInitializedRef.current) {
         const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
@@ -2594,12 +2657,61 @@ function ElskuAppInner() {
       setUnreadCount(data.unread_count || 0);
       setNotifFailure(null);
     } catch (err) {
-      if (isAbort(err)) return;
+      if (reqId !== notifReqIdRef.current || isAbort(err)) return;
       setNotifFailure(failureOf(err));
     } finally {
-      setNotifLoading(false);
+      if (reqId === notifReqIdRef.current) setNotifLoading(false);
     }
   }, [sendPhoneNotification]);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    // Acknowledge the inbox as it existed at the tap; a newer event is left
+    // unread so it can raise the badge again after this one clears.
+    const before = Date.now();
+    notifReadMutationsRef.current += 1;
+    notifReqIdRef.current += 1;
+    let marked = false;
+    try {
+      const res = await fetchWithTimeout("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ before }),
+      });
+      marked = res.ok;
+    } catch {
+      // Keep the current count if acknowledging failed; the refresh below will
+      // reconcile it if the connection comes back immediately.
+    } finally {
+      notifReadMutationsRef.current = Math.max(0, notifReadMutationsRef.current - 1);
+    }
+    if (marked) {
+      setNotifications((prev) => prev.map((n) => (n.created_at <= before ? { ...n, is_read: 1 } : n)));
+      setUnreadCount(0);
+    }
+    await loadNotifications();
+  }, [loadNotifications]);
+
+  const markNotificationRead = useCallback(async (notification: NotificationItem) => {
+    if (notification.is_read) return;
+    notifReadMutationsRef.current += 1;
+    notifReqIdRef.current += 1;
+    setNotifications((prev) => prev.map((n) => (n.id === notification.id ? { ...n, is_read: 1 } : n)));
+    setUnreadCount((prev) => Math.max(0, prev - 1));
+    try {
+      const res = await fetchWithTimeout("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: notification.id }),
+      });
+      if (!res.ok) throw new Error(`notification read failed (${res.status})`);
+    } catch {
+      setNotifications((prev) => prev.map((n) => (n.id === notification.id ? { ...n, is_read: 0 } : n)));
+      setUnreadCount((prev) => prev + 1);
+    } finally {
+      notifReadMutationsRef.current = Math.max(0, notifReadMutationsRef.current - 1);
+    }
+    await loadNotifications();
+  }, [loadNotifications]);
 
   // Gentle 30s poll for new Activity & Chat phone notifications (plus immediate check on return)
   useEffect(() => {
@@ -4153,7 +4265,7 @@ function ElskuAppInner() {
     if (view === "home" || view === "shorts") {
       void loadFeed();
     } else if (view === "notifications") {
-      void loadNotifications();
+      void markAllNotificationsRead();
     } else if (view === "messages") {
       void loadConversations();
     } else if (view === "profile" && profileUsername) {
@@ -4166,7 +4278,7 @@ function ElskuAppInner() {
     } else if (view === "admin") {
       void loadAdmin();
     }
-  }, [view, loadFeed, loadNotifications, loadConversations, loadProfile, loadProfileMedia, profileUsername, profileTab, loadAdmin]);
+  }, [view, me?.id, loadFeed, markAllNotificationsRead, loadConversations, loadProfile, loadProfileMedia, profileUsername, profileTab, loadAdmin]);
 
   // A different person always starts on their Posts tab — walking into a
   // stranger's profile mid-Reposts would show the wrong list under their name.
@@ -5406,6 +5518,10 @@ function ElskuAppInner() {
       setAuthModal("login");
       return;
     }
+    // If a ranked response is already in flight, remember that the reader has
+    // started interacting with this view. Its eventual ranking must not move
+    // the post under their eye.
+    feedInteractionRevisionRef.current += 1;
     // Instant cross-view optimistic sync across Home Feed AND Profile Posts
     const patchList = (list: Post[]) =>
       list.map((p) => {
@@ -7180,35 +7296,81 @@ function ElskuAppInner() {
           {/* NOTIFICATIONS VIEW */}
           {view === "notifications" && (
             <div className={`rounded-2xl border overflow-hidden ${cardBg}`}>
-              <div className={`px-4 py-3.5 border-b flex items-center justify-between ${"border-zinc-200 dark:border-[#222e35]"}`}>
-                <div className="flex items-center gap-2">
+              <div className="px-4 sm:px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
                     onClick={goBack}
                     aria-label="Go back"
-                    className="p-1.5 -ml-1 rounded-full hover:bg-white/10 active:scale-95 transition"
+                    className="h-11 w-11 -ml-1 shrink-0 rounded-full flex items-center justify-center text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-95 transition"
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
-                  <Bell className="w-4 h-4 text-emerald-400" />
-                  <h2 className="font-bold text-base">Activity</h2>
-                  {unreadCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-bold">
-                      {unreadCount} new
-                    </span>
-                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-bold text-lg tracking-tight">Notifications</h2>
+                      {unreadCount > 0 && (
+                        <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold tabular-nums">
+                          {unreadCount} new
+                        </span>
+                      )}
+                    </div>
+                    <p className={`mt-0.5 text-xs truncate ${subtleText}`}>Updates from your community</p>
+                  </div>
                 </div>
-                {unreadCount > 0 && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void markAllNotificationsRead()}
+                      aria-label="Mark all notifications as read"
+                      title="Mark all as read"
+                      className="h-11 px-3 inline-flex items-center gap-1.5 rounded-full text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-95 transition"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span className="hidden sm:inline">Mark all read</span>
+                    </button>
+                  )}
                   <button
-                    onClick={async () => {
-                      await fetch("/api/notifications", { method: "PATCH" });
-                      void loadNotifications();
+                    type="button"
+                    onClick={() => {
+                      setSettingsPage("notifications");
+                      setView("settings");
                     }}
-                    className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                    aria-label="Notification settings"
+                    title="Notification settings"
+                    className="h-11 w-11 rounded-full inline-flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-95 transition"
                   >
-                    Mark all read
+                    <Settings className="w-5 h-5" />
                   </button>
-                )}
+                </div>
+              </div>
+
+              <div className="border-b border-zinc-200 dark:border-zinc-800">
+                <div
+                  role="group"
+                  aria-label="Filter notifications"
+                  className="flex items-center gap-2 overflow-x-auto px-4 sm:px-5 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {NOTIFICATION_FILTERS.map((filter) => {
+                    const selected = notificationFilter === filter.id;
+                    return (
+                      <button
+                        key={filter.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setNotificationFilter(filter.id)}
+                        className={`shrink-0 min-h-11 rounded-full px-4 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-[0.98] transition ${
+                          selected
+                            ? "bg-emerald-600 text-white shadow-sm shadow-emerald-950/10"
+                            : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                        }`}
+                      >
+                        {filter.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* "You're all caught up" is a claim that the inbox is empty, so it
@@ -7237,9 +7399,36 @@ function ElskuAppInner() {
                     Likes, comments, follows, tips — and any request waiting for your answer — will show up here.
                   </p>
                 </div>
+              ) : filteredNotifications.length === 0 ? (
+                <div className="px-6 py-12 text-center">
+                  <div className="mx-auto mb-3 h-12 w-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
+                    {notificationFilter === "comments" ? (
+                      <MessageCircle className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
+                    ) : notificationFilter === "follows" || notificationFilter === "following" ? (
+                      <Users className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
+                    ) : (
+                      <Bell className="w-5 h-5 text-zinc-500 dark:text-zinc-400" />
+                    )}
+                  </div>
+                  <div className="text-sm font-semibold">
+                    {notificationFilter === "comments"
+                      ? "No comments yet"
+                      : notificationFilter === "follows"
+                        ? "No new follows yet"
+                        : "No activity from people you follow yet"}
+                  </div>
+                  <p className={`mt-1 text-xs ${subtleText}`}>Try another filter to see more of your activity.</p>
+                  <button
+                    type="button"
+                    onClick={() => setNotificationFilter("all")}
+                    className="mt-4 rounded-full border border-zinc-200 dark:border-zinc-700 px-4 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-zinc-50 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    View all notifications
+                  </button>
+                </div>
               ) : (
                 <div className={`divide-y ${"divide-zinc-100 dark:divide-[#222e35]"}`}>
-                  {notifications.map((n) => {
+                  {filteredNotifications.map((n) => {
                     const badge =
                       n.type === "like"
                         ? { bg: "bg-rose-500", icon: <Heart className="w-2.5 h-2.5 text-white fill-white" /> }
@@ -7271,67 +7460,93 @@ function ElskuAppInner() {
                       actorName && n.message.startsWith(actorName)
                         ? n.message.slice(actorName.length).trim()
                         : n.message;
+                    const openNotification = () => {
+                      if (!n.is_read) void markNotificationRead(n);
+                      const target = deepLinkForNotify(n);
+                      const queryIndex = target.indexOf("?");
+                      if (queryIndex >= 0) void routeNotificationLink(target.slice(queryIndex));
+                      else if (n.actor_username) void openProfile(n.actor_username);
+                    };
 
                     return (
-                      // A request cannot be a <button> wrapping two <button>s: nested
-                      // interactive elements are invalid HTML and a tap on "Accept"
-                      // would also fire the row's "open profile". So the answerable row
-                      // is a plain div, and only the non-request rows stay clickable.
+                      // Answerable rows contain their own action buttons, so they
+                      // remain a plain article instead of nesting buttons. Other rows
+                      // expose a keyboard-accessible action that opens the relevant item.
                       <div
                         key={n.id}
                         onClick={() => {
-                          if (answerable) return;
-                          if (n.actor_username) void openProfile(n.actor_username);
+                          if (!answerable) openNotification();
                         }}
                         role={answerable ? undefined : "button"}
                         tabIndex={answerable ? undefined : 0}
+                        aria-label={
+                          answerable
+                            ? undefined
+                            : `${actorName ? `${actorName} ` : ""}${bodyText}, ${timeAgo(n.created_at)}${n.is_read ? "" : ", unread"}`
+                        }
                         onKeyDown={(e) => {
                           if (answerable) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            if (n.actor_username) void openProfile(n.actor_username);
+                            openNotification();
                           }
                         }}
-                        className={`w-full px-4 py-3.5 flex items-start gap-3 text-left transition ${
+                        className={`w-full px-4 sm:px-5 py-4 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 transition ${
+                          answerable ? "" : "cursor-pointer"
+                        } ${
                           !n.is_read
                             ? "bg-emerald-50/70 hover:bg-emerald-50 dark:bg-emerald-500/[0.07] dark:hover:bg-emerald-500/[0.12]"
                             : "hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
                         }`}
                       >
                         <div className="relative shrink-0">
-                          <img
-                            src={
-                              n.actor_avatar ||
-                              `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(n.actor_username || "elsku")}`
-                            }
-                            alt={actorName || "Elsku"}
-                            className="w-11 h-11 rounded-full object-cover bg-zinc-800"
+                          <Avatar
+                            name={actorName || n.actor_username || "Elsku member"}
+                            url={n.actor_avatar || undefined}
+                            size="notification"
                           />
                           <span
-                            className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full ${badge.bg} flex items-center justify-center ring-2 ${
-                              "ring-white dark:ring-[#111b21]"
-                            }`}
+                            className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full ${badge.bg} flex items-center justify-center ring-2 ring-white dark:ring-zinc-900`}
                           >
                             {badge.icon}
                           </span>
                         </div>
 
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13px] leading-snug">
-                            {actorName && <span className="font-bold mr-1">{actorName}</span>}
-                            <span className={"text-zinc-700 dark:text-zinc-300"}>{bodyText}</span>
+                        <div className="min-w-0 flex-1 py-0.5">
+                          <p className="text-sm leading-5 text-zinc-700 dark:text-zinc-300 break-words">
+                            {actorName && (
+                              <>
+                                <span className="font-semibold text-zinc-950 dark:text-zinc-50">{actorName}</span>
+                                {Number(n.actor_verified || 0) === 1 && (
+                                  <CheckCircle2
+                                    className="inline-block w-3.5 h-3.5 ml-1 text-sky-500 align-[-2px]"
+                                    aria-label="Verified account"
+                                  />
+                                )}
+                                {" "}
+                              </>
+                            )}
+                            <span>{bodyText}</span>
                           </p>
-                          <div className={`text-[11px] mt-0.5 ${subtleText}`}>{timeAgo(n.created_at)}</div>
+                          <div className={`mt-1 flex items-center gap-2 text-xs ${subtleText}`}>
+                            <time dateTime={new Date(n.created_at).toISOString()}>{timeAgo(n.created_at)} ago</time>
+                            {Number(n.actor_is_followed || 0) === 1 && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                <span className="h-1 w-1 rounded-full bg-emerald-500" aria-hidden="true" />
+                                Following
+                              </span>
+                            )}
+                          </div>
 
                           {answerable && (
-                            <div className="mt-2 flex items-center gap-2">
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void answerRequest(n, "accept");
                                 }}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold active:scale-95 transition"
+                                className="min-h-11 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 active:scale-95 transition"
                               >
                                 {n.type === "group_invite" ? "Join group" : "Accept"}
                               </button>
@@ -7341,9 +7556,7 @@ function ElskuAppInner() {
                                   e.stopPropagation();
                                   void answerRequest(n, "decline");
                                 }}
-                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold active:scale-95 transition ${
-                                  "border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-white/5"
-                                }`}
+                                className="min-h-11 px-4 rounded-full border border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-white/5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 active:scale-95 transition"
                               >
                                 Decline
                               </button>
@@ -7351,7 +7564,25 @@ function ElskuAppInner() {
                           )}
                         </div>
 
-                        {!n.is_read && <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
+                        {n.entity_image && (
+                          <img
+                            src={n.entity_image}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-12 h-14 sm:w-14 sm:h-16 shrink-0 rounded-xl object-cover bg-zinc-100 dark:bg-zinc-800 ring-1 ring-black/5 dark:ring-white/10"
+                            onError={(event) => {
+                              event.currentTarget.style.display = "none";
+                            }}
+                          />
+                        )}
+                        {!n.is_read && (
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 ring-4 ring-emerald-500/10"
+                            title="Unread"
+                            aria-label="Unread"
+                          />
+                        )}
                       </div>
                     );
                   })}

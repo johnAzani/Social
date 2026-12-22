@@ -337,6 +337,8 @@ export interface NotificationItem {
   actor_username?: string | null;
   actor_name?: string | null;
   actor_avatar?: string | null;
+  actor_verified?: number;
+  actor_is_followed?: number;
   /**
    * The picture that belongs with this bell row — the first image of the post it
    * is about, when the row is about a post and the post has one. It exists so the
