@@ -221,6 +221,58 @@ try {
     check("the private account is notified, and the row is answerable", () => {
       assert.ok(row, "no follow_request notification for the target");
       assert.equal(row.request_status, "pending", "the notification does not carry a pending marker");
+      assert.equal(Number(row.is_read), 0, "a newly arrived request is already marked read");
+    });
+
+    const followActor = await api(`/api/users/${stranger.username}/follow`, { method: "POST" }, privateOwner.cookie);
+    const contextualNotifications = await api("/api/notifications", {}, privateOwner.cookie);
+    const contextualRow = contextualNotifications.data.notifications.find((n) => n.id === row.id);
+    check("Activity rows include the followed and verified context used by its filters", () => {
+      assert.equal(followActor.status, 200);
+      assert.equal(Number(contextualRow?.actor_is_followed), 1);
+      assert.equal(Number(contextualRow?.actor_verified), 0);
+    });
+
+    const strangerMark = await api(
+      "/api/notifications",
+      { method: "PATCH", body: { id: row.id } },
+      stranger.cookie
+    );
+    const afterStrangerMark = await api("/api/notifications", {}, privateOwner.cookie);
+    check("a different account cannot clear somebody else's notification badge", () => {
+      assert.equal(strangerMark.status, 200);
+      assert.equal(Number(afterStrangerMark.data.notifications.find((n) => n.id === row.id)?.is_read), 0);
+      assert.equal(Number(afterStrangerMark.data.unread_count), Number(notif.data.unread_count));
+    });
+
+    const markOne = await api("/api/notifications", { method: "PATCH", body: { id: row.id } }, privateOwner.cookie);
+    const afterMarkOne = await api("/api/notifications", {}, privateOwner.cookie);
+    check("opening one Activity row clears its unread badge count", () => {
+      assert.equal(markOne.status, 200);
+      assert.equal(Number(afterMarkOne.data.notifications.find((n) => n.id === row.id)?.is_read), 1);
+      assert.equal(Number(afterMarkOne.data.unread_count), Math.max(0, Number(notif.data.unread_count) - 1));
+    });
+
+    const d = db();
+    const cutoff = Date.now();
+    const oldId = `not_${crypto.randomBytes(8).toString("hex")}`;
+    const newId = `not_${crypto.randomBytes(8).toString("hex")}`;
+    const insertNotification = d.prepare(
+      "INSERT INTO notifications (id, user_id, actor_id, type, entity_id, message, is_read, created_at) VALUES (?, ?, ?, 'like', ?, ?, 0, ?)"
+    );
+    insertNotification.run(oldId, privateOwner.id, stranger.id, privateOwnerPost, "Old notification", cutoff - 1000);
+    insertNotification.run(newId, privateOwner.id, stranger.id, privateOwnerPost, "New notification", cutoff + 10000);
+    d.close();
+
+    const markThrough = await api("/api/notifications", { method: "PATCH", body: { before: cutoff } }, privateOwner.cookie);
+    const afterCutoff = await api("/api/notifications", {}, privateOwner.cookie);
+    const oldRow = afterCutoff.data.notifications.find((n) => n.id === oldId);
+    const newRow = afterCutoff.data.notifications.find((n) => n.id === newId);
+    check("opening Activity leaves notifications created after the tap unread", () => {
+      assert.equal(markThrough.status, 200);
+      assert.equal(Number(oldRow?.is_read), 1, "an existing unread item was not acknowledged");
+      assert.equal(Number(newRow?.is_read), 0, "a newer notification was cleared with the old ones");
+      assert.equal(Number(afterCutoff.data.unread_count), 1);
     });
   }
 

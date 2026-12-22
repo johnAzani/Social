@@ -118,6 +118,38 @@ await check("the alert the app raises for itself wears the same face and the sam
   assert.match(client, /icon: opts\.senderAvatar \|\| "\/icons\/icon-192\.png"/, "and the client's local alert still puts the sender's face in the icon slot");
 });
 
+await check("opening Activity clears the old badge, while later notifications can count again", async () => {
+  const route = readFileSync("src/app/api/notifications/route.ts", "utf8");
+  assert.match(route, /UPDATE notifications SET is_read = 1 WHERE user_id = \? AND type != 'message' AND is_read = 0 AND created_at <= \?/,
+    "opening Activity must acknowledge the notifications that existed at the tap without swallowing later arrivals");
+  assert.match(route, /UPDATE notifications SET is_read = 1 WHERE id = \? AND user_id = \? AND type != 'message'/,
+    "clicking a single row must mark just that account's notification as read");
+  const app = readFileSync("src/components/ElskuApp.tsx", "utf8");
+  assert.match(app, /else if \(view === "notifications"\) \{\s*void markAllNotificationsRead\(\);/,
+    "entering Activity does not acknowledge the existing unread items");
+  assert.match(app, /if \(!n\.is_read\) void markNotificationRead\(n\)/,
+    "clicking an unread row does not clear its badge");
+  assert.match(app, /setUnreadCount\(data\.unread_count \|\| 0\)/,
+    "new unread notifications will not refresh the count after the clear");
+  assert.match(app, /reqId !== notifReqIdRef\.current/,
+    "a stale poll can overwrite the read action and resurrect the old count");
+  assert.match(app, /if \(notifReadMutationsRef\.current > 0\) return;/,
+    "a poll that starts while the read request is in flight can briefly restore the old count");
+  assert.match(route, /u\.is_verified as actor_verified/,
+    "notification rows omit the actor verification status needed by the refreshed profile line");
+  assert.match(route, /f\.follower_id = n\.user_id AND f\.following_id = n\.actor_id/,
+    "the People you follow filter cannot distinguish followed accounts from other actors");
+  for (const label of ["People you follow", "Comments", "Follows"]) {
+    assert.ok(app.includes(label), `the Activity filter row is missing ${label}`);
+  }
+  assert.match(app, /n\.entity_image && \(/,
+    "post notifications have no visual preview thumbnail");
+  assert.match(app, /routeNotificationLink\(target\.slice\(queryIndex\)\)/,
+    "opening a notification does not route to its related post or profile");
+  assert.match(app, /setSettingsPage\("notifications"\)/,
+    "the notifications header has no route to notification preferences");
+});
+
 console.log(
   failed
     ? `\n${passed}/${passed + failed} push-visuals checks passed\nPUSH VISUALS BROKEN`
