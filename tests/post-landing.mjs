@@ -281,7 +281,11 @@ await check("the published post is fetched as a card and seeded into the feed", 
 await check("loadFeed is the only writer, and it lands the seed at the top", () => {
   const loader = sliceOf(appSource, "const loadFeed = useCallback");
   assert.match(loader, /publishedSeedRef/, "loadFeed must consume the seed — two writers of the feed list would race");
-  assert.match(loader, /\[seed, \.\.\.fresh\]|\[seed, \.\.\.page\]/, "the seed goes ABOVE the ranked page, not into it");
+  assert.match(
+    loader,
+    /\[seed, \.\.\.(?:fresh|page)(?:\.filter\(\(p\) => p\.id !== seed\.id\))?\]/,
+    "the seed goes ABOVE the ranked page, not into it"
+  );
   assert.match(loader, /scrollTo/, "landing on a post below the fold is not landing on it");
 });
 
