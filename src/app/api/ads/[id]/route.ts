@@ -15,11 +15,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (action !== "end") return NextResponse.json({ error: "Only action 'end' is supported" }, { status: 400 });
 
   const db = await getDb();
-  const camp = await db.get<CampaignFundingRow & { status: string }>(
-    "SELECT id, budget_cents, spent_cents, refunded_cents, created_by_user_id, status FROM ad_campaigns WHERE id = ?",
+  const camp = await db.get<CampaignFundingRow & { status: string; payment_mode: string }>(
+    "SELECT id, budget_cents, spent_cents, refunded_cents, created_by_user_id, status, COALESCE(payment_mode, 'standard') as payment_mode FROM ad_campaigns WHERE id = ?",
     id
   );
   if (!camp) return NextResponse.json({ error: "Unknown campaign" }, { status: 404 });
+  if (camp.payment_mode !== "standard") return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   if (!camp.created_by_user_id) return NextResponse.json({ error: "House campaigns can only be ended by an admin" }, { status: 403 });
   if (camp.created_by_user_id !== me.id) return NextResponse.json({ error: "You can only end your own campaigns" }, { status: 403 });
 

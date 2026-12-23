@@ -11,6 +11,8 @@
  *     later offered as a creative — the cap follows the file, not the form field;
  *   - campaigns, A/B variants and admin-created campaigns all carry the measured
  *     length, and the console can see it;
+ *   - admin Free/Paid modes work on every supported format, with wallet funding,
+ *     creator-only payouts, viewer-reward exclusions and unspent-budget refunds;
  *   - an uploaded creative is publicly servable, which is what makes it usable as
  *     an ad at all.
  *
@@ -23,12 +25,12 @@ import { existsSync, unlinkSync } from "node:fs";
 import { withDb } from "./lib/testdb.mjs";
 import { box, ftyp, mp3, mvhd, opusOgg, wav, webm } from "./lib/media-fixtures.mjs";
 
-const BASE = "http://127.0.0.1:3000";
+const BASE = process.env.KORA_BASE || "http://127.0.0.1:3000";
 const TAG = `dur${crypto.randomBytes(3).toString("hex")}`;
 
 let passed = 0;
 let failed = 0;
-const created = { users: [], assets: [], campaigns: [] };
+const created = { users: [], assets: [], campaigns: [], posts: [] };
 
 function check(label, fn) {
   try {
@@ -106,9 +108,42 @@ function assetRow(assetId) {
 function campaignRow(campaignId) {
   return withDb((db) =>
     db
-      .prepare("SELECT creative_type, creative_url, COALESCE(creative_duration_ms, 0) as creative_duration_ms, status FROM ad_campaigns WHERE id = ?")
+      .prepare("SELECT format, creative_type, creative_url, COALESCE(creative_duration_ms, 0) as creative_duration_ms, status, payment_mode, created_by_user_id, budget_cents, spent_cents, refunded_cents, creator_share_pct, post_id FROM ad_campaigns WHERE id = ?")
       .get(campaignId)
   );
+}
+
+function walletBalance(userId) {
+  return withDb((db) => Number(db.prepare("SELECT wallet_balance_cents FROM users WHERE id = ?").get(userId)?.wallet_balance_cents || 0));
+}
+
+function createPost(authorId) {
+  const id = `${TAG}_post_${crypto.randomBytes(4).toString("hex")}`;
+  const now = Date.now();
+  withDb((db) => db.prepare("INSERT INTO posts (id, author_id, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(id, authorId, "A creator post", now, now));
+  created.posts.push(id);
+  return id;
+}
+
+function createServe(campaignId, { userId = null, postId = null, format = "video_preroll", priceCents = 100, costCents = 0, createdAt = Date.now(), charged = 0 } = {}) {
+  const id = `${TAG}_serve_${crypto.randomBytes(4).toString("hex")}`;
+  const viewerKey = userId || `${TAG}_ip_${crypto.randomBytes(4).toString("hex")}`;
+  withDb((db) => {
+    db.prepare(
+      `INSERT INTO ad_impressions (id, campaign_id, user_id, post_id, format, cost_cents, creator_share_cents,
+         viewer_key, created_at, charged, price_cents)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+    ).run(id, campaignId, userId, postId, format, costCents, viewerKey, createdAt, charged, priceCents);
+  });
+  return id;
+}
+
+async function verifiedView(serveId, ipSuffix) {
+  return api("/api/ads/view", {
+    method: "POST",
+    body: JSON.stringify({ serveId }),
+    headers: { "Content-Type": "application/json", "x-forwarded-for": `10.23.0.${ipSuffix}` },
+  });
 }
 
 /**
@@ -163,7 +198,7 @@ async function run() {
 
   const uploader = makeUser("up");
   const advertiser = makeUser("adv", { wallet: 100_000 });
-  const admin = makeUser("adm", { role: "admin" });
+  const admin = makeUser("adm", { role: "admin", wallet: 2500 });
 
   /* ── uploads declared as ad creatives ──────────────────────────────────── */
   say("An upload destined for an ad is measured and capped");
@@ -335,6 +370,10 @@ async function run() {
   );
   check("an admin can create a campaign from a 10s uploaded creative", () => assert.equal(adminOk.status, 200, JSON.stringify(adminOk.data)));
   check("and its length is stored", () => assert.equal(campaignRow(adminOk.data.campaignId).creative_duration_ms, 10000));
+  check("admin-created campaigns default to Free without a wallet debit", () => {
+    assert.equal(campaignRow(adminOk.data.campaignId).payment_mode, "free");
+    assert.equal(walletBalance(admin.id), 2500);
+  });
 
   const adminLong = await api(
     "/api/admin/ads",
@@ -363,7 +402,10 @@ async function run() {
   });
 
   const drill = await api(`/api/admin/ads/${adminOk.data.campaignId}?days=7`, {}, admin.cookie);
-  check("the drill-down carries it too", () => assert.equal(Number(drill.data.campaign.creative_duration_ms), 10000));
+  check("the drill-down carries the measured length and Free mode", () => {
+    assert.equal(Number(drill.data.campaign.creative_duration_ms), 10000);
+    assert.equal(drill.data.campaign.payment_mode, "free");
+  });
 
   const overview = await api("/api/admin/overview?days=7", {}, admin.cookie);
   check("the console states the caps as platform rules in force", () => {
@@ -373,6 +415,352 @@ async function run() {
 
   const asAdvertiser = await api("/api/admin/ads", {}, advertiser.cookie);
   check("an ordinary user still cannot read the console", () => assert.equal(asAdvertiser.status, 403, String(asAdvertiser.status)));
+
+  /* ── Free/Paid is available on every admin ad format ─────────────────── */
+  say("Free and Paid choices work across every supported admin ad format");
+
+  const modeAdmin = makeUser("modes", { role: "admin", wallet: 20_000 });
+  const formatCases = [
+    { format: "video_preroll", creative_type: "video", creative_url: short.data.asset.url },
+    { format: "audio_preroll", creative_type: "audio", creative_url: shortMp3.data.asset.url },
+    { format: "image_banner", creative_type: "image", creative_url: image.data.asset.url },
+    { format: "sponsored_poll" },
+    { format: "story_interstitial", creative_type: "video", creative_url: short.data.asset.url },
+    { format: "rewarded_video", creative_type: "video", creative_url: short.data.asset.url },
+  ];
+  const modeCampaigns = { free: {}, paid: {} };
+
+  async function createModeCampaign(mode, formatCase, budget = 1000) {
+    const body = {
+      advertiser_name: `${TAG} ${mode} ${formatCase.format}`,
+      payment_mode: mode,
+      format: formatCase.format,
+      headline: `${mode} ${formatCase.format}`,
+      budget_cents: budget,
+      cpv_cents: 100,
+      creator_share_pct: 30,
+      cta_url: "https://example.test/house",
+      ...formatCase,
+    };
+    if (formatCase.format === "sponsored_poll") {
+      body.question = `Question for ${mode}`;
+      body.options = ["First", "Second"];
+    }
+    const result = await api(
+      "/api/admin/ads",
+      { method: "POST", body: JSON.stringify(body) },
+      modeAdmin.cookie
+    );
+    if (result.data.campaignId) created.campaigns.push(result.data.campaignId);
+    if (result.data.postId) created.posts.push(result.data.postId);
+    return result;
+  }
+
+  for (const mode of ["free", "paid"]) {
+    for (const formatCase of formatCases) {
+      const result = await createModeCampaign(mode, formatCase);
+      modeCampaigns[mode][formatCase.format] = result.data.campaignId;
+      check(`${mode} campaigns support ${formatCase.format}`, () => {
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.payment_mode, mode);
+        assert.equal(Number(result.data.funded_cents), mode === "paid" ? 1000 : 0);
+        const campaign = campaignRow(result.data.campaignId);
+        assert.equal(campaign.format, formatCase.format);
+        assert.equal(campaign.payment_mode, mode);
+        assert.equal(Number(campaign.budget_cents), 1000);
+        assert.equal(Number(campaign.creator_share_pct), 30);
+        assert.equal(campaign.created_by_user_id, mode === "paid" ? modeAdmin.id : null);
+        if (formatCase.format === "sponsored_poll") assert.equal(campaign.post_id, result.data.postId);
+      });
+    }
+  }
+
+  check("only Paid campaigns debit the admin wallet, in full, up front", () => {
+    assert.equal(walletBalance(modeAdmin.id), 14_000);
+    const totals = withDb((db) => db.prepare(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS cents FROM transactions WHERE user_id = ? AND type = 'ad_spend'"
+    ).get(modeAdmin.id));
+    assert.equal(Number(totals.n), 6);
+    assert.equal(Number(totals.cents), 6_000);
+  });
+  const modeList = await api("/api/admin/ads", {}, modeAdmin.cookie);
+  check("the console list exposes both payment modes", () => {
+    assert.equal(modeList.status, 200, JSON.stringify(modeList.data));
+    assert.equal(modeList.data.campaigns.find((c) => c.id === modeCampaigns.free.video_preroll).payment_mode, "free");
+    assert.equal(modeList.data.campaigns.find((c) => c.id === modeCampaigns.paid.video_preroll).payment_mode, "paid");
+  });
+
+  const selfServeAds = await api("/api/ads/mine", {}, modeAdmin.cookie);
+  check("admin House Ads stay out of the self-serve advertiser dashboard", () => {
+    assert.equal(selfServeAds.status, 200, JSON.stringify(selfServeAds.data));
+    assert.equal(selfServeAds.data.campaigns.length, 0);
+    assert.equal(Number(selfServeAds.data.lifetime_spend_cents), 0);
+  });
+  const selfServeVariants = await api(
+    `/api/ads/creatives?campaign_id=${modeCampaigns.paid.video_preroll}`,
+    {},
+    modeAdmin.cookie
+  );
+  check("self-serve creative tools cannot access an admin Paid campaign", () => assert.equal(selfServeVariants.status, 404));
+  const balanceBeforeSelfServeEnd = walletBalance(modeAdmin.id);
+  const selfServeEnd = await api(
+    `/api/ads/${modeCampaigns.paid.video_preroll}`,
+    { method: "PATCH", body: JSON.stringify({ action: "end" }) },
+    modeAdmin.cookie
+  );
+  check("admin Paid campaigns can only be ended from the admin console", () => {
+    assert.equal(selfServeEnd.status, 404, JSON.stringify(selfServeEnd.data));
+    assert.equal(walletBalance(modeAdmin.id), balanceBeforeSelfServeEnd);
+    assert.equal(campaignRow(modeCampaigns.paid.video_preroll).status, "active");
+  });
+
+  const freeAttempt = makeUser("freeattempt");
+  const selfServeFreeCreate = await api(
+    "/api/ads/create",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        payment_mode: "free",
+        format: "sponsored_poll",
+        advertiser_name: `${TAG} self-serve Free attempt`,
+        headline: "Free campaign?",
+        question: "Can a user create a Free house ad?",
+        options: ["Yes", "No"],
+        budget_cents: 1000,
+        cpv_cents: 100,
+      }),
+    },
+    freeAttempt.cookie
+  );
+  check("self-serve advertisers cannot select the admin-only Free mode", () => {
+    assert.equal(selfServeFreeCreate.status, 400, JSON.stringify(selfServeFreeCreate.data));
+    assert.match(String(selfServeFreeCreate.data.error), /only be set from the admin console/);
+    assert.equal(walletBalance(freeAttempt.id), 0);
+  });
+
+  const poorAdmin = makeUser("poormode", { role: "admin", wallet: 50 });
+  const unaffordable = await api("/api/admin/ads", {
+    method: "POST",
+    body: JSON.stringify({
+      advertiser_name: `${TAG} unaffordable Paid poll`,
+      payment_mode: "paid",
+      format: "sponsored_poll",
+      question: "Can this admin fund the budget?",
+      options: ["Yes", "No"],
+      budget_cents: 500,
+      cpv_cents: 100,
+      creator_share_pct: 30,
+    }),
+  }, poorAdmin.cookie);
+  check("an underfunded admin cannot create a Paid campaign or lose wallet funds", () => {
+    assert.equal(unaffordable.status, 402, JSON.stringify(unaffordable.data));
+    assert.equal(walletBalance(poorAdmin.id), 50);
+    const count = withDb((db) => db.prepare(
+      "SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND type = 'ad_spend'"
+    ).get(poorAdmin.id).n);
+    assert.equal(Number(count), 0);
+  });
+
+  const paidCreator = makeUser("paidcreator");
+  const paidPost = createPost(paidCreator.id);
+  const paidServe = createServe(modeCampaigns.paid.video_preroll, {
+    postId: paidPost,
+    format: "video_preroll",
+    priceCents: 100,
+  });
+  const paidView = await verifiedView(paidServe, 51);
+  check("a Paid verified view pays only the content creator at the configured share", () => {
+    assert.equal(paidView.status, 200, JSON.stringify(paidView.data));
+    assert.equal(paidView.data.charged, true);
+    assert.equal(walletBalance(paidCreator.id), 30);
+    assert.equal(walletBalance(modeAdmin.id), 14_000, "creator payout comes from campaign escrow, not a second wallet debit");
+    const impression = withDb((db) => db.prepare(
+      "SELECT cost_cents, creator_share_cents, charged FROM ad_impressions WHERE id = ?"
+    ).get(paidServe));
+    assert.equal(Number(impression.cost_cents), 100);
+    assert.equal(Number(impression.creator_share_cents), 30);
+    assert.equal(Number(impression.charged), 1);
+    const revenue = withDb((db) => db.prepare(
+      "SELECT user_id, recipient_id, creator_earning_cents FROM transactions WHERE type = 'ad_revenue' AND post_id = ?"
+    ).get(paidPost));
+    assert.equal(revenue.user_id, modeAdmin.id);
+    assert.equal(revenue.recipient_id, paidCreator.id);
+    assert.equal(Number(revenue.creator_earning_cents), 30);
+  });
+
+  const paidPollId = modeCampaigns.paid.sponsored_poll;
+  const paidPollPostId = campaignRow(paidPollId).post_id;
+  const paidPollImpression = await api("/api/ads/impression", {
+    method: "POST",
+    body: JSON.stringify({ campaignId: paidPollId, postId: paidPollPostId }),
+    headers: { "x-forwarded-for": "10.23.1.53" },
+  });
+  check("a Paid Sponsored Poll charges its campaign but does not pay its own admin-authored post", () => {
+    assert.equal(paidPollImpression.status, 200, JSON.stringify(paidPollImpression.data));
+    assert.equal(paidPollImpression.data.charged, true);
+    const impression = withDb((db) => db.prepare(
+      "SELECT cost_cents, creator_share_cents FROM ad_impressions WHERE campaign_id = ? AND post_id = ? ORDER BY created_at DESC LIMIT 1"
+    ).get(paidPollId, paidPollPostId));
+    assert.equal(Number(impression.cost_cents), 100);
+    assert.equal(Number(impression.creator_share_cents), 0);
+    const payoutCount = withDb((db) => db.prepare(
+      "SELECT COUNT(*) AS n FROM transactions WHERE type = 'ad_revenue' AND post_id = ?"
+    ).get(paidPollPostId).n);
+    assert.equal(Number(payoutCount), 0);
+  });
+
+  const freeCreator = makeUser("freecreator");
+  const freePost = createPost(freeCreator.id);
+  const freeServe = createServe(modeCampaigns.free.image_banner, {
+    postId: freePost,
+    format: "image_banner",
+    priceCents: 100,
+  });
+  const freeView = await verifiedView(freeServe, 52);
+  check("a Free verified view does not pay the content creator", () => {
+    assert.equal(freeView.status, 200, JSON.stringify(freeView.data));
+    assert.equal(freeView.data.charged, true);
+    assert.equal(walletBalance(freeCreator.id), 0);
+    const impression = withDb((db) => db.prepare(
+      "SELECT cost_cents, creator_share_cents FROM ad_impressions WHERE id = ?"
+    ).get(freeServe));
+    assert.equal(Number(impression.cost_cents), 0, "Free delivery is not recorded as paid ad revenue");
+    assert.equal(Number(impression.creator_share_cents), 0);
+    assert.equal(Number(campaignRow(modeCampaigns.free.image_banner).spent_cents), 100, "the delivery cap still advances");
+  });
+
+  const rewardViewer = makeUser("rewardviewer");
+  for (const mode of ["free", "paid"]) {
+    const serveId = createServe(modeCampaigns[mode].rewarded_video, {
+      userId: rewardViewer.id,
+      format: "rewarded_video",
+      priceCents: 100,
+      costCents: 100,
+      createdAt: Date.now() - 20_000,
+      charged: 1,
+    });
+    const denied = await api(
+      "/api/ads/reward",
+      { method: "POST", body: JSON.stringify({ serveId }) },
+      rewardViewer.cookie
+    );
+    check(`${mode} admin campaigns never pay viewers`, () => {
+      assert.equal(denied.status, 400, JSON.stringify(denied.data));
+      assert.equal(walletBalance(rewardViewer.id), 0);
+      const row = withDb((db) => db.prepare("SELECT rewarded FROM ad_impressions WHERE id = ?").get(serveId));
+      assert.equal(Number(row.rewarded), 0);
+    });
+  }
+
+  const standardRewardCampaign = insertCampaign(modeAdmin.id, {
+    creativeUrl: image.data.asset.url,
+    creativeType: "image",
+    format: "rewarded_video",
+  });
+  const selfServeWithStandard = await api("/api/ads/mine", {}, modeAdmin.cookie);
+  check("standard advertiser campaigns remain visible in self-serve ads", () => {
+    assert.equal(selfServeWithStandard.status, 200, JSON.stringify(selfServeWithStandard.data));
+    assert.ok(selfServeWithStandard.data.campaigns.some((c) => c.id === standardRewardCampaign));
+    assert.equal(Number(selfServeWithStandard.data.lifetime_spend_cents), 10_000);
+  });
+  const standardServe = createServe(standardRewardCampaign, {
+    userId: rewardViewer.id,
+    format: "rewarded_video",
+    priceCents: 100,
+    costCents: 100,
+    createdAt: Date.now() - 20_000,
+    charged: 1,
+  });
+  const standardReward = await api(
+    "/api/ads/reward",
+    { method: "POST", body: JSON.stringify({ serveId: standardServe }) },
+    rewardViewer.cookie
+  );
+  check("the existing advertiser-funded viewer-reward flow still works", () => {
+    assert.equal(standardReward.status, 200, JSON.stringify(standardReward.data));
+    assert.equal(Number(standardReward.data.reward_cents), 50);
+    assert.equal(walletBalance(rewardViewer.id), 50);
+  });
+
+  const adminOverview = await api("/api/admin/overview?days=7", {}, modeAdmin.cookie);
+  const expectedOverviewMoney = withDb((db) => ({
+    escrow: db.prepare(
+      "SELECT COALESCE(SUM(MAX(0, budget_cents - spent_cents - COALESCE(refunded_cents, 0))), 0) AS cents FROM ad_campaigns WHERE status = 'active' AND COALESCE(payment_mode, 'standard') != 'free'"
+    ).get().cents,
+    spent: db.prepare(
+      "SELECT COALESCE(SUM(spent_cents), 0) AS cents FROM ad_campaigns WHERE COALESCE(payment_mode, 'standard') != 'free'"
+    ).get().cents,
+    revenue: db.prepare(
+      "SELECT COALESCE(SUM(i.cost_cents), 0) AS cents FROM ad_impressions i JOIN ad_campaigns c ON c.id = i.campaign_id WHERE i.created_at >= ? AND i.charged = 1 AND COALESCE(c.payment_mode, 'standard') != 'free'"
+    ).get(Date.now() - 7 * 86_400_000).cents,
+  }));
+  check("Free delivery budgets are excluded from the console's financial escrow and revenue totals", () => {
+    assert.equal(adminOverview.status, 200, JSON.stringify(adminOverview.data));
+    assert.equal(Number(adminOverview.data.kpis.ad_escrow_held_cents), Number(expectedOverviewMoney.escrow));
+    assert.equal(Number(adminOverview.data.kpis.ad_spent_lifetime_cents), Number(expectedOverviewMoney.spent));
+    assert.equal(Number(adminOverview.data.kpis.ad_revenue_cents), Number(expectedOverviewMoney.revenue));
+  });
+
+  const beforeEnd = walletBalance(modeAdmin.id);
+  withDb((db) => db.prepare("UPDATE ad_campaigns SET spent_cents = 300 WHERE id = ?").run(modeCampaigns.paid.sponsored_poll));
+  const ended = await api(
+    `/api/admin/ads/${modeCampaigns.paid.sponsored_poll}`,
+    { method: "PATCH", body: JSON.stringify({ status: "ended" }) },
+    modeAdmin.cookie
+  );
+  check("ending a Paid campaign refunds only its unspent budget", () => {
+    assert.equal(ended.status, 200, JSON.stringify(ended.data));
+    assert.equal(Number(ended.data.refunded_cents), 700);
+    assert.equal(walletBalance(modeAdmin.id), beforeEnd + 700);
+    const campaign = campaignRow(modeCampaigns.paid.sponsored_poll);
+    assert.equal(Number(campaign.spent_cents), 300);
+    assert.equal(Number(campaign.refunded_cents), 700);
+    assert.equal(campaign.status, "ended");
+    const refund = withDb((db) => db.prepare(
+      "SELECT amount_cents FROM transactions WHERE user_id = ? AND type = 'ad_refund' AND recipient_id = ?"
+    ).get(modeAdmin.id, modeAdmin.id));
+    assert.equal(Number(refund.amount_cents), 700);
+  });
+  const afterEnd = walletBalance(modeAdmin.id);
+  const repeatedEnd = await api(
+    `/api/admin/ads/${modeCampaigns.paid.sponsored_poll}`,
+    { method: "PATCH", body: JSON.stringify({ status: "ended" }) },
+    modeAdmin.cookie
+  );
+  check("repeating the end action never refunds the same Paid budget twice", () => {
+    assert.equal(repeatedEnd.status, 200, JSON.stringify(repeatedEnd.data));
+    assert.equal(Number(repeatedEnd.data.refunded_cents), 0);
+    assert.equal(walletBalance(modeAdmin.id), afterEnd);
+  });
+
+  const rejectedCampaign = await createModeCampaign("paid", { format: "sponsored_poll" }, 500);
+  const rejectedId = rejectedCampaign.data.campaignId;
+  withDb((db) => db.prepare("UPDATE ad_campaigns SET spent_cents = 125 WHERE id = ?").run(rejectedId));
+  const beforeReject = walletBalance(modeAdmin.id);
+  const rejected = await api(
+    `/api/admin/ads/${rejectedId}`,
+    { method: "PATCH", body: JSON.stringify({ status: "rejected", reason: "Test rejection" }) },
+    modeAdmin.cookie
+  );
+  check("rejecting a Paid campaign refunds only its unspent budget", () => {
+    assert.equal(rejected.status, 200, JSON.stringify(rejected.data));
+    assert.equal(Number(rejected.data.refunded_cents), 375);
+    assert.equal(walletBalance(modeAdmin.id), beforeReject + 375);
+    assert.equal(Number(campaignRow(rejectedId).refunded_cents), 375);
+  });
+
+  const beforeFreeEnd = walletBalance(modeAdmin.id);
+  const freeEnded = await api(
+    `/api/admin/ads/${modeCampaigns.free.sponsored_poll}`,
+    { method: "PATCH", body: JSON.stringify({ status: "ended" }) },
+    modeAdmin.cookie
+  );
+  check("ending a Free campaign never creates a wallet refund", () => {
+    assert.equal(freeEnded.status, 200, JSON.stringify(freeEnded.data));
+    assert.equal(Number(freeEnded.data.refunded_cents), 0);
+    assert.equal(Number(campaignRow(modeCampaigns.free.sponsored_poll).refunded_cents), 0);
+    assert.equal(walletBalance(modeAdmin.id), beforeFreeEnd);
+  });
 }
 
 /** Remove every row and file this suite made. */
@@ -386,7 +774,9 @@ function cleanup() {
     const like = `${TAG}%`;
     for (const stmt of [
       "DELETE FROM ad_creatives WHERE campaign_id IN (SELECT id FROM ad_campaigns WHERE advertiser_name LIKE ?)",
+      "DELETE FROM ad_impressions WHERE campaign_id IN (SELECT id FROM ad_campaigns WHERE advertiser_name LIKE ?)",
       "DELETE FROM ad_campaigns WHERE advertiser_name LIKE ?",
+      "DELETE FROM posts WHERE id LIKE ?",
       "DELETE FROM media_assets WHERE uploader_id LIKE ?",
       "DELETE FROM transactions WHERE user_id LIKE ?",
       "DELETE FROM notifications WHERE user_id LIKE ?",

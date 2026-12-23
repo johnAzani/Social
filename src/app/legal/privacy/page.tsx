@@ -39,8 +39,14 @@ export default function PrivacyPage() {
           Flutterwave, our payment provider.
         </li>
         <li>
-          <strong>Technical data</strong> — a session cookie, an IP address for rate limiting and
-          abuse prevention, and a device identifier if you enable push notifications.
+          <strong>Technical and Cloudflare request data</strong> — a session cookie, an IP address for
+          rate limiting and abuse prevention, and a device identifier if you enable push notifications.
+          For signed-in telemetry, Elsku stores the complete set of serializable properties Cloudflare
+          attaches to the request, when available. Depending on Cloudflare plan and configuration this
+          can include approximate IP-derived latitude/longitude, city, region, postal code, timezone,
+          network provider/ASN, edge data-centre and timing/protocol details, and bot-management, TLS,
+          client-certificate or fingerprint metadata. This is separate from browser GPS; the GPS setting
+          controls only the browser's geolocation and its stored coordinates.
         </li>
       </ul>
 
@@ -63,6 +69,10 @@ export default function PrivacyPage() {
         <li>Public posts, stories and profiles are visible to anyone using Elsku.</li>
         <li>Private messages are visible only to members of that conversation.</li>
         <li>
+          Full Cloudflare request snapshots are restricted to staff accounts with the admin overview
+          permission; they are not shown on public profiles or sent to advertisers.
+        </li>
+        <li>
           Files you buy from a store are readable only by you (and the seller) — not by anyone who
           happens to have the link.
         </li>
@@ -70,10 +80,11 @@ export default function PrivacyPage() {
 
       <h2 className="text-base font-bold mt-8 mb-2">How long we keep it</h2>
       <p>
-        Content stays until you delete it or delete your account. Deleting your account removes your
-        posts, messages, stories, uploads and profile. Financial records are retained in anonymised
-        form, because the other side of a payment is their record too, and tax and dispute handling
-        require it. Those rows no longer identify you.
+        Content stays until you delete it or delete your account. The latest per-account telemetry
+        snapshot is replaced when a newer one is recorded and is removed when you delete your account.
+        Account deletion also removes your posts, messages, stories, uploads and profile. Financial
+        records are retained in anonymised form, because the other side of a payment is their record
+        too, and tax and dispute handling require it. Those rows no longer identify you.
       </p>
 
       <h2 className="text-base font-bold mt-8 mb-2">Your controls</h2>

@@ -20,6 +20,21 @@ type Queue = {
   severity: "clear" | "ok" | "warn" | "critical";
 };
 
+type CfSnapshot = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  updated_at: number;
+  properties: Record<string, unknown>;
+};
+
+type CfSnapshotPage = {
+  page: number;
+  page_size: number;
+  total: number;
+  rows: CfSnapshot[];
+};
+
 type Overview = {
   generated_at: number;
   range_days: number;
@@ -84,6 +99,29 @@ export default function AdminOverview({
   const [error, setError] = useState("");
   const [auto, setAuto] = useState(false);
   const [auditFilter, setAuditFilter] = useState("");
+  const [cfSnapshotsOpen, setCfSnapshotsOpen] = useState(false);
+  const [cfSnapshotsPage, setCfSnapshotsPage] = useState(0);
+  const [cfSnapshots, setCfSnapshots] = useState<CfSnapshotPage | null>(null);
+  const [cfSnapshotsLoading, setCfSnapshotsLoading] = useState(false);
+  const [cfSnapshotsError, setCfSnapshotsError] = useState("");
+
+  const loadCfSnapshots = useCallback(async (page: number) => {
+    setCfSnapshotsLoading(true);
+    setCfSnapshotsError("");
+    try {
+      const res = await fetch(`/api/admin/telemetry/cf?page=${page}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`${res.status}`);
+      setCfSnapshots((await res.json()) as CfSnapshotPage);
+    } catch (e) {
+      setCfSnapshotsError(e instanceof Error ? e.message : "Could not load Cloudflare request data");
+    } finally {
+      setCfSnapshotsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cfSnapshotsOpen) void loadCfSnapshots(cfSnapshotsPage);
+  }, [cfSnapshotsOpen, cfSnapshotsPage, loadCfSnapshots]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -285,9 +323,75 @@ export default function AdminOverview({
                 <div className={`text-[10px] font-bold uppercase ${SUBTLE}`}>Telemetry</div>
                 <p className={`text-[11px] pt-1 ${SUBTLE}`}>
                   {compact(data.top.telemetry.users)} device{data.top.telemetry.users === 1 ? "" : "s"} reported ·{" "}
-                  {compact(data.top.telemetry.precise)} precise-location opt-in{data.top.telemetry.precise === 1 ? "" : "s"}
+                  {compact(data.top.telemetry.precise)} browser-GPS position{data.top.telemetry.precise === 1 ? "" : "s"} stored
                   {data.top.telemetry.precise > 0 ? " (consent given in Settings)" : ""}
                 </p>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className={`text-[10px] font-bold uppercase ${SUBTLE}`}>Full Cloudflare request.cf snapshots</div>
+                    <p className={`text-[11px] pt-1 ${SUBTLE}`}>
+                      Every serializable property Cloudflare supplies, including approximate IP-derived coordinates and
+                      optional network, bot-management, TLS and fingerprint metadata. Latest snapshot per account; this
+                      is separate from the browser-GPS opt-in.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-expanded={cfSnapshotsOpen}
+                    onClick={() => setCfSnapshotsOpen((open) => !open)}
+                    className="shrink-0 rounded-lg border border-zinc-300 dark:border-zinc-700 px-2.5 py-1.5 text-[11px] font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    {cfSnapshotsOpen ? "Hide fields" : "Load fields"}
+                  </button>
+                </div>
+                {cfSnapshotsOpen && (
+                  <div className="space-y-2">
+                    {cfSnapshotsLoading && <p className={`text-[11px] ${SUBTLE}`}>Loading request.cf snapshots…</p>}
+                    {cfSnapshotsError && <p className="text-[11px] text-rose-500">Could not load request.cf data ({cfSnapshotsError}).</p>}
+                    {cfSnapshots && (
+                      <>
+                        <div className="space-y-2">
+                          {cfSnapshots.rows.map((row) => (
+                            <details key={row.user_id} className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-2">
+                              <summary className="cursor-pointer text-[11px] font-semibold">
+                                {row.display_name || row.username} · @{row.username} · {ago(row.updated_at)}
+                              </summary>
+                              <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-zinc-100 dark:bg-zinc-950 p-2 text-[10px] leading-relaxed">
+                                {JSON.stringify(row.properties, null, 2)}
+                              </pre>
+                            </details>
+                          ))}
+                          {cfSnapshots.rows.length === 0 && <p className={`text-[11px] ${SUBTLE}`}>No request.cf snapshots have been recorded.</p>}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[10px] ${SUBTLE}`}>
+                            Page {cfSnapshots.page + 1} of {Math.max(1, Math.ceil(cfSnapshots.total / cfSnapshots.page_size))} · {compact(cfSnapshots.total)} accounts
+                          </span>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              disabled={cfSnapshotsPage <= 0 || cfSnapshotsLoading}
+                              onClick={() => setCfSnapshotsPage((page) => Math.max(0, page - 1))}
+                              className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-2 py-1 text-[10px] disabled:opacity-40"
+                            >
+                              Previous
+                            </button>
+                            <button
+                              type="button"
+                              disabled={cfSnapshotsPage + 1 >= Math.ceil(cfSnapshots.total / cfSnapshots.page_size) || cfSnapshotsLoading}
+                              onClick={() => setCfSnapshotsPage((page) => page + 1)}
+                              className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-2 py-1 text-[10px] disabled:opacity-40"
+                            >
+                              Next
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </Section>

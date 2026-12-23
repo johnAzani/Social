@@ -5,8 +5,8 @@
 //
 // As much as you can get, without turning the app into a surveillance device:
 //
-//   * GEOGRAPHY — country (existing) plus REGION and CITY from the Cloudflare
-//     headers Workers already sets (cf-region, cf-city). IP-level, never GPS.
+//   * GEOGRAPHY — country (existing) plus REGION and CITY from Cloudflare's
+//     per-request `cf` geolocation. IP-level, never GPS.
 //   * DEVICES — platform, OS version, browser, phone/tablet/desktop, screen,
 //     pixel ratio, language, timezone, connection class, and how the app is
 //     running (web / installed PWA / APK WebView). Parsed from the User-Agent
@@ -33,16 +33,19 @@ import { register } from "node:module";
 register("./lib/tsx-loader.mjs", import.meta.url);
 
 const { openTestDb } = await import("./lib/testdb.mjs");
+const { edgeGeography, snapshotCloudflareCf } = await import("../src/lib/edge-geography.ts");
 
-const BASE = "http://127.0.0.1:3000";
+const BASE = process.env.KORA_BASE || "http://127.0.0.1:3000";
 const readIf = (rel) => {
   const u = new URL(rel, import.meta.url);
   return existsSync(u) ? readFileSync(u, "utf8") : "";
 };
 const dbSrc = readIf("../src/lib/db.ts");
 const appSrc = readIf("../src/components/ElskuApp.tsx");
+const adminOverviewSrc = readIf("../src/components/AdminOverview.tsx");
 const telemetryRoute = readIf("../src/app/api/telemetry/route.ts");
 const overviewRoute = readIf("../src/app/api/admin/overview/route.ts");
+const cfTelemetryRoute = readIf("../src/app/api/admin/telemetry/cf/route.ts");
 
 let passed = 0;
 let failed = 0;
@@ -162,6 +165,32 @@ await check("an empty or nonsense UA degrades to unknowns, never a crash", () =>
   assert.equal(d.browser, "unknown");
 });
 
+await check("Cloudflare cf geography normalizes city and region; region code is the fallback", () => {
+  assert.deepEqual(
+    edgeGeography({ country: "ng", region: "Federal Capital Territory", regionCode: "FC", city: "Abuja" }),
+    { country: "NG", region: "Federal Capital Territory", city: "Abuja" }
+  );
+  assert.deepEqual(
+    edgeGeography({ country: "NG", region: "  ", regionCode: "FC" }),
+    { country: "NG", region: "FC", city: "" }
+  );
+});
+
+await check("the raw Cloudflare snapshot retains every nested and unknown cf property", () => {
+  const cf = {
+    city: "Abuja",
+    latitude: "9.0579",
+    longitude: "7.4951",
+    asn: 328608,
+    botManagement: { score: 91, verifiedBot: false, ja3Hash: "sample-ja3" },
+    tlsClientAuth: { certPresented: "0", certSerial: "" },
+    tlsExportedAuthenticator: { clientHandshake: "client-hello", serverHandshake: "server-hello" },
+    hostMetadata: { tenant: "edge-test", futureExtension: { enabled: true } },
+  };
+  assert.deepEqual(JSON.parse(snapshotCloudflareCf(cf)), cf);
+  assert.equal(snapshotCloudflareCf(undefined), "{}");
+});
+
 // ── Layer 2: the live endpoint, the consent gate, the admin aggregates ──────
 const ANDROID_UA =
   "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.43 Mobile Safari/537.36";
@@ -182,15 +211,19 @@ await check("one signed-in send records device, geography and hints", async () =
   );
   assert.equal(res.status, 200, `telemetry said ${res.status}`);
   const h = db();
+  let cfSnapshotForExport;
   try {
     const row = h.prepare("SELECT * FROM user_telemetry WHERE user_id = ?").get(me.id);
     assert.ok(row, "no user_telemetry row was written");
     assert.equal(row.platform, "android");
     assert.equal(row.browser, "chrome");
     assert.equal(row.device_kind, "mobile");
-    assert.equal(row.city, "Abuja", "city must come from the cf-city header");
+    assert.equal(row.city, "Abuja", "city must come from Cloudflare geolocation");
     assert.equal(row.region, "Federal Capital Territory");
     assert.equal(row.country, "NG");
+    cfSnapshotForExport = JSON.parse(row.cf_properties_json);
+    assert.ok(Object.keys(cfSnapshotForExport).length > 0, "the complete request.cf snapshot must be stored");
+    assert.equal(typeof cfSnapshotForExport.city, "string", "Cloudflare cf properties should be preserved without a field allowlist");
     assert.equal(row.screen, "1080x2400");
     assert.equal(row.tz, "Africa/Lagos");
     assert.equal(row.conn, "4g");
@@ -199,6 +232,9 @@ await check("one signed-in send records device, geography and hints", async () =
   } finally {
     h.close();
   }
+  const exported = await api("/api/users/me/export", {}, me.cookie);
+  assert.equal(exported.status, 200);
+  assert.deepEqual(exported.data?.telemetry?.cf_properties, cfSnapshotForExport, "the account export must include the full cf snapshot");
 });
 
 await check("precise coordinates are dropped while the opt-in is off", async () => {
@@ -269,6 +305,68 @@ await check("a second send inside the rate window is skipped, not stacked", asyn
   }
 });
 
+await check("new edge geography fills existing blanks despite the rate window", async () => {
+  const me = makeUser("geofill");
+  await api("/api/telemetry", { method: "POST", body: JSON.stringify({ lang: "en-NG" }) }, me.cookie, { "User-Agent": ANDROID_UA });
+  const h = db();
+  try {
+    h.prepare("UPDATE user_telemetry SET country = ?, region = '', city = '', updated_at = ? WHERE user_id = ?")
+      .run("NG", Date.now(), me.id);
+  } finally {
+    h.close();
+  }
+
+  const refreshed = await api("/api/telemetry", { method: "POST", body: JSON.stringify({ lang: "ha-NG" }) }, me.cookie, { "User-Agent": ANDROID_UA, ...CF });
+  assert.equal(refreshed.status, 200);
+  const h2 = db();
+  try {
+    const row = h2.prepare("SELECT country, region, city, lang FROM user_telemetry WHERE user_id = ?").get(me.id);
+    assert.equal(row.country, "NG");
+    assert.equal(row.region, "Federal Capital Territory");
+    assert.equal(row.city, "Abuja");
+    assert.equal(row.lang, "ha-NG", "the row should have been rewritten immediately");
+  } finally {
+    h2.close();
+  }
+});
+
+await check("first full cf snapshot bypasses the existing telemetry rate window", async () => {
+  const me = makeUser("cfsnapshot");
+  await api("/api/telemetry", { method: "POST", body: JSON.stringify({}) }, me.cookie, { "User-Agent": ANDROID_UA });
+  const h = db();
+  try {
+    h.prepare("UPDATE user_telemetry SET region = ?, city = ?, cf_properties_json = '{}', updated_at = ? WHERE user_id = ?")
+      .run("Federal Capital Territory", "Abuja", Date.now(), me.id);
+  } finally {
+    h.close();
+  }
+
+  const refreshed = await api("/api/telemetry", { method: "POST", body: JSON.stringify({}) }, me.cookie, { "User-Agent": ANDROID_UA, ...CF });
+  assert.equal(refreshed.status, 200);
+  const h2 = db();
+  try {
+    const row = h2.prepare("SELECT cf_properties_json FROM user_telemetry WHERE user_id = ?").get(me.id);
+    assert.ok(Object.keys(JSON.parse(row.cf_properties_json)).length > 0, "newly available request.cf fields should be stored immediately");
+  } finally {
+    h2.close();
+  }
+});
+
+await check("account deletion removes the stored raw Cloudflare snapshot", async () => {
+  const me = makeUser("cfdelete");
+  const sent = await api("/api/telemetry", { method: "POST", body: JSON.stringify({}) }, me.cookie, { "User-Agent": ANDROID_UA });
+  assert.equal(sent.status, 200);
+  const removed = await api("/api/users/me", { method: "DELETE" }, me.cookie);
+  assert.equal(removed.status, 200, `account deletion said ${removed.status}`);
+  const h = db();
+  try {
+    const row = h.prepare("SELECT user_id FROM user_telemetry WHERE user_id = ?").get(me.id);
+    assert.equal(row, undefined, "the per-user Cloudflare snapshot must not survive account deletion");
+  } finally {
+    h.close();
+  }
+});
+
 await check("admin overview gains regions, cities, devices and communities", async () => {
   const admin = makeUser("boss", "admin");
   const res = await api("/api/admin/overview", {}, admin.cookie);
@@ -283,12 +381,25 @@ await check("admin overview gains regions, cities, devices and communities", asy
   assert.ok(android && android.users >= 1, "the android send above must show up in the device mix");
   const abuja = top.cities.find((c) => c.label === "Abuja");
   assert.ok(abuja && abuja.users >= 1, "Abuja must show up in the city mix");
+
+  const cfRes = await api("/api/admin/telemetry/cf?page=0", {}, admin.cookie);
+  assert.equal(cfRes.status, 200, `raw cf telemetry said ${cfRes.status}`);
+  assert.ok(Array.isArray(cfRes.data?.rows), "the full request.cf detail endpoint must return rows");
+  assert.ok(
+    cfRes.data.rows.some((row) => Object.keys(row.properties || {}).length > 0),
+    "the admin detail endpoint must expose captured cf properties"
+  );
+
+  const regular = makeUser("cfdenied");
+  const denied = await api("/api/admin/telemetry/cf", {}, regular.cookie);
+  assert.equal(denied.status, 403, "raw request.cf data must stay behind overview.view permission");
 });
 
 // ── Layer 3: the wiring ────────────────────────────────────────────────────
 await check("the shell sends telemetry once per tab session on boot", () => {
   assert.match(appSrc, /\/api\/telemetry/, "the shell never sends telemetry");
   assert.match(appSrc, /sendTelemetry|telemetrySent/, "the boot send must be named and guarded");
+  assert.match(appSrc, /elsku_telemetry_sent_v3/, "the new full cf snapshot must be sent once after rollout");
 });
 
 await check("the settings sheet carries the precise-location opt-in", () => {
@@ -298,12 +409,23 @@ await check("the settings sheet carries the precise-location opt-in", () => {
 
 await check("the telemetry endpoint gates coordinates server-side", () => {
   assert.match(telemetryRoute, /share_precise_location/, "consent must be checked where the row is written, not only in the UI");
-  assert.match(telemetryRoute, /cf-city|cf-region/, "region and city must come from the edge headers");
+  assert.match(telemetryRoute, /getCloudflareContext/, "the route must read Cloudflare's per-request edge metadata");
+  assert.match(telemetryRoute, /cfContext\?\.cf/, "the route must use the current request's cf properties");
+  assert.match(telemetryRoute, /edgeGeography/, "edge geography must be normalized centrally");
+  assert.match(telemetryRoute, /snapshotCloudflareCf/, "all request.cf fields must be saved as a complete snapshot");
+});
+
+await check("admin request.cf snapshots use a paged permission-gated detail route", () => {
+  assert.match(cfTelemetryRoute, /requirePermission\("overview\.view"\)/, "raw request.cf must be admin-gated");
+  assert.match(cfTelemetryRoute, /LIMIT \? OFFSET \?/, "the raw details should be paginated");
+  assert.match(adminOverviewSrc, /api\/admin\/telemetry\/cf/, "the admin overview must expose the detailed snapshots");
+  assert.match(adminOverviewSrc, /JSON\.stringify\(row\.properties, null, 2\)/, "the admin panel must display every stored property");
 });
 
 await check("the ledger and the consent column are additive migrations", () => {
   assert.match(dbSrc, /CREATE TABLE IF NOT EXISTS user_telemetry/, "user_telemetry must be created idempotently");
-  assert.match(dbSrc, /ADD COLUMN share_precise_location/, "the opt-in column must migrate additively");
+  assert.match(dbSrc, /ADD COLUMN cf_properties_json/, "the complete Cloudflare snapshot must migrate additively");
+  assert.match(dbSrc, /ADD COLUMN share_precise_location/, "the GPS opt-in column must migrate additively");
 });
 
 await check("the admin overview reads the ledger, not the events table, for devices", () => {

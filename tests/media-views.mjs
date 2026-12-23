@@ -7,7 +7,7 @@
  *   - an impression is not a view. The card can sit on screen for an hour;
  *     until the clip has actually played two seconds in front of a person,
  *     nothing is counted;
- *   - a scroll-past is not a view (currentTime < 2 s);
+ *   - a scroll-past is not a view (less than two seconds of actual playback);
  *   - a retry is not a second view (one count per mount, per clip, per day —
  *     the client keeps the day in sessionStorage and the ledger keeps a UNIQUE
  *     row per viewer per clip per day, so a phone that clears its storage
@@ -68,12 +68,66 @@ const readyVideo = async (view) => {
   return v;
 };
 
-/** Playback, proved: the element reports where it is and that it is running. */
-const playTo = async (v, seconds) => {
-  Object.defineProperty(v, "currentTime", { configurable: true, value: seconds });
+let advancePlaybackClock = (_ms) => {};
+const playingVideos = new WeakSet();
+const setCurrentTime = (v, seconds) => {
+  Object.defineProperty(v, "currentTime", {
+    configurable: true,
+    writable: true,
+    value: seconds,
+  });
+};
+const setPaused = (v, paused) => Object.defineProperty(v, "paused", { configurable: true, value: paused });
+
+const withFakeClock = async (run) => {
+  const realNow = performance.now;
+  const previousAdvance = advancePlaybackClock;
+  let now = realNow.call(performance);
+  performance.now = () => now;
+  advancePlaybackClock = (ms) => { now += ms; };
+  try {
+    await run();
+  } finally {
+    performance.now = realNow;
+    advancePlaybackClock = previousAdvance;
+  }
+};
+
+/** Playback, proved: start playing, then advance both the media and its clock. */
+const startPlayback = async (v) => {
+  setPaused(v, false);
+  if (playingVideos.has(v)) return;
   await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("play", { bubbles: true }));
     v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+  });
+  playingVideos.add(v);
+};
+const playTo = async (v, seconds) => {
+  await startPlayback(v);
+  const previous = Number(v.currentTime) || 0;
+  const progressMs = Math.max(0, seconds - previous) * 1000;
+  advancePlaybackClock(progressMs);
+  setCurrentTime(v, seconds);
+  await dom.act(async () => {
     v.dispatchEvent(new dom.window.Event("timeupdate", { bubbles: true }));
+  });
+};
+const pausePlayback = async (v) => {
+  setPaused(v, true);
+  playingVideos.delete(v);
+  await dom.act(async () => {
+    v.dispatchEvent(new dom.window.Event("pause", { bubbles: true }));
+  });
+};
+const seekTo = async (v, seconds) => {
+  await dom.act(async () => {
+    Object.defineProperty(v, "seeking", { configurable: true, value: true });
+    v.dispatchEvent(new dom.window.Event("seeking", { bubbles: true }));
+    setCurrentTime(v, seconds);
+    v.dispatchEvent(new dom.window.Event("timeupdate", { bubbles: true }));
+    Object.defineProperty(v, "seeking", { configurable: true, value: false });
+    v.dispatchEvent(new dom.window.Event("seeked", { bubbles: true }));
   });
 };
 
@@ -127,73 +181,141 @@ await check("a fresh clip wears no lonely zero, and a photo wears no count at al
   await photo.unmount();
 });
 
-await check("two seconds of real playback counts one view — and posts the post it belongs to", async () => {
+await check("a paused poster seek and the instant playback starts are not views", async () => {
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
+  dom.window.sessionStorage.clear();
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_seek_not_view", views: 0 });
+    const v = await readyVideo(view);
+    // The metadata handler parks the paused element on a representative frame.
+    // Its resulting timeupdate is not evidence of playback, even without a
+    // seeking flag being present when the event is handled.
+    setCurrentTime(v, 12);
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("timeupdate", { bubbles: true }));
+    });
+    assert.equal(viewPosts().length, 0, "the paused metadata seek must not count as a watch");
+    await seekTo(v, 18);
+    assert.equal(viewPosts().length, 0, "a paused scrub must not count as a watch either");
+    await startPlayback(v);
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("timeupdate", { bubbles: true }));
+    });
+    assert.equal(viewPosts().length, 0, "starting playback and its first unchanged timeupdate are not views");
+    await view.unmount();
+  });
+});
+
+await check("two seconds of actual playback counts one view — and posts the post it belongs to", async () => {
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true, counted: true, views: 1 } }));
   dom.window.sessionStorage.clear();
-  const view = await mountVideo({ url: "/api/media/vid_two_seconds", views: 0, viewPostId: "pst_abc" });
-  const v = await readyVideo(view);
-  await playTo(v, 2.4);
-  const posts = viewPosts();
-  assert.equal(posts.length, 1, "two seconds in front of a person is a view, and it is counted once");
-  assert.equal(posts[0].url, "/api/media/vid_two_seconds/view");
-  assert.deepEqual(JSON.parse(posts[0].init.body), { post: "pst_abc" }, "the count must land on the post too, or the card has nothing to wear");
-  await view.unmount();
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_two_seconds", views: 0, viewPostId: "pst_abc" });
+    const v = await readyVideo(view);
+    await startPlayback(v);
+    assert.equal(viewPosts().length, 0, "a play-start event must not increment the counter");
+    await playTo(v, 0.8);
+    await playTo(v, 1.6);
+    assert.equal(viewPosts().length, 0, "less than two seconds of playback remains below the threshold");
+    await playTo(v, 2.4);
+    const posts = viewPosts();
+    assert.equal(posts.length, 1, "two seconds of forward playback is a view, and it is counted once");
+    assert.equal(posts[0].url, "/api/media/vid_two_seconds/view");
+    assert.deepEqual(JSON.parse(posts[0].init.body), { post: "pst_abc" }, "the count must land on the post too, or the card has nothing to wear");
+    await view.unmount();
+  });
 });
 
 await check("a scroll-past is not a view: under two seconds counts nothing", async () => {
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
   dom.window.sessionStorage.clear();
-  const view = await mountVideo({ url: "/api/media/vid_scrollpast", views: 0 });
-  const v = await readyVideo(view);
-  await playTo(v, 0.4);
-  await playTo(v, 1.1);
-  await playTo(v, 1.9);
-  assert.equal(viewPosts().length, 0, "an autoplayed first second that nobody watched is an impression, and impressions lie");
-  await view.unmount();
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_scrollpast", views: 0 });
+    const v = await readyVideo(view);
+    await playTo(v, 0.4);
+    await playTo(v, 1.1);
+    await playTo(v, 1.9);
+    assert.equal(viewPosts().length, 0, "an autoplayed first second that nobody watched is an impression, and impressions lie");
+    await view.unmount();
+  });
+});
+
+await check("paused scrubs and implausible time jumps do not satisfy the playback threshold", async () => {
+  dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true, counted: true, views: 1 } }));
+  dom.window.sessionStorage.clear();
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_scrubbed", views: 0 });
+    const v = await readyVideo(view);
+    await playTo(v, 0.8);
+    await seekTo(v, 10);
+    assert.equal(viewPosts().length, 0, "a seek never contributes the skipped seconds");
+
+    // A player that changes currentTime without delivering seek events is still
+    // rejected when the media jump is much larger than elapsed playback time.
+    advancePlaybackClock(100);
+    setCurrentTime(v, 25);
+    await dom.act(async () => {
+      v.dispatchEvent(new dom.window.Event("timeupdate", { bubbles: true }));
+    });
+    await playTo(v, 25.8);
+    assert.equal(viewPosts().length, 0, "a clock jump cannot masquerade as watching");
+
+    await pausePlayback(v);
+    advancePlaybackClock(5000);
+    await playTo(v, 26.3);
+    assert.equal(viewPosts().length, 1, "only the accumulated forward playback time counts, not the paused gap");
+    await view.unmount();
+  });
 });
 
 await check("the same clip, still playing, never counts twice", async () => {
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
   dom.window.sessionStorage.clear();
-  const view = await mountVideo({ url: "/api/media/vid_noretry", views: 0 });
-  const v = await readyVideo(view);
-  await playTo(v, 2.1);
-  await playTo(v, 5);
-  await playTo(v, 9);
-  assert.equal(viewPosts().length, 1, "one watch is one view however many times the element reports its clock");
-  await view.unmount();
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_noretry", views: 0 });
+    const v = await readyVideo(view);
+    await playTo(v, 2.1);
+    await playTo(v, 5);
+    await playTo(v, 9);
+    assert.equal(viewPosts().length, 1, "one watch is one view however many times the element reports its clock");
+    await view.unmount();
+  });
 });
 
 await check("a clip already watched today is not counted again by a second visit", async () => {
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
   dom.window.sessionStorage.clear();
-  const first = await mountVideo({ url: "/api/media/vid_daydedup", views: 0 });
-  await playTo(await readyVideo(first), 3);
-  assert.equal(viewPosts().length, 1);
-  await first.unmount();
+  await withFakeClock(async () => {
+    const first = await mountVideo({ url: "/api/media/vid_daydedup", views: 0 });
+    await playTo(await readyVideo(first), 3);
+    assert.equal(viewPosts().length, 1);
+    await first.unmount();
 
-  const second = await mountVideo({ url: "/api/media/vid_daydedup", views: 1 });
-  await playTo(await readyVideo(second), 3);
-  assert.equal(viewPosts().length, 1, "the day is remembered, so re-watching in the same session does not inflate the number");
-  await second.unmount();
+    const second = await mountVideo({ url: "/api/media/vid_daydedup", views: 1 });
+    await playTo(await readyVideo(second), 3);
+    assert.equal(viewPosts().length, 1, "the day is remembered, so re-watching in the same session does not inflate the number");
+    await second.unmount();
 
-  // A different clip on the same day is a different view.
-  const other = await mountVideo({ url: "/api/media/vid_otherclip", views: 0 });
-  await playTo(await readyVideo(other), 3);
-  assert.equal(viewPosts().length, 2, "and a different clip is counted on its own merits");
-  await other.unmount();
+    // A different clip on the same day is a different view.
+    const other = await mountVideo({ url: "/api/media/vid_otherclip", views: 0 });
+    await playTo(await readyVideo(other), 3);
+    assert.equal(viewPosts().length, 2, "and a different clip is counted on its own merits");
+    await other.unmount();
+  });
 });
 
 await check("the day key is the clip and the day, never the post: dedup survives a cleared cache only as far as the ledger", async () => {
   dom.stubFetch(async () => ({ ok: true, status: 200, body: { ok: true } }));
   dom.window.sessionStorage.clear();
-  const view = await mountVideo({ url: "/api/media/vid_keyshape", views: 0 });
-  await playTo(await readyVideo(view), 2.5);
-  await view.unmount();
-  const keys = Object.keys(dom.window.sessionStorage).filter((k) => k.startsWith("elsku.view:"));
-  assert.equal(keys.length, 1);
-  const day = Math.floor(Date.now() / 86_400_000);
-  assert.equal(keys[0], `elsku.view:/api/media/vid_keyshape:${day}`, "the key is the clip plus the UTC day — the same definition the ledger's UNIQUE index uses");
+  await withFakeClock(async () => {
+    const view = await mountVideo({ url: "/api/media/vid_keyshape", views: 0 });
+    await playTo(await readyVideo(view), 2.5);
+    await view.unmount();
+    const keys = Object.keys(dom.window.sessionStorage).filter((k) => k.startsWith("elsku.view:"));
+    assert.equal(keys.length, 1);
+    const day = Math.floor(Date.now() / 86_400_000);
+    assert.equal(keys[0], `elsku.view:/api/media/vid_keyshape:${day}`, "the key is the clip plus the UTC day — the same definition the ledger's UNIQUE index uses");
+  });
 });
 
 await check("the counting door refuses a clip it has never heard of, and rate-limits a phone that claims too many", async () => {

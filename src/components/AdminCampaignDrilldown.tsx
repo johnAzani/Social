@@ -23,6 +23,7 @@ type Report = {
     advertiser_name: string;
     contact: string;
     format: string;
+    payment_mode: string;
     status: string;
     headline: string;
     creative_type: string;
@@ -233,6 +234,7 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
   const s = data?.series;
   const t = c?.targeting;
   const pac = m?.pacing;
+  const freeDelivery = c?.payment_mode === "free";
   const genderTotal = (data?.audience.gender || []).reduce((a, r) => a + r.serves, 0);
   const ageTotal = (data?.audience.age_bands || []).reduce((a, r) => a + r.serves, 0);
   const paceOff = pac ? pac.spent_cents - pac.expected_spend_cents : 0;
@@ -254,6 +256,11 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                     {c.status === "pending" ? "in review" : c.status}
                   </span>
                   <span className="text-[9px] uppercase bg-zinc-500/15 text-zinc-500 rounded px-1.5 py-0.5 font-bold">{c.format.replace(/_/g, " ")}</span>
+                  {c.payment_mode !== "standard" && (
+                    <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold ${c.payment_mode === "paid" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"}`}>
+                      {c.payment_mode}
+                    </span>
+                  )}
                   {c.owner_username && <span className="text-[9px] rounded px-1.5 py-0.5 font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400">by @{c.owner_username}</span>}
                   {c.owner_kyb_status && <span className="text-[9px] rounded px-1.5 py-0.5 font-bold bg-violet-500/15 text-violet-600 dark:text-violet-400">KYB {c.owner_kyb_status}</span>}
                 </div>
@@ -322,7 +329,15 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                 <Kpi label="Conversions" value={compact(m.conversions)} hint={`${compact(m.period.conversions)} in ${days}d`} />
                 <Kpi label="CVR" value={pct1(m.cvr_pct)} hint="conversions ÷ clicks" />
                 <Kpi label="Ad revenue (life)" value={usd(m.revenue_cents)} hint={`${usd(m.period.revenue_cents)} in ${days}d`} tone="good" />
-                <Kpi label="Creator payouts" value={usd(m.creator_payout_cents)} hint={`${c.creator_share_pct}% share`} />
+                <Kpi
+                  label="Creator payouts"
+                  value={usd(m.creator_payout_cents)}
+                  hint={c.payment_mode === "free"
+                    ? "Free campaign — no user payout"
+                    : c.format === "sponsored_poll"
+                    ? "Own poll post — no creator payout"
+                    : `${c.creator_share_pct}% share`}
+                />
                 <Kpi label="Rewarded views" value={compact(m.rewarded_completions)} hint={`${usd(m.reward_payout_cents)} paid to viewers`} />
                 <Kpi label="Signed-in serves" value={pct1(m.signed_in_pct)} hint={`${compact(m.signed_in_serves)} attributable`} />
               </div>
@@ -332,10 +347,15 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
             {pac && (
               <Section title="Budget & pacing">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <Kpi label="Budget" value={usd(pac.budget_cents)} hint={`${usd(c.cpv_cents)} per view`} />
-                  <Kpi label="Spent" value={usd(pac.spent_cents)} hint={`${usd(pac.remaining_cents)} left`} tone={pac.remaining_cents <= 0 ? "bad" : "default"} />
-                  <Kpi label="Refunded" value={usd(pac.refunded_cents)} hint="returned to advertiser" tone={pac.refunded_cents > 0 ? "warn" : "default"} />
-                  <Kpi label="Burn / day" value={usd(pac.burn_per_day_cents)} hint="over the selected range" />
+                  <Kpi label={freeDelivery ? "Delivery cap" : "Budget"} value={usd(pac.budget_cents)} hint={`${usd(c.cpv_cents)} per view`} />
+                  <Kpi
+                    label={freeDelivery ? "Delivered" : "Spent"}
+                    value={usd(pac.spent_cents)}
+                    hint={`${usd(pac.remaining_cents)} ${freeDelivery ? "cap" : "budget"} left`}
+                    tone={pac.remaining_cents <= 0 ? "bad" : "default"}
+                  />
+                  {!freeDelivery && <Kpi label="Refunded" value={usd(pac.refunded_cents)} hint="returned to advertiser" tone={pac.refunded_cents > 0 ? "warn" : "default"} />}
+                  <Kpi label={freeDelivery ? "Delivery / day" : "Burn / day"} value={usd(pac.burn_per_day_cents)} hint="over the selected range" />
                 </div>
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px]">
@@ -346,7 +366,7 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                     <div className="h-full rounded-full bg-sky-500" style={{ width: `${Math.min(100, Math.max(0, pac.flight_progress_pct))}%` }} />
                   </div>
                   <div className="flex justify-between text-[10px]">
-                    <span className={SUBTLE}>Budget consumed</span>
+                    <span className={SUBTLE}>{freeDelivery ? "Delivery cap used" : "Budget consumed"}</span>
                     <span className="font-bold tabular-nums">
                       {pct1(pac.budget_cents > 0 ? (pac.spent_cents / pac.budget_cents) * 100 : 0)}
                     </span>
@@ -360,10 +380,10 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                 </div>
                 <p className={`text-[11px] font-bold ${Math.abs(paceOff) < 1 ? SUBTLE : paceOff > 0 ? "text-amber-500" : "text-emerald-500"}`}>
                   {Math.abs(paceOff) < 1
-                    ? "On pace — spend matches the linear flight schedule."
+                    ? freeDelivery ? "On pace — delivery matches the linear flight schedule." : "On pace — spend matches the linear flight schedule."
                     : paceOff > 0
-                    ? `Ahead of pace by ${usd(paceOff)} (${pac.ahead_of_pace_pct.toFixed(0)}%) — may exhaust the budget before the flight ends.`
-                    : `Behind pace by ${usd(-paceOff)} (${Math.abs(pac.ahead_of_pace_pct).toFixed(0)}%) — budget is unlikely to be fully delivered.`}
+                    ? `Ahead of ${freeDelivery ? "delivery" : "spend"} pace by ${usd(paceOff)} (${pac.ahead_of_pace_pct.toFixed(0)}%) — may exhaust the ${freeDelivery ? "delivery cap" : "budget"} before the flight ends.`
+                    : `Behind pace by ${usd(-paceOff)} (${Math.abs(pac.ahead_of_pace_pct).toFixed(0)}%) — ${freeDelivery ? "the delivery cap" : "the budget"} is unlikely to be fully delivered.`}
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   <Chip label="Flight start" value={stamp(c.starts_at || c.created_at)} />
@@ -383,7 +403,7 @@ export default function AdminCampaignDrilldown({ campaignId, onClose }: { campai
                   <BarChart series={s.views} labels={s.dates} height={56} color="#10b981" />
                 </div>
                 <div className="space-y-1">
-                  <div className={`text-[10px] font-bold uppercase ${SUBTLE}`}>Spend</div>
+                  <div className={`text-[10px] font-bold uppercase ${SUBTLE}`}>{freeDelivery ? "Paid spend" : "Spend"}</div>
                   <LineChart series={s.spend_cents} labels={s.dates} height={56} color="#10b981" />
                   <div className={`text-[10px] font-bold uppercase ${SUBTLE} pt-1`}>Clicks & conversions</div>
                   <BarChart series={s.clicks} labels={s.dates} height={44} color="#f59e0b" />

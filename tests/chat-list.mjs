@@ -368,6 +368,7 @@ say("Wiring: the list fields are computed where the data lives (source assertion
 const { readFileSync: readRoute } = await import("node:fs");
 const ROUTE = readRoute(new URL("../src/app/api/conversations/route.ts", import.meta.url), "utf8");
 const MSGS_ROUTE = readRoute(new URL("../src/app/api/conversations/[id]/messages/route.ts", import.meta.url), "utf8");
+const DB_SRC = readRoute(new URL("../src/lib/db.ts", import.meta.url), "utf8");
 // The row enrichment (receipts, ring, presence, group branch) moved out of the
 // list route into src/lib/conversationRows.ts so a counting querier could prove
 // its round trips constant in N — the pins below moved with it, because a pin
@@ -419,6 +420,49 @@ check("live conversation previews bypass framework and browser HTTP caches", () 
   const listReads = ELSKU.split("\n").filter((line) => line.includes('fetchWithTimeout("/api/conversations"'));
   assert.equal(listReads.length, 2, "both the list loader and notification poll read the live endpoint");
   assert.ok(listReads.every((line) => line.includes('cache: "no-store"')), "each browser read must bypass its HTTP cache");
+});
+
+check("per-user conversation settings are stored on membership rows, not shared chats", () => {
+  for (const column of ["is_pinned", "is_muted", "is_archived", "is_favorite", "is_hidden"]) {
+    assert.match(DB_SRC, new RegExp(`ALTER TABLE conversation_members ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`), `${column} is not additive per-member state`);
+    assert.match(ROUTE, new RegExp(`cm_me\\.${column}`), `${column} is not returned to the current list reader`);
+  }
+  assert.match(ROUTE, /export async function PATCH\(req: Request\)/, "the bulk action endpoint is missing");
+  assert.match(ROUTE, /WHERE user_id = \? AND conversation_id IN/, "a control update could cross member boundaries");
+  assert.match(ROUTE, /WHERE COALESCE\(cm_me\.is_hidden, 0\) = 0/, "delete-for-me does not hide just this member's row");
+  assert.match(ROUTE, /ORDER BY COALESCE\(cm_me\.is_pinned, 0\) DESC, c\.updated_at DESC/, "pinned chats do not lead the list");
+});
+
+check("mute suppresses server fanout and the separate client notification poll", () => {
+  assert.match(MSGS_ROUTE, /user_id != \? AND COALESCE\(is_muted, 0\) = 0/, "muted members would still receive a stored message notification and push");
+  const poll = ELSKU.slice(
+    ELSKU.indexOf("// Gentle 30s poll for new Activity & Chat phone notifications"),
+    ELSKU.indexOf("const loadSearch = useCallback")
+  );
+  assert.match(poll, /Number\(c\.is_muted \|\| 0\) !== 1/, "the client-side phone alert poll ignores chat mute");
+});
+
+check("multi-select controls expose long-press, count, bulk actions and safe delete-for-me", () => {
+  assert.match(WHATSAPP, /setTimeout\(\(\) => \{[\s\S]{0,500}beginChatSelection\(c\.id\);\s*\}, 500\)/, "a touch long-press never enters selection mode");
+  assert.match(WHATSAPP, /data-chat-selection-count/, "the selected count is not visible");
+  assert.match(WHATSAPP, /aria-label=\{allSelectedPinned \? "Unpin selected chats" : "Pin selected chats"\}/, "the bulk toolbar has no pin action");
+  assert.match(WHATSAPP, /aria-label="Delete selected chats for me"/, "the bulk toolbar has no personal delete action");
+  assert.match(WHATSAPP, /aria-label=\{allSelectedMuted \? "Unmute selected chats" : "Mute selected chats"\}/, "the bulk toolbar has no mute action");
+  assert.match(WHATSAPP, /chatFilter === "archived" \? "unarchive" : "archive"/, "the bulk toolbar has no archive action");
+  assert.match(WHATSAPP, /title: count === 1 \? "Delete this chat for you\?"/, "delete-for-me lacks a confirmation that states its scope");
+  assert.match(WHATSAPP, /Other participants keep their messages/, "the confirmation does not explain that other members keep history");
+  assert.match(WHATSAPP, /Select all visible chats/, "the overflow does not offer bulk selection");
+  assert.match(WHATSAPP, /filteredConvs\.slice\(0, MAX_CHAT_SELECTION\)/, "select-all can exceed the API's batch limit");
+});
+
+check("Favourites, Groups and Archived have a route back into the chat list", () => {
+  const html = paintRow();
+  for (const label of ["All", "Unread", "Favourites", "Groups"]) {
+    assert.ok(html.includes(`>${label}<`), `missing ${label} chat filter`);
+  }
+  assert.match(html, /data-chat-row="c1"/, "a row does not expose its selection target");
+  const archived = paintRow({ is_archived: 1 });
+  assert.match(archived, /data-archived-chat-entry/, "archived chats have no entry point from the active list");
 });
 
 check("read means every other member's cursor has passed the message", () => {

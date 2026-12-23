@@ -26,7 +26,8 @@ export async function GET() {
   }>(
     `SELECT u.id, u.username, u.display_name, COALESCE(u.kyb_business, '') as kyb_business,
             COALESCE(u.kyb_registration, '') as kyb_registration, COALESCE(u.kyb_submitted_at, 0) as kyb_submitted_at,
-            (SELECT COALESCE(SUM(c.budget_cents), 0) FROM ad_campaigns c WHERE c.created_by_user_id = u.id) as lifetime_spend_cents
+            (SELECT COALESCE(SUM(c.budget_cents), 0) FROM ad_campaigns c
+             WHERE c.created_by_user_id = u.id AND COALESCE(c.payment_mode, 'standard') = 'standard') as lifetime_spend_cents
      FROM users u
      WHERE u.kyb_status = 'pending' AND u.is_suspended = 0
      ORDER BY u.kyb_submitted_at ASC`
