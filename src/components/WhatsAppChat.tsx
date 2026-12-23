@@ -45,6 +45,10 @@ import {
   Camera,
   Clock,
   AlertTriangle,
+  Archive,
+  Bell,
+  BellOff,
+  Star,
 } from "lucide-react";
 import type { Conversation, Message, User } from "./types";
 
@@ -284,7 +288,41 @@ export default function WhatsAppChat({
   showToast: ShowToast;
 }) {
   const [filter, setFilter] = useState("");
-  const [chatFilter, setChatFilter] = useState<"all" | "unread">("all");
+  const [chatFilter, setChatFilter] = useState<"all" | "unread" | "favorites" | "groups" | "archived">("all");
+  const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
+  const MAX_CHAT_SELECTION = 50;
+  const [chatActionsOpen, setChatActionsOpen] = useState(false);
+  const [bulkChatBusy, setBulkChatBusy] = useState(false);
+  const chatActionMenuRef = useRef<HTMLDivElement | null>(null);
+  const longPressRef = useRef<{ id: string; x: number; y: number; timer: number } | null>(null);
+  const suppressedRowClickRef = useRef<string | null>(null);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    setSelectedChatIds([]);
+    setChatActionsOpen(false);
+  }, [me?.id]);
+  useEffect(() => () => {
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+    if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current);
+  }, []);
+  useEffect(() => {
+    if (!selectedChatIds.length && !chatActionsOpen) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (chatActionsOpen) setChatActionsOpen(false);
+      else setSelectedChatIds([]);
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [selectedChatIds.length, chatActionsOpen]);
+  useEffect(() => {
+    if (!chatActionsOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (!chatActionMenuRef.current?.contains(e.target as Node)) setChatActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    return () => document.removeEventListener("pointerdown", onOutside);
+  }, [chatActionsOpen]);
   const [msgText, setMsgText] = useState("");
   /**
    * Per-conversation drafts. WhatsApp keeps what you were writing when you
@@ -1809,12 +1847,118 @@ export default function WhatsAppChat({
     }
   };
 
-  const unreadChatsCount = conversations.filter((c) => Number(c.unread_count || 0) > 0).length;
+  const selectionMode = selectedChatIds.length > 0;
+  const visibleConversations = conversations.filter((c) => Number(c.is_hidden || 0) !== 1);
+  const activeConversations = visibleConversations.filter((c) => Number(c.is_archived || 0) !== 1);
+  const archivedConversations = visibleConversations.filter((c) => Number(c.is_archived || 0) === 1);
+  const unreadChatsCount = activeConversations.filter((c) => Number(c.unread_count || 0) > 0).length;
 
   const filteredConvs = conversations.filter((c) => {
-    if (chatFilter === "unread" && Number(c.unread_count || 0) <= 0) return false;
+    const archived = Number(c.is_archived || 0) === 1;
+    if (Number(c.is_hidden || 0) === 1) return false;
+    if (chatFilter === "archived") {
+      if (!archived) return false;
+    } else {
+      if (archived) return false;
+      if (chatFilter === "unread" && Number(c.unread_count || 0) <= 0) return false;
+      if (chatFilter === "favorites" && Number(c.is_favorite || 0) !== 1) return false;
+      if (chatFilter === "groups" && Number(c.is_group || 0) !== 1) return false;
+    }
     return `${c.peer_name} ${c.peer_username} ${c.title || ""}`.toLowerCase().includes(filter.toLowerCase());
   });
+
+  const clearLongPress = () => {
+    if (longPressRef.current) window.clearTimeout(longPressRef.current.timer);
+    longPressRef.current = null;
+  };
+  const beginChatSelection = (id: string) => {
+    if (!selectedChatIds.includes(id) && selectedChatIds.length >= MAX_CHAT_SELECTION) {
+      showToast(`Select no more than ${MAX_CHAT_SELECTION} chats at a time`);
+      return;
+    }
+    setSelectedChatIds((prev) => prev.includes(id) ? prev : [...prev, id]);
+  };
+  const toggleChatSelection = (id: string) => {
+    if (!selectedChatIds.includes(id) && selectedChatIds.length >= MAX_CHAT_SELECTION) {
+      showToast(`Select no more than ${MAX_CHAT_SELECTION} chats at a time`);
+      return;
+    }
+    setSelectedChatIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
+  };
+  const selectVisibleChats = () => {
+    setSelectedChatIds(filteredConvs.slice(0, MAX_CHAT_SELECTION).map((c) => c.id));
+    setChatActionsOpen(false);
+    if (filteredConvs.length > MAX_CHAT_SELECTION) {
+      showToast(`Selected the first ${MAX_CHAT_SELECTION} chats. Apply actions in smaller batches.`);
+    }
+  };
+  const changeChatFilter = (next: typeof chatFilter) => {
+    setChatFilter(next);
+    setSelectedChatIds([]);
+    setChatActionsOpen(false);
+  };
+  const selectedChatRows = conversations.filter((c) => selectedChatIds.includes(c.id));
+  const allSelectedPinned = selectedChatRows.length > 0 && selectedChatRows.every((c) => Number(c.is_pinned || 0) === 1);
+  const allSelectedMuted = selectedChatRows.length > 0 && selectedChatRows.every((c) => Number(c.is_muted || 0) === 1);
+  const allSelectedFavorite = selectedChatRows.length > 0 && selectedChatRows.every((c) => Number(c.is_favorite || 0) === 1);
+
+  const runBulkChatAction = async (action: string) => {
+    const ids = [...selectedChatIds];
+    if (ids.length === 0 || bulkChatBusy) return;
+    if (!me) {
+      onRequireLogin();
+      return;
+    }
+    setBulkChatBusy(true);
+    try {
+      const res = await fetch("/api/conversations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, conversation_ids: ids }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Could not update the selected chats");
+        return;
+      }
+      if ((action === "archive" || action === "delete_for_me") && activeConvId && ids.includes(activeConvId)) {
+        setActiveConvId(null);
+      }
+      const actionToast: Record<string, string> = {
+        pin: `Pinned ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        unpin: `Unpinned ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        mute: `Muted ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        unmute: `Unmuted ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        archive: `Archived ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        unarchive: `Unarchived ${ids.length} ${ids.length === 1 ? "chat" : "chats"}`,
+        favorite: `Added ${ids.length} ${ids.length === 1 ? "chat" : "chats"} to Favourites`,
+        unfavorite: `Removed ${ids.length === 1 ? "chat" : "chats"} from Favourites`,
+        delete_for_me: `Deleted ${ids.length} ${ids.length === 1 ? "chat" : "chats"} for you`,
+      };
+      setSelectedChatIds([]);
+      setChatActionsOpen(false);
+      onReloadConversations({ force: true });
+      showToast(actionToast[action] || "Chats updated");
+    } catch {
+      showToast("Network error — the chats weren't changed");
+    } finally {
+      setBulkChatBusy(false);
+    }
+  };
+  const deleteSelectedChats = async () => {
+    const count = selectedChatIds.length;
+    if (!count || bulkChatBusy) return;
+    const ok = await confirm({
+      title: count === 1 ? "Delete this chat for you?" : `Delete ${count} chats for you?`,
+      body: "This clears these chats and their message history only from your account. Other participants keep their messages. A new message can bring a chat back.",
+      confirmLabel: "Delete for me",
+      cancelLabel: "Keep chats",
+      tone: "danger",
+      icon: <Trash2 className="w-4 h-4" />,
+      testMarker: "data-delete-chats-confirm",
+    });
+    if (ok) await runBulkChatAction("delete_for_me");
+  };
 
   const cardBg = "bg-white border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800";
   const subtle = "text-zinc-500 dark:text-zinc-400";
@@ -1861,34 +2005,133 @@ export default function WhatsAppChat({
           }`}
         >
           <div className={`p-3 border-b ${"border-zinc-200 dark:border-zinc-800"} space-y-2.5`}>
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base">Chats</h2>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => setNewChatModal("dm")}
-                  title="New Chat"
-                  className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
-                >
-                  <UserPlus className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setNewChatModal("group")}
-                  title="New Group"
-                  className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
-                >
-                  <Users className="w-4 h-4" />
-                </button>
-                {onOpenStore && (
-                  <button
-                    onClick={() => onOpenStore?.()}
-                    title="Elsku Store — sell digital products"
-                    aria-label="Open Elsku Store"
-                    className="p-2 rounded-xl bg-amber-600/15 text-amber-400 hover:bg-amber-600/25"
-                  >
-                    <Store className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+            <div className="flex items-center justify-between gap-2 min-h-9">
+              {selectionMode ? (
+                <>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedChatIds([]); setChatActionsOpen(false); }}
+                      aria-label="Cancel chat selection"
+                      title="Cancel selection"
+                      className="p-2 -ml-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <span data-chat-selection-count aria-live="polite" className="font-bold text-base">
+                      {selectedChatIds.length}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={bulkChatBusy}
+                      onClick={() => void runBulkChatAction(allSelectedPinned ? "unpin" : "pin")}
+                      aria-label={allSelectedPinned ? "Unpin selected chats" : "Pin selected chats"}
+                      title={allSelectedPinned ? "Unpin" : "Pin"}
+                      className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                    >
+                      {allSelectedPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkChatBusy}
+                      onClick={() => void deleteSelectedChats()}
+                      aria-label="Delete selected chats for me"
+                      title="Delete for me"
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkChatBusy}
+                      onClick={() => void runBulkChatAction(allSelectedMuted ? "unmute" : "mute")}
+                      aria-label={allSelectedMuted ? "Unmute selected chats" : "Mute selected chats"}
+                      title={allSelectedMuted ? "Unmute" : "Mute"}
+                      className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                    >
+                      {allSelectedMuted ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkChatBusy}
+                      onClick={() => void runBulkChatAction(chatFilter === "archived" ? "unarchive" : "archive")}
+                      aria-label={chatFilter === "archived" ? "Unarchive selected chats" : "Archive selected chats"}
+                      title={chatFilter === "archived" ? "Unarchive" : "Archive"}
+                      className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                    >
+                      <Archive className="w-4 h-4" />
+                    </button>
+                    <div className="relative" ref={chatActionMenuRef}>
+                      <button
+                        type="button"
+                        disabled={bulkChatBusy}
+                        onClick={() => setChatActionsOpen((open) => !open)}
+                        aria-label="More actions for selected chats"
+                        aria-expanded={chatActionsOpen}
+                        title="More"
+                        className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+                      {chatActionsOpen && (
+                        <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#202c33] p-1 shadow-xl">
+                          {filteredConvs.length > selectedChatIds.length && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={selectVisibleChats}
+                              className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                            >
+                              <CheckCheck className="w-4 h-4" /> Select all visible chats
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => void runBulkChatAction(allSelectedFavorite ? "unfavorite" : "favorite")}
+                            className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          >
+                            <Star className="w-4 h-4 text-amber-400" />
+                            {allSelectedFavorite ? "Remove from Favourites" : "Add to Favourites"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2 className="font-bold text-base">Chats</h2>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setNewChatModal("dm")}
+                      title="New Chat"
+                      className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setNewChatModal("group")}
+                      title="New Group"
+                      className="p-2 rounded-xl bg-emerald-600/15 text-emerald-400 hover:bg-emerald-600/25"
+                    >
+                      <Users className="w-4 h-4" />
+                    </button>
+                    {onOpenStore && (
+                      <button
+                        onClick={() => onOpenStore?.()}
+                        title="Elsku Store — sell digital products"
+                        aria-label="Open Elsku Store"
+                        className="p-2 rounded-xl bg-amber-600/15 text-amber-400 hover:bg-amber-600/25"
+                      >
+                        <Store className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
             <div className="relative">
               <Search className={`w-3.5 h-3.5 absolute left-3 top-2.5 ${subtle}`} />
@@ -1901,42 +2144,53 @@ export default function WhatsAppChat({
                 }`}
               />
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setChatFilter("all")}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition ${
-                  chatFilter === "all"
-                    ? "bg-emerald-600 text-white"
-                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                }`}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setChatFilter("unread")}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
-                  chatFilter === "unread"
-                    ? "bg-emerald-600 text-white"
-                    : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                }`}
-              >
-                <span>Unread</span>
-                {unreadChatsCount > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      chatFilter === "unread"
-                        ? "bg-white/20 text-white"
-                        : "bg-emerald-500 text-white"
+            <div role="tablist" aria-label="Filter chats" className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+              {([
+                { key: "all", label: "All" },
+                { key: "unread", label: "Unread" },
+                { key: "favorites", label: "Favourites" },
+                { key: "groups", label: "Groups" },
+              ] as const).map(({ key, label }) => {
+                const selected = chatFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-pressed={selected}
+                    onClick={() => changeChatFilter(key)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1.5 shrink-0 ${
+                      selected
+                        ? "bg-emerald-600 text-white"
+                        : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
                     }`}
                   >
-                    {unreadChatsCount}
-                  </span>
-                )}
-              </button>
+                    <span>{label}</span>
+                    {key === "unread" && unreadChatsCount > 0 && (
+                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${selected ? "bg-white/20 text-white" : "bg-emerald-500 text-white"}`}>
+                        {unreadChatsCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/40">
+            {archivedConversations.length > 0 && chatFilter !== "archived" && (
+              <button
+                type="button"
+                data-archived-chat-entry
+                onClick={() => changeChatFilter("archived")}
+                className="w-full flex items-center gap-3 px-4 py-3 text-left text-sm font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+              >
+                <Archive className="w-5 h-5 text-emerald-500" />
+                <span className="flex-1">Archived</span>
+                <span className={`text-xs ${subtle}`}>{archivedConversations.length}</span>
+              </button>
+            )}
             {/* A refresh that failed while the list stayed on screen. The list is
                 still worth showing; it just may not be current, so say that. */}
             {isStale({ failed: Boolean(conversationsFailure), count: filteredConvs.length }) ? (
@@ -1958,23 +2212,41 @@ export default function WhatsAppChat({
               </div>
             ) : filteredConvs.length === 0 ? (
               <div className={`p-6 text-center text-xs ${subtle} space-y-2`}>
-                {chatFilter === "unread" ? (
-                  <>
-                    <p>No unread messages.</p>
-                    <button
-                      onClick={() => setChatFilter("all")}
-                      className="text-emerald-500 font-semibold hover:underline"
-                    >
-                      View all chats
-                    </button>
-                  </>
-                ) : filter.trim() ? (
+                {filter.trim() ? (
                   /* A search with no hits is not the same as having no chats, and
                      telling somebody to start a conversation here is a dead end. */
                   <>
                     <p>Nothing matches &ldquo;{filter.trim()}&rdquo;.</p>
                     <button onClick={() => setFilter("")} className="text-emerald-500 font-semibold hover:underline">
                       Clear the search
+                    </button>
+                  </>
+                ) : chatFilter === "unread" ? (
+                  <>
+                    <p>No unread messages.</p>
+                    <button onClick={() => changeChatFilter("all")} className="text-emerald-500 font-semibold hover:underline">
+                      View all chats
+                    </button>
+                  </>
+                ) : chatFilter === "favorites" ? (
+                  <>
+                    <p>No chats in Favourites yet.</p>
+                    <p>Select a chat, then use More → Add to Favourites.</p>
+                  </>
+                ) : chatFilter === "groups" ? (
+                  <p>No group chats yet.</p>
+                ) : chatFilter === "archived" ? (
+                  <>
+                    <p>No archived chats.</p>
+                    <button onClick={() => changeChatFilter("all")} className="text-emerald-500 font-semibold hover:underline">
+                      Back to all chats
+                    </button>
+                  </>
+                ) : chatFilter === "all" && archivedConversations.length > 0 ? (
+                  <>
+                    <p>All your chats are archived.</p>
+                    <button onClick={() => changeChatFilter("archived")} className="text-emerald-500 font-semibold hover:underline">
+                      View archived chats
                     </button>
                   </>
                 ) : (
@@ -2056,15 +2328,72 @@ export default function WhatsAppChat({
                     ? "recording audio…"
                     : "typing…"
                   : "";
+                const chatSelected = selectedChatIds.includes(c.id);
                 return (
                   <button
                     key={c.id}
+                    type="button"
+                    data-chat-row={c.id}
+                    data-chat-selected={chatSelected ? "true" : "false"}
+                    aria-pressed={selectionMode ? chatSelected : undefined}
+                    title={selectionMode ? "Tap to change selection" : "Long-press or right-click to select"}
                     onClick={() => {
+                      if (suppressedRowClickRef.current === c.id) {
+                        suppressedRowClickRef.current = null;
+                        if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current);
+                        suppressClickTimerRef.current = null;
+                        return;
+                      }
+                      if (selectionMode) {
+                        toggleChatSelection(c.id);
+                        return;
+                      }
                       setInitialUnreadCount(unread);
                       setActiveConvId(c.id);
                     }}
-                    className={`w-full flex items-center gap-3 p-3 text-left transition ${
-                      activeConvId === c.id ? "bg-emerald-600/15" : "hover:bg-zinc-800/30"
+                    onPointerDown={(e) => {
+                      if (selectionMode || (e.pointerType !== "touch" && e.pointerType !== "pen")) return;
+                      clearLongPress();
+                      const x = e.clientX;
+                      const y = e.clientY;
+                      const timer = window.setTimeout(() => {
+                        longPressRef.current = null;
+                        suppressedRowClickRef.current = c.id;
+                        if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current);
+                        suppressClickTimerRef.current = window.setTimeout(() => {
+                          if (suppressedRowClickRef.current === c.id) suppressedRowClickRef.current = null;
+                          suppressClickTimerRef.current = null;
+                        }, 800);
+                        beginChatSelection(c.id);
+                      }, 500);
+                      longPressRef.current = { id: c.id, x, y, timer };
+                    }}
+                    onPointerMove={(e) => {
+                      const press = longPressRef.current;
+                      if (press?.id === c.id && (Math.abs(e.clientX - press.x) > 10 || Math.abs(e.clientY - press.y) > 10)) {
+                        clearLongPress();
+                      }
+                    }}
+                    onPointerUp={clearLongPress}
+                    onPointerCancel={clearLongPress}
+                    onPointerLeave={clearLongPress}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      clearLongPress();
+                      if (!selectionMode) beginChatSelection(c.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.shiftKey && e.key === " ") {
+                        e.preventDefault();
+                        beginChatSelection(c.id);
+                      }
+                    }}
+                    className={`w-full flex items-center gap-3 p-3 text-left transition select-none ${
+                      chatSelected
+                        ? "bg-emerald-600/20"
+                        : activeConvId === c.id
+                        ? "bg-emerald-600/15"
+                        : "hover:bg-zinc-800/30"
                     }`}
                   >
                     {/* The peer's photo when they have one; the initials disc is the
@@ -2108,18 +2437,32 @@ export default function WhatsAppChat({
                           (photo, initials, status ring) — presence is about the
                           person, not about which fallback drew their face.
                           Direct chats only: groups speak through the count. */}
-                      {online && (
+                      {online && !selectionMode && (
                         <span
                           data-presence="online"
                           title="Online"
                           className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-500 border-2 border-white dark:border-[#0b141a]"
                         />
                       )}
+                      {selectionMode && (
+                        <span
+                          data-chat-selection-indicator={chatSelected ? "selected" : "unselected"}
+                          aria-hidden="true"
+                          className={`absolute -right-1 -bottom-1 grid h-5 w-5 place-items-center rounded-full border-2 border-white dark:border-zinc-900 ${
+                            chatSelected ? "bg-emerald-500 text-zinc-950" : "bg-zinc-900/80 text-transparent"
+                          }`}
+                        >
+                          {chatSelected ? <Check className="h-3 w-3 stroke-[3]" /> : null}
+                        </span>
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 min-w-0">
                           <span className="text-sm font-semibold truncate">{c.peer_name}</span>
+                          {Number(c.is_pinned || 0) === 1 && <Pin className="w-3 h-3 shrink-0 text-emerald-500" aria-label="Pinned" />}
+                          {Number(c.is_favorite || 0) === 1 && <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400" aria-label="Favourite" />}
+                          {Number(c.is_muted || 0) === 1 && <BellOff className={`w-3 h-3 shrink-0 ${subtle}`} aria-label="Muted" />}
                           {isGroup && (
                             /* How many OTHER members are here right now. Zero of
                                them means the reader is the only one in the room —

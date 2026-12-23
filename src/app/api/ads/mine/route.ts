@@ -23,6 +23,7 @@ export async function GET() {
             (SELECT v.id FROM ad_invoices v WHERE v.campaign_id = c.id ORDER BY v.issued_at DESC LIMIT 1) AS invoice_id
      FROM ad_campaigns c
      WHERE c.created_by_user_id = ?
+       AND COALESCE(c.payment_mode, 'standard') = 'standard'
      ORDER BY c.created_at DESC`,
     me.id
   );
@@ -53,7 +54,7 @@ export async function GET() {
   }));
 
   const lifetime = await db.get<{ s: number }>(
-    "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ?",
+    "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ? AND COALESCE(payment_mode, 'standard') = 'standard'",
     me.id
   );
   return NextResponse.json({

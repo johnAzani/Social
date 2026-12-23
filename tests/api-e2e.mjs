@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const BASE = "http://127.0.0.1:3000";
+const BASE = process.env.KORA_BASE || "http://127.0.0.1:3000";
 
 function extractCookie(res) {
   const setCookie = res.headers.get("set-cookie");
@@ -360,8 +360,140 @@ async function run() {
   const peekAfter = await api(`/api/conversations/${cnv.data.id}/messages?peek=1`, {}, cookie);
   assert.equal((peekAfter.data.messages || []).length, 0, "after reading, nothing is unread");
 
-  // 9c. Typing heartbeats: her composer signals, then her mic; my open chat's poll
-  // carries both — and an expired heartbeat carries nothing at all.
+  // Chat controls live on the membership row: bulk changes persist for
+  // this reader only, mute suppresses stored message notifications and push fanout, and
+  // "delete for me" clears only this member's history without deleting a chat.
+  const secondChat = await api(
+    "/api/conversations",
+    { method: "POST", body: JSON.stringify({ username: "tunde_creates" }) },
+    cookie
+  );
+  assert.equal(secondChat.status, 201, `second direct chat failed: ${JSON.stringify(secondChat.data)}`);
+  const controlIds = [cnv.data.id, secondChat.data.id];
+  const changeChats = (action, ids = controlIds, asCookie = cookie) =>
+    api("/api/conversations", {
+      method: "PATCH",
+      body: JSON.stringify({ action, conversation_ids: ids }),
+    }, asCookie);
+  assert.equal((await api("/api/conversations", {
+    method: "PATCH", body: JSON.stringify({ action: "pin", conversation_ids: [cnv.data.id] }),
+  })).status, 401, "chat controls require a signed-in member");
+  assert.equal((await changeChats("pin", ["not-a-conversation"])).status, 404, "a member cannot mutate a chat they do not belong to");
+  assert.equal((await changeChats("pin", Array(51).fill(cnv.data.id))).status, 400, "the bulk endpoint bounds a single request");
+
+  assert.equal((await changeChats("pin")).status, 200);
+  assert.equal((await changeChats("favorite")).status, 200);
+  assert.equal((await changeChats("archive")).status, 200);
+  assert.equal((await changeChats("mute", [cnv.data.id])).status, 200);
+  assert.equal((await changeChats("unpin", [cnv.data.id])).status, 200);
+  assert.equal((await changeChats("unfavorite", [secondChat.data.id])).status, 200);
+  assert.equal((await changeChats("unarchive", [secondChat.data.id])).status, 200);
+  const controlled = await api("/api/conversations", {}, cookie);
+  const controlledRow = (id) => controlled.data.conversations.find((row) => row.id === id);
+  assert.equal(Number(controlledRow(cnv.data.id)?.is_pinned), 0, "unpin persists for this member");
+  assert.equal(Number(controlledRow(secondChat.data.id)?.is_pinned), 1, "bulk pin persists on the second chat");
+  assert.equal(Number(controlledRow(cnv.data.id)?.is_favorite), 1, "Favourites is persisted per member");
+  assert.equal(Number(controlledRow(secondChat.data.id)?.is_favorite), 0, "unfavourite clears only the chosen member's flag");
+  assert.equal(Number(controlledRow(cnv.data.id)?.is_archived), 1, "archive keeps the row available in the archived list");
+  assert.equal(Number(controlledRow(secondChat.data.id)?.is_archived), 0, "unarchive restores the selected chat");
+  assert.equal(Number(controlledRow(cnv.data.id)?.is_muted), 1, "mute persists on the member row");
+  const amaraControls = await api("/api/conversations", {}, amaraCookie);
+  const amaraRow = amaraControls.data.conversations.find((row) => row.id === cnv.data.id);
+  assert.ok(amaraRow, "the other member still has the shared conversation");
+  for (const key of ["is_pinned", "is_muted", "is_archived", "is_favorite", "is_hidden"]) {
+    assert.equal(Number(amaraRow[key] || 0), 0, `${key} must not leak to the other member`);
+  }
+
+  const { openTestDb } = await import("./lib/testdb.mjs");
+  const messageNotificationCount = (userId, conversationId) => {
+    const db = openTestDb();
+    const row = db.prepare(
+      "SELECT COUNT(*) as n FROM notifications WHERE user_id = ? AND type = 'message' AND entity_id = ?"
+    ).get(userId, conversationId);
+    db.close();
+    return Number(row?.n || 0);
+  };
+  const mutedNotifsBefore = messageNotificationCount(me.data.user.id, cnv.data.id);
+  const suppressedMessage = await api(
+    `/api/conversations/${cnv.data.id}/messages`,
+    { method: "POST", body: JSON.stringify({ content: "This muted message should not notify" }) },
+    amaraCookie
+  );
+  assert.equal(suppressedMessage.status, 201, "mute suppresses notification, not message delivery");
+  assert.equal(
+    messageNotificationCount(me.data.user.id, cnv.data.id),
+    mutedNotifsBefore,
+    "a muted chat must not write a stored message notification (or fan out push)"
+  );
+  assert.equal((await changeChats("unmute", [cnv.data.id])).status, 200);
+  const unmutedNotifsBefore = messageNotificationCount(me.data.user.id, cnv.data.id);
+  const ordinaryMessage = await api(
+    `/api/conversations/${cnv.data.id}/messages`,
+    { method: "POST", body: JSON.stringify({ content: "An unmuted message should notify" }) },
+    amaraCookie
+  );
+  assert.equal(ordinaryMessage.status, 201);
+  assert.equal(
+    messageNotificationCount(me.data.user.id, cnv.data.id),
+    unmutedNotifsBefore + 1,
+    "unmuting restores the server notification row"
+  );
+  assert.equal((await changeChats("mute", [cnv.data.id])).status, 200);
+  const mutedAgainNotificationCount = messageNotificationCount(me.data.user.id, cnv.data.id);
+
+  const globalMessageSnapshot = () => {
+    const db = openTestDb();
+    const row = db.prepare(
+      "SELECT COUNT(*) as n, COALESCE(SUM(COALESCE(deleted_for_everyone, 0)), 0) as globally_deleted FROM messages WHERE conversation_id = ?"
+    ).get(cnv.data.id);
+    db.close();
+    return { count: Number(row?.n || 0), globallyDeleted: Number(row?.globally_deleted || 0) };
+  };
+  const globalBeforeClear = globalMessageSnapshot();
+  const cleared = await changeChats("delete_for_me", [cnv.data.id]);
+  assert.equal(cleared.status, 200, `delete for me failed: ${JSON.stringify(cleared.data)}`);
+  const ownListAfterClear = await api("/api/conversations", {}, cookie);
+  assert.equal(ownListAfterClear.data.conversations.some((row) => row.id === cnv.data.id), false, "delete for me hides only my conversation row");
+  const ownThreadAfterClear = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.equal((ownThreadAfterClear.data.messages || []).length, 0, "my cleared history stays hidden");
+  const amaraListAfterClear = await api("/api/conversations", {}, amaraCookie);
+  assert.ok(amaraListAfterClear.data.conversations.some((row) => row.id === cnv.data.id), "the other member's row is untouched");
+  const amaraThreadAfterClear = await api(`/api/conversations/${cnv.data.id}/messages`, {}, amaraCookie);
+  assert.ok((amaraThreadAfterClear.data.messages || []).length > 0, "the other member still has the messages");
+  const globalAfterClear = globalMessageSnapshot();
+  assert.deepEqual(globalAfterClear, globalBeforeClear, "delete for me must not globally alter or delete messages");
+  const deletionRows = openTestDb();
+  const meDeleted = deletionRows.prepare(
+    "SELECT COUNT(*) as n FROM message_deletions WHERE user_id = ? AND message_id IN (SELECT id FROM messages WHERE conversation_id = ?)"
+  ).get(me.data.user.id, cnv.data.id);
+  deletionRows.close();
+  assert.equal(Number(meDeleted?.n || 0), globalBeforeClear.count, "each existing message is hidden through the per-user deletion ledger");
+
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const laterMessage = await api(
+    `/api/conversations/${cnv.data.id}/messages`,
+    { method: "POST", body: JSON.stringify({ content: "A new message brings the chat back" }) },
+    amaraCookie
+  );
+  assert.equal(laterMessage.status, 201);
+  const restoredRow = rowOf(await api("/api/conversations", {}, cookie));
+  assert.ok(restoredRow, "a new message restores the chat to my list");
+  assert.equal(Number(restoredRow.is_hidden), 0, "the per-user hidden state is cleared on a new message");
+  assert.equal(Number(restoredRow.is_archived), 1, "the member's archived preference survives a delete-for-me and a new message");
+  assert.equal(Number(restoredRow.is_favorite), 1, "the member's Favourites setting survives delete-for-me");
+  assert.equal(Number(restoredRow.is_muted), 1, "the member's mute preference survives delete-for-me");
+  assert.equal(
+    messageNotificationCount(me.data.user.id, cnv.data.id),
+    mutedAgainNotificationCount,
+    "mute remains effective when a new message restores a deleted chat"
+  );
+  const restoredThread = await api(`/api/conversations/${cnv.data.id}/messages`, {}, cookie);
+  assert.deepEqual(
+    (restoredThread.data.messages || []).map((m) => m.content),
+    ["A new message brings the chat back"],
+    "the new message returns without resurrecting the deleted history"
+  );
+
   const typ = await api(
     `/api/conversations/${cnv.data.id}/typing`,
     { method: "POST", body: JSON.stringify({ mode: "text" }) },

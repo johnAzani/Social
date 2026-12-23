@@ -2741,7 +2741,12 @@ function ElskuAppInner() {
             const currTime = Number(c.last_message_at || 0);
             const alreadyViewingThisChat =
               activeChatStateRef.current.view === "chat" && activeChatStateRef.current.activeConvId === c.id;
-            if (currTime > prevTime && Number(c.unread_count || 0) > 0 && !alreadyViewingThisChat) {
+            if (
+              currTime > prevTime &&
+              Number(c.unread_count || 0) > 0 &&
+              !alreadyViewingThisChat &&
+              Number(c.is_muted || 0) !== 1
+            ) {
               // One alert per burst used to mean three quick messages arrived
               // as a single "last message" notification — the earlier ones
               // silently vanished. Notify per message instead: peek the unread
@@ -3189,6 +3194,7 @@ function ElskuAppInner() {
     id: string;
     advertiser_name: string;
     format: string;
+    payment_mode: string;
     status: string;
     headline: string;
     /** GET /api/admin/ads selects c.*, so the creative columns are always present. */
@@ -3215,6 +3221,7 @@ function ElskuAppInner() {
   const [adminKybFailure, setAdminKybFailure] = useState<NetFailure | null>(null);
   const [adForm, setAdForm] = useState({
     advertiser_name: "",
+    payment_mode: "free",
     format: "video_preroll",
     creative_type: "video",
     creative_url: "",
@@ -3617,6 +3624,7 @@ function ElskuAppInner() {
         target_interests: f.target_interests,
         target_segment: f.target_segment,
         advertiser_name: f.advertiser_name,
+        payment_mode: f.payment_mode,
         format: f.format,
         creative_type: f.creative_type,
         creative_url: f.creative_url,
@@ -4349,10 +4357,10 @@ function ElskuAppInner() {
     }).catch(() => {});
   }, []);
 
-  /** One device snapshot per tab session for the admin mix: what people are
-   *  holding, how the app is running, network-level geography (edge headers).
-   *  No precise position here — that one needs the Settings opt-in and its
-   *  own send, because consent must be a decision, not a side effect. */
+  /** One client-hint snapshot per tab session for the admin mix. The server
+   *  adds every serializable request.cf property Cloudflare supplies (including
+   *  approximate IP-derived coordinates and optional network/security data).
+   *  Browser GPS remains a separate Settings opt-in and is never sent here. */
   const sendTelemetry = useCallback(async () => {
     if (typeof window === "undefined") return;
     try {
@@ -4385,8 +4393,8 @@ function ElskuAppInner() {
     if (!me) return;
     let sent = false;
     try {
-      sent = sessionStorage.getItem("elsku_telemetry_sent") === "1";
-      if (!sent) sessionStorage.setItem("elsku_telemetry_sent", "1");
+      sent = sessionStorage.getItem("elsku_telemetry_sent_v3") === "1";
+      if (!sent) sessionStorage.setItem("elsku_telemetry_sent_v3", "1");
     } catch {
       sent = false;
     }
@@ -9226,14 +9234,41 @@ function ElskuAppInner() {
                 <div>
                   <h3 className="text-xs font-bold uppercase text-amber-400">Elsku Ads — House Ads</h3>
                   <p className={`text-[10px] mt-0.5 ${subtleText}`}>
-                    Advertisers are charged per monetized view ($ below); the creator earns their share straight
-                    wallet. No external ad network attached — this page is the whole system. Set $/view = 0 for
-                    free house promos. Every ad surface is labeled “Ad”.
+                    Free campaigns make no wallet payouts. Paid campaigns escrow the full budget from your wallet;
+                    verified creator views pay the configured share, and unspent funds return when rejected or ended.
+                    Every surface is labeled “Ad”.
                   </p>
                 </div>
 
                 {canDo("ads.manage") && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="col-span-2 grid grid-cols-2 rounded-lg border border-zinc-700/70 p-1" role="group" aria-label="Ad payment mode">
+                    {(["free", "paid"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={adForm.payment_mode === mode}
+                        onClick={() => setAdForm((f) => ({ ...f, payment_mode: mode }))}
+                        className={`rounded-md px-3 py-2 font-bold transition ${
+                          adForm.payment_mode === mode
+                            ? mode === "paid" ? "bg-amber-500 text-zinc-950" : "bg-emerald-500 text-zinc-950"
+                            : "text-zinc-400 hover:bg-zinc-800"
+                        }`}
+                      >
+                        {mode === "free" ? "Free" : "Paid"}
+                      </button>
+                    ))}
+                  </div>
+                  <p className={`col-span-2 text-[10px] ${adForm.payment_mode === "paid" ? "text-amber-300" : "text-emerald-300"}`}>
+                    {adForm.payment_mode === "paid"
+                      ? "Paid: the full budget is debited from your wallet now. Creators earn the Creator share % on verified views of their content; no viewer reward is paid. Pause keeps the escrow; reject/end refunds only the unspent balance."
+                      : "Free: no wallet debit and no creator or viewer earnings. Budget and cost-per-view only limit and measure delivery."}
+                  </p>
+                  {adForm.payment_mode === "paid" && adForm.format === "sponsored_poll" && (
+                    <p className="col-span-2 -mt-1 text-[10px] text-amber-200/80">
+                      A sponsored poll is the campaign’s own post, not a third-party creator placement, so its own impressions do not create a creator payout.
+                    </p>
+                  )}
                   <input
                     value={adForm.advertiser_name}
                     onChange={(e) => setAdForm((f) => ({ ...f, advertiser_name: e.target.value }))}
@@ -9257,7 +9292,7 @@ function ElskuAppInner() {
                     <option value="audio_preroll">Voice-note pre-roll (audio sponsor)</option>
                     <option value="image_banner">Image post banner (small)</option>
                     <option value="story_interstitial">Story interstitial (full-screen between statuses)</option>
-                    <option value="rewarded_video">Rewarded ad (viewer earns 50% of the view price)</option>
+                    <option value="rewarded_video">Rewarded video (admin ads never pay viewers)</option>
                     <option value="sponsored_poll">Sponsored poll (feed post)</option>
                   </select>
                   {adForm.format !== "sponsored_poll" ? (
@@ -9346,8 +9381,8 @@ function ElskuAppInner() {
                     value={adForm.budget_usd}
                     onChange={(e) => setAdForm((f) => ({ ...f, budget_usd: e.target.value }))}
                     inputMode="decimal"
-                    placeholder="Budget $"
-                    aria-label="Budget in dollars"
+                    placeholder={adForm.payment_mode === "paid" ? "Wallet budget $ (escrowed)" : "Delivery budget $"}
+                    aria-label={adForm.payment_mode === "paid" ? "Paid campaign budget in dollars" : "Free campaign delivery budget in dollars"}
                     className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
                   />
                   <input
@@ -9362,8 +9397,8 @@ function ElskuAppInner() {
                     value={adForm.creator_share_pct}
                     onChange={(e) => setAdForm((f) => ({ ...f, creator_share_pct: e.target.value }))}
                     inputMode="numeric"
-                    placeholder="Creator share % (0–100)"
-                    aria-label="Creator share percent"
+                    placeholder="Creator share % (Paid only, 1–100)"
+                    aria-label="Paid campaign creator share percent"
                     className={`rounded-lg border px-2.5 py-2 outline-none focus:border-emerald-500 ${inputBg}`}
                   />
                   <select
@@ -9544,6 +9579,13 @@ function ElskuAppInner() {
                               <span className="text-[9px] uppercase bg-zinc-800 rounded px-1.5 py-0.5 text-zinc-300">
                                 {c.format.replace(/_/g, " ")}
                               </span>
+                              <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold ${
+                                c.payment_mode === "paid" ? "bg-amber-500/15 text-amber-400"
+                                : c.payment_mode === "free" ? "bg-emerald-500/15 text-emerald-400"
+                                : "bg-sky-500/15 text-sky-400"
+                              }`}>
+                                {c.payment_mode === "paid" ? "Paid" : c.payment_mode === "free" ? "Free" : "Advertiser-funded"}
+                              </span>
                               <span className={`text-[9px] uppercase rounded px-1.5 py-0.5 font-bold ${statusCls}`}>
                                 {c.status === "pending" ? "in review" : c.status}
                               </span>
@@ -9575,7 +9617,7 @@ function ElskuAppInner() {
                             {c.headline ? <div className="text-[10px] text-zinc-500 mt-0.5 truncate">{c.headline}</div> : null}
                             <div className="text-[10px] text-zinc-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                               <span>
-                                Spent {fmtUsd(spent)} / {fmtUsd(budget)}
+                                {c.payment_mode === "free" ? "Delivery cap" : "Spent"} {fmtUsd(spent)} / {fmtUsd(budget)}
                               </span>
                               <span>👁 {imps.toLocaleString()}</span>
                               <span>
@@ -9583,7 +9625,13 @@ function ElskuAppInner() {
                               </span>
                               <span>Creator payouts {fmtUsd(Number(c.creator_payouts_cents || 0))}</span>
                               <span>
-                                ${(Number(c.cpv_cents || 0) / 100).toFixed(2)}/view · {c.creator_share_pct}% to creator
+                                ${(Number(c.cpv_cents || 0) / 100).toFixed(2)}/view · {
+                                  c.payment_mode === "free"
+                                    ? "no user payout"
+                                    : c.format === "sponsored_poll"
+                                    ? "no creator payout on own poll"
+                                    : `${c.creator_share_pct}% to creator`
+                                }
                               </span>
                               {Number(c.refunded_cents || 0) > 0 && (
                                 <span className="text-emerald-400">Refunded {fmtUsd(Number(c.refunded_cents))}</span>
@@ -14060,23 +14108,23 @@ export function EditProfileModal({
   const [gender, setGender] = useState(user.gender || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [personalizedAds, setPersonalizedAds] = useState(Number(user.personalized_ads ?? 1) === 1);
-  /** Precise-location consent: off by default, asked for TWICE (here and by
-   *  the browser's own prompt), and opting out deletes stored coordinates. */
+  /** Browser-GPS consent: off by default, asked for TWICE (here and by the
+   *  browser's own prompt); opting out deletes only the dedicated GPS fields. */
   const [preciseLocation, setPreciseLocation] = useState(Number(user.share_precise_location ?? 0) === 1);
   const [preciseNote, setPreciseNote] = useState("");
 
   /** Consent is asked for twice: this box, then the browser's own permission
-   *  prompt. A denial keeps network-level geography and says so out loud —
-   *  silence here would read as "it is tracking me anyway". */
+   *  prompt. A denial keeps Cloudflare's IP-derived request metadata; say so
+   *  explicitly rather than implying that disabling GPS disables edge data. */
   const togglePreciseLocation = (on: boolean) => {
     setPreciseLocation(on);
     if (!on) {
-      setPreciseNote("Any stored position will be deleted when you save.");
+      setPreciseNote("Any stored browser-GPS coordinates will be deleted when you save. Cloudflare request metadata is separate.");
       return;
     }
     setPreciseNote("");
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setPreciseNote("This device has no geolocation — Elsku will keep network-level location only.");
+      setPreciseNote("This device has no browser geolocation — Cloudflare's IP-derived request metadata is still recorded.");
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -14460,10 +14508,10 @@ export function EditProfileModal({
               className="mt-0.5 accent-emerald-500"
             />
             <span>
-              Precise location — off by default. With this on, Elsku stores your GPS position (rounded to about
-              11 metres) so platform analytics can see where members really are; switching it off deletes any
-              stored position. Country, region and city from your network connection are always counted in
-              aggregate, with or without this.
+              Browser GPS location — off by default. With this on, Elsku stores your GPS position (rounded to about
+              11 metres); switching it off deletes those GPS coordinates. Separately, Cloudflare supplies
+              approximate IP-derived location and request/network security properties for platform analytics, which
+              may include coordinates, TLS and bot-management metadata. This setting controls browser GPS only.
             </span>
           </label>
           {preciseNote && <p className="text-[11px] text-amber-500 px-1">{preciseNote}</p>}

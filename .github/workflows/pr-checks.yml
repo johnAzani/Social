@@ -324,6 +324,10 @@ jobs:
       # Needs the running server: the device/geography ledger, the server-side
       # precise-location consent gate, and the admin telemetry aggregates.
       - name: Admin telemetry suite
+        env:
+          # `next start` restores production Cloudflare behavior regardless of
+          # the shell's NODE_ENV; validate against request.cf, not spoofed headers.
+          KORA_ADMIN_TELEMETRY_GEO_SOURCE: cloudflare
         run: npm run test:admin-telemetry
 
       # Runs above the push suite on purpose: that step currently fails on main,

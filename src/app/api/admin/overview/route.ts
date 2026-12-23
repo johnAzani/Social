@@ -154,12 +154,15 @@ export async function GET(req: Request) {
       (SELECT COUNT(*) FROM ad_campaigns WHERE status = 'pending') as pending_review,
       (SELECT COUNT(*) FROM ad_campaigns WHERE status = 'rejected' AND updated_at >= ?) as rejected_period,
       (SELECT COUNT(*) FROM ad_campaigns WHERE created_at >= ?) as created_period,
-      (SELECT COALESCE(SUM(budget_cents - spent_cents), 0) FROM ad_campaigns WHERE status = 'active') as escrow_held,
-      (SELECT COALESCE(SUM(spent_cents), 0) FROM ad_campaigns) as spent_lifetime,
+      (SELECT COALESCE(SUM(MAX(0, budget_cents - spent_cents - COALESCE(refunded_cents, 0))), 0)
+       FROM ad_campaigns WHERE status = 'active' AND COALESCE(payment_mode, 'standard') != 'free') as escrow_held,
+      (SELECT COALESCE(SUM(spent_cents), 0) FROM ad_campaigns WHERE COALESCE(payment_mode, 'standard') != 'free') as spent_lifetime,
       (SELECT COUNT(*) FROM ad_impressions WHERE created_at >= ?) as serves,
       (SELECT COUNT(*) FROM ad_impressions WHERE created_at >= ? AND charged = 1) as views,
       (SELECT COUNT(DISTINCT viewer_key) FROM ad_impressions WHERE created_at >= ?) as reach,
-      (SELECT COALESCE(SUM(cost_cents), 0) FROM ad_impressions WHERE created_at >= ? AND charged = 1) as revenue,
+      (SELECT COALESCE(SUM(i.cost_cents), 0) FROM ad_impressions i
+       JOIN ad_campaigns c ON c.id = i.campaign_id
+       WHERE i.created_at >= ? AND i.charged = 1 AND COALESCE(c.payment_mode, 'standard') != 'free') as revenue,
       (SELECT COUNT(*) FROM ad_impressions WHERE created_at >= ? AND charged = 0) as uncharged,
       (SELECT COUNT(*) FROM ad_clicks WHERE created_at >= ?) as clicks,
       (SELECT COUNT(*) FROM ad_conversions WHERE created_at >= ?) as conversions,
@@ -176,7 +179,10 @@ export async function GET(req: Request) {
   const adStatsPrev = await db.get<Row>(
     `SELECT (SELECT COUNT(*) FROM ad_impressions WHERE created_at >= ? AND created_at < ?) as serves,
             (SELECT COUNT(*) FROM ad_impressions WHERE created_at >= ? AND created_at < ? AND charged = 1) as views,
-            (SELECT COALESCE(SUM(cost_cents), 0) FROM ad_impressions WHERE created_at >= ? AND created_at < ? AND charged = 1) as revenue`,
+            (SELECT COALESCE(SUM(i.cost_cents), 0) FROM ad_impressions i
+             JOIN ad_campaigns c ON c.id = i.campaign_id
+             WHERE i.created_at >= ? AND i.created_at < ? AND i.charged = 1
+               AND COALESCE(c.payment_mode, 'standard') != 'free') as revenue`,
     prevFrom, from, prevFrom, from, prevFrom, from
   );
   const kybPending = await db.get<{ c: number; oldest: number }>(

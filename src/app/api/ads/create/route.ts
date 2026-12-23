@@ -25,6 +25,9 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Sign in to create an ad" }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
+  if (Object.prototype.hasOwnProperty.call(body, "payment_mode")) {
+    return NextResponse.json({ error: "payment_mode can only be set from the admin console" }, { status: 400 });
+  }
   const format = String(body.format || "").trim() as AdFormat;
   const advertiser = String(body.advertiser_name || me.display_name || me.username).trim().slice(0, MAX_NAME);
   const budget = Math.floor(Number(body.budget_cents || 0));
@@ -111,7 +114,7 @@ export async function POST(req: Request) {
     me.id
   );
   const lifetime = await db.get<{ s: number }>(
-    "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ?",
+    "SELECT COALESCE(SUM(budget_cents), 0) as s FROM ad_campaigns WHERE created_by_user_id = ? AND COALESCE(payment_mode, 'standard') = 'standard'",
     me.id
   );
   const kybStatus = String(kybRow?.kyb_status || "");

@@ -1,28 +1,33 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { edgeGeography, snapshotCloudflareCf } from "@/lib/edge-geography";
 import { parseDevice } from "@/lib/device";
 
 /**
- * POST /api/telemetry — one device + geography snapshot per user, for the
- * admin analytics mix ("as much as you can get" without a surveillance
- * device).
+ * POST /api/telemetry — latest per-user device, geography and complete
+ * Cloudflare request.cf snapshot for the admin analytics mix.
  *
  * What arrives here and why each piece is honest:
- *   - country / region / city from the Cloudflare edge headers Workers already
- *     sets (cf-ipcountry, cf-region, cf-city). IP-level, never GPS.
+ *   - the complete serializable Cloudflare `request.cf` object, including any
+ *     geolocation, network, bot-management, TLS, or fingerprint properties the
+ *     runtime supplies. This can include IP-derived coordinates; it never
+ *     requests browser GPS. The snapshot is admin-only and stored as JSON.
+ *   - normalized country / region / city columns from that object (with
+ *     cf-ipcountry as the country fallback) for existing aggregates.
  *   - platform / OS version / browser / phone-tablet-desktop parsed from the
  *     User-Agent the request carries anyway (src/lib/device.ts).
  *   - screen, pixel ratio, language, timezone, connection class and app mode
  *     (web / installed PWA / APK WebView) — things only the client knows, sent
  *     as capped scalars, never free-form.
- *   - precise lat/lng ONLY when `users.share_precise_location` is on, checked
- *     HERE, where the row is written — a UI toggle alone would be a promise
- *     the server could break. Coordinates are rounded to ~11 m and opting out
- *     (in /api/users/me) deletes what was stored.
+ *   - browser-GPS lat/lng ONLY when `users.share_precise_location` is on,
+ *     checked HERE, where the row is written. Those coordinates are rounded to
+ *     ~11 m and opting out (in /api/users/me) deletes the dedicated GPS fields.
  *
- * One row per user, rewritten at most once per rate window unless a precise
- * fix is in flight, so a busy app cannot turn the ledger into a write storm.
+ * One row per user, rewritten at most once per rate window unless a GPS fix,
+ * missing geography, or first full cf snapshot is being filled in, so a busy
+ * app cannot cause a write storm.
  */
 
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -37,9 +42,28 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const dev = parseDevice(req.headers.get("user-agent") || "");
 
-  const country = (req.headers.get("cf-ipcountry") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
-  const region = cap(req.headers.get("cf-region"), 80);
-  const city = cap(req.headers.get("cf-city"), 80);
+  const cfContext = await getCloudflareContext({ async: true }).catch(() => null);
+  const currentCfPropertiesJson = snapshotCloudflareCf(cfContext?.cf);
+  const cfGeo = cfContext?.cf as {
+    country?: unknown;
+    region?: unknown;
+    regionCode?: unknown;
+    city?: unknown;
+  } | undefined;
+  const isProduction = process.env.NODE_ENV === "production";
+  const hasLocalGeoOverride =
+    !isProduction &&
+    ["cf-ipcountry", "cf-region", "cf-city"].some((name) => req.headers.has(name));
+  const geo = edgeGeography(hasLocalGeoOverride ? undefined : cfGeo, {
+    // Cloudflare overwrites its country header. Region/city are taken from
+    // request.cf in production; custom headers are only a local test seam. A
+    // supplied local header set takes precedence over Wrangler's fixed sample
+    // cf properties so the live route tests can model different locations.
+    country: req.headers.get("cf-ipcountry"),
+    region: isProduction ? "" : req.headers.get("cf-region"),
+    city: isProduction ? "" : req.headers.get("cf-city"),
+  });
+  const { country, region, city } = geo;
 
   const w = Math.min(99999, Math.max(0, Math.round(Number(body.w) || 0)));
   const h = Math.min(99999, Math.max(0, Math.round(Number(body.h) || 0)));
@@ -64,16 +88,40 @@ export async function POST(req: Request) {
   );
   const consent = Number(me?.share_precise_location || 0) === 1;
 
-  const existing = await db.get<{ updated_at: number; lat: number | null; lng: number | null; loc_accuracy: number | null }>(
-    "SELECT updated_at, lat, lng, loc_accuracy FROM user_telemetry WHERE user_id = ?",
+  const existing = await db.get<{
+    updated_at: number;
+    lat: number | null;
+    lng: number | null;
+    loc_accuracy: number | null;
+    country: string;
+    region: string;
+    city: string;
+    cf_properties_json: string;
+  }>(
+    "SELECT updated_at, lat, lng, loc_accuracy, country, region, city, cf_properties_json FROM user_telemetry WHERE user_id = ?",
     user.id
   );
+  const storedCfPropertiesJson =
+    currentCfPropertiesJson !== "{}" ? currentCfPropertiesJson : existing?.cf_properties_json || "{}";
   const now = Date.now();
 
-  // A precise fix always writes (it is the point of the call); anything else
-  // inside the rate window is a no-op so the ledger stays one row per user
-  // without becoming a write storm.
-  if (existing && !hasPrecise && now - Number(existing.updated_at || 0) < RATE_WINDOW_MS) {
+  // A precise fix always writes (it is the point of the call). Also allow a
+  // newly available edge location to fill blanks immediately after rollout;
+  // otherwise the five-minute throttle would keep these rows as "—" until the
+  // next telemetry window even though this request now has the missing data.
+  const geographyFilledIn = Boolean(
+    existing && ((!existing.country && country) || (!existing.region && region) || (!existing.city && city))
+  );
+  const cfSnapshotFilledIn = Boolean(
+    existing && (!existing.cf_properties_json || existing.cf_properties_json === "{}") && currentCfPropertiesJson !== "{}"
+  );
+  if (
+    existing &&
+    !hasPrecise &&
+    !geographyFilledIn &&
+    !cfSnapshotFilledIn &&
+    now - Number(existing.updated_at || 0) < RATE_WINDOW_MS
+  ) {
     return NextResponse.json({ ok: true, skipped: "recent" });
   }
 
@@ -89,18 +137,18 @@ export async function POST(req: Request) {
 
   if (existing) {
     await db.run(
-      `UPDATE user_telemetry SET country = ?, region = ?, city = ?, platform = ?, os_version = ?, browser = ?,
+      `UPDATE user_telemetry SET country = ?, region = ?, city = ?, cf_properties_json = ?, platform = ?, os_version = ?, browser = ?,
        device_kind = ?, app_mode = ?, screen = ?, dpr = ?, lang = ?, tz = ?, conn = ?, lat = ?, lng = ?,
        loc_accuracy = ?, loc_at = ?, updated_at = ? WHERE user_id = ?`,
-      country, region, city, dev.platform, dev.os_version, dev.browser, dev.device_kind, app_mode, screen, dpr,
+      country, region, city, storedCfPropertiesJson, dev.platform, dev.os_version, dev.browser, dev.device_kind, app_mode, screen, dpr,
       lang, tz, conn, lat, lng, loc_accuracy, loc_at, now, user.id
     );
   } else {
     await db.run(
-      `INSERT INTO user_telemetry (user_id, country, region, city, platform, os_version, browser, device_kind,
+      `INSERT INTO user_telemetry (user_id, country, region, city, cf_properties_json, platform, os_version, browser, device_kind,
        app_mode, screen, dpr, lang, tz, conn, lat, lng, loc_accuracy, loc_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      user.id, country, region, city, dev.platform, dev.os_version, dev.browser, dev.device_kind, app_mode, screen,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      user.id, country, region, city, storedCfPropertiesJson, dev.platform, dev.os_version, dev.browser, dev.device_kind, app_mode, screen,
       dpr, lang, tz, conn, lat, lng, loc_accuracy, loc_at, now
     );
   }

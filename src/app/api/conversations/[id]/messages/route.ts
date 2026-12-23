@@ -307,6 +307,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   );
 
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", now, id);
+  // A new message restores a chat someone deleted-for-themselves, without
+  // restoring any of the messages they cleared from their own history.
+  await db.run("UPDATE conversation_members SET is_hidden = 0 WHERE conversation_id = ? AND is_hidden = 1", id);
   await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", now, id, user.id);
   // Funnel marker (one row per sent message; the funnel query counts distinct users).
   void logEvent(user.id, "message_sent");
@@ -327,7 +330,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   // Notify other conversation members (in-app Notifications + FCM/WebPush via createNotification)
   try {
     const others = await db.all<{ user_id: string }>(
-      "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?",
+      "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ? AND COALESCE(is_muted, 0) = 0",
       id,
       user.id
     );

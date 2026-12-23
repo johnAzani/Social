@@ -16,8 +16,9 @@ export async function GET(req: Request) {
   const live = await db.get<{ n: number }>(
     `SELECT COUNT(*) as n FROM ad_campaigns
      WHERE format = 'rewarded_video' AND status = 'active'
+       AND COALESCE(payment_mode, 'standard') = 'standard'
        AND (starts_at = 0 OR starts_at <= ?) AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_cents - spent_cents) >= cpv_cents`,
+       AND (budget_cents - spent_cents - COALESCE(refunded_cents, 0)) >= cpv_cents`,
     now,
     now
   );

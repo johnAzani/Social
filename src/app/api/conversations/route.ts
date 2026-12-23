@@ -38,6 +38,11 @@ export async function GET() {
     `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
             COALESCE(c.only_admins_send, 0) as only_admins_send,
             COALESCE(cm_me.is_admin, 0) as i_am_admin,
+            COALESCE(cm_me.is_pinned, 0) as is_pinned,
+            COALESCE(cm_me.is_muted, 0) as is_muted,
+            COALESCE(cm_me.is_archived, 0) as is_archived,
+            COALESCE(cm_me.is_favorite, 0) as is_favorite,
+            COALESCE(cm_me.is_hidden, 0) as is_hidden,
             COALESCE(c.store_id, '') as store_id,
             st.handle as store_handle, st.name as store_name,
             c.updated_at, cm_me.last_read_at,
@@ -103,7 +108,8 @@ export async function GET() {
                          WHERE m2.conversation_id = c.id
                          ORDER BY m2.created_at DESC, m2.rowid DESC LIMIT 1)
      LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
-     ORDER BY c.updated_at DESC`,
+     WHERE COALESCE(cm_me.is_hidden, 0) = 0
+     ORDER BY COALESCE(cm_me.is_pinned, 0) DESC, c.updated_at DESC`,
     user.id,
     user.id,
     user.id,
@@ -246,4 +252,79 @@ export async function POST(req: Request) {
   await db.run("INSERT INTO conversation_members (conversation_id, user_id, last_read_at, joined_at) VALUES (?, ?, ?, ?)", cid, target.id, 0, 0);
 
   return NextResponse.json({ id: cid }, { status: 201 });
+}
+
+/** Persist per-member chat-list actions for a bounded set of conversations. */
+export async function PATCH(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const body = (await req.json().catch(() => null)) as { action?: unknown; conversation_ids?: unknown } | null;
+  const action = String(body?.action || "");
+  const validActions = new Set([
+    "pin", "unpin", "mute", "unmute", "archive", "unarchive",
+    "favorite", "unfavorite", "delete_for_me",
+  ]);
+  if (!validActions.has(action)) return NextResponse.json({ error: "Unknown chat action" }, { status: 400 });
+
+  const rawIds = Array.isArray(body?.conversation_ids) ? body.conversation_ids : [];
+  const ids = [...new Set(rawIds.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean))];
+  if (rawIds.length > 50) return NextResponse.json({ error: "Select no more than 50 chats at a time" }, { status: 400 });
+  if (ids.length === 0 || ids.length !== rawIds.length) {
+    return NextResponse.json({ error: "Choose at least one valid chat" }, { status: 400 });
+  }
+
+  const db = await getDb();
+  const marks = ids.map(() => "?").join(", ");
+  const memberRows = await db.all<{ conversation_id: string }>(
+    `SELECT conversation_id FROM conversation_members
+     WHERE user_id = ? AND conversation_id IN (${marks})`,
+    user.id,
+    ...ids
+  );
+  if (memberRows.length !== ids.length) {
+    // Do not distinguish a missing chat from one that belongs to another user.
+    return NextResponse.json({ error: "One or more chats are unavailable" }, { status: 404 });
+  }
+
+  const now = Date.now();
+  if (action === "delete_for_me") {
+    // Clear only this member's copy. The other participants keep their messages;
+    // a later message can bring the chat back into this member's list, carrying
+    // forward their own pin/mute/archive/Favourites preferences.
+    await db.batch([
+      {
+        sql: `INSERT OR IGNORE INTO message_deletions (message_id, user_id, deleted_at)
+              SELECT m.id, ?, ? FROM messages m WHERE m.conversation_id IN (${marks})`,
+        params: [user.id, now, ...ids],
+      },
+      {
+        sql: `UPDATE conversation_members
+              SET is_hidden = 1, last_read_at = ?
+              WHERE user_id = ? AND conversation_id IN (${marks})`,
+        params: [now, user.id, ...ids],
+      },
+    ]);
+    return NextResponse.json({ ok: true, action, updated: ids.length });
+  }
+
+  const flags: Record<string, { column: "is_pinned" | "is_muted" | "is_archived" | "is_favorite"; value: number }> = {
+    pin: { column: "is_pinned", value: 1 },
+    unpin: { column: "is_pinned", value: 0 },
+    mute: { column: "is_muted", value: 1 },
+    unmute: { column: "is_muted", value: 0 },
+    archive: { column: "is_archived", value: 1 },
+    unarchive: { column: "is_archived", value: 0 },
+    favorite: { column: "is_favorite", value: 1 },
+    unfavorite: { column: "is_favorite", value: 0 },
+  };
+  const update = flags[action];
+  if (!update) return NextResponse.json({ error: "Unknown chat action" }, { status: 400 });
+  await db.run(
+    `UPDATE conversation_members SET ${update.column} = ? WHERE user_id = ? AND conversation_id IN (${marks})`,
+    update.value,
+    user.id,
+    ...ids
+  );
+  return NextResponse.json({ ok: true, action, updated: ids.length });
 }

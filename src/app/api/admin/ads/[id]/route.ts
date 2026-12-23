@@ -54,9 +54,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   const db = await getDb();
   const camp = await db.get<
-    CampaignFundingRow & { status: string; advertiser_name: string }
+    CampaignFundingRow & { status: string; advertiser_name: string; payment_mode: string }
   >(
-    "SELECT id, budget_cents, spent_cents, refunded_cents, created_by_user_id, status, advertiser_name FROM ad_campaigns WHERE id = ?",
+    "SELECT id, budget_cents, spent_cents, refunded_cents, created_by_user_id, status, advertiser_name, COALESCE(payment_mode, 'standard') as payment_mode FROM ad_campaigns WHERE id = ?",
     id
   );
   if (!camp) return NextResponse.json({ error: "Unknown campaign" }, { status: 404 });
@@ -76,14 +76,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   );
   await logAudit(user.id, "ads.status", "ad_campaign", id, `status -> ${status}${refunded ? `, refunded $${(refunded / 100).toFixed(2)}` : ""}${reason ? `, reason: ${reason}` : ""}`);
 
-  // Notify the owner on approval / rejection / end
-  if (camp.created_by_user_id && (status === "active" || status === "rejected" || status === "ended")) {
+  // User-submitted advertiser campaigns notify their owner. Admin house campaigns
+  // are managed in the console and should not leak status notices into self-serve ads.
+  if (camp.payment_mode === "standard" && camp.created_by_user_id && (status === "active" || status === "rejected" || status === "ended")) {
     const message =
       status === "active"
         ? `Your ad “${camp.advertiser_name}” was approved and is now live on Elsku`
         : status === "rejected"
-        ? `Your ad “${camp.advertiser_name}” was rejected${reason ? `: ${reason}` : ""}${refunded > 0 ? `. $${(refunded / 100).toFixed(2)} unspent was refunded to your wallet` : ""}`
-        : `Your ad “${camp.advertiser_name}” was ended${refunded > 0 ? ` — $${(refunded / 100).toFixed(2)} unspent was refunded to your wallet` : ""}`;
+        ? `Your ad “${camp.advertiser_name}” was rejected${reason ? `: ${reason}` : ""}${refunded > 0 ? `. $${(refunded / 100).toFixed(2)} was returned to your wallet` : ""}`
+        : `Your ad “${camp.advertiser_name}” was ended${refunded > 0 ? ` — $${(refunded / 100).toFixed(2)} was returned to your wallet` : ""}`;
     await createNotification({
       userId: camp.created_by_user_id,
       actorId: user.id,
@@ -274,6 +275,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         advertiser_name: String(camp.advertiser_name || ""),
         contact: String(camp.contact || ""),
         format: String(camp.format || ""),
+        payment_mode: String(camp.payment_mode || "standard"),
         status: String(camp.status || ""),
         headline: String(camp.headline || ""),
         creative_type: String(camp.creative_type || ""),
@@ -343,7 +345,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         pacing: {
           budget_cents: budget,
           spent_cents: spent,
-          remaining_cents: Math.max(0, budget - spent),
+          remaining_cents: Math.max(0, budget - spent - n(camp.refunded_cents)),
           refunded_cents: n(camp.refunded_cents),
           flight_progress_pct: flightFrac * 100,
           expected_spend_cents: expectedSpend,

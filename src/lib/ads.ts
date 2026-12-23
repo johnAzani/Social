@@ -126,6 +126,8 @@ interface CampaignRow {
   target_audience?: string;
   budget_cents?: number;
   spent_cents?: number;
+  refunded_cents?: number;
+  payment_mode?: string;
   starts_at?: number;
   ends_at?: number;
   created_at?: number;
@@ -162,9 +164,9 @@ const EXPLORE_RATE = 0.1;
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
 /**
- * Pick one eligible active campaign for a format, record a monetized impression
- * (deduplicated per viewer+post per 30 min), charge its budget, and pay the creator
- * the configured share of the view cost straight into their Elsku wallet.
+ * Pick one eligible active campaign for a format and reserve a budgeted serve
+ * (deduplicated per viewer+post per 30 min). Paid/standard views can pay an eligible
+ * creator the configured share; Free views only advance the delivery cap.
  * Returns the creative to render, or null when nothing is eligible / viewer is the creator.
  */
 /** Exact age in whole years from a full ISO birth date, or null when unknown/implausible. */
@@ -234,7 +236,9 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   const candidates = await db.all<CampaignRow>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct,
-            budget_cents, spent_cents, starts_at, ends_at, created_at, created_by_user_id, COALESCE(target_segment, '') as target_segment,
+            budget_cents, spent_cents, COALESCE(refunded_cents, 0) as refunded_cents,
+            COALESCE(payment_mode, 'standard') as payment_mode, starts_at, ends_at, created_at, created_by_user_id,
+            COALESCE(target_segment, '') as target_segment,
             COALESCE(active_hours, '') as active_hours,
             COALESCE(target_locations, '') as target_locations,
             COALESCE(target_gender, '') as target_gender,
@@ -246,10 +250,12 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
      WHERE format = ? AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_cents - spent_cents) >= cpv_cents`,
+       AND (budget_cents - spent_cents - COALESCE(refunded_cents, 0)) >= cpv_cents
+       AND (? = 0 OR COALESCE(payment_mode, 'standard') = 'standard')`,
     format,
     now,
-    now
+    now,
+    format === 'rewarded_video' && !postId ? 1 : 0
   );
   if (!candidates.length) return null;
 
@@ -479,7 +485,7 @@ async function segmentMatches(
 
 /** Even-flight pacing gate: spend may run at most 25% ahead of linear pace. */
 function pacingAllowed(c: CampaignRow, now: number): boolean {
-  const budget = Number(c.budget_cents || 0);
+  const budget = Math.max(0, Number(c.budget_cents || 0) - Number(c.refunded_cents || 0));
   const spent = Number(c.spent_cents || 0);
   if (budget <= 0) return true;
   const start = Number(c.starts_at || 0) || Number(c.created_at || now);
@@ -518,8 +524,8 @@ async function recordServe(
 
 /**
  * Viewability beacon: charges a reserved impression exactly once. The row is claimed
- * first (charged 0→1) so concurrent beacons can never double-charge, then the budget
- * is debited and the creator paid their share — same money path as recordImpression.
+ * first (charged 0→1) so concurrent beacons cannot double-count; delivery budget is
+ * advanced and eligible Paid/standard creator earnings are settled like recordImpression.
  */
 export async function chargeView(serveId: string): Promise<{ charged: boolean; reason?: string }> {
   const db = await getDb();
@@ -541,26 +547,40 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
   if (claim.changes < 1) return { charged: false, reason: "already charged" };
 
   const camp = await db.get<CampaignRow & { status: string }>(
-    "SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct, status FROM ad_campaigns WHERE id = ?",
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url,
+            cpv_cents, creator_share_pct, COALESCE(payment_mode, 'standard') as payment_mode,
+            COALESCE(refunded_cents, 0) as refunded_cents, created_by_user_id, status
+     FROM ad_campaigns WHERE id = ?`,
     row.campaign_id
   );
   if (!camp || camp.status !== "active") return { charged: false, reason: "campaign not active" };
 
   // Auction price wins when present (second-price); legacy rows fall back to bid.
-  const cost = Math.max(0, Number(row.price_cents || 0) > 0 ? Number(row.price_cents) : Math.floor(camp.cpv_cents));
+  // Free campaigns still consume their delivery cap, but their served impressions
+  // have no financial cost and cannot contribute to revenue or user payouts.
+  const deliveryCost = Math.max(0, Number(row.price_cents || 0) > 0 ? Number(row.price_cents) : Math.floor(camp.cpv_cents));
   const postId = row.post_id;
-  const share = postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
+  const cost = camp.payment_mode === "free" ? 0 : deliveryCost;
+  const share = postId
+    ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100)
+    : 0;
   const fee = cost - share;
 
   const charge = await db.run(
-    "UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ? AND spent_cents + ? <= budget_cents",
-    cost,
+    `UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ?
+     WHERE id = ? AND status = 'active'
+       AND spent_cents + ? + COALESCE(refunded_cents, 0) <= budget_cents`,
+    deliveryCost,
     now,
     camp.id,
-    cost
+    deliveryCost
   );
   if (charge.changes < 1) {
-    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+    await db.run(
+      "UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents + COALESCE(refunded_cents, 0) >= budget_cents",
+      now,
+      camp.id
+    );
     return { charged: false, reason: "budget exhausted" };
   }
   await db.run("UPDATE ad_impressions SET cost_cents = ?, creator_share_cents = ? WHERE id = ?", cost, share, row.id);
@@ -580,7 +600,7 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
          VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'USD', 'completed', ?)`,
         newId("tx"),
         `adv_${crypto.randomBytes(12).toString("hex")}`,
-        row.user_id || creatorId,
+        (camp.payment_mode === "paid" && camp.created_by_user_id) || row.user_id || creatorId,
         creatorId,
         postId,
         cost,
@@ -591,7 +611,11 @@ export async function chargeView(serveId: string): Promise<{ charged: boolean; r
     }
   }
 
-  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+  await db.run(
+    "UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents + COALESCE(refunded_cents, 0) >= budget_cents",
+    now,
+    camp.id
+  );
   return { charged: true };
 }
 
@@ -628,6 +652,15 @@ export async function claimReward(
   );
   if (!row) return { rewarded: false, reason: "unknown serve" };
   if (row.format !== "rewarded_video") return { rewarded: false, reason: "not a rewarded ad" };
+
+  const campaign = await db.get<{ payment_mode: string }>(
+    "SELECT COALESCE(payment_mode, 'standard') as payment_mode FROM ad_campaigns WHERE id = ?",
+    row.campaign_id
+  );
+  if (!campaign) return { rewarded: false, reason: "campaign no longer available" };
+  if (campaign.payment_mode !== "standard") {
+    return { rewarded: false, reason: "This admin campaign does not pay viewers" };
+  }
 
   const viewerKey = adViewerKey(req, me?.id || null);
   const owner = me?.id || null;
@@ -713,9 +746,9 @@ export async function rewardStatus(me: { id: string } | null, req: Request): Pro
 }
 
 /**
- * Core spend + payout path. Deduped per viewer+campaign+post over 30 minutes by the caller's
- * viewerKey. Returns true when a charge was recorded. `payCreator` is false for sponsored poll
- * posts (the advertiser owns the post) — nobody but a third-party creator earns a share.
+ * Core delivery-budget + payout path. Deduped per viewer+campaign+post over 30 minutes by
+ * the caller's viewerKey. `payCreator` is false for sponsored poll posts (the advertiser
+ * owns the post), so only third-party content creators can earn a share.
  */
 export async function recordImpression(
   camp: CampaignRow,
@@ -739,21 +772,31 @@ export async function recordImpression(
     if (recent) return false;
   }
 
-  const cost = Math.max(0, Math.floor(camp.cpv_cents));
-  const share = payCreator && postId ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100) : 0;
+  const deliveryCost = Math.max(0, Math.floor(camp.cpv_cents));
+  // Free house ads use their budget as a delivery cap, not an advertiser balance.
+  const cost = camp.payment_mode === "free" ? 0 : deliveryCost;
+  const share = payCreator && postId
+    ? Math.floor((cost * Math.max(0, Math.min(100, camp.creator_share_pct))) / 100)
+    : 0;
   const fee = cost - share;
 
-  // Budget-guarded charge: never let spent_cents exceed budget_cents, even under
-  // concurrent impressions. When the budget is exhausted the ad simply isn't charged.
+  // Budget-guarded charge: never let delivery usage plus already-refunded funds
+  // exceed the campaign budget, even under concurrent impressions or reactivation.
   const charge = await db.run(
-    "UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ? WHERE id = ? AND spent_cents + ? <= budget_cents",
-    cost,
+    `UPDATE ad_campaigns SET spent_cents = spent_cents + ?, updated_at = ?
+     WHERE id = ? AND status = 'active'
+       AND spent_cents + ? + COALESCE(refunded_cents, 0) <= budget_cents`,
+    deliveryCost,
     now,
     camp.id,
-    cost
+    deliveryCost
   );
   if (charge.changes < 1) {
-    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+    await db.run(
+      "UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents + COALESCE(refunded_cents, 0) >= budget_cents",
+      now,
+      camp.id
+    );
     return false;
   }
   await db.run(
@@ -784,7 +827,7 @@ export async function recordImpression(
          VALUES (?, ?, ?, ?, ?, 'ad_revenue', ?, ?, ?, 'USD', 'completed', ?)`,
         newId("tx"),
         `adv_${crypto.randomBytes(12).toString("hex")}`,
-        viewerId || creatorId,
+        (camp.payment_mode === "paid" && camp.created_by_user_id) || viewerId || creatorId,
         creatorId,
         postId,
         cost,
@@ -795,8 +838,12 @@ export async function recordImpression(
     }
   }
 
-  // Auto-end campaigns whose budget is now exhausted
-  await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents >= budget_cents", now, camp.id);
+  // Auto-end campaigns whose delivery cap is now exhausted.
+  await db.run(
+    "UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND spent_cents + COALESCE(refunded_cents, 0) >= budget_cents",
+    now,
+    camp.id
+  );
   return true;
 }
 
@@ -825,14 +872,16 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   }
 
   const camp = await db.get<CampaignRow>(
-    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url, cpv_cents, creator_share_pct, status,
+    `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url,
+            cpv_cents, creator_share_pct, COALESCE(payment_mode, 'standard') as payment_mode,
+            COALESCE(refunded_cents, 0) as refunded_cents, created_by_user_id, status,
             COALESCE(target_gender, '') as target_gender, COALESCE(target_age_min, 0) as target_age_min, COALESCE(target_age_max, 0) as target_age_max,
             COALESCE(target_locations, '') as target_locations, COALESCE(target_interests, '') as target_interests, COALESCE(target_audience, 'all') as target_audience
      FROM ad_campaigns
      WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
-       AND (budget_cents - spent_cents) >= cpv_cents`,
+       AND (budget_cents - spent_cents - COALESCE(refunded_cents, 0)) >= cpv_cents`,
     campaignId,
     now,
     now
@@ -873,111 +922,117 @@ export interface CampaignFundingRow {
   spent_cents: number;
   refunded_cents: number;
   created_by_user_id: string | null;
+  payment_mode?: string;
 }
 
 /**
- * Give a campaign's money back and close it.
+ * Close a campaign and return any applicable funding to its wallet owner.
  *
- * What gets refunded changed on purpose (see `docs/PROGRESS.md`): this used to return
- * `budget − spent − refunded`, i.e. only the escrow that had not been used yet. But
- * `spent_cents` is money that bought a delivered view, and the advertiser's wallet was
- * debited the **whole budget** at creation — so ending a campaign left them short by
- * everything it had spent, while the ledger showed the views as already paid for. Two
- * wrong numbers that happened to agree.
+ * Existing advertiser-funded campaigns keep their established full-budget settlement.
+ * Admin-created Paid campaigns follow their explicit escrow rule: only `budget − spent`
+ * is returned, so delivered-view spend stays charged. Free admin campaigns never took
+ * wallet funds, so closing them does not create a refund or money-ledger row.
  *
- * The rule now: **the budget was paid in full and comes back in full**. The cost of
- * delivered views stays on the campaign (`spent_cents`), where it belongs, and the
- * advertiser's wallet is whole.
- *
- * One `db.batch()`, guarded on `refunded_cents` so a repeat call, a crash mid-way or two
- * callers racing cannot refund twice; the wallet credit and the ledger row are gated on
- * the same claim. Closing the campaign is part of the same write, so a refunded campaign
- * cannot keep spending.
- *
- * Returns the amount refunded (0 when there is nothing left to return).
+ * Paid refunds re-read and guard both `spent_cents` and `refunded_cents` in the same
+ * batch as the wallet credit and ledger row. If a verified view races the first read,
+ * retry with the new spend; closing an escrow can never return money already paid out.
  */
 export async function refundCampaignUnspent(camp: CampaignFundingRow): Promise<number> {
   return refundCampaign(camp.id);
 }
 
-/**
- * Refund a campaign by id and close it, in one guarded write.
- *
- * Re-reads the campaign rather than trusting the caller's copy: the amount refunded
- * depends on `refunded_cents` as it is *now*, and a caller that read the row a moment
- * ago could otherwise refund the same budget twice.
- */
+/** Re-read, settle, and close; the caller's previously-read row may already be stale. */
 async function refundCampaign(campaignId: string): Promise<number> {
   const db = await getDb();
-  const camp = await db.get<{
-    id: string;
-    advertiser_name: string;
-    budget_cents: number;
-    spent_cents: number;
-    refunded_cents: number;
-    created_by_user_id: string | null;
-    status: string;
-  }>(
-    `SELECT id, advertiser_name, budget_cents, spent_cents, refunded_cents, created_by_user_id, status
-     FROM ad_campaigns WHERE id = ?`,
-    campaignId
-  );
-  if (!camp) return 0;
-  if (camp.status === "ended") return 0; // already closed and settled
 
-  const budget = Math.max(0, Math.floor(camp.budget_cents));
-  const already = Math.max(0, Math.floor(camp.refunded_cents));
-  const refund = Math.max(0, budget - already);
-  if (refund <= 0) {
-    await db.run("UPDATE ad_campaigns SET status = 'ended', updated_at = ? WHERE id = ? AND status != 'ended'", Date.now(), camp.id);
-    return 0;
-  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const camp = await db.get<{
+      id: string;
+      advertiser_name: string;
+      budget_cents: number;
+      spent_cents: number;
+      refunded_cents: number;
+      created_by_user_id: string | null;
+      payment_mode: string;
+      status: string;
+    }>(
+      `SELECT id, advertiser_name, budget_cents, spent_cents, refunded_cents, created_by_user_id,
+              COALESCE(payment_mode, 'standard') as payment_mode, status
+       FROM ad_campaigns WHERE id = ?`,
+      campaignId
+    );
+    if (!camp || camp.status === "ended") return 0;
 
-  const now = Date.now();
-  // Gate the dependent writes on the *new* total, not on the campaign still being open:
-  // statement 1 closes it in the same transaction, so a `status != 'ended'` guard here
-  // would be false by the time these run and the wallet would never be credited. Only
-  // this statement's own guard (refunded_cents = the value we read) decides whether the
-  // refund happens at all, and it runs first, so the inserts cannot apply without it.
-  const claim = "EXISTS (SELECT 1 FROM ad_campaigns WHERE id = ? AND refunded_cents = ?)";
-  const nextTotal = already + refund;
-  const statements: Array<{ sql: string; params?: SqlParam[] }> = [
-    {
-      sql: `UPDATE ad_campaigns SET refunded_cents = ?, status = 'ended', updated_at = ?
-            WHERE id = ? AND refunded_cents = ? AND status != 'ended'`,
-      params: [nextTotal, now, camp.id, already],
-    },
-    {
-      sql: `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
-                                      platform_fee_cents, creator_earning_cents, currency, status, created_at)
-            SELECT ?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'USD', 'completed', ?
-            WHERE ${claim}`,
-      params: [
-        newId("tx"),
-        `adr_${crypto.randomBytes(12).toString("hex")}`,
-        // House campaigns have no owner: the ledger row records the platform's own
-        // money returning to the platform, and no wallet is touched.
-        camp.created_by_user_id || camp.id,
-        camp.created_by_user_id || camp.id,
-        refund,
-        refund,
+    const budget = Math.max(0, Math.floor(Number(camp.budget_cents || 0)));
+    const spent = Math.max(0, Math.floor(Number(camp.spent_cents || 0)));
+    const already = Math.max(0, Math.floor(Number(camp.refunded_cents || 0)));
+    const mode = camp.payment_mode || "standard";
+    const nextTotal =
+      mode === "free"
+        ? already
+        : mode === "paid"
+        ? Math.max(already, budget - spent)
+        : Math.max(already, budget);
+    const refund = nextTotal - already;
+    const now = Date.now();
+
+    if (refund <= 0) {
+      const closed = await db.run(
+        `UPDATE ad_campaigns SET status = 'ended', updated_at = ?
+         WHERE id = ? AND refunded_cents = ? AND spent_cents = ? AND status != 'ended'`,
         now,
         camp.id,
-        nextTotal,
-      ],
-    },
-  ];
-  if (camp.created_by_user_id) {
-    statements.push({
-      sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ?
-            WHERE id = ? AND ${claim}`,
-      params: [refund, now, camp.created_by_user_id, camp.id, nextTotal],
-    });
+        already,
+        spent
+      );
+      if (closed.changes > 0) return 0;
+      continue; // a view/refund/status change raced the read; recalculate
+    }
+
+    // Statement 1 is the claim. The following ledger and wallet writes are gated on
+    // this exact new total and spend snapshot; the transaction makes them all-or-none.
+    const claim = "EXISTS (SELECT 1 FROM ad_campaigns WHERE id = ? AND refunded_cents = ? AND spent_cents = ? AND status = 'ended')";
+    const statements: Array<{ sql: string; params?: SqlParam[] }> = [
+      {
+        sql: `UPDATE ad_campaigns SET refunded_cents = ?, status = 'ended', updated_at = ?
+              WHERE id = ? AND refunded_cents = ? AND spent_cents = ? AND status != 'ended'`,
+        params: [nextTotal, now, camp.id, already, spent],
+      },
+      {
+        sql: `INSERT INTO transactions (id, tx_ref, user_id, recipient_id, post_id, type, amount_cents,
+                                        platform_fee_cents, creator_earning_cents, currency, status, created_at)
+              SELECT ?, ?, ?, ?, NULL, 'ad_refund', ?, 0, ?, 'USD', 'completed', ?
+              WHERE ${claim}`,
+        params: [
+          newId("tx"),
+          `adr_${crypto.randomBytes(12).toString("hex")}`,
+          // Ownerless legacy house campaigns have no wallet to credit; retain the
+          // historical platform ledger identity for their non-Free refunds.
+          camp.created_by_user_id || camp.id,
+          camp.created_by_user_id || camp.id,
+          refund,
+          refund,
+          now,
+          camp.id,
+          nextTotal,
+          spent,
+        ],
+      },
+    ];
+    if (camp.created_by_user_id) {
+      statements.push({
+        sql: `UPDATE users SET wallet_balance_cents = wallet_balance_cents + ?, updated_at = ?
+              WHERE id = ? AND ${claim}`,
+        params: [refund, now, camp.created_by_user_id, camp.id, nextTotal, spent],
+      });
+    }
+
+    const results = await db.batch(statements);
+    if (Number(results[0]?.changes || 0) < 1) continue;
+    return refund;
   }
 
-  const results = await db.batch(statements);
-  if (Number(results[0]?.changes || 0) < 1) return 0; // someone else settled it first
-  return refund;
+  return 0;
 }
 
 /**

@@ -81,9 +81,9 @@ export async function PATCH(req: Request) {
       adConsentVersion = "";
     }
   }
-  // Precise-location consent, same shape as the ad-consent columns: a boolean
-  // in, a 0/1 column out. The telemetry endpoint re-checks it server-side
-  // before storing a coordinate, and switching off deletes stored ones below.
+  // Browser-GPS consent, same shape as the ad-consent columns: a boolean in,
+  // a 0/1 column out. The telemetry endpoint re-checks it server-side before
+  // storing GPS coordinates; Cloudflare's IP-derived cf snapshot is separate.
   const sharePrecise =
     body.share_precise_location !== undefined
       ? body.share_precise_location
@@ -303,8 +303,8 @@ export async function PATCH(req: Request) {
   }
 
   if (sharePrecise === 0) {
-    // Opting out DELETES what was stored, it does not hide it. A row that
-    // still holds coordinates after a refusal would be a lie with indexes.
+    // Opting out DELETES browser-GPS coordinates from the dedicated fields;
+    // Cloudflare IP-derived request metadata is separate from this control.
     await db.run(
       "UPDATE user_telemetry SET lat = NULL, lng = NULL, loc_accuracy = NULL, loc_at = 0 WHERE user_id = ?",
       user.id

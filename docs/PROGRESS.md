@@ -1742,43 +1742,48 @@ every seed rule above. Against the pre-fix code the wiring checks are red.
 `tsc --noEmit` clean, `npm run build`, full battery green on a production
 `next start` over an empty `.wrangler`.
 
-## As much as you can get — without a surveillance device (December 2026)
+## Full Cloudflare request metadata (December 2026)
 
-Admin analytics answered "where are my users?" with one column: country,
-backfilled from the Cloudflare `cf-ipcountry` header. The ask was for more —
-"up to the users community or precise location, devices they are using etc, as
-much as you can get." As much as you can get has a line, and the line is
-consent:
+The initial telemetry design stored country, region and city as coarse edge
+geography, kept browser GPS behind a two-step opt-in, and avoided client-side
+fingerprinting. A follow-up explicitly broadened the request to every property
+Cloudflare exposes on the current `request.cf` object.
 
-- **Geography** goes one level deeper: region and city from the edge headers
-  Workers already sets (`cf-region`, `cf-city`). IP-level, never GPS.
-- **Devices**: platform, OS version, browser family, phone/tablet/desktop —
-  parsed by `src/lib/device.ts` from the User-Agent every request carries
-  anyway — plus screen, pixel ratio, language, timezone, connection class and
-  how the app runs (web / installed PWA / APK WebView), which only the client
-  knows. Capped scalars into one row per user (`user_telemetry`), rewritten at
-  most once per five minutes. No fingerprinting: nothing entropy-harvesting,
-  no canvas, no font lists.
-- **Communities**: which rooms the user base is actually in, as a top-membership
-  list beside the device mix.
-- **Precise location** is the one thing that needs permission *twice*: an
-  opt-in box in Settings (off by default, in the same family as the ad-consent
-  columns) and the browser's own geolocation prompt. The server re-checks the
-  column where the row is written — a UI toggle alone would be a promise the
-  server could break — rounds coordinates to about 11 metres, and opting out
-  **deletes** stored positions rather than hiding them.
+- **Complete edge snapshot:** `/api/telemetry` serializes the complete
+  `request.cf` object rather than maintaining a field allowlist. Every
+  serializable property present at runtime is saved in
+  `user_telemetry.cf_properties_json`, including nested, optional, and future
+  fields. Depending on the Worker plan and configuration this can include
+  approximate IP-derived latitude/longitude, postal code, timezone, region and
+  metro code, ASN/provider, colo/RTT/protocol, host metadata, bot-management
+  results, JA3, TLS handshake metadata, and client-certificate attributes.
+  Availability varies by plan/configuration; absent fields cannot be collected.
+- **Latest snapshot:** one latest `request.cf` snapshot per account, updated
+  along with the existing telemetry row and rate limit. The normalized
+  country/region/city columns continue to feed aggregate charts.
+- **Admin access:** the paged `/api/admin/telemetry/cf` endpoint requires
+  `overview.view`, sends `Cache-Control: private, no-store`, and is fetched only
+  when an admin opens the collapsed “Full Cloudflare request.cf snapshots”
+  panel. Each row can be expanded to inspect its complete JSON object.
+- **GPS remains distinct:** the Settings toggle and browser permission control
+  client GPS only; those dedicated coordinates remain rounded and deleted when
+  the user opts out. Cloudflare's IP-derived coordinates and technical request
+  metadata are separate and are collected in the `cf` snapshot. The Settings
+  text discloses that distinction.
+- Device hints and community aggregates remain as described above: parsed UA
+  fields and capped client scalars in one row per user, plus top community
+  membership counts.
 
-The admin panel gained Regions, Cities, Devices, Browsers, Form factor, App
-mode, Communities and a one-line consent summary ("N devices reported · M
-precise-location opt-ins") next to Top countries.
+This request changes the telemetry privacy surface: the raw snapshot can contain
+highly identifying IP-location, network, bot, TLS, and fingerprint signals.
+Keep the dedicated raw-data endpoint behind `overview.view`; do not send these
+snapshots to public/profile APIs.
 
-Verified: `tests/admin-telemetry.mjs`, 17/17 — the UA parser as units (Android
-phone, iPhone, iPad, three desktops, an in-app WebView, nonsense), the live
-endpoint (anonymous 401, geography + hints recorded, coordinates dropped
-without consent, stored rounded with it, deleted on opt-out, rate window
-skips), the admin aggregates, and pins for the boot send, the settings toggle,
-the server-side gate and the additive migrations. 0/17 against the pre-fix
-code. Full battery green on a production `next start`.
+Verified: `npm run test:admin-telemetry` — 23/23, covering raw snapshot
+serialization/storage, country/region/city normalization, immediate backfill,
+rate limiting, the paged `overview.view` endpoint, account export/deletion, and
+the existing browser-GPS consent gate. Both `npx tsc --noEmit` and
+`git diff --check` pass.
 
 ## The card that grows under your thumb (December 2026)
 

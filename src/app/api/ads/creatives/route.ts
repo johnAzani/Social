@@ -13,7 +13,9 @@ import { FORMAT_CREATIVE_TYPES, type AdFormat } from "@/lib/ads";
 async function ownedCampaign(db: Awaited<ReturnType<typeof getDb>>, campaignId: string, userId: string) {
   if (!campaignId) return null;
   return db.get<{ id: string; format: string; status: string; creative_type: string; creative_url: string; headline: string; cta_text: string; cta_url: string }>(
-    "SELECT id, format, status, creative_type, creative_url, headline, cta_text, cta_url FROM ad_campaigns WHERE id = ? AND created_by_user_id = ?",
+    `SELECT id, format, status, creative_type, creative_url, headline, cta_text, cta_url
+     FROM ad_campaigns
+     WHERE id = ? AND created_by_user_id = ? AND COALESCE(payment_mode, 'standard') = 'standard'`,
     campaignId,
     userId
   );
@@ -120,7 +122,7 @@ export async function PATCH(req: Request) {
   const row = await db.get<{ id: string; campaign_id: string }>(
     `SELECT cr.id, cr.campaign_id FROM ad_creatives cr
      JOIN ad_campaigns c ON c.id = cr.campaign_id
-     WHERE cr.id = ? AND c.created_by_user_id = ?`,
+     WHERE cr.id = ? AND c.created_by_user_id = ? AND COALESCE(c.payment_mode, 'standard') = 'standard'`,
     id,
     me.id
   );

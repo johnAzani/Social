@@ -579,14 +579,44 @@ export function PostMedia({
     const r = mediaAspectRatio(w, h);
     setLiveRatio((prev) => (prev && Math.abs(prev - r) < 0.01 ? prev : r));
   }, []);
-  // A video seen is a video counted: two seconds of actual playback in front
-  // of a person, once per clip per session, and the ledger's per-viewer-per-day
-  // row does the rest. A scroll-past is not a view; a retry is not a second
-  // view; a metered radio never pays for telemetry it did not ask for.
+  // A video view means two seconds of forward media time while playback is
+  // genuinely running. The poster-frame seek, a paused scrub, and a jump in
+  // currentTime are not watches. The client and server both dedupe by clip,
+  // viewer, and UTC day.
   const viewedRef = React.useRef(false);
+  const playedSecondsRef = React.useRef(0);
+  const playbackSampleRef = React.useRef<{ currentTime: number; at: number } | null>(null);
+  React.useEffect(() => {
+    viewedRef.current = false;
+    playedSecondsRef.current = 0;
+    playbackSampleRef.current = null;
+    playingRef.current = false;
+    startedRef.current = false;
+  }, [url]);
   const countView = React.useCallback(
     (v: HTMLVideoElement) => {
-      if (viewedRef.current || !v || v.currentTime < 2) return;
+      if (viewedRef.current || !v) return;
+      if (v.paused || v.seeking || !playingRef.current) {
+        playbackSampleRef.current = null;
+        return;
+      }
+      const now = performance.now();
+      const previous = playbackSampleRef.current;
+      playbackSampleRef.current = { currentTime: v.currentTime, at: now };
+      if (!previous) return;
+      const mediaProgress = v.currentTime - previous.currentTime;
+      const elapsedSeconds = Math.max(0, now - previous.at) / 1000;
+      const rate = Number.isFinite(v.playbackRate) && v.playbackRate > 0 ? v.playbackRate : 1;
+      // Reject progress that cannot plausibly have happened during monotonic
+      // elapsed time (for example, a seek that missed its seeking event). The
+      // small tolerance accounts for scheduling on slower mobile WebViews.
+      if (
+        !Number.isFinite(mediaProgress) ||
+        mediaProgress <= 0 ||
+        mediaProgress > elapsedSeconds * rate + 0.25
+      ) return;
+      playedSecondsRef.current += mediaProgress;
+      if (playedSecondsRef.current < 2) return;
       const id = url.replace(/^\/api\/media\//, "");
       let already = false;
       const day = Math.floor(Date.now() / 86_400_000);
@@ -993,6 +1023,7 @@ export function PostMedia({
     },
     onPlay: (e) => {
       proveLoaded();
+      playbackSampleRef.current = null;
       if (startedRef.current) return;
       startedRef.current = true;
       // The first play rewinds to the top: playback begins where the person
@@ -1011,6 +1042,7 @@ export function PostMedia({
       // says it could not load.
       setVideoFailed(false);
       playingRef.current = true;
+      playbackSampleRef.current = { currentTime: e.currentTarget.currentTime, at: performance.now() };
       pulse("media", `playing ${url.replace(/^\/api\/media\//, "")}`);
       // Playback has now been seen: from here a tap may pause it. Before this
       // point a tap can only mean "give me the picture".
@@ -1070,7 +1102,30 @@ export function PostMedia({
       }, frameGraceMs);
     },
     onVolumeChange: (e) => setMuted(e.currentTarget.muted),
-    onWaiting: () => autopsyNote(url, "waiting"),
+    onPause: () => {
+      playingRef.current = false;
+      playbackSampleRef.current = null;
+    },
+    onSeeking: () => {
+      // A seek changes currentTime without watching the intervening frames.
+      playbackSampleRef.current = null;
+    },
+    onSeeked: (e) => {
+      const v = e.currentTarget;
+      playbackSampleRef.current =
+        !v.paused && !v.seeking && playingRef.current
+          ? { currentTime: v.currentTime, at: performance.now() }
+          : null;
+    },
+    onEnded: () => {
+      playingRef.current = false;
+      playbackSampleRef.current = null;
+    },
+    onWaiting: () => {
+      playingRef.current = false;
+      playbackSampleRef.current = null;
+      autopsyNote(url, "waiting");
+    },
     onError: () => {
       setVideoFailed(true);
       pulse("media", `error ${url.replace(/^\/api\/media\//, "")}`);

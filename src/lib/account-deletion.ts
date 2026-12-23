@@ -20,6 +20,7 @@ import { getCloudflareBindings, getDb, type DbClient } from "./db";
 /** Rows that belong to the user and must disappear with them. */
 const OWNED_ROWS: Array<{ table: string; column: string }> = [
   { table: "sessions", column: "user_id" },
+  { table: "user_telemetry", column: "user_id" },
   { table: "push_tokens", column: "user_id" },
   { table: "follows", column: "follower_id" },
   { table: "follows", column: "following_id" },

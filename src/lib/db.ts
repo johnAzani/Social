@@ -884,6 +884,8 @@ async function initSchema(db: DbClient) {
       created_at INTEGER NOT NULL
     )`,
     "ALTER TABLE ad_campaigns ADD COLUMN created_by_user_id TEXT",
+    // Admin house campaigns distinguish no-payout Free, wallet-funded Paid, and existing advertiser-funded campaigns.
+    "ALTER TABLE ad_campaigns ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'standard'",
     "ALTER TABLE ad_campaigns ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''",
     `CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
@@ -929,6 +931,13 @@ async function initSchema(db: DbClient) {
     "CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes(comment_id)",
     "ALTER TABLE comments ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE conversation_members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
+    // Chat-list controls are per member, never shared across a conversation.
+    "ALTER TABLE conversation_members ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversation_members ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversation_members ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversation_members ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE conversation_members ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_conv_members_list ON conversation_members(user_id, is_hidden, is_archived, is_pinned)",
     // When each member joined. Group read receipts ("seen by N of M") must not
     // count a link-joiner as having seen messages that predate their joining —
     // and their last_read_at starts at join time, so without this column every
@@ -1270,16 +1279,16 @@ async function initSchema(db: DbClient) {
     // it again.
     "CREATE INDEX IF NOT EXISTS idx_media_assets_uploader ON media_assets(uploader_id, created_at DESC)",
     // ── Admin telemetry ledger ──────────────────────────────────────────────
-    // One row per user: the latest device + geography snapshot, plus precise
-    // coordinates ONLY when the user opted in (users.share_precise_location).
-    // Geography is edge-header level (country/region/city); everything else is
-    // parsed from the User-Agent the server already receives plus hints the
-    // client already knows. No fingerprinting, no free-form columns.
+    // One row per user: latest device/geography plus a raw JSON snapshot of all
+    // serializable request.cf properties Cloudflare supplies. That snapshot can
+    // include IP-derived coordinates and connection/security fingerprints; the
+    // separate browser-GPS columns below remain opt-in and deletable.
     `CREATE TABLE IF NOT EXISTS user_telemetry (
       user_id TEXT PRIMARY KEY,
       country TEXT NOT NULL DEFAULT '',
       region TEXT NOT NULL DEFAULT '',
       city TEXT NOT NULL DEFAULT '',
+      cf_properties_json TEXT NOT NULL DEFAULT '{}',
       platform TEXT NOT NULL DEFAULT '',
       os_version TEXT NOT NULL DEFAULT '',
       browser TEXT NOT NULL DEFAULT '',
@@ -1296,8 +1305,11 @@ async function initSchema(db: DbClient) {
       loc_at INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL DEFAULT 0
     )`,
-    // Opt-in, checked SERVER-SIDE before a coordinate is stored. Off by
-    // default; switching it off deletes stored coordinates, not hides them.
+    "ALTER TABLE user_telemetry ADD COLUMN cf_properties_json TEXT NOT NULL DEFAULT '{}'",
+    "CREATE INDEX IF NOT EXISTS idx_user_telemetry_updated ON user_telemetry(updated_at DESC, user_id)",
+    // Browser GPS opt-in, checked SERVER-SIDE before a precise position is
+    // stored. Turning it off deletes GPS columns; IP-derived request.cf fields
+    // are separate Cloudflare telemetry.
     "ALTER TABLE users ADD COLUMN share_precise_location INTEGER NOT NULL DEFAULT 0",
     // ── Reserved media geometry ────────────────────────────────────────────
     // Pixel dimensions stored at upload so every feed can reserve the media's

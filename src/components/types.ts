@@ -10,7 +10,7 @@ export interface User {
   gender?: string;
   birth_date?: string;
   personalized_ads?: number;
-  /** Precise-location consent: 0 off (default), 1 on. Re-checked server-side. */
+  /** Browser-GPS consent: 0 off (default), 1 on. Re-checked server-side. */
   share_precise_location?: number;
   ad_consent_at?: number;
   ad_consent_version?: string;
@@ -253,6 +253,12 @@ export interface Conversation {
   title?: string;
   member_count?: number;
   unread_count?: number;
+  /** Per-member chat-list controls, persisted on conversation_members. */
+  is_pinned?: number;
+  is_muted?: number;
+  is_archived?: number;
+  is_favorite?: number;
+  is_hidden?: number;
   only_admins_send?: number;
   i_am_admin?: number;
   peer_id: string;
