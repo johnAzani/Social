@@ -562,7 +562,7 @@ function ElskuAppInner() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "circles">("foryou");
+  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
   /** The post this person JUST published, waiting at the top of the feed for
    *  them. loadFeed — the only writer of the list — consumes it once: prepends
    *  the card if the ranked page did not include it and scrolls to the top.
@@ -1830,7 +1830,7 @@ function ElskuAppInner() {
           if (Date.now() - seedHold.born < 60_000) {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
-            if (seed && (feedTab !== "circles" || Boolean(seedCommunity)) && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
+            if (seed && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
               page = [seed, ...fresh.filter((p) => p.id !== seed.id)];
               // Publishing is an explicit landing action: unlike an ordinary
               // rank refresh, the new post intentionally takes the top slot.
@@ -1961,11 +1961,7 @@ function ElskuAppInner() {
   const prefetchFeeds = useCallback(async () => {
     if (typeof window === "undefined" || document.visibilityState !== "visible") return;
     const viewerId = meRef.current?.id || "anon";
-    const tabs: Array<"foryou" | "trending" | "circles"> = [
-      "foryou",
-      "trending",
-      ...(meRef.current ? ["circles" as const] : []),
-    ];
+    const tabs: Array<"foryou" | "trending"> = ["foryou", "trending"];
     await Promise.allSettled(
       tabs
         .filter((t) => t !== feedTab || view !== "home")
@@ -6417,8 +6413,6 @@ function ElskuAppInner() {
 
   const composerCircleTitle = composerCircleName || "Circle";
   const composerCircleIsHybrid = composerCircleType === "hybrid";
-  const circlesTabActive = view === "home" && feedTab === "circles";
-
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
@@ -6797,40 +6791,37 @@ function ElskuAppInner() {
                 </div>
               )}
 
-              {/* Circle posts are a real home-feed tab; Browse keeps discovery,
-                  profile, membership and moderation in the separate Circle hub. */}
-              <div className={`grid grid-cols-2 rounded-xl border p-1 sm:grid-cols-4 ${cardBg}`}>
+              {/* Home destinations: For You, Circles, and Trending. Circle posts stay
+                  in each Circle's feed instead of taking a separate home tab. */}
+              <div className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
                 {([
                   { id: "foryou", label: "For You" },
+                  { id: "communities", label: "Circles" },
                   { id: "trending", label: "Trending" },
-                  { id: "circles", label: "Circle posts" },
-                ] as const).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-current={circlesTabActive && tab.id === "circles" ? "page" : undefined}
-                    onClick={() => {
-                      if (!me) { setAuthModal("login"); return; }
-                      if (tab.id === "circles") {
-                        setActiveCommunityId(null);
-                        setActiveHashtag(null);
-                      }
-                      setView("home");
-                      setFeedTab(tab.id);
-                    }}
-                    className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${view === "home" && feedTab === tab.id ? "bg-emerald-600 text-white" : subtleText}`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  aria-label="Browse Circles"
-                  onClick={() => { setActiveCommunityId(null); setActiveHashtag(null); setView("communities"); }}
-                  className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${subtleText}`}
-                >
-                  Browse Circles
-                </button>
+                ] as const).map((tab) => {
+                  const active = tab.id !== "communities" && feedTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => {
+                        if (tab.id === "communities") {
+                          setActiveCommunityId(null);
+                          setActiveHashtag(null);
+                          setView("communities");
+                          return;
+                        }
+                        if (!me) { setAuthModal("login"); return; }
+                        setView("home");
+                        setFeedTab(tab.id);
+                      }}
+                      className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${active ? "bg-emerald-600 text-white" : subtleText}`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Trending Filters (Time Range + Country) */}

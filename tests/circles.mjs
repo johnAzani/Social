@@ -607,11 +607,16 @@ function dbCountPosts(circleId) {
 const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
 const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
-check("Circle posts is a dedicated home-feed tab and the Circle hub remains mounted in Elsku's shell", () => {
+check("home navigation offers For You, Circles, and Trending without a Circle posts tab", () => {
   assert.ok(appSource.includes('import { CirclesHub } from "./CirclesHub"'));
   assert.ok(appSource.includes('view === "communities" && ('));
   assert.ok(appSource.includes("<CirclesHub"));
-  assert.ok(appSource.includes('id: "circles", label: "Circle posts"'));
+  assert.ok(appSource.includes('{ id: "foryou", label: "For You" }'));
+  assert.ok(appSource.includes('{ id: "communities", label: "Circles" }'));
+  assert.ok(appSource.includes('{ id: "trending", label: "Trending" }'));
+  assert.ok(!appSource.includes('label: "Circle posts"'));
+  assert.ok(!appSource.includes("Browse Circles"));
+  assert.ok(appSource.includes('setView("communities")'));
   assert.ok(appSource.includes('params.set("tab", feedTab)'));
 });
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
