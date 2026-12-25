@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { Community, User } from "./types";
+import { useConfirm } from "./ConfirmSheet";
 import { cacheGet, cacheSet } from "@/lib/offlineCache";
 
 type Circle = Community & {
@@ -153,6 +154,7 @@ export function CirclesHub({
   onRequireLogin: () => void;
   onToast: (message: string) => void;
 }) {
+  const confirm = useConfirm();
   const [directoryMode, setDirectoryMode] = useState<"discover" | "mine" | "invites">("discover");
   const [query, setQuery] = useState("");
   const [circles, setCircles] = useState<Circle[]>([]);
@@ -492,7 +494,15 @@ export function CirclesHub({
 
   const transferOwnership = async (member: Member) => {
     if (!detail || !online || detail.member_role !== "owner") return;
-    if (!window.confirm(`Transfer ownership of ${detail.name} to @${member.username}? You will become an admin.`)) return;
+    const ok = await confirm({
+      title: `Transfer ownership of ${detail.name} to @${member.username}?`,
+      body: "You will become an admin. The new owner can manage Circle settings and members.",
+      confirmLabel: "Transfer ownership",
+      cancelLabel: "Keep ownership",
+      tone: "warn",
+      icon: <Users className="h-5 w-5" />,
+    });
+    if (!ok) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}`, {
@@ -510,6 +520,20 @@ export function CirclesHub({
     } finally {
       setSaving(false);
     }
+  };
+
+  const confirmBan = async (member: Member) => {
+    if (!detail || !online) return;
+    const ok = await confirm({
+      title: `Ban @${member.username} from ${detail.name}?`,
+      body: "They will be removed from this Circle and cannot rejoin until a manager unbans them.",
+      confirmLabel: "Ban from Circle",
+      cancelLabel: "Cancel",
+      tone: "danger",
+      icon: <ShieldAlert className="h-5 w-5" />,
+    });
+    if (!ok) return;
+    await updateMember(member, "ban");
   };
 
   const moderateReport = async (report: CircleReport, action: "dismiss" | "remove" | "archive_circle") => {
@@ -713,10 +737,7 @@ export function CirclesHub({
                           </select>
                         ) : null}
                         {detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void transferOwnership(member)} className="min-h-10 rounded-lg border border-amber-500/30 px-2 text-[10px] font-semibold text-amber-600">Make owner</button> : null}
-                        {(detail.member_role === "owner" || detail.member_role === "admin") ? <button type="button" disabled={saving || !online} onClick={() => {
-                          if (!window.confirm(`Block @${member.username} from rejoining ${detail.name}?`)) return;
-                          void updateMember(member, "ban");
-                        }} className="min-h-10 rounded-lg border border-rose-500/30 px-2 text-[10px] font-semibold text-rose-500">Ban</button> : null}
+                        {(detail.member_role === "owner" || detail.member_role === "admin") ? <button type="button" disabled={saving || !online} onClick={() => void confirmBan(member)} className="min-h-10 rounded-lg border border-rose-500/30 px-2 text-[10px] font-semibold text-rose-500">Ban</button> : null}
                         <button type="button" aria-label={`Remove @${member.username}`} disabled={saving || !online} onClick={() => void updateMember(member, "remove")} className="min-h-10 rounded-lg border border-rose-500/30 px-2 text-[10px] font-semibold text-rose-500">Remove</button>
                       </div>
                     ) : null}
