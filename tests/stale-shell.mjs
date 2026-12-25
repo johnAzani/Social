@@ -106,8 +106,11 @@ await check("the banner is mounted where the whole app can see it", async () => 
 await check("the full-screen Create Post composer carries its build id where a screenshot will catch it", async () => {
   const composerAt = appSource.indexOf("<h3 className=\"font-bold text-base\">Create Post</h3>");
   assert.ok(composerAt !== -1);
-  // The full composer: header through the persistent dock is ~12k chars of JSX.
-  const composer = appSource.slice(composerAt, composerAt + 22000);
+  // Bound this check to the composer form, not a magic character count: extra
+  // audience controls are allowed to grow the form without hiding the stamp.
+  const composerEnd = appSource.indexOf("</form>", composerAt);
+  assert.ok(composerEnd > composerAt, "the composer form has a closing boundary");
+  const composer = appSource.slice(composerAt, composerEnd);
   const stamp = composer.indexOf("data-build-stamp");
   assert.ok(stamp !== -1, "a stamp a test — and a screenshot — can find");
   assert.match(composer.slice(stamp, stamp + 200), /BUILD_ID/, "carrying the real id, not a label");
