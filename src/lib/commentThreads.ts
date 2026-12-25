@@ -39,5 +39,9 @@
  * one place).
  */
 export function renderableCommentClause(alias: string): string {
-  return `(${alias}.parent_id IS NULL OR EXISTS (SELECT 1 FROM comments AS p WHERE p.id = ${alias}.parent_id))`;
+  return `(COALESCE(${alias}.circle_hidden_at, 0) = 0 AND (
+    ${alias}.parent_id IS NULL OR EXISTS (
+      SELECT 1 FROM comments AS p WHERE p.id = ${alias}.parent_id AND COALESCE(p.circle_hidden_at, 0) = 0
+    )
+  ))`;
 }

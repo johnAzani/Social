@@ -17,6 +17,18 @@ export async function GET(req: Request) {
   const rawQ = String(url.searchParams.get("q") || "").trim();
   const cleanQ = rawQ.replace(/^[#@]+/, "").trim();
   const db = await getDb();
+  const circleVisible = `AND COALESCE(p.circle_hidden_at, 0) = 0
+    AND (p.community_id IS NULL OR EXISTS (
+    SELECT 1 FROM communities c_search
+    WHERE c_search.id = p.community_id AND COALESCE(c_search.archived_at, 0) = 0
+      AND (
+        COALESCE(c_search.visibility, CASE WHEN COALESCE(c_search.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
+        OR c_search.owner_id = ?
+        OR EXISTS (SELECT 1 FROM community_members cm_search WHERE cm_search.community_id = c_search.id AND cm_search.user_id = ?)
+        OR (COALESCE(c_search.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
+      )
+  ))`;
+  const circleViewerParams = [user.id, user.id];
 
   // A flagged post is out of the app for every audience, and search is an
   // audience: results, the "recent posts" shelf, and the trending-tag counts
@@ -29,10 +41,11 @@ export async function GET(req: Request) {
      JOIN post_hashtags ph ON ph.hashtag_id = h.id
      JOIN posts p ON p.id = ph.post_id
      JOIN users u ON u.id = p.author_id
-     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0
+     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0 ${circleVisible}
      GROUP BY h.id, h.tag
      ORDER BY post_count DESC
-     LIMIT 12`
+     LIMIT 12`,
+    ...circleViewerParams
   );
 
   if (!cleanQ) {
@@ -43,8 +56,9 @@ export async function GET(req: Request) {
     const recentPosts = await db.all(
       `SELECT p.id, p.content, p.post_type, p.created_at, u.username as author_username, u.display_name as author_name
        FROM posts p JOIN users u ON u.id = p.author_id
-       WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0
-       ORDER BY p.created_at DESC LIMIT 10`
+       WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0 ${circleVisible}
+       ORDER BY p.created_at DESC LIMIT 10`,
+      ...circleViewerParams
     );
     return NextResponse.json({
       users: suggestedUsers,
@@ -98,9 +112,10 @@ export async function GET(req: Request) {
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count
      FROM posts p
      JOIN users u ON u.id = p.author_id
-     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0 AND ${postConds.join(" AND ")}
+     WHERE u.is_suspended = 0 AND COALESCE(p.flagged_at, 0) = 0 ${circleVisible} AND ${postConds.join(" AND ")}
      ORDER BY like_count DESC, p.created_at DESC
      LIMIT 30`,
+    ...circleViewerParams,
     ...postParams
   );
 

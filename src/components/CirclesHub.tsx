@@ -1,0 +1,911 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  BadgeCheck,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Compass,
+  Globe2,
+  LockKeyhole,
+  Megaphone,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldAlert,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import type { Community, User } from "./types";
+import { cacheGet, cacheSet } from "@/lib/offlineCache";
+
+type Circle = Community & {
+  avatar_url?: string;
+  cover_url?: string;
+  owner_username?: string;
+  owner_name?: string;
+  owner_avatar?: string;
+  member_role?: string;
+  pending_request?: string;
+  pending_invite?: string;
+  pending_request_count?: number;
+  can_manage?: boolean;
+  can_view_member_posts?: boolean;
+  archived_at?: number;
+};
+
+type Member = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string;
+  role: string;
+  is_verified?: number;
+};
+
+type BannedMember = Member & { reason?: string; created_at: number };
+
+type CircleRequest = {
+  id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string;
+  created_at: number;
+};
+
+type CircleReport = {
+  id: string;
+  target_type: string;
+  target_id: string;
+  target_preview: string;
+  target_author_id?: string;
+  reporter_username: string;
+  reporter_name: string;
+  reason: string;
+  created_at: number;
+};
+
+type HiddenCircleContent = {
+  target_type: "post" | "comment";
+  target_id: string;
+  target_preview: string;
+  reason: string;
+  created_at: number;
+  author_username: string;
+};
+
+type CircleForm = {
+  name: string;
+  description: string;
+  category: string;
+  rules: string;
+  visibility: "public" | "private" | "hybrid";
+  join_policy: "open" | "approval" | "invite";
+};
+
+const EMPTY_FORM: CircleForm = {
+  name: "",
+  description: "",
+  category: "General",
+  rules: "",
+  visibility: "public",
+  join_policy: "open",
+};
+
+function initials(name: string): string {
+  return String(name || "C")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] || "")
+    .join("")
+    .toUpperCase();
+}
+
+function CircleAvatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" }) {
+  const dimensions = size === "sm" ? "h-9 w-9 text-xs" : "h-12 w-12 text-sm";
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt="" className={`${dimensions} shrink-0 rounded-2xl object-cover`} />
+  ) : (
+    <span className={`${dimensions} shrink-0 rounded-2xl bg-emerald-500/15 text-emerald-500 font-black inline-flex items-center justify-center`} aria-hidden="true">
+      {initials(name)}
+    </span>
+  );
+}
+
+function policyDescription(circle: Circle): string {
+  if (circle.visibility === "private") return "Private · only members can read Circle posts";
+  if (circle.visibility === "hybrid") return "Hybrid · public Circle page, with public or member-only posts";
+  return "Public · anyone can read Circle posts";
+}
+
+function joinDescription(policy?: string): string {
+  if (policy === "invite") return "Invitation only";
+  if (policy === "approval") return "Join requests need approval";
+  return "Open to join";
+}
+
+export function CirclesHub({
+  me,
+  authReady,
+  initialRequestId = "",
+  cardBg,
+  subtleText,
+  onOpenFeed,
+  onCompose,
+  onRequireLogin,
+  onToast,
+}: {
+  me: User | null;
+  authReady: boolean;
+  initialRequestId?: string;
+  cardBg: string;
+  subtleText: string;
+  onOpenFeed: (circle: Circle) => void;
+  onCompose: (circle: Circle) => void;
+  onRequireLogin: () => void;
+  onToast: (message: string) => void;
+}) {
+  const [directoryMode, setDirectoryMode] = useState<"discover" | "mine" | "invites">("discover");
+  const [query, setQuery] = useState("");
+  const [circles, setCircles] = useState<Circle[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listFailure, setListFailure] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [detail, setDetail] = useState<Circle | null>(null);
+  const [focusedRequestId, setFocusedRequestId] = useState("");
+  const handledRequestDeepLink = useRef("");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [bans, setBans] = useState<BannedMember[]>([]);
+  const [requests, setRequests] = useState<CircleRequest[]>([]);
+  const [invites, setInvites] = useState<CircleRequest[]>([]);
+  const [reports, setReports] = useState<CircleReport[]>([]);
+  const [hiddenContent, setHiddenContent] = useState<HiddenCircleContent[]>([]);
+  const [detailError, setDetailError] = useState("");
+  const [profileSection, setProfileSection] = useState<"about" | "members" | "requests" | "moderation">("about");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState<CircleForm>(EMPTY_FORM);
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [inviteNames, setInviteNames] = useState("");
+  const [reportReason, setReportReason] = useState("");
+  const [reporting, setReporting] = useState(false);
+  const [online, setOnline] = useState(true);
+
+  const cacheOwner = me?.id || "public";
+  useEffect(() => {
+    const sync = () => setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+
+  const loadCircles = useCallback(async () => {
+    if (!authReady) return;
+    const scope = directoryMode === "mine" ? "mine" : "discover";
+    const cacheKey = `circle_directory_v2_${cacheOwner}_${scope}_${query.trim().toLowerCase() || "all"}`;
+    const cached = cacheGet<Circle[] | null>(cacheKey, null);
+    if (cached && circles.length === 0) setCircles(cached);
+    setListLoading(!cached);
+    setListFailure("");
+    try {
+      const params = new URLSearchParams({ scope });
+      if (query.trim()) params.set("q", query.trim());
+      const res = await fetch(`/api/communities?${params}`, { cache: "no-store", credentials: "same-origin" });
+      const data = (await res.json().catch(() => ({}))) as { communities?: Circle[]; error?: string };
+      if (!res.ok) throw new Error(data.error || "Circles could not be loaded.");
+      const rows = Array.isArray(data.communities) ? data.communities : [];
+      cacheSet(cacheKey, rows);
+      setCircles(rows);
+    } catch (error) {
+      setListFailure(error instanceof Error ? error.message : "Circles could not be loaded.");
+      if (!cached) setCircles([]);
+    } finally {
+      setListLoading(false);
+    }
+  }, [authReady, cacheOwner, directoryMode, query]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const timer = window.setTimeout(() => void loadCircles(), query.trim() ? 220 : 0);
+    return () => window.clearTimeout(timer);
+  }, [authReady, loadCircles]);
+
+  const loadCircle = useCallback(async (id: string) => {
+    if (!authReady) return;
+    const cacheKey = `circle_profile_v2_${cacheOwner}_${id}`;
+    const cached = cacheGet<{ circle: Circle } | null>(cacheKey, null);
+    if (cached?.circle) setDetail(cached.circle);
+    setDetailLoading(!cached);
+    setDetailError("");
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(id)}`, { cache: "no-store", credentials: "same-origin" });
+      const data = (await res.json().catch(() => ({}))) as { circle?: Circle; error?: string };
+      if (!res.ok || !data.circle) throw new Error(data.error || "Circle not found.");
+      setDetail(data.circle);
+      cacheSet(cacheKey, { circle: data.circle });
+      if (data.circle.is_member) {
+        const memberRes = await fetch(`/api/communities/${encodeURIComponent(id)}/members`, { cache: "no-store" });
+        const memberData = (await memberRes.json().catch(() => ({}))) as { members?: Member[]; bans?: BannedMember[] };
+        setMembers(Array.isArray(memberData.members) ? memberData.members : []);
+        setBans(Array.isArray(memberData.bans) ? memberData.bans : []);
+      } else {
+        setMembers([]);
+        setBans([]);
+      }
+      if (data.circle.can_manage || ["owner", "admin", "moderator"].includes(data.circle.member_role || "")) {
+        const [requestRes, moderationRes] = await Promise.all([
+          fetch(`/api/communities/${encodeURIComponent(id)}/requests`, { cache: "no-store" }),
+          fetch(`/api/communities/${encodeURIComponent(id)}/moderation`, { cache: "no-store" }),
+        ]);
+        const [requestData, moderationData] = await Promise.all([
+          requestRes.json().catch(() => ({})) as Promise<{ requests?: CircleRequest[]; invites?: CircleRequest[] }>,
+          moderationRes.json().catch(() => ({})) as Promise<{ reports?: CircleReport[]; hidden_content?: HiddenCircleContent[] }>,
+        ]);
+        setRequests(Array.isArray(requestData.requests) ? requestData.requests : []);
+        setInvites(Array.isArray(requestData.invites) ? requestData.invites : []);
+        setReports(Array.isArray(moderationData.reports) ? moderationData.reports : []);
+        setHiddenContent(Array.isArray(moderationData.hidden_content) ? moderationData.hidden_content : []);
+      } else {
+        setRequests([]);
+        setInvites([]);
+        setReports([]);
+        setHiddenContent([]);
+      }
+    } catch (error) {
+      setDetailError(error instanceof Error ? error.message : "Circle could not be loaded.");
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [authReady, cacheOwner]);
+
+  useEffect(() => {
+    if (!selectedId || !authReady) return;
+    void loadCircle(selectedId);
+  }, [authReady, selectedId, loadCircle]);
+
+  useEffect(() => {
+    if (!initialRequestId || !authReady || !me || handledRequestDeepLink.current === initialRequestId) return;
+    handledRequestDeepLink.current = initialRequestId;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/requests/circle/${encodeURIComponent(initialRequestId)}`, {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          request?: { id: string; community_id: string; status: string };
+          error?: string;
+        };
+        if (!res.ok || !data.request) throw new Error(data.error || "This Circle request is no longer available.");
+        if (!active) return;
+        setDirectoryMode("mine");
+        setProfileSection("requests");
+        setFocusedRequestId(data.request.status === "pending" ? data.request.id : "");
+        setDetail(null);
+        setSelectedId(data.request.community_id);
+        if (data.request.status !== "pending") onToast("This Circle join request was already answered.");
+      } catch (error) {
+        if (active) onToast(error instanceof Error ? error.message : "Could not open that Circle request.");
+      }
+    })();
+    return () => { active = false; };
+  }, [authReady, initialRequestId, me, onToast]);
+
+  useEffect(() => {
+    if (!focusedRequestId || !requests.some((request) => request.id === focusedRequestId)) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`circle-request-${focusedRequestId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusedRequestId, requests]);
+
+  const visibleCircles = useMemo(() => {
+    if (directoryMode === "invites") return circles.filter((circle) => Boolean(circle.pending_invite));
+    return circles;
+  }, [circles, directoryMode]);
+
+  const openCreate = () => {
+    if (!me) return onRequireLogin();
+    setEditing(false);
+    setForm(EMPTY_FORM);
+    setFormError("");
+    setFormOpen(true);
+  };
+
+  const openEdit = () => {
+    if (!detail) return;
+    setEditing(true);
+    setForm({
+      name: detail.name || "",
+      description: detail.description || "",
+      category: detail.category || "General",
+      rules: detail.rules || "",
+      visibility: detail.visibility || "public",
+      join_policy: detail.join_policy || "open",
+    });
+    setFormError("");
+    setFormOpen(true);
+  };
+
+  const saveCircle = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!me) return onRequireLogin();
+    if (!online) return setFormError("Creating or editing a Circle needs a connection. Your current screen is kept here until you reconnect.");
+    setSaving(true);
+    setFormError("");
+    try {
+      const res = await fetch(editing && detail ? `/api/communities/${encodeURIComponent(detail.id)}` : "/api/communities", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(form),
+      });
+      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok) {
+        setFormError(data.error || "Could not save this Circle.");
+        return;
+      }
+      setFormOpen(false);
+      setForm(EMPTY_FORM);
+      await loadCircles();
+      if (!editing && data.id) setSelectedId(data.id);
+      else if (detail) await loadCircle(detail.id);
+      onToast(editing ? "Circle updated." : "Circle created — and you can create more whenever you need them.");
+    } catch {
+      setFormError("Connection failed. Nothing changed; try again when you are back online.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const refreshSelected = async () => {
+    if (!selectedId) return;
+    await Promise.all([loadCircle(selectedId), loadCircles()]);
+  };
+
+  const membershipAction = async (action: "join" | "leave") => {
+    if (!me) return onRequireLogin();
+    if (!detail) return;
+    if (!online) return onToast("Membership changes need a connection so Circle permissions stay current.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { joined?: boolean; requested?: boolean; request_cancelled?: boolean; error?: string };
+      if (!res.ok) {
+        onToast(data.error || "Could not update Circle membership.");
+        return;
+      }
+      if (data.requested) onToast("Join request sent. A Circle moderator will review it.");
+      else if (data.joined) onToast("You joined the Circle.");
+      else if (data.request_cancelled) onToast("Join request cancelled.");
+      else onToast(action === "leave" ? "You left the Circle." : "Circle membership updated.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — Circle membership was not changed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const answerCircleRequest = async (requestId: string, action: "accept" | "decline") => {
+    if (!online) return onToast("Answering Circle requests needs a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/requests/circle/${encodeURIComponent(requestId)}`, {
+        method: action === "accept" ? "POST" : "DELETE",
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok) return onToast(data.error || "Could not answer this Circle request.");
+      if (data.ok === false) onToast("That request was already answered.");
+      else onToast(action === "accept" ? "Circle request accepted." : "Request declined.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — nothing was changed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const acceptInvite = async (requestId: string) => {
+    if (!online) return onToast("Accepting an invitation needs a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/requests/circle/${encodeURIComponent(requestId)}`, { method: "POST", credentials: "same-origin" });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok) return onToast(data.error || "Could not accept this invitation.");
+      onToast(data.ok ? "You joined the Circle." : "That invitation was already answered.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — invitation was not accepted.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const sendInvites = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!detail) return;
+    if (!online) return onToast("Sending invitations needs a connection.");
+    const usernames = inviteNames.split(/[\s,]+/).map((value) => value.trim().replace(/^@/, "")).filter(Boolean);
+    if (usernames.length === 0) return onToast("Enter at least one username.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}/invites`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ usernames }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { invited?: string[]; skipped?: Array<{ username: string; reason: string }>; error?: string };
+      if (!res.ok) return onToast(data.error || "Could not send Circle invitations.");
+      setInviteNames("");
+      onToast(data.invited?.length ? `Invited ${data.invited.join(", ")}.` : "No invitations were sent; review the username and membership status.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — invitations were not sent.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateMember = async (member: Member, action: string, role?: string, reason?: string) => {
+    if (!detail || !online) return onToast("Member changes need a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}/members`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ user_id: member.user_id, action, ...(role ? { role } : {}), ...(reason ? { reason } : {}) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return onToast(data.error || "Could not update this member.");
+      onToast(action === "role" ? `@${member.username}'s Circle role updated.` : action === "ban" ? `@${member.username} removed and blocked from rejoining.` : action === "unban" ? `@${member.username} may request an invitation again.` : `@${member.username} removed from the Circle.`);
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — member role was not changed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const transferOwnership = async (member: Member) => {
+    if (!detail || !online || detail.member_role !== "owner") return;
+    if (!window.confirm(`Transfer ownership of ${detail.name} to @${member.username}? You will become an admin.`)) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ transfer_owner_to: member.user_id }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return onToast(data.error || "Could not transfer Circle ownership.");
+      onToast(`Circle ownership transferred to @${member.username}.`);
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — Circle ownership was not changed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moderateReport = async (report: CircleReport, action: "dismiss" | "remove" | "archive_circle") => {
+    if (!detail || !online) return onToast("Moderation changes need a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}/moderation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ report_id: report.id, action }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; archived?: boolean };
+      if (!res.ok) return onToast(data.error || "Could not apply this moderation action.");
+      onToast(data.archived ? "Circle archived. Existing posts are preserved but no longer visible." : action === "dismiss" ? "Report dismissed." : "Content hidden from the Circle.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — moderation action was not applied.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreHiddenContent = async (item: HiddenCircleContent) => {
+    if (!detail || !online) return onToast("Restoring Circle content needs a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}/moderation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "restore", target_type: item.target_type, target_id: item.target_id }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return onToast(data.error || "Could not restore this Circle content.");
+      onToast("Content restored to the Circle.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — hidden content was not restored.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reportCircle = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!detail) return;
+    if (!me) return onRequireLogin();
+    if (!online) return onToast("Sending a report needs a connection.");
+    if (reportReason.trim().length < 3) return onToast("Add a short reason for the report.");
+    setReporting(true);
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ target_type: "community", target_id: detail.id, reason: reportReason.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return onToast(data.error || "Could not submit the Circle report.");
+      setReportReason("");
+      onToast("Report submitted to the moderation team.");
+    } catch {
+      onToast("Connection failed — the report was not sent.");
+    } finally {
+      setReporting(false);
+    }
+  };
+
+  const archiveCircle = async (action: "archive" | "restore") => {
+    if (!detail || !online) return onToast("Circle lifecycle actions need a connection.");
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(detail.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return onToast(data.error || "Could not update the Circle.");
+      onToast(action === "archive" ? "Circle archived. Posts remain safely attached and hidden." : "Circle restored.");
+      await refreshSelected();
+    } catch {
+      onToast("Connection failed — Circle was not updated.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const setVisibility = (visibility: CircleForm["visibility"]) => {
+    setForm((current) => ({
+      ...current,
+      visibility,
+      join_policy: visibility === "private"
+        ? "invite"
+        : visibility === "public"
+          ? "open"
+          : current.join_policy === "open" ? "approval" : current.join_policy,
+    }));
+  };
+
+  const cardClass = `rounded-2xl border p-4 ${cardBg}`;
+  const buttonClass = "min-h-11 rounded-xl px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50";
+
+  if (selectedId && detail) {
+    const isManager = Boolean(detail.can_manage) || ["owner", "admin", "moderator"].includes(detail.member_role || "");
+    const canReadFeed = detail.visibility !== "private" || Boolean(detail.is_member);
+    const canJoin = !detail.is_member && !detail.pending_invite && detail.join_policy !== "invite";
+    return (
+      <div className="space-y-4" data-circles-hub>
+        <button type="button" onClick={() => { setSelectedId(""); setDetail(null); }} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700 inline-flex items-center gap-2`}>
+          <ArrowLeft className="h-4 w-4" /> All Circles
+        </button>
+
+        {detailLoading && !detail.name ? <p role="status" className={`text-sm ${subtleText}`}>Loading Circle…</p> : null}
+        {detailError ? <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">{detailError} <button type="button" onClick={() => void loadCircle(selectedId)} className="ml-2 underline">Retry</button></div> : null}
+
+        <section className={`${cardClass} space-y-4`}>
+          <div className="flex items-start gap-3">
+            <CircleAvatar name={detail.name} url={detail.avatar_url} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-black break-words">{detail.name}</h2>
+                <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-bold uppercase text-emerald-500">{detail.visibility || "public"}</span>
+                {detail.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-500">Archived</span> : null}
+              </div>
+              <p className={`mt-1 text-xs ${subtleText}`}>{policyDescription(detail)}</p>
+              <p className={`mt-0.5 text-[11px] ${subtleText}`}>{joinDescription(detail.join_policy)} · {detail.member_count} members · {detail.post_count} posts</p>
+            </div>
+          </div>
+          {detail.description ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{detail.description}</p> : null}
+          {detail.rules ? (
+            <div className="rounded-xl bg-zinc-500/5 p-3">
+              <h3 className="mb-1 flex items-center gap-1.5 text-xs font-bold"><CircleHelp className="h-3.5 w-3.5 text-emerald-500" /> Circle rules</h3>
+              <p className={`whitespace-pre-wrap text-xs leading-relaxed ${subtleText}`}>{detail.rules}</p>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            {detail.is_member ? (
+              <>
+                {canReadFeed ? <button type="button" disabled={Boolean(detail.archived_at)} onClick={() => onOpenFeed(detail)} className={`${buttonClass} bg-emerald-600 text-white`}><MessageCircle className="mr-1.5 inline h-3.5 w-3.5" /> View Circle feed</button> : null}
+                <button type="button" disabled={saving || Boolean(detail.archived_at)} onClick={() => onCompose(detail)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}><Plus className="mr-1 inline h-3.5 w-3.5" /> Create post</button>
+                {detail.member_role !== "owner" ? <button type="button" disabled={saving} onClick={() => void membershipAction("leave")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Leave Circle</button> : null}
+              </>
+            ) : detail.pending_invite ? (
+              <>
+                <button type="button" disabled={saving || !online} onClick={() => void acceptInvite(detail.pending_invite!)} className={`${buttonClass} bg-emerald-600 text-white`}>Accept invitation</button>
+                <button type="button" disabled={saving || !online} onClick={() => void answerCircleRequest(detail.pending_invite!, "decline")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Decline</button>
+              </>
+            ) : detail.pending_request ? (
+              <>
+                <span className="inline-flex min-h-11 items-center rounded-xl bg-amber-500/10 px-3 text-xs font-semibold text-amber-600">Request pending</span>
+                <button type="button" disabled={saving || !online} onClick={() => void membershipAction("leave")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Cancel request</button>
+              </>
+            ) : canJoin ? (
+              <button type="button" disabled={saving || !online} onClick={() => void membershipAction("join")} className={`${buttonClass} bg-emerald-600 text-white`}>
+                {detail.join_policy === "approval" ? "Request to join" : "Join Circle"}
+              </button>
+            ) : !detail.is_member ? <span className={`inline-flex min-h-11 items-center text-xs ${subtleText}`}>Invitation required to join this Circle.</span> : null}
+            {detail.is_member ? <span className={`inline-flex min-h-11 items-center text-[11px] ${subtleText}`}>Your role: <strong className="ml-1 capitalize">{detail.member_role || "member"}</strong></span> : null}
+          </div>
+          {!online ? <p role="status" className="text-[11px] text-amber-600">Offline copy: reading cached Circle details is available; changes wait for a connection.</p> : null}
+        </section>
+
+        {detail.is_member ? (
+          <section className={`${cardClass} space-y-3`}>
+            <div role="tablist" aria-label="Circle sections" className="flex flex-wrap gap-2">
+              {([
+                { id: "about", label: "About" },
+                { id: "members", label: `Members (${members.length || detail.member_count})` },
+                ...(isManager ? [{ id: "requests", label: `Requests (${requests.length})` }, { id: "moderation", label: `Moderation (${reports.length})` }] : []),
+              ] as Array<{ id: "about" | "members" | "requests" | "moderation"; label: string }>).map((tab) => (
+                <button key={tab.id} role="tab" aria-selected={profileSection === tab.id} type="button" onClick={() => setProfileSection(tab.id)} className={`${buttonClass} ${profileSection === tab.id ? "bg-emerald-600 text-white" : "border border-zinc-300 dark:border-zinc-700"}`}>
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {profileSection === "about" ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl bg-zinc-500/5 p-3"><p className="text-[10px] font-bold uppercase text-emerald-500">Access</p><p className="mt-1 text-xs">{policyDescription(detail)}</p></div>
+                <div className="rounded-xl bg-zinc-500/5 p-3"><p className="text-[10px] font-bold uppercase text-emerald-500">Joining</p><p className="mt-1 text-xs">{joinDescription(detail.join_policy)}</p></div>
+                {detail.owner_username ? <div className="rounded-xl bg-zinc-500/5 p-3"><p className="text-[10px] font-bold uppercase text-emerald-500">Circle owner</p><p className="mt-1 text-xs">{detail.owner_name || detail.owner_username} · @{detail.owner_username}</p></div> : null}
+              </div>
+            ) : null}
+
+            {profileSection === "members" ? (
+              <>
+              <div className="space-y-2">
+                {members.length === 0 ? <p className={`py-3 text-xs ${subtleText}`}>Member list is not available offline yet.</p> : members.map((member) => (
+                  <div key={member.user_id} className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 p-2 dark:border-zinc-800">
+                    <CircleAvatar size="sm" name={member.display_name || member.username} url={member.avatar_url} />
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{member.display_name || member.username} {Number(member.is_verified) === 1 ? <BadgeCheck className="inline h-3.5 w-3.5 text-sky-500" /> : null}</p><p className={`text-[10px] ${subtleText}`}>@{member.username} · <span className="capitalize">{member.role}</span></p></div>
+                    {isManager && member.user_id !== detail.owner_id && member.user_id !== me?.id && (detail.member_role === "owner" || member.role !== "admin") ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(detail.member_role === "owner" || detail.member_role === "admin") ? (
+                          <select aria-label={`Role for @${member.username}`} value={member.role} disabled={saving || !online} onChange={(event) => void updateMember(member, "role", event.target.value)} className="min-h-10 rounded-lg border border-zinc-300 bg-transparent px-2 text-[10px] dark:border-zinc-700">
+                            {detail.member_role === "owner" ? <option value="admin">Admin</option> : null}
+                            <option value="moderator">Moderator</option><option value="member">Member</option>
+                          </select>
+                        ) : null}
+                        {detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void transferOwnership(member)} className="min-h-10 rounded-lg border border-amber-500/30 px-2 text-[10px] font-semibold text-amber-600">Make owner</button> : null}
+                        {(detail.member_role === "owner" || detail.member_role === "admin") ? <button type="button" disabled={saving || !online} onClick={() => {
+                          if (!window.confirm(`Block @${member.username} from rejoining ${detail.name}?`)) return;
+                          void updateMember(member, "ban");
+                        }} className="min-h-10 rounded-lg border border-rose-500/30 px-2 text-[10px] font-semibold text-rose-500">Ban</button> : null}
+                        <button type="button" aria-label={`Remove @${member.username}`} disabled={saving || !online} onClick={() => void updateMember(member, "remove")} className="min-h-10 rounded-lg border border-rose-500/30 px-2 text-[10px] font-semibold text-rose-500">Remove</button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+              {(detail.member_role === "owner" || detail.member_role === "admin") ? (
+                <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                  <h3 className="text-xs font-bold">Blocked from rejoining</h3>
+                  {bans.length === 0 ? <p className={`text-xs ${subtleText}`}>No Circle bans.</p> : bans.map((banned) => (
+                    <div key={banned.user_id} className="flex items-center gap-2 rounded-xl bg-rose-500/5 p-2">
+                      <CircleAvatar size="sm" name={banned.display_name || banned.username} url={banned.avatar_url} />
+                      <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{banned.display_name || banned.username}</p><p className={`truncate text-[10px] ${subtleText}`}>@{banned.username}{banned.reason ? ` · ${banned.reason}` : ""}</p></div>
+                      <button type="button" disabled={saving || !online} onClick={() => void updateMember(banned, "unban")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Unban</button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              </>
+            ) : null}
+
+            {profileSection === "requests" && isManager ? (
+              <div className="space-y-4">
+                <form onSubmit={sendInvites} className="space-y-2 rounded-xl border border-emerald-500/25 p-3">
+                  <label htmlFor="circle-invite-usernames" className="text-xs font-bold">Invite people</label>
+                  <div className="flex gap-2"><input id="circle-invite-usernames" value={inviteNames} onChange={(event) => setInviteNames(event.target.value)} placeholder="username, @another" className="min-h-11 min-w-0 flex-1 rounded-xl border border-zinc-300 bg-transparent px-3 text-xs dark:border-zinc-700" /><button type="submit" disabled={saving || !online} className={`${buttonClass} bg-emerald-600 text-white`}><UserPlus className="mr-1 inline h-3.5 w-3.5" /> Invite</button></div>
+                  <p className={`text-[10px] ${subtleText}`}>Up to 25 usernames at a time. Members choose whether to accept; no one is added without consent.</p>
+                </form>
+                <div>
+                  <h3 className="mb-2 text-xs font-bold">Pending join requests</h3>
+                  {requests.length === 0 ? <p className={`text-xs ${subtleText}`}>No requests waiting.</p> : requests.map((request) => (
+                    <div
+                      id={`circle-request-${request.id}`}
+                      key={request.id}
+                      className={`mb-2 flex flex-wrap items-center gap-2 rounded-xl p-2 transition ${request.id === focusedRequestId ? "bg-emerald-500/10 ring-2 ring-emerald-500/50" : "bg-zinc-500/5"}`}
+                    >
+                      <CircleAvatar size="sm" name={request.display_name || request.username} url={request.avatar_url} />
+                      <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{request.display_name || request.username}</p><p className={`text-[10px] ${subtleText}`}>@{request.username}</p></div>
+                      <button type="button" disabled={saving || !online} onClick={() => void answerCircleRequest(request.id, "accept")} className={`${buttonClass} bg-emerald-600 text-white`}>Approve</button>
+                      <button type="button" disabled={saving || !online} onClick={() => void answerCircleRequest(request.id, "decline")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Decline</button>
+                    </div>
+                  ))}
+                </div>
+                {invites.length > 0 ? <div><h3 className="mb-2 text-xs font-bold">Pending invitations</h3>{invites.map((invite) => <p key={invite.id} className={`py-1 text-xs ${subtleText}`}>@{invite.username} · waiting for a response</p>)}</div> : null}
+              </div>
+            ) : null}
+
+            {profileSection === "moderation" && isManager ? (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold">Open reports</h3>
+                  {reports.length === 0 ? <p className={`py-2 text-xs ${subtleText}`}>No open reports for this Circle.</p> : reports.map((report) => (
+                    <article key={report.id} className="space-y-2 rounded-xl border border-amber-500/25 p-3">
+                      <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase text-amber-600">{report.target_type} report</span><span className={`text-[10px] ${subtleText}`}>@{report.reporter_username}</span></div>
+                      <p className="text-xs font-semibold">{report.target_preview || "Reported content"}</p><p className={`text-xs ${subtleText}`}>{report.reason}</p>
+                      <div className="flex flex-wrap gap-2"><button type="button" disabled={saving || !online} onClick={() => void moderateReport(report, "dismiss")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Dismiss report</button>{report.target_type === "community" ? detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void moderateReport(report, "archive_circle")} className={`${buttonClass} border border-rose-500/30 text-rose-500`}>Archive Circle</button> : null : <button type="button" disabled={saving || !online} onClick={() => void moderateReport(report, "remove")} className={`${buttonClass} border border-rose-500/30 text-rose-500`}>Hide content</button>}</div>
+                    </article>
+                  ))}
+                </div>
+                <div className="space-y-2 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+                  <div><h3 className="text-xs font-bold">Hidden Circle content</h3><p className={`mt-1 text-[10px] ${subtleText}`}>Soft-hidden posts and comments stay in the database and can be restored by Circle moderators.</p></div>
+                  {hiddenContent.length === 0 ? <p className={`py-2 text-xs ${subtleText}`}>No hidden posts or comments.</p> : hiddenContent.map((item) => (
+                    <article key={`${item.target_type}:${item.target_id}`} className="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
+                      <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase text-rose-500">Hidden {item.target_type}</span><span className={`text-[10px] ${subtleText}`}>@{item.author_username}</span></div>
+                      <p className="text-xs font-semibold">{item.target_preview || "Hidden content"}</p>
+                      <p className={`text-xs ${subtleText}`}>{item.reason || "No moderation reason recorded."}</p>
+                      <button type="button" disabled={saving || !online} onClick={() => void restoreHiddenContent(item)} className={`${buttonClass} border border-emerald-500/40 text-emerald-600 dark:text-emerald-400`}>Restore to Circle</button>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        <section className={`${cardClass} space-y-3`}>
+          <div className="flex items-center gap-2"><ShieldAlert className="h-4 w-4 text-rose-500" /><h3 className="text-xs font-bold">Report this Circle</h3></div>
+          <form onSubmit={reportCircle} className="space-y-2">
+            <label htmlFor="circle-report-reason" className={`text-[11px] ${subtleText}`}>Reports go to Elsku moderators and are not shown to the Circle owner.</label>
+            <textarea id="circle-report-reason" value={reportReason} onChange={(event) => setReportReason(event.target.value)} rows={2} maxLength={400} placeholder="Tell moderators what concerns you" className="w-full rounded-xl border border-zinc-300 bg-transparent p-3 text-xs dark:border-zinc-700" />
+            <button type="submit" disabled={reporting || !online || reportReason.trim().length < 3} className={`${buttonClass} border border-rose-500/30 text-rose-500`}>{reporting ? "Sending…" : "Submit private report"}</button>
+          </form>
+        </section>
+
+        {isManager ? (
+          <section className={`${cardClass} space-y-3`}>
+            <h3 className="flex items-center gap-1.5 text-xs font-bold"><Settings2 className="h-3.5 w-3.5 text-emerald-500" /> Circle management</h3>
+            <p className={`text-[11px] ${subtleText}`}>Roles and permissions are checked by Elsku's server on every action.</p>
+            <div className="flex flex-wrap gap-2"><button type="button" disabled={saving || !online} onClick={openEdit} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Edit Circle</button>{detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void archiveCircle(detail.archived_at ? "restore" : "archive")} className={`${buttonClass} border border-amber-500/40 text-amber-600`}>{detail.archived_at ? "Restore Circle" : "Archive Circle"}</button> : null}</div>
+            {detail.member_role === "owner" ? <p className={`text-[10px] ${subtleText}`}>Archiving hides the Circle and its feed but preserves every post and membership row; it does not delete data.</p> : null}
+          </section>
+        ) : null}
+
+        {formOpen ? <CircleFormModal form={form} setForm={setForm} error={formError} saving={saving} editing={editing} online={online} onVisibility={setVisibility} onClose={() => setFormOpen(false)} onSubmit={saveCircle} /> : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4" data-circles-hub>
+      <section className={`${cardClass} flex flex-wrap items-center justify-between gap-3`}>
+        <div className="min-w-0"><h2 className="text-lg font-black">Circles</h2><p className={`mt-1 max-w-xl text-xs ${subtleText}`}>Interest communities with their own people, rules, roles and conversations — built into Elsku's existing feed and posts.</p></div>
+        <button type="button" onClick={openCreate} className={`${buttonClass} inline-flex items-center bg-emerald-600 text-white`}><Plus className="mr-1.5 h-4 w-4" /> Create Circle</button>
+      </section>
+
+      <section className={`${cardClass} space-y-3`}>
+        <div role="tablist" aria-label="Circle directory" className="grid grid-cols-3 gap-1 rounded-xl border border-zinc-200 p-1 dark:border-zinc-800">
+          {([
+            { id: "discover", label: "Discover" },
+            { id: "mine", label: "My Circles" },
+            { id: "invites", label: "Invitations" },
+          ] as const).map((tab) => (
+            <button key={tab.id} type="button" role="tab" aria-selected={directoryMode === tab.id} onClick={() => setDirectoryMode(tab.id)} className={`min-h-10 rounded-lg px-2 text-xs font-semibold ${directoryMode === tab.id ? "bg-emerald-600 text-white" : subtleText}`}>{tab.label}{tab.id === "invites" && circles.some((circle) => circle.pending_invite) ? <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] text-white">{circles.filter((circle) => circle.pending_invite).length}</span> : null}</button>
+          ))}
+        </div>
+        <label className="relative block">
+          <span className="sr-only">Search Circles</span><Search className={`absolute left-3 top-3.5 h-4 w-4 ${subtleText}`} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search Circle name, topic or category" className="min-h-11 w-full rounded-xl border border-zinc-300 bg-transparent pl-10 pr-3 text-xs dark:border-zinc-700" />
+        </label>
+        {!me ? <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs"><p className="font-semibold">Browse public Circles without signing in.</p><p className={`mt-1 ${subtleText}`}>Sign in to join, create a Circle, post or request an invitation.</p><button type="button" onClick={onRequireLogin} className="mt-2 min-h-10 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white">Sign in</button></div> : null}
+        {!online ? <p role="status" className="text-[11px] text-amber-600">Offline: showing this account's last saved Circle directory. Membership changes require a connection.</p> : null}
+        {listFailure ? <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/10 p-3 text-xs"><span>{listFailure}{circles.length ? " · showing the last saved Circle list" : ""}</span><button type="button" onClick={() => void loadCircles()} className="min-h-10 rounded-lg border border-amber-500/30 px-3 font-semibold"><RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Retry</button></div> : null}
+        {listLoading && circles.length === 0 ? <p role="status" className={`py-6 text-center text-xs ${subtleText}`}>Loading Circles…</p> : null}
+        {!listLoading && visibleCircles.length === 0 ? <div className={`rounded-xl border border-dashed border-zinc-300 p-7 text-center dark:border-zinc-700`}><Compass className="mx-auto h-6 w-6 text-emerald-500" /><p className="mt-2 text-sm font-semibold">{directoryMode === "mine" ? "You haven't joined or created a Circle yet." : directoryMode === "invites" ? "No Circle invitations waiting." : "No Circles match that search yet."}</p><p className={`mt-1 text-xs ${subtleText}`}>{directoryMode === "mine" ? "Create your own Circle for free, or explore public spaces." : directoryMode === "invites" ? "Invitations from Circle members will appear here." : "Try a broader topic, or create a new Circle for your community."}</p>{directoryMode !== "invites" ? <button type="button" onClick={openCreate} className="mt-3 min-h-10 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white">Create a Circle</button> : null}</div> : null}
+        <div className="grid gap-3">
+          {visibleCircles.map((circle) => (
+            <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+              <div className="flex items-start gap-3">
+                <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5"><h3 className="text-sm font-bold">{circle.name}</h3><span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span><span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>{circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}</div>
+                  <p className={`mt-1 line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</p>
+                  <p className={`mt-1.5 text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</p>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {circle.pending_invite ? <button type="button" disabled={!online} onClick={() => { setSelectedId(circle.id); setDetail(circle); }} className={`${buttonClass} bg-emerald-600 text-white`}>Review invitation</button> : null}
+                {circle.is_member && !circle.archived_at ? <button type="button" onClick={() => onOpenFeed(circle)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}>Open feed</button> : null}
+                <button type="button" onClick={() => { setSelectedId(circle.id); setDetail(null); setProfileSection("about"); }} className={`${buttonClass} ${circle.is_member ? "border border-zinc-300 dark:border-zinc-700" : "bg-emerald-600 text-white"}`}>{circle.is_member ? "Circle profile" : "View Circle"}<ChevronRight className="ml-1 inline h-3.5 w-3.5" /></button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+      {formOpen ? <CircleFormModal form={form} setForm={setForm} error={formError} saving={saving} editing={editing} online={online} onVisibility={setVisibility} onClose={() => setFormOpen(false)} onSubmit={saveCircle} /> : null}
+    </div>
+  );
+}
+
+function CircleFormModal({
+  form,
+  setForm,
+  error,
+  saving,
+  editing,
+  online,
+  onVisibility,
+  onClose,
+  onSubmit,
+}: {
+  form: CircleForm;
+  setForm: React.Dispatch<React.SetStateAction<CircleForm>>;
+  error: string;
+  saving: boolean;
+  editing: boolean;
+  online: boolean;
+  onVisibility: (visibility: CircleForm["visibility"]) => void;
+  onClose: () => void;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  const fieldClass = "w-full rounded-xl border border-zinc-300 bg-transparent px-3 py-2.5 text-xs outline-none focus:border-emerald-500 dark:border-zinc-700";
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <form onSubmit={onSubmit} className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-3xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-[#111b21] dark:text-zinc-100 sm:rounded-3xl" aria-label={editing ? "Edit Circle" : "Create Circle"}>
+        <div className="flex items-center justify-between gap-3"><div><h2 className="text-base font-black">{editing ? "Edit Circle" : "Create a Circle"}</h2><p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">Free for every registered member. Create multiple Circles; only burst spam is rate-limited.</p></div><button type="button" aria-label="Close Circle form" onClick={onClose} className="min-h-11 min-w-11 rounded-xl hover:bg-zinc-500/10"><X className="mx-auto h-4 w-4" /></button></div>
+        <label className="block space-y-1"><span className="text-[11px] font-semibold">Circle name</span><input autoFocus required minLength={3} maxLength={60} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Abuja Founders" className={fieldClass} /></label>
+        <label className="block space-y-1"><span className="text-[11px] font-semibold">Description</span><textarea maxLength={600} rows={3} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="What is this Circle for?" className={fieldClass} /></label>
+        <label className="block space-y-1"><span className="text-[11px] font-semibold">Category</span><input maxLength={40} value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))} placeholder="Technology, Creative, Local…" className={fieldClass} /></label>
+        <label className="block space-y-1"><span className="text-[11px] font-semibold">Rules (optional)</span><textarea maxLength={2000} rows={3} value={form.rules} onChange={(event) => setForm((current) => ({ ...current, rules: event.target.value }))} placeholder="Set expectations and keep the Circle welcoming." className={fieldClass} /></label>
+        <fieldset className="space-y-2"><legend className="text-[11px] font-bold">Who can read Circle posts?</legend><div className="grid gap-2 sm:grid-cols-3">{([
+          { id: "public", title: "Public", detail: "Anyone can read", icon: <Globe2 className="h-4 w-4" /> },
+          { id: "private", title: "Private", detail: "Members only", icon: <LockKeyhole className="h-4 w-4" /> },
+          { id: "hybrid", title: "Hybrid", detail: "Choose per post", icon: <Users className="h-4 w-4" /> },
+        ] as const).map((option) => <button type="button" key={option.id} aria-pressed={form.visibility === option.id} onClick={() => onVisibility(option.id)} className={`min-h-20 rounded-xl border p-2 text-left ${form.visibility === option.id ? "border-emerald-500 bg-emerald-500/10" : "border-zinc-300 dark:border-zinc-700"}`}><span className="flex items-center gap-1.5 text-xs font-bold">{option.icon}{option.title}</span><span className="mt-1 block text-[10px] text-zinc-500 dark:text-zinc-400">{option.detail}</span></button>)}</div><p className="text-[10px] text-zinc-500 dark:text-zinc-400">Hybrid Circles appear in discovery and allow members to publish either public posts or members-only posts. Private Circle content is never public.</p></fieldset>
+        <label className="block space-y-1"><span className="text-[11px] font-semibold">How can people join?</span><select value={form.visibility === "private" ? "invite" : form.join_policy} onChange={(event) => setForm((current) => ({ ...current, join_policy: event.target.value as CircleForm["join_policy"] }))} className={fieldClass}>{form.visibility === "private" ? <option value="invite">Invite-only — hidden Circles require an invitation</option> : <><option value="open">Open — join immediately</option><option value="approval">Approval — request to join</option><option value="invite">Invite-only</option></>}</select></label>
+        {!online ? <p role="status" className="text-[11px] text-amber-600">You are offline. The form stays here, but no Circle change can be saved until you reconnect.</p> : null}
+        {error ? <p role="alert" className="rounded-xl bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p> : null}
+        <div className="flex gap-2 pt-1"><button type="button" onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-zinc-300 text-xs font-bold dark:border-zinc-700">Cancel</button><button type="submit" disabled={saving || !online} className="min-h-11 flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create Circle"}</button></div>
+      </form>
+    </div>
+  );
+}

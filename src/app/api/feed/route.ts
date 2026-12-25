@@ -9,6 +9,7 @@ import { kickReachRefresh } from "@/lib/feed-reach";
 import { attachMediaLists } from "@/lib/post-media";
 import { loadPollsForPosts } from "@/lib/feedPolls";
 import { renderableCommentClause } from "@/lib/commentThreads";
+import { getCircleSnapshot } from "@/lib/circles";
 
 /**
  * How long your newest post is guaranteed the top of your own feed.
@@ -128,6 +129,13 @@ export async function GET(req: Request) {
   const me = await getCurrentUser();
   const db = await getDb();
 
+  if (communityId) {
+    const circle = await getCircleSnapshot(db, communityId, me?.id);
+    if (!circle || circle.archived_at > 0 || (circle.visibility === "private" && !circle.is_member)) {
+      return NextResponse.json({ error: "Circle not found" }, { status: 404 });
+    }
+  }
+
   // A flagged post whose week has run out is deleted before this request
   // selects anything, so a read path can never serve content the deadline has
   // already claimed. Throttled to one indexed pass per isolate per minute, and
@@ -141,7 +149,7 @@ export async function GET(req: Request) {
   // housekeeping. The cron runs the same sweep for the quiet hours.
   void kickReachRefresh();
 
-  let where = "u.is_suspended = 0";
+  let where = "u.is_suspended = 0 AND COALESCE(p.circle_hidden_at, 0) = 0";
   const params: SqlParam[] = [];
 
   // Blocked accounts are hidden outright; muted ones are demoted instead (below).
@@ -186,6 +194,35 @@ export async function GET(req: Request) {
     tab !== "bookmarks";
   if (!ownProfile) {
     where += " AND COALESCE(p.flagged_at, 0) = 0";
+  }
+
+  // Circle visibility is enforced in SQL on every feed surface, not just the
+  // dedicated Circle tab. Public circles are public, private posts require a
+  // membership, and hybrid circles expose only rows explicitly marked public
+  // to non-members. Archived circles disappear without detaching their posts.
+  where += ` AND (p.community_id IS NULL OR EXISTS (
+    SELECT 1 FROM communities c_scope
+    WHERE c_scope.id = p.community_id AND COALESCE(c_scope.archived_at, 0) = 0
+      AND (
+        COALESCE(c_scope.visibility, CASE WHEN COALESCE(c_scope.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
+        OR c_scope.owner_id = ?
+        OR EXISTS (SELECT 1 FROM community_members cm_scope WHERE cm_scope.community_id = c_scope.id AND cm_scope.user_id = ?)
+        OR (COALESCE(c_scope.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
+      )
+  ))`;
+  params.push(me?.id || "", me?.id || "");
+
+  if (tab === "circles") {
+    if (!me) return NextResponse.json({ posts: [], cursor: null, has_more: false });
+    where += ` AND p.community_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM communities c_member_feed
+      WHERE c_member_feed.id = p.community_id AND COALESCE(c_member_feed.archived_at, 0) = 0
+        AND (c_member_feed.owner_id = ? OR EXISTS (
+          SELECT 1 FROM community_members cm_member_feed
+          WHERE cm_member_feed.community_id = c_member_feed.id AND cm_member_feed.user_id = ?
+        ))
+    )`;
+    params.push(me.id, me.id);
   }
 
   // Not applied on the "reposts" and "bookmarks" tabs: there the username
@@ -322,7 +359,7 @@ export async function GET(req: Request) {
   // `cursorFor` all use it, so the (key, id) walk stays strictly monotonic even
   // when a repost lifts an old post back into the feed. It reads the joined
   // `ra` table, so it contains no placeholders of its own.
-  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag;
+  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag || tab === "circles";
   const sortKey =
     tab === "bookmarks"
       ? "COALESCE(bk.bookmarked_at, p.created_at)"
@@ -403,7 +440,7 @@ export async function GET(req: Request) {
   const pinned = pinHome
     ? await db.get<{ id: string }>(
         `SELECT id FROM posts
-         WHERE author_id = ? AND COALESCE(flagged_at, 0) = 0 AND created_at >= ?
+         WHERE author_id = ? AND COALESCE(flagged_at, 0) = 0 AND COALESCE(circle_hidden_at, 0) = 0 AND created_at >= ?
          ORDER BY created_at DESC LIMIT 1`,
         me.id,
         nowMs - OWN_FEED_PIN_MS
@@ -431,7 +468,8 @@ export async function GET(req: Request) {
                      JOIN posts pa ON pa.id = l6.post_id WHERE l6.user_id = ? GROUP BY pa.author_id) ia1
            ON ia1.aid = p.author_id
          LEFT JOIN (SELECT pb2.author_id AS aid, COUNT(*) AS n FROM comments c6
-                     JOIN posts pb2 ON pb2.id = c6.post_id WHERE c6.author_id = ? GROUP BY pb2.author_id) ia2
+                     JOIN posts pb2 ON pb2.id = c6.post_id
+                     WHERE c6.author_id = ? AND ${renderableCommentClause("c6")} GROUP BY pb2.author_id) ia2
            ON ia2.aid = p.author_id
          LEFT JOIN (SELECT pc2.author_id AS aid, COUNT(*) AS n FROM reposts r6
                      JOIN posts pc2 ON pc2.id = r6.post_id WHERE r6.user_id = ? GROUP BY pc2.author_id) ia3
@@ -682,11 +720,11 @@ export async function GET(req: Request) {
         (SELECT COUNT(*) FROM likes l WHERE l.post_id = h.id) AS like_count,
         (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = h.id AND ${renderableCommentClause("cm")}) AS comment_count,
         (SELECT COUNT(*) FROM reposts r WHERE r.post_id = h.id) AS repost_count,
-        (SELECT cm.content FROM comments cm WHERE cm.post_id = h.id ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment,
+        (SELECT cm.content FROM comments cm WHERE cm.post_id = h.id AND ${renderableCommentClause("cm")} ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment,
         (SELECT u2.username FROM comments cm JOIN users u2 ON u2.id = cm.author_id
-          WHERE cm.post_id = h.id ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment_username,
+          WHERE cm.post_id = h.id AND ${renderableCommentClause("cm")} ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment_username,
         (SELECT u2.display_name FROM comments cm JOIN users u2 ON u2.id = cm.author_id
-          WHERE cm.post_id = h.id ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment_name,
+          WHERE cm.post_id = h.id AND ${renderableCommentClause("cm")} ORDER BY cm.created_at DESC LIMIT 1) AS latest_comment_name,
         (SELECT u4.display_name FROM likes l4 JOIN users u4 ON u4.id = l4.user_id
           WHERE l4.post_id = h.id ORDER BY l4.created_at DESC LIMIT 1) AS liker_1,
         (SELECT u5.display_name FROM likes l5 JOIN users u5 ON u5.id = l5.user_id

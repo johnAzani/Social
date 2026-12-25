@@ -88,6 +88,16 @@ const postedBody = await posted.json();
 const postId = postedBody.post?.id || postedBody.id;
 assert.ok(postId, "and the post must come back with its id");
 
+const unrelatedResponse = await fetch(`${BASE}/api/posts`, {
+  method: "POST",
+  headers: { "content-type": "application/json", cookie: owner.cookie },
+  body: JSON.stringify({ content: "an unrelated post for the view-association check" }),
+});
+assert.equal(unrelatedResponse.status, 201);
+const unrelatedBody = await unrelatedResponse.json();
+const unrelatedPostId = unrelatedBody.post?.id || unrelatedBody.id;
+assert.ok(unrelatedPostId);
+
 const countView = (cookie, id = mediaId, post = postId) =>
   fetch(`${BASE}/api/media/${id}/view`, {
     method: "POST",
@@ -105,6 +115,19 @@ const countView = (cookie, id = mediaId, post = postId) =>
  * courier never hit it because the courier always passes the marker it read last.
  */
 const runStartedAt = Date.now();
+
+await check("a clip cannot be credited to an unrelated post", async () => {
+  const forged = await countView(owner.cookie, mediaId, unrelatedPostId);
+  assert.equal(forged.status, 404, "a caller-supplied post id is attribution only if it references these bytes");
+  const db = openTestDb();
+  const asset = db.prepare("SELECT views FROM media_assets WHERE id = ?").get(mediaId);
+  const post = db.prepare("SELECT video_views FROM posts WHERE id = ?").get(unrelatedPostId);
+  const rows = db.prepare("SELECT COUNT(*) AS c FROM media_views WHERE media_id = ?").get(mediaId);
+  db.close();
+  assert.equal(Number(asset.views), 0, "the asset counter must not move on a mismatched post");
+  assert.equal(Number(post.video_views), 0, "the unrelated post counter must not move");
+  assert.equal(Number(rows.c), 0, "a rejected association leaves no ledger row");
+});
 
 await check("a batch the app ships lands in the ledger", async () => {
   const marker = `live-${sfx}`;

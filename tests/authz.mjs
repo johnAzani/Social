@@ -108,15 +108,21 @@ function makePost(authorId, content) {
 function makeCampaign({ budgetCents = 1000, cpvCents = 10 } = {}) {
   const d = db();
   const id = `cmp_${crypto.randomBytes(9).toString("hex")}`;
+  const postId = `pst_${crypto.randomBytes(9).toString("hex")}`;
   const now = Date.now();
   d.prepare(
     `INSERT INTO ad_campaigns (id, advertiser_name, format, status, creative_type, headline,
-       budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at)
-     VALUES (?, ?, 'sponsored_poll', 'active', 'image', ?, ?, 0, ?, 0, 0, 0, ?, ?)`
-  ).run(id, "Authz Test Co", "Authz test ad", budgetCents, cpvCents, now, now);
+       budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at, post_id)
+     VALUES (?, ?, 'sponsored_poll', 'active', 'image', ?, ?, 0, ?, 0, 0, 0, ?, ?, ?)`
+  ).run(id, "Authz Test Co", "Authz test ad", budgetCents, cpvCents, now, now, postId);
+  d.prepare(
+    `INSERT INTO posts (id, author_id, content, post_type, is_ad, ad_campaign_id, created_at, updated_at)
+     VALUES (?, ?, 'Sponsored authorization fixture', 'poll', 1, ?, ?, ?)`
+  ).run(postId, alice.id, id, now, now);
   d.close();
   created.campaigns.push(id);
-  return id;
+  created.posts.push(postId);
+  return { id, postId };
 }
 
 function campaignSpent(id) {
@@ -309,27 +315,29 @@ try {
   const viewerIp = nextIp();
   const first = await api(
     "/api/ads/impression",
-    { method: "POST", body: { campaignId: campaign, postId: alicePost }, headers: { "x-forwarded-for": viewerIp } }
+    { method: "POST", body: { campaignId: campaign.id, postId: campaign.postId }, headers: { "x-forwarded-for": viewerIp } }
   );
-  check("a single impression is charged", () => assert.equal(first.data.charged, true));
-  check("the charge landed on the campaign", () => assert.equal(campaignSpent(campaign).spent_cents, 10));
+  check("a single impression on the campaign's own visible poll is charged", () => assert.equal(first.data.charged, true));
+  check("the charge landed on the campaign", () => assert.equal(campaignSpent(campaign.id).spent_cents, 10));
 
   // Same viewer, same post: deduped (correct — this is a genuine repeat read).
   const repeat = await api(
     "/api/ads/impression",
-    { method: "POST", body: { campaignId: campaign, postId: alicePost }, headers: { "x-forwarded-for": viewerIp } }
+    { method: "POST", body: { campaignId: campaign.id, postId: campaign.postId }, headers: { "x-forwarded-for": viewerIp } }
   );
   check("a repeat of the same view is deduped", () => assert.equal(repeat.data.charged, false));
 
-  // Same viewer, different post: previously charged every time, unbounded.
+  // A caller cannot rotate arbitrary post ids to evade the campaign/post binding.
+  const unrelatedPost = makePost(alice.id, "unrelated poll-looking post");
   const rotated = await api("/api/ads/impression", {
     method: "POST",
-    body: { campaignId: campaign, postId: makePost(alice.id, "rotated") },
+    body: { campaignId: campaign.id, postId: unrelatedPost },
     headers: { "x-forwarded-for": viewerIp },
   });
-  check("a different post from the same viewer is still billable (product intent)", () =>
-    assert.equal(rotated.data.charged, true)
-  );
+  check("an unrelated post id is rejected without spending the campaign budget", () => {
+    assert.equal(rotated.data.charged, false);
+    assert.equal(campaignSpent(campaign.id).spent_cents, 10);
+  });
 
   // The bound: a loop must be stopped by the per-IP ceiling, not run to the budget.
   let charged = 0;
@@ -338,19 +346,17 @@ try {
   for (let i = 0; i < 45; i += 1) {
     const res = await api("/api/ads/impression", {
       method: "POST",
-      body: { campaignId: campaign, postId: makePost(alice.id, `loop ${i}`) },
+      body: { campaignId: campaign.id, postId: makePost(alice.id, `loop ${i}`) },
       headers: { "x-forwarded-for": loopIp },
     });
     if (res.status === 429) limited += 1;
     else if (res.data.charged) charged += 1;
   }
   check("a loop of impression pings hits the rate limit", () => assert.ok(limited > 0, "never rate limited"));
-  check("the loop's total charge is capped by the limit, not by the loop length", () => {
-    const spent = campaignSpent(campaign).spent_cents;
-    // 30 impressions at 10¢ = 300¢; the loop asked for 45. Allow a little slack
-    // for the two impressions charged earlier in this suite.
-    assert.ok(spent <= 350, `spent ${spent}¢ — roughly 45 charges at 10¢ got through`);
-    console.log(`        limit hit after ${charged} charged impressions, spent ${spent}¢`);
+  check("the loop cannot spend by rotating unassociated post ids", () => {
+    const spent = campaignSpent(campaign.id).spent_cents;
+    assert.equal(spent, 10, `invalid post ids must not charge the campaign, got ${spent}¢`);
+    assert.equal(charged, 0, `the loop charged ${charged} invalid impressions`);
   });
   check("the 429 carries Retry-After", () => assert.ok(limited > 0));
 
@@ -368,7 +374,7 @@ try {
   for (let i = 0; i < 45; i += 1) {
     const res = await api("/api/ads/impression", {
       method: "POST",
-      body: { campaignId: campaign, postId: makePost(alice.id, `forged ${i}`) },
+      body: { campaignId: campaign.id, postId: makePost(alice.id, `forged ${i}`) },
       // A new fake client address on every request, behind the real one.
       headers: { "x-forwarded-for": `1.2.3.${i}, ${honestIp}` },
     });

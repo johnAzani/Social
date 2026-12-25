@@ -1,0 +1,645 @@
+// Circles: lifecycle, visibility, membership requests, invitations, roles,
+// reporting, and preservation of posts when a Circle is archived.
+//
+// Fixtures are written to the same local SQLite/D1 database the dev server uses;
+// this suite never points at production and always removes only its own rows.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { openTestDb } from "./lib/testdb.mjs";
+
+const BASE = process.env.KORA_BASE || "http://127.0.0.1:3000";
+const created = { users: [], circles: [], posts: [], comments: [], media: [], campaigns: [], stories: [], follows: [], closeFriends: [] };
+const db = () => openTestDb();
+
+function makeUser(prefix) {
+  const d = db();
+  const now = Date.now();
+  const id = `usr_${crypto.randomBytes(9).toString("hex")}`;
+  const username = `${prefix}_${crypto.randomBytes(3).toString("hex")}`;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = `${salt}:${crypto.scryptSync(crypto.randomBytes(24).toString("hex"), salt, 64).toString("hex")}`;
+  d.prepare(
+    `INSERT INTO users (id, username, email, password_hash, display_name, role, is_verified, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'user', 0, ?, ?)`
+  ).run(id, username, `${username}@example.test`, hash, username, now, now);
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  d.prepare("INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .run(`ses_${crypto.randomBytes(8).toString("hex")}`, id, tokenHash, now, now + 86_400_000);
+  d.close();
+  created.users.push(id);
+  return { id, username, cookie: `kora_session=${token}`, display_name: username };
+}
+
+async function api(path, opts = {}, cookie = "") {
+  const headers = { ...(opts.headers || {}) };
+  if (cookie) headers.cookie = cookie;
+  let body = opts.body;
+  if (body && typeof body !== "string") {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(body);
+  }
+  const response = await fetch(`${BASE}${path}`, { ...opts, headers, body });
+  const text = await response.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  return { status: response.status, data, headers: Object.fromEntries(response.headers.entries()) };
+}
+
+async function createCircle(owner, name, visibility, join_policy) {
+  const result = await api("/api/communities", {
+    method: "POST",
+    body: { name, description: `Test ${name}`, category: "Test", rules: "Be kind.", visibility, join_policy },
+  }, owner.cookie);
+  if (result.data.id) created.circles.push(result.data.id);
+  return result;
+}
+
+async function createPost(author, content, communityId, community_visibility) {
+  const result = await api("/api/posts", {
+    method: "POST",
+    body: { content, community_id: communityId, community_visibility },
+  }, author.cookie);
+  if (result.data.id) created.posts.push(result.data.id);
+  return result;
+}
+
+function createMediaAsset(uploaderId, purpose = "post") {
+  const id = `med_${crypto.randomBytes(9).toString("hex")}`;
+  const iconPath = new URL("../public/favicon.ico", import.meta.url).pathname;
+  const bytes = readFileSync(iconPath);
+  const d = db();
+  try {
+    d.prepare(
+      `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, created_at)
+       VALUES (?, ?, 'circle-test.ico', 'image/x-icon', ?, ?, ?, ?, ?)`
+    ).run(id, uploaderId, bytes.length, iconPath, purpose, `circle-${id}`, Date.now());
+  } finally {
+    d.close();
+  }
+  created.media.push(id);
+  return id;
+}
+
+function attachMedia(postId, uploaderId) {
+  const id = createMediaAsset(uploaderId, "post");
+  const d = db();
+  try {
+    d.prepare("UPDATE posts SET media_url = ?, media_mime = 'image/x-icon' WHERE id = ?")
+      .run(`/api/media/${id}`, postId);
+  } finally {
+    d.close();
+  }
+  return id;
+}
+
+function attachStory(authorId, mediaId, audience = "all", expiresAt = Date.now() + 3_600_000) {
+  const id = `sty_${crypto.randomBytes(9).toString("hex")}`;
+  const now = Date.now();
+  const d = db();
+  try {
+    d.prepare(
+      `INSERT INTO stories (id, author_id, content, media_url, media_mime, audience, bg_color, expires_at, created_at)
+       VALUES (?, ?, 'Circle story fixture', ?, 'image/x-icon', ?, '#6366f1', ?, ?)`
+    ).run(id, authorId, `/api/media/${mediaId}`, audience, expiresAt, now);
+  } finally {
+    d.close();
+  }
+  created.stories.push(id);
+  return id;
+}
+
+function follow(followerId, followingId) {
+  const d = db();
+  try {
+    d.prepare("INSERT INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)")
+      .run(followerId, followingId, Date.now());
+  } finally {
+    d.close();
+  }
+  created.follows.push([followerId, followingId]);
+}
+
+function addCloseFriend(authorId, friendId) {
+  const d = db();
+  try {
+    d.prepare("INSERT INTO close_friends (user_id, friend_id, created_at) VALUES (?, ?, ?)")
+      .run(authorId, friendId, Date.now());
+  } finally {
+    d.close();
+  }
+  created.closeFriends.push([authorId, friendId]);
+}
+
+function createTestCampaign() {
+  const id = `cmp_${crypto.randomBytes(9).toString("hex")}`;
+  const now = Date.now();
+  const d = db();
+  try {
+    d.prepare(
+      `INSERT INTO ad_campaigns
+         (id, advertiser_name, format, status, creative_type, creative_url, headline, cta_text, cta_url,
+          budget_cents, spent_cents, cpv_cents, creator_share_pct, starts_at, ends_at, created_at, updated_at)
+       VALUES (?, 'Circle privacy test', 'image_banner', 'active', 'image', 'https://example.test/creative.jpg',
+               'Circle ad eligibility', 'Visit', 'https://example.test/', 100000, 0, 2, 50, 0, 0, ?, ?)`
+    ).run(id, now, now);
+  } finally {
+    d.close();
+  }
+  created.campaigns.push(id);
+  return id;
+}
+
+function cleanup() {
+  const d = db();
+  try {
+    for (const id of created.campaigns) {
+      d.prepare("DELETE FROM ad_impressions WHERE campaign_id = ?").run(id);
+      d.prepare("DELETE FROM ad_campaigns WHERE id = ?").run(id);
+    }
+    for (const id of created.stories) {
+      d.prepare("DELETE FROM story_views WHERE story_id = ?").run(id);
+      d.prepare("DELETE FROM stories WHERE id = ?").run(id);
+    }
+    for (const id of created.posts) {
+      d.prepare("DELETE FROM reports WHERE target_type = 'comment' AND target_id IN (SELECT id FROM comments WHERE post_id = ?)").run(id);
+      d.prepare("DELETE FROM comments WHERE post_id = ? OR parent_id IN (SELECT id FROM comments WHERE post_id = ?)").run(id, id);
+      d.prepare("DELETE FROM likes WHERE post_id = ?").run(id);
+      d.prepare("DELETE FROM reposts WHERE post_id = ?").run(id);
+      d.prepare("DELETE FROM bookmarks WHERE post_id = ?").run(id);
+      d.prepare("DELETE FROM reports WHERE target_type = 'post' AND target_id = ?").run(id);
+      d.prepare("DELETE FROM posts WHERE id = ?").run(id);
+    }
+    for (const id of created.media) {
+      d.prepare("DELETE FROM media_views WHERE media_id = ?").run(id);
+      d.prepare("DELETE FROM media_assets WHERE id = ?").run(id);
+    }
+    for (const id of created.circles) {
+      d.prepare("DELETE FROM reports WHERE target_type = 'community' AND target_id = ?").run(id);
+      d.prepare("DELETE FROM community_requests WHERE community_id = ?").run(id);
+      d.prepare("DELETE FROM community_bans WHERE community_id = ?").run(id);
+      d.prepare("DELETE FROM community_members WHERE community_id = ?").run(id);
+      d.prepare("DELETE FROM communities WHERE id = ?").run(id);
+    }
+    for (const [followerId, followingId] of created.follows) {
+      d.prepare("DELETE FROM follows WHERE follower_id = ? AND following_id = ?").run(followerId, followingId);
+    }
+    for (const [ownerId, friendId] of created.closeFriends) {
+      d.prepare("DELETE FROM close_friends WHERE user_id = ? AND friend_id = ?").run(ownerId, friendId);
+    }
+    for (const id of created.users) {
+      d.prepare("DELETE FROM notifications WHERE user_id = ? OR actor_id = ?").run(id, id);
+      d.prepare("DELETE FROM community_requests WHERE user_id = ? OR acted_by = ?").run(id, id);
+      d.prepare("DELETE FROM community_bans WHERE user_id = ? OR actor_id = ?").run(id, id);
+      d.prepare("DELETE FROM community_members WHERE user_id = ?").run(id);
+      d.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+      d.prepare("DELETE FROM follows WHERE follower_id = ? OR following_id = ?").run(id, id);
+      d.prepare("DELETE FROM blocked_users WHERE blocker_id = ? OR blocked_id = ?").run(id, id);
+      d.prepare("DELETE FROM reports WHERE reporter_id = ?").run(id);
+      d.prepare("DELETE FROM users WHERE id = ?").run(id);
+    }
+  } finally {
+    try { d.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* best effort */ }
+    d.close();
+  }
+}
+
+let checks = 0;
+let failures = 0;
+function check(label, fn) {
+  checks += 1;
+  try {
+    fn();
+    console.log(`  ok  ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.log(`  FAIL  ${label}\n        ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+const suffix = crypto.randomBytes(4).toString("hex");
+const owner = makeUser("circle_owner");
+const member = makeUser("circle_member");
+const outsider = makeUser("circle_outsider");
+const invitee = makeUser("circle_invitee");
+
+try {
+  console.log("Circles are free, multi-create, and server-enforced");
+  const publicCircle = await createCircle(owner, `Public-${suffix}`, "public", "open");
+  const hybridCircle = await createCircle(owner, `Hybrid-${suffix}`, "hybrid", "approval");
+  const privateCircle = await createCircle(owner, `Private-${suffix}`, "private", "invite");
+
+  check("an unverified registered user can create multiple Circles for free", () => {
+    assert.equal(publicCircle.status, 201, JSON.stringify(publicCircle.data));
+    assert.equal(hybridCircle.status, 201, JSON.stringify(hybridCircle.data));
+    assert.equal(privateCircle.status, 201, JSON.stringify(privateCircle.data));
+  });
+  check("created public, hybrid and private policies are persisted", () => {
+    assert.equal(publicCircle.data.visibility, "public");
+    assert.equal(hybridCircle.data.visibility, "hybrid");
+    assert.equal(privateCircle.data.visibility, "private");
+    assert.equal(privateCircle.data.join_policy, "invite");
+  });
+
+  const publicId = publicCircle.data.id;
+  const hybridId = hybridCircle.data.id;
+  const privateId = privateCircle.data.id;
+  const publicPost = await createPost(owner, `circle-public-${suffix}`, publicId, "members");
+  const hybridPublicPost = await createPost(owner, `hybrid-open-${suffix}`, hybridId, "public");
+  const hybridMemberPost = await createPost(owner, `hybrid-members-${suffix}`, hybridId, "members");
+  const privatePost = await createPost(owner, `private-only-${suffix}`, privateId, "public");
+  const privateMediaId = attachMedia(privatePost.data.id, owner.id);
+  const hybridPublicMediaId = attachMedia(hybridPublicPost.data.id, owner.id);
+  attachStory(owner.id, privateMediaId, "close");
+  const allAudienceStoryMediaId = createMediaAsset(owner.id, "story");
+  attachStory(owner.id, allAudienceStoryMediaId, "all");
+  const expiredStoryMediaId = createMediaAsset(owner.id, "story");
+  attachStory(owner.id, expiredStoryMediaId, "all", Date.now() - 60_000);
+  const storyFollower = makeUser("circle_story_follower");
+  const closeFriend = makeUser("circle_story_close_friend");
+  follow(storyFollower.id, owner.id);
+  follow(closeFriend.id, owner.id);
+  addCloseFriend(owner.id, closeFriend.id);
+
+  check("posting requires membership and a public Circle ignores hybrid audience input", () => {
+    assert.equal(publicPost.status, 201, JSON.stringify(publicPost.data));
+    assert.equal(hybridPublicPost.status, 201, JSON.stringify(hybridPublicPost.data));
+    assert.equal(hybridMemberPost.status, 201, JSON.stringify(hybridMemberPost.data));
+    assert.equal(privatePost.status, 201, JSON.stringify(privatePost.data));
+  });
+  const ownerCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, owner.cookie);
+  const outsiderCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, outsider.cookie);
+  check("the Circle home-feed tab aggregates joined Circles only and stays server-scoped", () => {
+    const ownerIds = new Set((ownerCircleFeed.data.posts || []).map((post) => post.id));
+    assert.equal(ownerCircleFeed.status, 200);
+    assert.ok([publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id].every((id) => ownerIds.has(id)));
+    assert.equal(outsiderCircleFeed.status, 200);
+    assert.ok(!(outsiderCircleFeed.data.posts || []).some((post) => [publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id].includes(post.id)));
+  });
+
+  const noMemberPost = await createPost(outsider, `unauthorized-${suffix}`, privateId, "public");
+  check("a non-member cannot publish to a private Circle", () => assert.equal(noMemberPost.status, 403));
+
+  const privateDetail = await api(`/api/communities/${privateId}`, {}, outsider.cookie);
+  const privateFeed = await api(`/api/feed?tab=foryou&communityId=${privateId}`, {}, outsider.cookie);
+  check("private Circle profiles and feeds are hidden from non-members", () => {
+    assert.equal(privateDetail.status, 404);
+    assert.equal(privateFeed.status, 404);
+  });
+  const privateJoin = await api(`/api/communities/${privateId}/join`, { method: "POST", body: { action: "join" } }, outsider.cookie);
+  check("private Circles require an accepted invitation", () => assert.equal(privateJoin.status, 403));
+
+  const inviteResult = await api(`/api/communities/${privateId}/invites`, {
+    method: "POST", body: { usernames: [member.username] },
+  }, owner.cookie);
+  const invitation = (await api("/api/notifications", {}, member.cookie)).data.notifications?.find(
+    (row) => row.type === "circle_invite"
+  );
+  check("Circle invitations create pending, answerable notifications", () => {
+    assert.equal(inviteResult.status, 201);
+    assert.ok(invitation, "missing Circle invite notification");
+    assert.equal(invitation.request_status, "pending");
+  });
+  const acceptInvite = await api(`/api/requests/circle/${invitation?.entity_id}`, { method: "POST" }, member.cookie);
+  const memberPrivateDetail = await api(`/api/communities/${privateId}`, {}, member.cookie);
+  check("accepting an invitation joins the member once and opens the private profile", () => {
+    assert.equal(acceptInvite.status, 200);
+    assert.equal(acceptInvite.data.accepted, true);
+    assert.equal(memberPrivateDetail.status, 200);
+    assert.equal(memberPrivateDetail.data.circle.is_member, true);
+  });
+  const memberCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, member.cookie);
+  check("the Circle home-feed tab includes a member's private Circle posts", () => {
+    assert.ok((memberCircleFeed.data.posts || []).some((post) => post.id === privatePost.data.id));
+    assert.ok(!(memberCircleFeed.data.posts || []).some((post) => post.id === hybridPublicPost.data.id));
+  });
+  const outsiderPrivatePost = await api(`/api/posts/${privatePost.data.id}`, {}, outsider.cookie);
+  const memberPrivatePost = await api(`/api/posts/${privatePost.data.id}`, {}, member.cookie);
+  check("private post access is enforced on direct post reads", () => {
+    assert.equal(outsiderPrivatePost.status, 404);
+    assert.equal(memberPrivatePost.status, 200);
+  });
+  const outsiderPrivateMedia = await api(`/api/media/${privateMediaId}`, {}, outsider.cookie);
+  const storyFollowerPrivateMedia = await api(`/api/media/${privateMediaId}`, {}, storyFollower.cookie);
+  const closeFriendPrivateMedia = await api(`/api/media/${privateMediaId}`, {}, closeFriend.cookie);
+  const memberPrivateMedia = await api(`/api/media/${privateMediaId}`, {}, member.cookie);
+  const outsiderPrivateMediaView = await api(`/api/media/${privateMediaId}/view`, {
+    method: "POST", body: { post: privatePost.data.id },
+  }, outsider.cookie);
+  const storyFollowerMediaView = await api(`/api/media/${privateMediaId}/view`, { method: "POST", body: {} }, storyFollower.cookie);
+  const closeFriendMediaView = await api(`/api/media/${privateMediaId}/view`, { method: "POST", body: {} }, closeFriend.cookie);
+  const outsiderHybridMediaView = await api(`/api/media/${hybridPublicMediaId}/view`, {
+    method: "POST", body: { post: hybridPublicPost.data.id },
+  }, outsider.cookie);
+  const publicHybridMedia = await api(`/api/media/${hybridPublicMediaId}`, {}, outsider.cookie);
+  const followerAllStoryMedia = await api(`/api/media/${allAudienceStoryMediaId}`, {}, storyFollower.cookie);
+  const outsiderAllStoryMedia = await api(`/api/media/${allAudienceStoryMediaId}`, {}, outsider.cookie);
+  const followerAllStoryView = await api(`/api/media/${allAudienceStoryMediaId}/view`, { method: "POST", body: {} }, storyFollower.cookie);
+  const outsiderAllStoryView = await api(`/api/media/${allAudienceStoryMediaId}/view`, { method: "POST", body: {} }, outsider.cookie);
+  const expiredStoryMedia = await api(`/api/media/${expiredStoryMediaId}`, {}, closeFriend.cookie);
+  const expiredStoryMediaView = await api(`/api/media/${expiredStoryMediaId}/view`, { method: "POST", body: {} }, closeFriend.cookie);
+  check("Circle post media follows membership and never caches Circle-scoped bytes", () => {
+    assert.equal(outsiderPrivateMedia.status, 404);
+    assert.equal(storyFollowerPrivateMedia.status, 404, "following alone does not expose a close-friends story through the bytes route");
+    assert.equal(closeFriendPrivateMedia.status, 200, "a close friend can read the independent story surface");
+    assert.equal(memberPrivateMedia.status, 200);
+    assert.match(closeFriendPrivateMedia.headers?.["cache-control"] || "", /private, no-store/);
+    assert.equal(outsiderPrivateMediaView.status, 404, "view counting follows the same private Circle permission as the bytes");
+    assert.equal(storyFollowerMediaView.status, 404, "a follower cannot count a close-friends story view");
+    assert.equal(closeFriendMediaView.status, 200, "an eligible close friend can count the story view");
+    assert.equal(outsiderHybridMediaView.status, 200, "an outsider can count only the public hybrid post they can read");
+    assert.match(memberPrivateMedia.headers?.["cache-control"] || "", /private, no-store/);
+    assert.equal(publicHybridMedia.status, 200);
+    assert.match(publicHybridMedia.headers?.["cache-control"] || "", /private, no-store/);
+  });
+  check("direct story bytes and view counts honor follower audiences and expiry", () => {
+    assert.equal(followerAllStoryMedia.status, 200, "a follower can read an unexpired all-audience story");
+    assert.equal(outsiderAllStoryMedia.status, 404, "an all-audience story is still limited to followers");
+    assert.match(followerAllStoryMedia.headers?.["cache-control"] || "", /private, no-store/);
+    assert.equal(followerAllStoryView.status, 200, "the eligible follower can count the story view");
+    assert.equal(outsiderAllStoryView.status, 404, "a non-follower cannot count the story view");
+    assert.equal(expiredStoryMedia.status, 404, "an expired story cannot grant media bytes even to a close friend");
+    assert.equal(expiredStoryMediaView.status, 404, "an expired story cannot grant media-view eligibility");
+  });
+  const testCampaignId = createTestCampaign();
+  const outsiderPrivateAd = await api(`/api/ads/serve?format=image_banner&postId=${privatePost.data.id}`, {}, outsider.cookie);
+  const memberPrivateAd = await api(`/api/ads/serve?format=image_banner&postId=${privatePost.data.id}`, {}, member.cookie);
+  const outsiderPublicHybridAd = await api(`/api/ads/serve?format=image_banner&postId=${hybridPublicPost.data.id}`, {}, outsider.cookie);
+  check("ad serving follows Circle membership and still serves on a public hybrid post", () => {
+    assert.equal(outsiderPrivateAd.data.ad, null);
+    assert.ok(memberPrivateAd.data.ad, "a Circle member can see an eligible ad in their private post context");
+    assert.equal(memberPrivateAd.data.ad.campaignId, testCampaignId);
+    assert.ok(outsiderPublicHybridAd.data.ad, "a non-member can see an eligible ad in a public hybrid post");
+  });
+
+  const outsiderProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, outsider.cookie);
+  const memberProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, member.cookie);
+  check("profile media galleries inherit private and hybrid Circle post visibility", () => {
+    const outsiderMediaIds = new Set((outsiderProfileMedia.data.items || []).map((item) => item.id));
+    const memberMediaIds = new Set((memberProfileMedia.data.items || []).map((item) => item.id));
+    assert.ok(!outsiderMediaIds.has(privateMediaId), "a non-member's profile gallery must not list private Circle media");
+    assert.ok(outsiderMediaIds.has(hybridPublicMediaId), "a public hybrid post's media remains listed to outsiders");
+    assert.ok(memberMediaIds.has(privateMediaId), "a Circle member can see the uploader's private Circle media");
+  });
+
+  const outsiderSearch = await api(`/api/search?q=private-only-${suffix}`, {}, outsider.cookie);
+  const memberSearch = await api(`/api/search?q=private-only-${suffix}`, {}, member.cookie);
+  check("private Circle posts do not leak through search", () => {
+    assert.equal(outsiderSearch.status, 200);
+    assert.ok(!(outsiderSearch.data.posts || []).some((post) => post.id === privatePost.data.id));
+    assert.ok((memberSearch.data.posts || []).some((post) => post.id === privatePost.data.id));
+  });
+  const privateCommentDenied = await api(`/api/posts/${privatePost.data.id}/comments`, {
+    method: "POST", body: { content: "should not be visible" },
+  }, outsider.cookie);
+  const privateCommentAllowed = await api(`/api/posts/${privatePost.data.id}/comments`, {
+    method: "POST", body: { content: `a member reply ${suffix}` },
+  }, member.cookie);
+  const privateCommentId = privateCommentAllowed.data.comment?.id;
+  if (privateCommentId) created.comments.push(privateCommentId);
+  check("Circle discussion reads and writes require post visibility", () => {
+    assert.equal(privateCommentDenied.status, 404);
+    assert.equal(privateCommentAllowed.status, 201);
+  });
+  const privateReportDenied = await api("/api/reports", {
+    method: "POST", body: { target_type: "post", target_id: privatePost.data.id, reason: "cannot report invisible content" },
+  }, outsider.cookie);
+  check("reporting cannot be used to probe hidden Circle posts", () => assert.equal(privateReportDenied.status, 404));
+
+  console.log("Hybrid Circle audience and approval flow");
+  const hybridFeed = await api(`/api/feed?tab=foryou&communityId=${hybridId}&limit=50`, {}, outsider.cookie);
+  const hybridIds = new Set((hybridFeed.data.posts || []).map((post) => post.id));
+  const openShare = await api(`/post/${hybridPublicPost.data.id}`);
+  const memberShare = await api(`/post/${hybridMemberPost.data.id}`);
+  check("non-members see only explicitly public hybrid posts", () => {
+    assert.equal(hybridFeed.status, 200);
+    assert.ok(hybridIds.has(hybridPublicPost.data.id));
+    assert.ok(!hybridIds.has(hybridMemberPost.data.id));
+  });
+  check("the anonymous share page renders public hybrid posts, never member-only posts", () => {
+    assert.equal(openShare.status, 200);
+    assert.equal(memberShare.status, 404);
+  });
+  const hybridMemberDirect = await api(`/api/posts/${hybridMemberPost.data.id}`, {}, outsider.cookie);
+  const hybridPublicDirect = await api(`/api/posts/${hybridPublicPost.data.id}`, {}, outsider.cookie);
+  check("direct API reads match hybrid post visibility", () => {
+    assert.equal(hybridPublicDirect.status, 200);
+    assert.equal(hybridMemberDirect.status, 404);
+  });
+  const joinRequest = await api(`/api/communities/${hybridId}/join`, { method: "POST", body: { action: "join" } }, outsider.cookie);
+  check("approval Circles create a request instead of silently joining", () => {
+    assert.equal(joinRequest.status, 202);
+    assert.equal(joinRequest.data.requested, true);
+  });
+  const requestNotification = (await api("/api/notifications", {}, owner.cookie)).data.notifications?.find(
+    (row) => row.type === "circle_join_request" && row.entity_id === joinRequest.data.request_id
+  );
+  const requestDetails = await api(`/api/requests/circle/${joinRequest.data.request_id}`, {}, owner.cookie);
+  const requestDetailsDenied = await api(`/api/requests/circle/${joinRequest.data.request_id}`, {}, outsider.cookie);
+  check("Circle join-request deep links resolve only for a Circle manager", () => {
+    assert.equal(requestDetails.status, 200);
+    assert.equal(requestDetails.data.request?.community_id, hybridId);
+    assert.equal(requestDetails.data.request?.id, joinRequest.data.request_id);
+    assert.equal(requestDetailsDenied.status, 403);
+  });
+  check("Circle join requests notify owners with a pending state", () => {
+    assert.ok(requestNotification);
+    assert.equal(requestNotification.request_status, "pending");
+  });
+  const approve = await api(`/api/requests/circle/${joinRequest.data.request_id}`, { method: "POST" }, owner.cookie);
+  const nowMemberPost = await api(`/api/posts/${hybridMemberPost.data.id}`, {}, outsider.cookie);
+  check("owner approval adds membership and unlocks hybrid member posts", () => {
+    assert.equal(approve.status, 200);
+    assert.equal(approve.data.accepted, true);
+    assert.equal(nowMemberPost.status, 200);
+  });
+  const decidedNotifications = await api("/api/notifications", {}, owner.cookie);
+  const decidedRequest = decidedNotifications.data.notifications?.find((row) => row.id === requestNotification.id);
+  check("answering a Circle request settles its notification", () => assert.equal(decidedRequest?.request_status, "answered"));
+
+  console.log("Circle roles, reporting and non-destructive archive");
+  const promote = await api(`/api/communities/${hybridId}/members`, {
+    method: "PATCH", body: { user_id: outsider.id, action: "role", role: "moderator" },
+  }, owner.cookie);
+  const outsiderDetail = await api(`/api/communities/${hybridId}`, {}, outsider.cookie);
+  check("owners can grant a moderator role and the member sees it", () => {
+    assert.equal(promote.status, 200);
+    assert.equal(outsiderDetail.data.circle.member_role, "moderator");
+  });
+  const forbiddenSettings = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { visibility: "private" },
+  }, outsider.cookie);
+  check("a moderator cannot change owner-only Circle visibility", () => assert.equal(forbiddenSettings.status, 403));
+
+  const circleReport = await api("/api/reports", {
+    method: "POST", body: { target_type: "community", target_id: hybridId, reason: `test report ${suffix}` },
+  }, outsider.cookie);
+  check("members can report a Circle", () => assert.equal(circleReport.status, 201));
+  const moderationQueue = await api(`/api/communities/${hybridId}/moderation`, {}, outsider.cookie);
+  check("Circle moderation queues are server-authorized", () => assert.equal(moderationQueue.status, 200));
+  const reportQueue = await api(`/api/communities/${hybridId}/moderation`, {}, owner.cookie);
+  check("owners can review the reported Circle", () => {
+    assert.equal(reportQueue.status, 200);
+    assert.ok(reportQueue.data.reports?.some((report) => report.id === circleReport.data.id));
+  });
+
+  const hiddenCommentReport = await api("/api/reports", {
+    method: "POST", body: { target_type: "comment", target_id: privateCommentId, reason: `hide comment ${suffix}` },
+  }, member.cookie);
+  const hideComment = await api(`/api/communities/${privateId}/moderation`, {
+    method: "POST", body: { report_id: hiddenCommentReport.data.id, action: "remove" },
+  }, owner.cookie);
+  const hiddenCommentThread = await api(`/api/posts/${privatePost.data.id}/comments`, {}, member.cookie);
+  const hiddenCommentEdit = await api(`/api/comments/${privateCommentId}`, {
+    method: "PATCH", body: { content: "attempted hidden edit" },
+  }, member.cookie);
+  const hiddenCommentFeed = await api(`/api/feed?communityId=${privateId}&limit=50`, {}, owner.cookie);
+  const privateFeedPostAfterHide = (hiddenCommentFeed.data.posts || []).find((post) => post.id === privatePost.data.id);
+  const privateModeration = await api(`/api/communities/${privateId}/moderation`, {}, owner.cookie);
+  const hiddenCommentRow = db();
+  const hiddenCommentStillStored = hiddenCommentRow.prepare("SELECT circle_hidden_at FROM comments WHERE id = ?").get(privateCommentId);
+  hiddenCommentRow.close();
+  check("Circle moderation soft-hides comments from threads, edits, counts and feed previews without deleting them", () => {
+    assert.equal(hiddenCommentReport.status, 201);
+    assert.equal(hideComment.status, 200);
+    assert.equal(hiddenCommentThread.status, 200);
+    assert.ok(!(hiddenCommentThread.data.comments || []).some((comment) => comment.id === privateCommentId));
+    assert.equal(hiddenCommentEdit.status, 404);
+    assert.equal(Number(privateFeedPostAfterHide?.comment_count), 0);
+    assert.equal(privateFeedPostAfterHide?.latest_comment, null);
+    assert.ok(Number(hiddenCommentStillStored?.circle_hidden_at) > 0);
+    assert.ok(privateModeration.data.hidden_content?.some((item) => item.target_id === privateCommentId));
+  });
+  const restoreComment = await api(`/api/communities/${privateId}/moderation`, {
+    method: "POST", body: { action: "restore", target_type: "comment", target_id: privateCommentId },
+  }, owner.cookie);
+  const restoredCommentThread = await api(`/api/posts/${privatePost.data.id}/comments`, {}, member.cookie);
+  const restoredCommentFeed = await api(`/api/feed?communityId=${privateId}&limit=50`, {}, owner.cookie);
+  const privateFeedPostAfterRestore = (restoredCommentFeed.data.posts || []).find((post) => post.id === privatePost.data.id);
+  check("Circle moderators can restore a soft-hidden comment without recreating it", () => {
+    assert.equal(restoreComment.status, 200);
+    assert.equal(restoreComment.data.restored, true);
+    assert.ok((restoredCommentThread.data.comments || []).some((comment) => comment.id === privateCommentId));
+    assert.equal(Number(privateFeedPostAfterRestore?.comment_count), 1);
+  });
+
+  const hiddenPostReport = await api("/api/reports", {
+    method: "POST", body: { target_type: "post", target_id: hybridPublicPost.data.id, reason: `hide post ${suffix}` },
+  }, outsider.cookie);
+  const hidePost = await api(`/api/communities/${hybridId}/moderation`, {
+    method: "POST", body: { report_id: hiddenPostReport.data.id, action: "remove" },
+  }, owner.cookie);
+  const hiddenPostDirect = await api(`/api/posts/${hybridPublicPost.data.id}`, {}, owner.cookie);
+  const hiddenPostShare = await api(`/post/${hybridPublicPost.data.id}`);
+  const hiddenPostSearch = await api(`/api/search?q=hybrid-open-${suffix}`, {}, outsider.cookie);
+  const hiddenPostFeed = await api(`/api/feed?communityId=${hybridId}&limit=50`, {}, owner.cookie);
+  const hiddenPostMedia = await api(`/api/media/${hybridPublicMediaId}`, {}, outsider.cookie);
+  const hiddenPostMediaView = await api(`/api/media/${hybridPublicMediaId}/view`, {
+    method: "POST", body: { post: hybridPublicPost.data.id },
+  }, outsider.cookie);
+  const hiddenPostProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, outsider.cookie);
+  const hiddenPostAd = await api(`/api/ads/serve?format=image_banner&postId=${hybridPublicPost.data.id}`, {}, outsider.cookie);
+  const hiddenPostCircle = await api(`/api/communities/${hybridId}`, {}, owner.cookie);
+  const hiddenPostModeration = await api(`/api/communities/${hybridId}/moderation`, {}, owner.cookie);
+  check("Circle soft-hidden posts disappear from APIs, feeds, shares, search, counts and direct media but remain reviewable", () => {
+    assert.equal(hiddenPostReport.status, 201);
+    assert.equal(hidePost.status, 200);
+    assert.equal(hiddenPostDirect.status, 404);
+    assert.equal(hiddenPostShare.status, 404);
+    assert.ok(!(hiddenPostSearch.data.posts || []).some((post) => post.id === hybridPublicPost.data.id));
+    assert.ok(!(hiddenPostFeed.data.posts || []).some((post) => post.id === hybridPublicPost.data.id));
+    assert.equal(hiddenPostMedia.status, 404);
+    assert.equal(hiddenPostMediaView.status, 404, "moderated-away media cannot accrue a play count");
+    assert.ok(!(hiddenPostProfileMedia.data.items || []).some((item) => item.id === hybridPublicMediaId));
+    assert.equal(hiddenPostAd.data.ad, null, "a soft-hidden post must not be an ad placement or targeting context");
+    assert.equal(Number(hiddenPostCircle.data.circle.post_count), 1);
+    assert.ok(hiddenPostModeration.data.hidden_content?.some((item) => item.target_id === hybridPublicPost.data.id));
+  });
+  const restorePost = await api(`/api/communities/${hybridId}/moderation`, {
+    method: "POST", body: { action: "restore", target_type: "post", target_id: hybridPublicPost.data.id },
+  }, owner.cookie);
+  const restoredPostDirect = await api(`/api/posts/${hybridPublicPost.data.id}`, {}, owner.cookie);
+  const restoredPostMedia = await api(`/api/media/${hybridPublicMediaId}`, {}, outsider.cookie);
+  check("Circle moderators can restore a soft-hidden post and its media without losing the row", () => {
+    assert.equal(restorePost.status, 200);
+    assert.equal(restorePost.data.restored, true);
+    assert.equal(restoredPostDirect.status, 200);
+    assert.equal(restoredPostMedia.status, 200);
+    assert.equal(dbCountPosts(hybridId), 2);
+  });
+
+  const archiveByModerator = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { action: "archive" },
+  }, outsider.cookie);
+  const archiveByOwner = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { action: "archive" },
+  }, owner.cookie);
+  const archivedFeed = await api(`/api/feed?tab=foryou&communityId=${hybridId}`, {}, owner.cookie);
+  const archivedProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, outsider.cookie);
+  const preserved = db();
+  const preservedCount = preserved.prepare("SELECT COUNT(*) as c FROM posts WHERE community_id = ?").get(hybridId)?.c;
+  preserved.close();
+  check("only the owner can archive, and archiving hides feeds and profile media without deleting posts", () => {
+    assert.equal(archiveByModerator.status, 403);
+    assert.equal(archiveByOwner.status, 200);
+    assert.equal(archivedFeed.status, 404);
+    assert.ok(!(archivedProfileMedia.data.items || []).some((item) => item.id === hybridPublicMediaId));
+    assert.equal(Number(preservedCount), 2);
+  });
+  const restore = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { action: "restore" },
+  }, owner.cookie);
+  check("the owner can restore an archived Circle without losing posts", () => {
+    assert.equal(restore.status, 200);
+    assert.equal(dbCountPosts(hybridId), 2);
+  });
+} finally {
+  cleanup();
+}
+
+function dbCountPosts(circleId) {
+  const d = db();
+  try { return Number(d.prepare("SELECT COUNT(*) as c FROM posts WHERE community_id = ?").get(circleId)?.c || 0); }
+  finally { d.close(); }
+}
+
+const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
+const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
+check("Circle posts is a dedicated home-feed tab and the Circle hub remains mounted in Elsku's shell", () => {
+  assert.ok(appSource.includes('import { CirclesHub } from "./CirclesHub"'));
+  assert.ok(appSource.includes('view === "communities" && ('));
+  assert.ok(appSource.includes("<CirclesHub"));
+  assert.ok(appSource.includes('id: "circles", label: "Circle posts"'));
+  assert.ok(appSource.includes('params.set("tab", feedTab)'));
+});
+check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
+  assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
+  assert.ok(appSource.includes('n.type === "circle_join_request"'));
+  assert.ok(appSource.includes("Review request"));
+  assert.ok(hubSource.includes("initialRequestId"));
+  assert.ok(hubSource.includes("circle-request-${request.id}"));
+});
+check("Circle moderation is reversible and surfaces hidden posts/comments only to moderators", () => {
+  assert.ok(hubSource.includes("Hidden Circle content"));
+  assert.ok(hubSource.includes("Restore to Circle"));
+  assert.ok(hubSource.includes('action: "restore"'));
+  assert.ok(readFileSync(new URL("../src/app/api/feed/route.ts", import.meta.url), "utf8").includes("COALESCE(p.circle_hidden_at, 0) = 0"));
+  assert.ok(readFileSync(new URL("../src/app/api/media/[id]/route.ts", import.meta.url), "utf8").includes("getPostMediaAccess"));
+});
+check("offline Circle drafts keep their selected audience through the existing post outbox", () => {
+  assert.ok(appSource.includes("communityVisibility: composerCircleVisibility"));
+  assert.ok(offlineSource.includes("community_visibility: item.communityVisibility"));
+});
+check("cached feed pages are isolated by viewer and Circle profile reads are account-keyed", () => {
+  assert.ok(appSource.includes("_viewer_${viewerId}"));
+  assert.ok(hubSource.includes("circle_profile_v2_${cacheOwner}_${id}"));
+});
+check("Circle changes are not faked offline; the UI waits for a server permission check", () => {
+  assert.ok(hubSource.includes("Membership changes need a connection"));
+  assert.ok(hubSource.includes("Creating or editing a Circle needs a connection"));
+});
+
+console.log(`\n${checks - failures}/${checks} Circle checks passed`);
+if (failures) process.exitCode = 1;

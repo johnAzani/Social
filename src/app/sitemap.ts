@@ -2,10 +2,12 @@ import type { MetadataRoute } from "next";
 
 import { BRAND_DOMAIN } from "@/lib/brand";
 import { getDb } from "@/lib/db";
+import { hasPublicAdLibraryAds } from "@/lib/public-ad-library";
 
 /**
- * The sitemap mirrors the robots.txt contract, with one deliberate expansion:
- * genuinely public posts are listed so search engines can discover them
+ * The sitemap mirrors the robots.txt contract, with two deliberate
+ * expansions: /ads/library is listed only while an eligible campaign exists,
+ * and genuinely public posts are listed so search engines can discover them
  * without following share links. "Public" means the same thing everywhere:
  * not attached to a community, author not private and not suspended.
  * (Posts are hard-deleted in this schema — DELETE FROM posts — so there is
@@ -63,6 +65,16 @@ async function publicPostEntries(): Promise<MetadataRoute.Sitemap> {
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
+  const adLibraryEntries: MetadataRoute.Sitemap = (await hasPublicAdLibraryAds())
+    ? [
+        {
+          url: `https://${BRAND_DOMAIN}/ads/library`,
+          lastModified: now,
+          changeFrequency: "weekly",
+          priority: 0.5,
+        },
+      ]
+    : [];
   const staticEntries: MetadataRoute.Sitemap = [
     {
       url: `https://${BRAND_DOMAIN}/`,
@@ -76,12 +88,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.8,
     },
-    {
-      url: `https://${BRAND_DOMAIN}/ads/library`,
-      lastModified: now,
-      changeFrequency: "weekly",
-      priority: 0.5,
-    },
+    ...adLibraryEntries,
     {
       url: `https://${BRAND_DOMAIN}/legal/terms`,
       lastModified: now,

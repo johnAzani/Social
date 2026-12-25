@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb, newId } from "@/lib/db";
+import { canViewPost, getPostMediaAccess, type PostReadContext } from "@/lib/circles";
+import { canViewStoryMedia } from "@/lib/story-media-access";
 import { rateLimit } from "@/lib/rate-limit";
 
 /**
@@ -24,12 +26,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return NextResponse.json({ error: "Too many views claimed too fast" }, { status: 429 });
   }
 
-  let postId = "";
-  try {
-    const body = (await req.json().catch(() => ({}))) as { post?: unknown };
-    postId = String(body.post || "").slice(0, 64);
-  } catch {
-    /* a view without a post is still a view */
+  const body = (await req.json().catch(() => ({}))) as { post?: unknown };
+  const postId = String(body.post || "").slice(0, 64);
+  if (postId && !/^[A-Za-z0-9_-]+$/.test(postId)) {
+    return NextResponse.json({ error: "Unknown media" }, { status: 404 });
   }
 
   const viewer = user?.id || "";
@@ -40,6 +40,48 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     id
   );
   if (!asset) return NextResponse.json({ error: "Unknown media" }, { status: 404 });
+
+  const mediaUrl = `/api/media/${id}`;
+  if (postId) {
+    // A client may name the post whose card is playing this clip, but that is
+    // attribution, not authority. The id must actually reference these bytes,
+    // and the viewer must still be allowed to read that exact post.
+    const post = await db.get<PostReadContext>(
+      `SELECT p.id, p.author_id, p.community_id,
+              COALESCE(p.community_visibility, 'public') as community_visibility,
+              COALESCE(p.flagged_at, 0) as flagged_at,
+              COALESCE(u.is_private, 0) as author_is_private,
+              COALESCE(u.is_suspended, 0) as author_is_suspended
+       FROM posts p JOIN users u ON u.id = p.author_id
+       WHERE p.id = ? AND (
+         p.media_url = ? OR EXISTS (
+           SELECT 1 FROM post_media pm WHERE pm.post_id = p.id AND pm.media_url = ?
+         )
+       )`,
+      postId,
+      mediaUrl,
+      mediaUrl
+    );
+    if (!post || !(await canViewPost(db, post, user?.id))) {
+      return NextResponse.json({ error: "Unknown media" }, { status: 404 });
+    }
+  } else {
+    // Profile/media viewers can count an asset without a post attribution, but
+    // only if at least one referenced post or story is still readable. An
+    // unreadable Circle/private post or a close-friends story is not a view.
+    const access = await getPostMediaAccess(db, mediaUrl, user?.id);
+    const hasStoryReference = Boolean(
+      await db.get("SELECT 1 as x FROM stories WHERE media_url = ? LIMIT 1", mediaUrl)
+    );
+    const readableStory = hasStoryReference && await canViewStoryMedia(db, mediaUrl, user?.id);
+    const readableProfileImage = Boolean(
+      await db.get("SELECT 1 as x FROM users WHERE avatar_url = ? OR cover_url = ? LIMIT 1", mediaUrl, mediaUrl)
+    );
+    const readablePost = access.hasPostReference && access.allowed;
+    if ((access.hasPostReference || hasStoryReference) && !(readablePost || readableStory || readableProfileImage)) {
+      return NextResponse.json({ error: "Unknown media" }, { status: 404 });
+    }
+  }
 
   const seen = await db.get<{ id: string }>(
     "SELECT id FROM media_views WHERE media_id = ? AND viewer_id = ? AND day = ?",

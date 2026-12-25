@@ -144,6 +144,7 @@ import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
+import { CirclesHub } from "./CirclesHub";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
 import {
   OFFLINE_POSTS_EVENT,
@@ -561,7 +562,7 @@ function ElskuAppInner() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
+  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending" | "circles">("foryou");
   /** The post this person JUST published, waiting at the top of the feed for
    *  them. loadFeed — the only writer of the list — consumes it once: prepends
    *  the card if the ranked page did not include it and scrolls to the top.
@@ -595,6 +596,7 @@ function ElskuAppInner() {
   const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number; kind?: "hashtag" | "keyword" }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
+  const [circleRequestDeepLink, setCircleRequestDeepLink] = useState("");
 
   // Core state
   const [posts, setPosts] = useState<Post[]>([]);
@@ -689,8 +691,7 @@ function ElskuAppInner() {
   const [deletingStory, setDeletingStory] = useState(false);
   const [storyMenuOpen, setStoryMenuOpen] = useState(false);
 
-  const [communities, setCommunities] = useState<Community[]>([]);
-  const [createCircleOpen, setCreateCircleOpen] = useState(false);
+
   const [tipModal, setTipModal] = useState<{ recipientId: string; username: string; postId?: string } | null>(null);
   const [tipAmount, setTipAmount] = useState(500);
   const [boostModalPostId, setBoostModalPostId] = useState<string | null>(null);
@@ -1067,6 +1068,9 @@ function ElskuAppInner() {
   const [composerModalOpen, setComposerModalOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [composerCommunity, setComposerCommunity] = useState("");
+  const [composerCircleName, setComposerCircleName] = useState("");
+  const [composerCircleType, setComposerCircleType] = useState<"public" | "private" | "hybrid">("public");
+  const [composerCircleVisibility, setComposerCircleVisibility] = useState<"public" | "members">("members");
   /** Media staged for a post. While `file` is set, `url` is a local object URL
    *  and NOTHING has left the device — the preview renders from those bytes.
    *  At Post time the file uploads and `url` becomes the asset url, `file` null. */
@@ -1744,7 +1748,8 @@ function ElskuAppInner() {
   }, [me]);
 
   const loadFeed = useCallback(() => {
-    const feedOrderKey = `${view}/${feedTab}/${trendRange}/${trendCountry}/${activeCommunityId || "all"}/${activeHashtag || "all"}`;
+    const viewerId = meRef.current?.id || "anon";
+    const feedOrderKey = `${viewerId}/${view}/${feedTab}/${trendRange}/${trendCountry}/${activeCommunityId || "all"}/${activeHashtag || "all"}`;
     const sameFeedContext = feedOrderKeyRef.current === feedOrderKey;
     const interactionRevisionAtStart = feedInteractionRevisionRef.current;
     feedOrderKeyRef.current = feedOrderKey;
@@ -1754,8 +1759,9 @@ function ElskuAppInner() {
     const controller = new AbortController();
     registerCancel(() => controller.abort());
 
+    const viewerCacheSuffix = `_viewer_${viewerId}`;
     const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
-    const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
+    const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${viewerCacheSuffix}${communityCacheSuffix}_${activeHashtag || "all"}`;
     // On a genuinely new feed context, render its own cached posts immediately
     // (even a known-empty array), never the previous tab's. A same-context
     // revalidation leaves the live list alone so an in-flight response cannot
@@ -1824,7 +1830,7 @@ function ElskuAppInner() {
           if (Date.now() - seedHold.born < 60_000) {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
-            if (seed && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
+            if (seed && (feedTab !== "circles" || Boolean(seedCommunity)) && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
               page = [seed, ...fresh.filter((p) => p.id !== seed.id)];
               // Publishing is an explicit landing action: unlike an ordinary
               // rank refresh, the new post intentionally takes the top slot.
@@ -1837,7 +1843,7 @@ function ElskuAppInner() {
         if (Array.isArray(data.meta?.availableCountries)) setAvailableCountries(data.meta.availableCountries);
         if (trendCountry === "auto" && data.meta?.activeCountry) {
           const resolved = String(data.meta.activeCountry).toUpperCase();
-          cacheSet(`feed_${view}_trending_${trendRange}_${resolved}${communityCacheSuffix}_${activeHashtag || "all"}`, fresh);
+          cacheSet(`feed_${view}_trending_${trendRange}_${resolved}${viewerCacheSuffix}${communityCacheSuffix}_${activeHashtag || "all"}`, fresh);
           setTrendCountry(resolved);
         }
         if (Array.isArray(data.trendingTopics)) setTrendingTopics(data.trendingTopics);
@@ -1892,6 +1898,7 @@ function ElskuAppInner() {
    * would otherwise append yesterday's feed onto today's.
    */
   const loadMoreFeed = useCallback(async () => {
+    const viewerId = meRef.current?.id || "anon";
     const cursor = feedCursorRef.current;
     if (!cursor || loadingMore) return;
     const reqId = feedReqIdRef.current;
@@ -1915,8 +1922,9 @@ function ElskuAppInner() {
       setPosts((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         const merged = [...prev, ...more.filter((p) => !seen.has(p.id))];
+        const viewerCacheSuffix = `_viewer_${viewerId}`;
         const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
-        const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
+        const cacheKey = `feed_${view}_${feedTab}_${trendRange}_${trendCountry}${viewerCacheSuffix}${communityCacheSuffix}_${activeHashtag || "all"}`;
         cacheSet(cacheKey, merged);
         return merged;
       });
@@ -1952,13 +1960,19 @@ function ElskuAppInner() {
   // same cache keys loadFeed reads; never touches UI state directly.
   const prefetchFeeds = useCallback(async () => {
     if (typeof window === "undefined" || document.visibilityState !== "visible") return;
-    const tabs: Array<"foryou" | "trending"> = ["foryou", "trending"];
+    const viewerId = meRef.current?.id || "anon";
+    const tabs: Array<"foryou" | "trending" | "circles"> = [
+      "foryou",
+      "trending",
+      ...(meRef.current ? ["circles" as const] : []),
+    ];
     await Promise.allSettled(
       tabs
         .filter((t) => t !== feedTab || view !== "home")
         .map(async (t) => {
+          const viewerCacheSuffix = `_viewer_${viewerId}`;
           const communityCacheSuffix = activeCommunityId ? `_community_${activeCommunityId}` : "";
-          const key = `feed_${view}_${t}_${trendRange}_${trendCountry}${communityCacheSuffix}_${activeHashtag || "all"}`;
+          const key = `feed_${view}_${t}_${trendRange}_${trendCountry}${viewerCacheSuffix}${communityCacheSuffix}_${activeHashtag || "all"}`;
           if (cacheGet<Post[] | null>(key, null)) return; // already warm (even if empty)
           const params = new URLSearchParams();
           params.set("tab", t);
@@ -2142,16 +2156,6 @@ function ElskuAppInner() {
     [closeStoryFeed, loadStories, showToast, storyFeed, storyIndex]
   );
 
-  const loadCommunities = useCallback(async () => {
-    try {
-      const res = await fetch("/api/communities");
-      const data = await res.json();
-      setCommunities(data.communities || []);
-    } catch {
-      // The composer's circle picker stays empty; the next view entry retries.
-    }
-  }, []);
-
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifReqIdRef = useRef(0);
   const notifReadMutationsRef = useRef(0);
@@ -2217,6 +2221,8 @@ function ElskuAppInner() {
     if (t === "message" || t === "group_invite" || t.startsWith("group_game") || t.startsWith("group_poll")) {
       return ent ? `/?chat=${ent}` : "/";
     }
+    if (t === "circle_join_request") return `/?circles=1&circleRequest=${encodeURIComponent(ent)}`;
+    if (t.startsWith("circle_")) return "/?circles=1";
     if (t === "like" || t === "repost" || t === "comment") return ent ? `/?post=${ent}` : "/";
     if (t.startsWith("event_")) return ent ? `/?event=${ent}` : "/";
     if (t === "follow" || t === "follow_request") {
@@ -2561,7 +2567,9 @@ function ElskuAppInner() {
   const answerRequest = useCallback(
     async (n: NotificationItem, action: "accept" | "decline") => {
       const path =
-        n.type === "group_invite"
+        n.type === "circle_invite" || n.type === "circle_join_request"
+          ? `/api/requests/circle/${encodeURIComponent(n.entity_id)}`
+          : n.type === "group_invite"
           ? `/api/requests/group/${encodeURIComponent(n.entity_id)}`
           : `/api/requests/follow/${encodeURIComponent(n.entity_id || n.actor_username || "")}`;
       try {
@@ -2577,9 +2585,9 @@ function ElskuAppInner() {
         if (data.ok === false) {
           showToast("That request was already answered");
         } else if (action === "accept") {
-          showToast(n.type === "group_invite" ? "Joined the group" : "Request accepted");
+          showToast(n.type === "circle_invite" ? "Joined the Circle" : n.type === "circle_join_request" ? "Circle join request approved" : n.type === "group_invite" ? "Joined the group" : "Request accepted");
         } else {
-          showToast(n.type === "group_invite" ? "Invitation declined" : "Request declined");
+          showToast(n.type === "circle_invite" ? "Circle invitation declined" : n.type === "circle_join_request" ? "Circle join request declined" : n.type === "group_invite" ? "Invitation declined" : "Request declined");
         }
         await loadNotifications();
       } catch {
@@ -5233,6 +5241,9 @@ function ElskuAppInner() {
     setVoicePreview(null);
     setComposerText("");
     setComposerCommunity("");
+    setComposerCircleName("");
+    setComposerCircleType("public");
+    setComposerCircleVisibility("members");
     setShowPollBuilder(false);
     setPollOptions(["", ""]);
     setPickFallback(null);
@@ -5245,7 +5256,7 @@ function ElskuAppInner() {
     if (posting || voiceBusy) return;
     const dirty = hasPostComposerDraft({
       content: composerText,
-      communityId: composerCommunity,
+      communityId: composerCommunity || activeCommunityId || "",
       mediaCount: composerMediaList.length,
       asideMediaCount: setAsideMediaRef.current?.length || 0,
       pollOpen: showPollBuilder,
@@ -5385,6 +5396,7 @@ function ElskuAppInner() {
           postType: queuedType,
           ownerId: me?.id || "",
           communityId: composerCommunity || activeCommunityId || null,
+          communityVisibility: composerCircleVisibility,
           pollOptions: showPollBuilder ? pollOptions : [],
           slides,
         });
@@ -5398,6 +5410,10 @@ function ElskuAppInner() {
         setShowPollBuilder(false);
         setPollOptions(["", ""]);
         closeComposer();
+        setComposerCommunity("");
+        setComposerCircleName("");
+        setComposerCircleType("public");
+        setComposerCircleVisibility("members");
         showToast(
           slides.length > 0
             ? "Saved offline — your photos are kept on this phone and publish when you're back online."
@@ -5474,6 +5490,7 @@ function ElskuAppInner() {
           media_mime: mediaMime,
           media_urls: mediaUrls,
           community_id: composerCommunity || activeCommunityId || null,
+          community_visibility: composerCircleVisibility,
           poll_options: showPollBuilder ? pollOptions : [],
         }),
       });
@@ -5501,6 +5518,10 @@ function ElskuAppInner() {
       closeComposer();
       const publishedId = String(data.id || "");
       const postedCommunity = composerCommunity || activeCommunityId || null;
+      setComposerCommunity("");
+      setComposerCircleName("");
+      setComposerCircleType("public");
+      setComposerCircleVisibility("members");
       const tag = activeHashtag;
       const tagStillTrue = Boolean(tag) && new RegExp(`#${tag}\\b`, "i").test(publishedText);
       const scopeUnchanged = activeCommunityId === postedCommunity && (tag === null || tagStillTrue);
@@ -5800,6 +5821,13 @@ function ElskuAppInner() {
         setView("messages");
         return;
       }
+      if (params.get("circles") === "1") {
+        setCircleRequestDeepLink((params.get("circleRequest") || "").trim());
+        setActiveCommunityId(null);
+        setActiveHashtag(null);
+        setView("communities");
+        return;
+      }
       const postId = (params.get("post") || "").trim();
       if (postId) {
         try {
@@ -5830,7 +5858,7 @@ function ElskuAppInner() {
   useEffect(() => {
     if (!me || typeof window === "undefined" || notifLinkHandledRef.current) return;
     const search = window.location.search;
-    if (!/[?&](chat|post)=/.test(search)) return;
+    if (!/[?&](chat|post|circles)=/.test(search)) return;
     notifLinkHandledRef.current = true;
     void routeNotificationLink(search);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6387,6 +6415,10 @@ function ElskuAppInner() {
     </article>
   );
 
+  const composerCircleTitle = composerCircleName || "Circle";
+  const composerCircleIsHybrid = composerCircleType === "hybrid";
+  const circlesTabActive = view === "home" && feedTab === "circles";
+
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
@@ -6765,25 +6797,41 @@ function ElskuAppInner() {
                 </div>
               )}
 
-              {/* Feed Tabs (signed-in users only). Bookmarks deliberately live
-                  on your own profile now, not here: the home row is for
-                  discovering posts, and a saved-items shelf mixed into it
-                  buried the one place your own saves lived. */}
-              {me && (
-                <div className={`flex rounded-xl border p-1 ${cardBg}`}>
-                  {(["foryou", "trending"] as const).map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => setFeedTab(t)}
-                      className={`flex-1 py-2 rounded-lg text-xs font-semibold capitalize transition ${
-                        feedTab === t ? "bg-emerald-600 text-white" : subtleText
-                      }`}
-                    >
-                      {t === "foryou" ? "For You" : t}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* Circle posts are a real home-feed tab; Browse keeps discovery,
+                  profile, membership and moderation in the separate Circle hub. */}
+              <div className={`grid grid-cols-2 rounded-xl border p-1 sm:grid-cols-4 ${cardBg}`}>
+                {([
+                  { id: "foryou", label: "For You" },
+                  { id: "trending", label: "Trending" },
+                  { id: "circles", label: "Circle posts" },
+                ] as const).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={circlesTabActive && tab.id === "circles" ? "page" : undefined}
+                    onClick={() => {
+                      if (!me) { setAuthModal("login"); return; }
+                      if (tab.id === "circles") {
+                        setActiveCommunityId(null);
+                        setActiveHashtag(null);
+                      }
+                      setView("home");
+                      setFeedTab(tab.id);
+                    }}
+                    className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${view === "home" && feedTab === tab.id ? "bg-emerald-600 text-white" : subtleText}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-label="Browse Circles"
+                  onClick={() => { setActiveCommunityId(null); setActiveHashtag(null); setView("communities"); }}
+                  className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${subtleText}`}
+                >
+                  Browse Circles
+                </button>
+              </div>
 
               {/* Trending Filters (Time Range + Country) */}
               {me && feedTab === "trending" && (
@@ -7200,64 +7248,39 @@ function ElskuAppInner() {
             </div>
           )}
 
-          {/* COMMUNITIES (CIRCLES) VIEW */}
+          {/* CIRCLES: discovery, profiles, membership, roles, invitations and
+              moderation all use server-backed Circle APIs in the existing app. */}
           {view === "communities" && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold">Circles (Communities)</h2>
-                  <p className={`text-xs ${subtleText}`}>Join topic-focused communities or create your own.</p>
-                </div>
-                <button
-                  onClick={() => (me ? setCreateCircleOpen(true) : setAuthModal("login"))}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" /> New Circle
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                {communities.map((c) => (
-                  <div key={c.id} className={`rounded-2xl border p-4 space-y-2 ${cardBg}`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
-                          {c.category}
-                        </span>
-                        <h3 className="font-bold text-base mt-1">{c.name}</h3>
-                        <p className={`text-xs mt-0.5 ${subtleText}`}>{c.description}</p>
-                      </div>
-                      <button
-                        onClick={async () => {
-                          if (!me) return setAuthModal("login");
-                          await fetch(`/api/communities/${c.id}/join`, { method: "POST" });
-                          void loadCommunities();
-                        }}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 ${
-                          c.is_member
-                            ? "border border-zinc-700 text-zinc-300"
-                            : "bg-emerald-600 text-white"
-                        }`}
-                      >
-                        {c.is_member ? "Joined" : "Join"}
-                      </button>
-                    </div>
-                    <div className={`flex items-center justify-between pt-2 text-xs ${subtleText}`}>
-                      <span>{c.member_count} members · {c.post_count} posts</span>
-                      <button
-                        onClick={() => {
-                          setActiveCommunityId(c.id);
-                          setView("home");
-                        }}
-                        className="text-emerald-400 font-semibold hover:underline"
-                      >
-                        View Feed →
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <CirclesHub
+              me={me}
+              authReady={meResolved}
+              initialRequestId={circleRequestDeepLink}
+              cardBg={cardBg}
+              subtleText={subtleText}
+              onOpenFeed={(circle) => {
+                setActiveCommunityId(circle.id);
+                setActiveHashtag(null);
+                setComposerCircleName(circle.name);
+                setComposerCircleType(circle.visibility || "public");
+                setComposerCircleVisibility("members");
+                setFeedTab("foryou");
+                setView("home");
+              }}
+              onCompose={(circle) => {
+                if (!me) { setAuthModal("login"); return; }
+                setComposerCommunity(circle.id);
+                setComposerCircleName(circle.name);
+                setComposerCircleType(circle.visibility || "public");
+                setComposerCircleVisibility("members");
+                setActiveCommunityId(circle.id);
+                setActiveHashtag(null);
+                setFeedTab("foryou");
+                setView("home");
+                setComposerModalOpen(true);
+              }}
+              onRequireLogin={() => setAuthModal("login")}
+              onToast={showToast}
+            />
           )}
 
           {/* MESSAGES (WHATSAPP-STYLE CHAT) VIEW */}
@@ -7450,6 +7473,8 @@ function ElskuAppInner() {
                         ? { bg: "bg-emerald-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
                         : n.type === "group_invite"
                         ? { bg: "bg-indigo-500", icon: <Users className="w-2.5 h-2.5 text-white" /> }
+                        : n.type === "circle_invite" || n.type === "circle_join_request"
+                        ? { bg: "bg-emerald-600", icon: <Users className="w-2.5 h-2.5 text-white" /> }
                         : n.type === "post_flagged"
                         ? // The one social badge that is not good news: a
                           // moderator acted on your post and a clock started.
@@ -7460,7 +7485,7 @@ function ElskuAppInner() {
                     // `request_status` to `answered` the moment it is settled, so a
                     // stale list cannot re-offer a question that is already decided.
                     const answerable =
-                      (n.type === "follow_request" || n.type === "group_invite") &&
+                      (n.type === "follow_request" || n.type === "group_invite" || n.type === "circle_invite" || n.type === "circle_join_request") &&
                       (n.request_status || "") === "pending";
 
                     const actorName = n.actor_name || "";
@@ -7548,6 +7573,15 @@ function ElskuAppInner() {
 
                           {answerable && (
                             <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              {n.type === "circle_join_request" ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openNotification(); }}
+                                  className="min-h-11 rounded-full border border-emerald-500/30 px-4 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                  Review request
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -7556,7 +7590,7 @@ function ElskuAppInner() {
                                 }}
                                 className="min-h-11 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 active:scale-95 transition"
                               >
-                                {n.type === "group_invite" ? "Join group" : "Accept"}
+                                {n.type === "circle_join_request" ? "Approve" : n.type === "circle_invite" ? "Join Circle" : n.type === "group_invite" ? "Join group" : "Accept"}
                               </button>
                               <button
                                 type="button"
@@ -10421,6 +10455,55 @@ function ElskuAppInner() {
           </header>
 
           <div data-post-composer-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain mx-auto w-full max-w-2xl space-y-3 px-4 py-4">
+            {(composerCommunity || activeCommunityId) && (
+              <section className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2" aria-label="Circle post audience">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wide font-bold text-emerald-400">Posting in Circle</p>
+                    <p className="text-sm font-semibold truncate">{composerCircleTitle}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposerCommunity("");
+                      setComposerCircleName("");
+                      setComposerCircleType("public");
+                      setComposerCircleVisibility("members");
+                      setActiveCommunityId(null);
+                    }}
+                    className="shrink-0 text-[11px] underline underline-offset-2 text-zinc-500"
+                  >
+                    Remove Circle
+                  </button>
+                </div>
+                {composerCircleIsHybrid && (
+                  <fieldset className="space-y-1">
+                    <legend className="text-[11px] font-semibold">Who can see this post?</legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { id: "members", label: "Members only" },
+                        { id: "public", label: "Public" },
+                      ] as const).map((audience) => (
+                        <button
+                          key={audience.id}
+                          type="button"
+                          aria-pressed={composerCircleVisibility === audience.id}
+                          onClick={() => setComposerCircleVisibility(audience.id)}
+                          className={`min-h-11 rounded-xl border px-3 text-xs font-semibold ${
+                            composerCircleVisibility === audience.id
+                              ? "border-emerald-500 bg-emerald-500/15 text-emerald-500"
+                              : "border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                          }`}
+                        >
+                          {audience.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className={`text-[10px] ${subtleText}`}>Public posts can be read outside the Circle. Member posts stay inside it.</p>
+                  </fieldset>
+                )}
+              </section>
+            )}
             {/* Inline Live Hashtag-Highlighting Editor */}
             <div className={`relative rounded-xl border focus-within:border-emerald-500 overflow-hidden ${inputBg}`}>
               <div
@@ -11280,19 +11363,6 @@ function ElskuAppInner() {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Create Circle Modal */}
-      {createCircleOpen && (
-        <CircleCreateModal
-          dark={dark}
-          onClose={() => setCreateCircleOpen(false)}
-          onCreated={() => {
-            setCreateCircleOpen(false);
-            void loadCommunities();
-            showToast("Circle created!");
-          }}
-        />
       )}
 
       {/* ── Creator insights bottom sheet ──────────────────────────────────

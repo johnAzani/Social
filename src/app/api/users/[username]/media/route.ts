@@ -23,9 +23,10 @@ import { kickMediaSweep } from "@/lib/media-cleanup";
  *   was replaced. Storage is real whether or not the thing referencing it still
  *   is, and pretending otherwise is how "why is my 10 GB gone" starts.
  *
- * - Everybody else sees only what is publicly on the platform RIGHT NOW: media
- *   attached to a post that still exists, a story that has not expired, or the
- *   profile's current avatar/cover. That excludes, on purpose:
+ * - Everybody else sees only media they may read RIGHT NOW: a post that still
+ *   exists and passes its Circle/account audience, a live story whose follower
+ *   and close-friends rules admit them, or the profile's current avatar/cover.
+ *   That excludes, on purpose:
  *     * `chat` and `store` — /api/media/:id already gates the bytes, so listing
  *       their ids here would hand out metadata (filename, size, when) that the
  *       byte gate was built to protect;
@@ -73,15 +74,40 @@ const IN_MESSAGE = `EXISTS (SELECT 1 FROM messages msg WHERE msg.media_url = '/a
 /** A surface whose bytes /api/media/:id already gates, plus anything living in a chat.
  * No placeholders: the purpose test is a literal list and the message test is a join. */
 const PRIVATE_EXPR = `(lower(COALESCE(m.purpose, '')) IN ('chat', 'store') OR ${IN_MESSAGE})`;
-/** Public right now: a live post, an unexpired story, or the current profile image.
- * One placeholder — the story expiry cutoff. */
+/** Readable right now: an accessible post, an unexpired story the viewer may see,
+ * or the current profile image. Placeholders include Circle scope and story audience. */
 // A post under a moderator's flag is not public right now, whatever its author
 // can still see on their own profile — so its photo is not reachable through
 // the media route either. Quarantine that leaks the image and hides the caption
 // is not quarantine.
 const PUBLIC_NOW = `(
-  EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id AND COALESCE(p.flagged_at, 0) = 0)
-  OR EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?)
+  EXISTS (
+    SELECT 1 FROM posts p LEFT JOIN communities c ON c.id = p.community_id
+    WHERE (p.media_url = '/api/media/' || m.id
+           OR p.id IN (SELECT pm.post_id FROM post_media pm WHERE pm.media_url = '/api/media/' || m.id))
+      AND COALESCE(p.flagged_at, 0) = 0 AND COALESCE(p.circle_hidden_at, 0) = 0
+      AND (p.community_id IS NULL OR (
+        c.id IS NOT NULL AND COALESCE(c.archived_at, 0) = 0
+        AND (
+          COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
+          OR c.owner_id = ?
+          OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
+          OR (COALESCE(c.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
+        )
+      ))
+  )
+  OR EXISTS (
+    SELECT 1 FROM stories s JOIN users su ON su.id = s.author_id
+    WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ? AND COALESCE(su.is_suspended, 0) = 0
+      AND (s.author_id = ? OR EXISTS (
+        SELECT 1 FROM follows f_story WHERE f_story.follower_id = ? AND f_story.following_id = s.author_id
+      ))
+      AND (s.author_id = ? OR COALESCE(s.audience, 'all') = 'all' OR (
+        s.audience = 'close' AND EXISTS (
+          SELECT 1 FROM close_friends cf_story WHERE cf_story.user_id = s.author_id AND cf_story.friend_id = ?
+        )
+      ))
+  )
   OR EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id
              AND (u.avatar_url = '/api/media/' || m.id OR u.cover_url = '/api/media/' || m.id))
 )`;
@@ -113,7 +139,15 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
   if (!isSelf) {
     const blocked = Boolean(
       me &&
-        (await db.get("SELECT 1 FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?", owner.id, me.id))
+        (await db.get(
+          `SELECT 1 FROM blocked_users
+           WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+           LIMIT 1`,
+          owner.id,
+          me.id,
+          me.id,
+          owner.id
+        ))
     );
     if (blocked) return empty("blocked", "public");
     if (owner.is_suspended) return empty("suspended", "public");
@@ -151,7 +185,15 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
     // PRIVATE_EXPR binds nothing, so neither branch adds a parameter.
   } else {
     baseWhere.push(`NOT ${PRIVATE_EXPR}`, PUBLIC_NOW);
-    baseParams.push(now); // PUBLIC_NOW's expiry cutoff — its only placeholder
+    baseParams.push(
+      me?.id || "",
+      me?.id || "", // Circle owner + membership
+      now,
+      me?.id || "",
+      me?.id || "", // story author + follower access
+      me?.id || "",
+      me?.id || ""  // story author + close-friend access
+    );
   }
   const baseWhereSql = baseWhere.join(" AND ");
 
@@ -206,7 +248,18 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
             m.size_bytes, COALESCE(m.purpose, '') as purpose, m.filename,
             m.created_at, COALESCE(m.duration_ms, 0) as duration_ms,
             EXISTS (SELECT 1 FROM posts p WHERE p.media_url = '/api/media/' || m.id) as in_post,
-            EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ?) as in_live_story,
+            EXISTS (
+              SELECT 1 FROM stories s JOIN users su ON su.id = s.author_id
+              WHERE s.media_url = '/api/media/' || m.id AND s.expires_at > ? AND COALESCE(su.is_suspended, 0) = 0
+                AND (s.author_id = ? OR EXISTS (
+                  SELECT 1 FROM follows f_story WHERE f_story.follower_id = ? AND f_story.following_id = s.author_id
+                ))
+                AND (s.author_id = ? OR COALESCE(s.audience, 'all') = 'all' OR (
+                  s.audience = 'close' AND EXISTS (
+                    SELECT 1 FROM close_friends cf_story WHERE cf_story.user_id = s.author_id AND cf_story.friend_id = ?
+                  )
+                ))
+            ) as in_live_story,
             EXISTS (SELECT 1 FROM stories s WHERE s.media_url = '/api/media/' || m.id) as in_story,
             ${IN_MESSAGE} as in_message,
             EXISTS (SELECT 1 FROM users u WHERE u.id = m.uploader_id AND u.avatar_url = '/api/media/' || m.id) as is_current_avatar,
@@ -218,7 +271,11 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
      WHERE ${pageWhere.join(" AND ")}
      ORDER BY m.created_at DESC, m.id DESC
      LIMIT ?`,
-    now, // the SELECT's story-expiry cutoff binds before every WHERE parameter
+    now,
+    me?.id || "",
+    me?.id || "", // story author + follower access
+    me?.id || "",
+    me?.id || "", // story author + close-friend access
     ...pageParams,
     PAGE + 1
   );

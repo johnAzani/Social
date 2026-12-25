@@ -56,7 +56,7 @@ function read(fn) {
   }
 }
 
-const made = { users: [], posts: [], follows: [], blocks: [], mutes: [], views: [], bells: [], subs: [] };
+const made = { users: [], posts: [], follows: [], blocks: [], mutes: [], views: [], bells: [], subs: [], circles: [] };
 
 function mkUser(name, opts = {}) {
   const id = `usr_${hex()}`;
@@ -93,12 +93,46 @@ function mkUser(name, opts = {}) {
 function mkPost(author, opts = {}) {
   const id = `pst_${hex()}`;
   write((db) =>
-    db
-      .prepare("INSERT INTO posts (id, author_id, content, post_type, created_at, updated_at) VALUES (?,?,?,?,?,?)")
-      .run(id, author.id, opts.content || `reengage fixture ${sfx}`, "text", opts.createdAt ?? now - 3_600_000, now)
+    db.prepare(
+      `INSERT INTO posts (id, author_id, community_id, community_visibility, content, post_type,
+                          circle_hidden_at, flagged_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'text', ?, ?, ?, ?)`
+    ).run(
+      id,
+      author.id,
+      opts.communityId || null,
+      opts.communityVisibility || "public",
+      opts.content || `reengage fixture ${sfx}`,
+      Number(opts.circleHiddenAt || 0),
+      Number(opts.flaggedAt || 0),
+      opts.createdAt ?? now - 3_600_000,
+      now
+    )
   );
   made.posts.push({ id, authorId: author.id });
   return { id };
+}
+
+function mkCircle(owner, visibility = "private") {
+  const id = `cir_${hex()}`;
+  const slug = `reengage-${sfx}-${hex(3)}`;
+  write((db) => {
+    db.prepare(
+      `INSERT INTO communities (id, slug, name, description, category, rules, owner_id, is_private, visibility, join_policy, created_at)
+       VALUES (?, ?, ?, '', 'Test', '', ?, ?, ?, ?, ?)`
+    ).run(id, slug, slug, owner.id, visibility === "private" ? 1 : 0, visibility, visibility === "private" ? "invite" : "open", now);
+    db.prepare("INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)")
+      .run(id, owner.id, now);
+  });
+  made.circles.push(id);
+  return id;
+}
+
+function addCircleMember(circleId, userId) {
+  write((db) =>
+    db.prepare("INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)")
+      .run(circleId, userId, now)
+  );
 }
 
 function follow(a, b) {
@@ -179,7 +213,8 @@ const check = async (label, fn) => {
 let poster, followedPost, awayFan, awayStranger, awayMutedMarketing, activeFan,
     noChannelFan, seenFan, blockedFan, mutedFan, privatePoster, privatePost,
     privateFan, selfPoster, selfPost, nudgedFan, suspendedFan,
-    awaySocialOff, awayBothOff;
+    awaySocialOff, awayBothOff, circlePoster, circlePost, hiddenCirclePost, flaggedCirclePost,
+    circleId, circleMemberFan, circleOutsideFan;
 
 try {
     poster = mkUser("poster", { lastSeen: now - 60_000, displayName: `Ama ${sfx}` });
@@ -250,6 +285,37 @@ try {
   giveChannel(suspendedFan);
   follow(suspendedFan, poster);
 
+  circlePoster = mkUser("circleposter");
+  circleId = mkCircle(circlePoster, "private");
+  circlePost = mkPost(circlePoster, {
+    communityId: circleId,
+    communityVisibility: "members",
+    content: `member-only Circle post ${sfx}`,
+    createdAt: now + 1_000,
+  });
+  hiddenCirclePost = mkPost(circlePoster, {
+    communityId: circleId,
+    communityVisibility: "members",
+    content: `soft-hidden Circle post ${sfx}`,
+    circleHiddenAt: now,
+    createdAt: now + 2_000,
+  });
+  flaggedCirclePost = mkPost(circlePoster, {
+    communityId: circleId,
+    communityVisibility: "members",
+    content: `flagged Circle post ${sfx}`,
+    flaggedAt: now,
+    createdAt: now + 3_000,
+  });
+  circleMemberFan = mkUser("circlememberfan");
+  giveChannel(circleMemberFan);
+  follow(circleMemberFan, circlePoster);
+  addCircleMember(circleId, circleMemberFan.id);
+
+  circleOutsideFan = mkUser("circleoutsidefan");
+  giveChannel(circleOutsideFan);
+  follow(circleOutsideFan, circlePoster);
+
   await fetch(`${BASE}/api/health`);
 
 const pickedIn = (report, user) => (report?.picks || []).find((p) => p.user === user.username) || null;
@@ -272,7 +338,31 @@ const allPicks = [];
     assert.ok(pickedIn(body.report, awayFan), "the person who left and follows somebody is named");
     assert.equal(pickedIn(body.report, awayFan).kind, "comeback_follow", "and told about a person they follow");
     assert.equal(pickedIn(body.report, awayFan).post, followedPost.id, "specifically the post they have not seen");
+    assert.equal(pickedIn(body.report, circleMemberFan)?.post, circlePost.id,
+      "a Circle member may be nudged about an unhidden post they can read, never the newer hidden or flagged ones");
+    assert.equal(pickedIn(body.report, circleOutsideFan), null,
+      "a non-member must not get a notification about a private Circle post");
     assert.equal(bellsOf(awayFan).length, 0, "a dry run writes no bell row: it must be safe to look");
+  });
+
+  await check("soft-hidden, flagged and archived Circle posts are never re-engagement candidates", async () => {
+    write((db) => db.prepare("UPDATE posts SET circle_hidden_at = ? WHERE id = ?").run(now, circlePost.id));
+    const hidden = await runDoor("&dry=1&limit=50");
+    assert.equal(pickedIn(hidden.body.report, circleMemberFan), null,
+      "membership does not make a soft-hidden post eligible for a nudge");
+
+    write((db) => {
+      db.prepare("UPDATE posts SET circle_hidden_at = 0 WHERE id = ?").run(circlePost.id);
+      db.prepare("UPDATE communities SET archived_at = ? WHERE id = ?").run(now, circleId);
+    });
+    const archived = await runDoor("&dry=1&limit=50");
+    assert.equal(pickedIn(archived.body.report, circleMemberFan), null,
+      "an archived Circle has no posts to advertise in a comeback notification");
+
+    const src = (await import("node:fs")).readFileSync("src/lib/reengage.ts", "utf8");
+    assert.match(src, /COALESCE\(p\.flagged_at, 0\) = 0/);
+    assert.match(src, /COALESCE\(p\.circle_hidden_at, 0\) = 0/);
+    assert.match(src, /COALESCE\(circle_scope\.archived_at, 0\) = 0/);
   });
 
   await check("a person who left is told about somebody they follow, in plain words, and the bell keeps the record", async () => {
@@ -398,6 +488,12 @@ const allPicks = [];
     for (const [a, b] of made.blocks) db.prepare("DELETE FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?").run(a, b);
     for (const [a, b] of made.mutes) db.prepare("DELETE FROM muted_users WHERE muter_id = ? AND muted_id = ?").run(a, b);
     for (const p of made.posts) db.prepare("DELETE FROM posts WHERE id = ?").run(p.id);
+    for (const id of made.circles) {
+      db.prepare("DELETE FROM community_requests WHERE community_id = ?").run(id);
+      db.prepare("DELETE FROM community_bans WHERE community_id = ?").run(id);
+      db.prepare("DELETE FROM community_members WHERE community_id = ?").run(id);
+      db.prepare("DELETE FROM communities WHERE id = ?").run(id);
+    }
     for (const id of made.subs) db.prepare("DELETE FROM push_subscriptions WHERE id = ?").run(id);
     for (const u of made.users) db.prepare("DELETE FROM users WHERE id = ?").run(u.id);
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");

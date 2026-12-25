@@ -5717,3 +5717,50 @@ post or profile, and request actions retain accessible, touch-sized controls.
 
 Verification: requests **36/36**, push-visuals **6/6**, `tsc --noEmit`,
 production build, Cloudflare build, and `git diff --check`.
+
+### Sitemap soft-404 hardening — December 2026
+
+A public post share URL for a deleted or moderation-flagged post used to render
+our branded “Post not found” card with HTTP 200. Search engines correctly treat
+that page-shaped response as a soft 404, especially when they revisit a URL
+previously listed in the sitemap. The route now calls Next.js `notFound()` for a
+missing/flagged row, returning HTTP 404 and `noindex`, while a route-level
+branded `not-found.tsx` keeps the helpful recovery links. Database failures are
+no longer swallowed and mislabeled as missing content; they surface as server
+errors instead.
+
+The moderation regression checks the public SSR URL before and after a flag:
+200 with the actual post while public, then a hard 404 when quarantined.
+
+Verification: moderation-flag **56/56**, TypeScript check, production build,
+Cloudflare build, `wrangler deploy --dry-run`, and a live missing-post response
+of **404** with `noindex`.
+
+### Ad library Soft 404 hardening — December 2026
+
+The reported Search Console example was `/ads/library`, not a post URL. A live
+page fetch confirmed that its initial response contained the heading, a short
+transparency description, the search field, and only “Loading…” — no campaign
+cards or resolved empty state. The route was a client component that began with
+an empty array and fetched disclosures only in `useEffect`, so a crawler or
+slow/offline visitor could receive a page-shaped shell without substantive
+results. The page-fetch tool does not expose the numeric HTTP status, and it
+could not retrieve the JSON API response; the production campaign count remains
+unverified, so this does not claim that the live database was empty.
+
+The page is now a server-rendered route that reads the same public campaign
+query as its search API and sends the cards in the first HTML response. Its
+empty state explains what the library publishes and why no cards appear; a
+database failure gets a distinct unavailable message. Empty or unavailable
+results receive `noindex`, and `/ads/library` is omitted from the sitemap until
+an active or recently ended campaign is available. The query is shared across
+the page, API, and sitemap. It also treats legacy `ends_at = 0` values as
+unscheduled when deciding whether an ended campaign is still within the 30-day
+window.
+
+Verification: ad-library SSR contract **7/7**, including real page/API/sitemap
+checks with fixtures; `tsc --noEmit`; production build; Cloudflare build and
+Wrangler dry run; moderation-flag **56/56**. The local route returned **200**
+with `Ad Transparency Library | Elsku`, no loading shell, and correct
+`noindex` plus sitemap omission when empty. These changes are local to the
+current branch and have not been deployed to production.

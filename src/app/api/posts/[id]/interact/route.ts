@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
+import { canViewCirclePost } from "@/lib/circles";
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -11,11 +12,19 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const action = String(body.action || "");
   const db = await getDb();
 
-  const post = await db.get<{ id: string; author_id: string; flagged_at: number }>(
-    "SELECT id, author_id, COALESCE(flagged_at, 0) as flagged_at FROM posts WHERE id = ?",
+  const post = await db.get<{
+    id: string;
+    author_id: string;
+    flagged_at: number;
+    community_id: string | null;
+    community_visibility: string;
+  }>(
+    "SELECT id, author_id, community_id, COALESCE(community_visibility, 'public') as community_visibility, COALESCE(flagged_at, 0) as flagged_at FROM posts WHERE id = ?",
     id
   );
-  if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  if (!post || !(await canViewCirclePost(db, post.community_id, post.community_visibility, user.id, id))) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
   // A flagged post cannot be liked, reposted, bookmarked or voted on by anyone
   // who can no longer see it. Amplifying it would defeat the quarantine, and a
   // repost would put it back in front of an audience by a route the flag does

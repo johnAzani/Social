@@ -75,6 +75,8 @@ export interface QueuedPost {
   content: string;
   postType: string;
   communityId: string | null;
+  /** Public posts are opt-in inside hybrid Circles; queued membership posts remain scoped. */
+  communityVisibility: "public" | "members";
   pollOptions: string[];
   mediaAlt: string;
   slides: QueuedSlide[];
@@ -139,6 +141,7 @@ function normalizePost(raw: unknown): QueuedPost | null {
     content,
     postType: String(r.postType || (slides.length ? "image" : "text")),
     communityId: r.communityId ? String(r.communityId) : null,
+    communityVisibility: r.communityVisibility === "public" ? "public" : "members",
     pollOptions,
     mediaAlt: String(r.mediaAlt || ""),
     slides,
@@ -188,6 +191,7 @@ export function queueOfflinePost(input: {
   postType: string;
   ownerId?: string;
   communityId?: string | null;
+  communityVisibility?: "public" | "members";
   pollOptions?: string[];
   mediaAlt?: string;
   slides?: Array<Partial<QueuedSlide>>;
@@ -216,6 +220,7 @@ export function queueOfflinePost(input: {
     content,
     postType: String(input.postType || (slides.length ? "image" : "text")),
     communityId: input.communityId ? String(input.communityId) : null,
+    communityVisibility: input.communityVisibility === "public" ? "public" : "members",
     pollOptions,
     mediaAlt: String(input.mediaAlt || ""),
     slides,
@@ -443,6 +448,7 @@ export async function flushOfflinePosts(currentUserId?: string): Promise<PostFlu
             media_urls: urls,
             media_alt: item.mediaAlt,
             community_id: item.communityId,
+            community_visibility: item.communityVisibility,
             poll_options: item.pollOptions,
             client_id: item.clientId,
           }),

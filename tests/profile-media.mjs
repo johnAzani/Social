@@ -55,7 +55,7 @@ const check = async (label, fn) => {
 // ── Fixtures, in the database the running server reads ──────────────────────
 const created = {
   users: [], assets: [], posts: [], stories: [], conversations: [], messages: [],
-  follows: [], blocks: [], stores: [], products: [], campaigns: [],
+  follows: [], blocks: [], closeFriends: [], stores: [], products: [], campaigns: [],
 };
 const rid = (prefix) => `${prefix}_${crypto.randomBytes(9).toString("hex")}`;
 const db = () => openTestDb();
@@ -114,14 +114,14 @@ function attachToPost(authorId, assetId, mime) {
   }
 }
 
-function attachToStory(authorId, assetId, mime, expiresAt) {
+function attachToStory(authorId, assetId, mime, expiresAt, audience = "all") {
   const d = db();
   try {
     const id = rid("sty");
     d.prepare(
-      `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, expires_at, created_at)
-       VALUES (?, ?, '', ?, ?, '#6366f1', ?, ?)`
-    ).run(id, authorId, `/api/media/${assetId}`, mime, expiresAt, Date.now());
+      `INSERT INTO stories (id, author_id, content, media_url, media_mime, bg_color, audience, expires_at, created_at)
+       VALUES (?, ?, '', ?, ?, '#6366f1', ?, ?, ?)`
+    ).run(id, authorId, `/api/media/${assetId}`, mime, audience, expiresAt, Date.now());
     created.stories.push(id);
     return id;
   } finally {
@@ -203,6 +203,16 @@ function follow(followerId, followingId) {
   }
 }
 
+function addCloseFriend(authorId, friendId) {
+  const d = db();
+  try {
+    d.prepare("INSERT INTO close_friends (user_id, friend_id, created_at) VALUES (?, ?, ?)").run(authorId, friendId, Date.now());
+    created.closeFriends.push([authorId, friendId]);
+  } finally {
+    d.close();
+  }
+}
+
 function block(blockerId, blockedId) {
   const d = db();
   try {
@@ -235,8 +245,15 @@ const stranger = makeUser("bob");
 const privateOwner = makeUser("dee", { isPrivate: 1 });
 const follower = makeUser("cid");
 const blockedViewer = makeUser("eve");
+const ownerBlockedViewer = makeUser("frank");
+const storyFollower = makeUser("storyfollow");
+const closeFriend = makeUser("closefriend");
 follow(follower.id, privateOwner.id);
+follow(storyFollower.id, owner.id);
+follow(closeFriend.id, owner.id);
+addCloseFriend(owner.id, closeFriend.id);
 block(owner.id, blockedViewer.id);
+block(ownerBlockedViewer.id, owner.id);
 
 const now = Date.now();
 const VIDEO_FRAME = "data:image/jpeg;base64,QUJDREVGR0g=";
@@ -252,7 +269,9 @@ A.selectedStoryVideo = makeAsset({ uploader: owner.id, purpose: "story", mime: "
 A.postVoice = makeAsset({ uploader: owner.id, purpose: "voice", mime: "audio/mpeg", size: 90_000, duration: 22_000, createdAt: now - 180_000 });
 attachToPost(owner.id, A.postVoice, "audio/mpeg");
 A.liveStory = makeAsset({ uploader: owner.id, purpose: "story", mime: "image/jpeg", size: 150_000, createdAt: now - 240_000 });
-attachToStory(owner.id, A.liveStory, "image/jpeg", now + 3_600_000);
+attachToStory(owner.id, A.liveStory, "image/jpeg", now + 3_600_000, "all");
+A.closeStory = makeAsset({ uploader: owner.id, purpose: "story", mime: "image/jpeg", size: 140_000, createdAt: now - 250_000 });
+attachToStory(owner.id, A.closeStory, "image/jpeg", now + 3_600_000, "close");
 A.currentAvatar = makeAsset({ uploader: owner.id, purpose: "avatar", mime: "image/jpeg", size: 80_000, createdAt: now - 300_000 });
 setProfileImage(owner.id, "avatar_url", A.currentAvatar);
 A.coverPhoto = makeAsset({ uploader: owner.id, purpose: "cover", mime: "image/jpeg", size: 320_000, createdAt: now - 360_000 });
@@ -273,7 +292,9 @@ A.adCreative = makeAsset({ uploader: owner.id, purpose: "ad", mime: "video/mp4",
 attachToAd(A.adCreative);
 
 const OWNER_ALL = Object.values(A);
-const PUBLIC_NOW = [A.postPhoto, A.postVideo, A.postVoice, A.liveStory, A.currentAvatar, A.coverPhoto];
+const PUBLIC_NOW = [A.postPhoto, A.postVideo, A.postVoice, A.currentAvatar, A.coverPhoto];
+const STORY_FOLLOWER_NOW = [...PUBLIC_NOW, A.liveStory];
+const CLOSE_FRIEND_NOW = [...STORY_FOLLOWER_NOW, A.closeStory];
 const PRIVATE_ONLY = [A.chatPhoto, A.chatVoice, A.storeFile];
 
 const privatePostAsset = makeAsset({ uploader: privateOwner.id, purpose: "post", mime: "image/jpeg", createdAt: now - 30_000 });
@@ -380,6 +401,15 @@ try {
     assert.deepEqual(ids(res.data).sort(), [...PUBLIC_NOW].sort());
   });
 
+  await check("story media in a profile gallery follows follower and close-friends audiences", async () => {
+    const followerGallery = await media(owner.username, "", storyFollower.cookie);
+    assert.deepEqual(ids(followerGallery.data).sort(), [...STORY_FOLLOWER_NOW].sort());
+    const closeGallery = await media(owner.username, "", closeFriend.cookie);
+    assert.deepEqual(ids(closeGallery.data).sort(), [...CLOSE_FRIEND_NOW].sort());
+    assert.ok(!ids(theirs).includes(A.liveStory), "a non-follower must not get an all-audience story through the gallery");
+    assert.ok(!ids(followerGallery.data).includes(A.closeStory), "following alone must not reveal a close-friends story");
+  });
+
   await check("deleted posts, expired stories, replaced photos and ad creatives stay with their owner", async () => {
     const publicIds = ids(theirs);
     for (const [label, id] of [
@@ -420,10 +450,13 @@ try {
     assert.deepEqual(ids(asSelf.data), [privatePostAsset]);
   });
 
-  await check("a blocked viewer is told, not shown somebody else's uploads", async () => {
-    const res = await media(owner.username, "", blockedViewer.cookie);
-    assert.equal(res.data.restricted, "blocked");
-    assert.deepEqual(ids(res.data), []);
+  await check("a block in either direction hides the profile gallery", async () => {
+    const blockedByOwner = await media(owner.username, "", blockedViewer.cookie);
+    assert.equal(blockedByOwner.data.restricted, "blocked");
+    assert.deepEqual(ids(blockedByOwner.data), []);
+    const ownerBlockedByViewer = await media(owner.username, "", ownerBlockedViewer.cookie);
+    assert.equal(ownerBlockedByViewer.data.restricted, "blocked");
+    assert.deepEqual(ids(ownerBlockedByViewer.data), []);
   });
 
   await check("an upload whose bytes are gated is never listed publicly, even as the profile's own cover", async () => {
@@ -690,6 +723,7 @@ try {
     for (const id of created.stories) d.prepare("DELETE FROM story_views WHERE story_id = ?").run(id);
     for (const id of created.stories) d.prepare("DELETE FROM stories WHERE id = ?").run(id);
     for (const [a, b] of created.follows) d.prepare("DELETE FROM follows WHERE follower_id = ? AND following_id = ?").run(a, b);
+    for (const [a, b] of created.closeFriends) d.prepare("DELETE FROM close_friends WHERE user_id = ? AND friend_id = ?").run(a, b);
     for (const [a, b] of created.blocks) d.prepare("DELETE FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?").run(a, b);
     for (const id of created.assets) d.prepare("DELETE FROM media_assets WHERE id = ?").run(id);
     for (const id of created.users) {

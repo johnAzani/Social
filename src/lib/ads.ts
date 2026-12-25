@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getDb, newId, type SqlParam } from "./db";
 import { getCurrentUser } from "./auth";
+import { canViewPost, type PostReadContext } from "./circles";
 import { clientIp } from "./clientIp";
 import { interestMatch, tagsForText } from "./ad-taxonomy";
 import { pickCreativeArm } from "./ad-variants";
@@ -215,23 +216,49 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
 
   // Publisher controls: creators can switch ads off on their content entirely,
   // or block interest categories they don't want monetizing their posts.
-  // (Serving on your own content is still forbidden — it would fake monetized views.)
+  // Context eligibility is checked first: a guessed post id must not serve ads,
+  // create billable impressions, or use private Circle text for targeting.
   let publisherGate: { adsOn: number; blocked: string[] } | null = null;
+  let postContext = "";
   if (postId) {
-    const author = await db.get<{ author_id: string; ads_on_my_content: number; ad_blocked_categories: string }>(
-      `SELECT p.author_id, COALESCE(u.ads_on_my_content, 1) as ads_on_my_content, COALESCE(u.ad_blocked_categories, '') as ad_blocked_categories
-       FROM posts p JOIN users u ON u.id = p.author_id
-       WHERE p.id = ? AND COALESCE(p.flagged_at, 0) = 0`,
+    const post = await db.get<{
+      id: string;
+      author_id: string;
+      community_id: string | null;
+      community_visibility: string;
+      flagged_at: number;
+      author_is_private: number;
+      author_is_suspended: number;
+      ads_on_my_content: number;
+      ad_blocked_categories: string;
+      community: string;
+      category: string;
+      content: string;
+    }>(
+      `SELECT p.id, p.author_id, p.community_id,
+              COALESCE(p.community_visibility, 'public') as community_visibility,
+              COALESCE(p.flagged_at, 0) as flagged_at,
+              COALESCE(u.is_private, 0) as author_is_private,
+              COALESCE(u.is_suspended, 0) as author_is_suspended,
+              COALESCE(u.ads_on_my_content, 1) as ads_on_my_content,
+              COALESCE(u.ad_blocked_categories, '') as ad_blocked_categories,
+              COALESCE(cm.name, '') as community, COALESCE(cm.category, '') as category,
+              COALESCE(p.content, '') as content
+       FROM posts p
+       JOIN users u ON u.id = p.author_id
+       LEFT JOIN communities cm ON cm.id = p.community_id
+       WHERE p.id = ?`,
       postId
     );
-    if (author) {
-      if (me && author.author_id === me.id) return null;
-      if (Number(author.ads_on_my_content) === 0) return null;
-      publisherGate = {
-        adsOn: Number(author.ads_on_my_content),
-        blocked: String(author.ad_blocked_categories || "").split(",").map((s) => s.trim()).filter(Boolean),
-      };
-    }
+    if (!post || Number(post.flagged_at) > 0 || !(await canViewPost(db, post as PostReadContext, me?.id))) return null;
+    // Serving on your own content is still forbidden — it would fake monetized views.
+    if (me && post.author_id === me.id) return null;
+    if (Number(post.ads_on_my_content) === 0) return null;
+    publisherGate = {
+      adsOn: Number(post.ads_on_my_content),
+      blocked: String(post.ad_blocked_categories || "").split(",").map((s) => s.trim()).filter(Boolean),
+    };
+    postContext = `${post.content} ${post.community} ${post.category}`.toLowerCase();
   }
 
   const candidates = await db.all<CampaignRow>(
@@ -259,17 +286,6 @@ export async function serveAd(format: AdFormat, postId: string | null, req: Requ
   );
   if (!candidates.length) return null;
 
-  let postContext = "";
-  if (postId) {
-    // Posts have no category column of their own — the interest context comes from the
-    // post text plus its community's name/category (LEFT JOIN: feed posts have none).
-    const postRow = await db.get<{ content: string; community: string; category: string }>(
-      `SELECT COALESCE(p.content, '') as content, COALESCE(cm.name, '') as community, COALESCE(cm.category, '') as category
-       FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id WHERE p.id = ?`,
-      postId
-    );
-    postContext = `${postRow?.content || ""} ${postRow?.community || ""} ${postRow?.category || ""}`.toLowerCase();
-  }
   const userLocation = String((me as { location?: string } | null)?.location || "").toLowerCase();
   const userBio = String((me as { bio?: string } | null)?.bio || "").toLowerCase();
   const interestHaystack = `${postContext} ${userBio}`.trim();
@@ -865,28 +881,46 @@ export async function recordSponsoredPollImpression(campaignId: string, postId: 
   const viewerKey = adViewerKey(req, me?.id || null);
   const db = await getDb();
   const now = Date.now();
-
-  if (postId && me) {
-    const own = await db.get<{ author_id: string }>("SELECT author_id FROM posts WHERE id = ?", postId);
-    if (own?.author_id === me.id) return false;
-  }
-
-  const camp = await db.get<CampaignRow>(
+  // Sponsored-poll impressions belong to the campaign's own poll only. Without
+  // this binding, a caller can rotate arbitrary post ids to evade dedupe and
+  // spend the campaign budget on content that never displayed the ad.
+  if (!postId) return false;
+  const camp = await db.get<CampaignRow & { post_id: string }>(
     `SELECT id, advertiser_name, format, creative_type, creative_url, headline, brand_logo_url, cta_text, cta_url,
             cpv_cents, creator_share_pct, COALESCE(payment_mode, 'standard') as payment_mode,
-            COALESCE(refunded_cents, 0) as refunded_cents, created_by_user_id, status,
+            COALESCE(refunded_cents, 0) as refunded_cents, created_by_user_id, status, post_id,
             COALESCE(target_gender, '') as target_gender, COALESCE(target_age_min, 0) as target_age_min, COALESCE(target_age_max, 0) as target_age_max,
             COALESCE(target_locations, '') as target_locations, COALESCE(target_interests, '') as target_interests, COALESCE(target_audience, 'all') as target_audience
      FROM ad_campaigns
-     WHERE id = ? AND format = 'sponsored_poll' AND status = 'active'
+     WHERE id = ? AND post_id = ? AND format = 'sponsored_poll' AND status = 'active'
        AND (starts_at = 0 OR starts_at <= ?)
        AND (ends_at = 0 OR ends_at >= ?)
        AND (budget_cents - spent_cents - COALESCE(refunded_cents, 0)) >= cpv_cents`,
     campaignId,
+    postId,
     now,
     now
   );
   if (!camp) return false;
+
+  const post = await db.get<PostReadContext & { ad_campaign_id: string; is_ad: number }>(
+    `SELECT p.id, p.author_id, p.community_id,
+            COALESCE(p.community_visibility, 'public') as community_visibility,
+            COALESCE(p.flagged_at, 0) as flagged_at,
+            COALESCE(u.is_private, 0) as author_is_private,
+            COALESCE(u.is_suspended, 0) as author_is_suspended,
+            p.ad_campaign_id, COALESCE(p.is_ad, 0) as is_ad
+     FROM posts p JOIN users u ON u.id = p.author_id
+     WHERE p.id = ? AND p.ad_campaign_id = ? AND COALESCE(p.is_ad, 0) = 1`,
+    postId,
+    campaignId
+  );
+  if (
+    !post ||
+    Number(post.flagged_at) > 0 ||
+    (me && post.author_id === me.id) ||
+    !(await canViewPost(db, post, me?.id))
+  ) return false;
   // Off-target viewers see the post organically but never cost the advertiser.
   if (!matchesDemographics(camp, me || {})) return false;
   // Frequency cap + consent gate (same rules as serveAd).

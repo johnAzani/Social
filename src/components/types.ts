@@ -105,6 +105,7 @@ export interface Post {
   community_id: string | null;
   community_name: string | null;
   community_slug: string | null;
+  community_visibility?: "public" | "members";
   content: string;
   post_type: string;
   media_url: string;
@@ -245,6 +246,12 @@ export interface Community {
   member_count: number;
   post_count: number;
   is_member: boolean;
+  visibility?: "public" | "private" | "hybrid";
+  join_policy?: "open" | "approval" | "invite";
+  member_role?: string;
+  pending_request?: string;
+  pending_invite?: string;
+  archived_at?: number;
 }
 
 export interface Conversation {
