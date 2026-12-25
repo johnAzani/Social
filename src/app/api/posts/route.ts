@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { logEvent } from "@/lib/analytics";
 import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
+import { getCircleSnapshot } from "@/lib/circles";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -55,6 +56,19 @@ export async function POST(req: Request) {
     );
     if (existing) {
       return NextResponse.json({ id: existing.id, created_at: existing.created_at, deduped: true }, { status: 200 });
+    }
+  }
+
+  let communityVisibility = "public";
+  if (communityId) {
+    const circle = await getCircleSnapshot(db, communityId, user.id);
+    if (!circle || circle.archived_at > 0) return NextResponse.json({ error: "Circle not found" }, { status: 404 });
+    if (!circle.is_member) {
+      return NextResponse.json({ error: "Join this Circle before publishing to it." }, { status: 403 });
+    }
+    if (circle.visibility === "private") communityVisibility = "members";
+    else if (circle.visibility === "hybrid") {
+      communityVisibility = String(body.community_visibility || "members") === "public" ? "public" : "members";
     }
   }
 
@@ -192,11 +206,12 @@ export async function POST(req: Request) {
   }
 
     await db.run(
-    `INSERT INTO posts (id, author_id, community_id, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO posts (id, author_id, community_id, community_visibility, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     user.id,
     communityId,
+    communityVisibility,
     content,
     finalType,
     mediaUrl,

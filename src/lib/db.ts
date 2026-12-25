@@ -1448,6 +1448,45 @@ async function initSchema(db: DbClient) {
     // The sweep's whole job is "which flags are past their week", on the
     // hottest read path in the app, so it gets an index rather than a scan.
     "CREATE INDEX IF NOT EXISTS idx_posts_flagged_at ON posts(flagged_at)",
+    // Circles preserve the old is_private switch for older clients, while the
+    // new visibility policy distinguishes discoverable public, hidden private,
+    // and hybrid (public directory + explicitly public posts) circles.
+    "ALTER TABLE communities ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'",
+    "ALTER TABLE communities ADD COLUMN join_policy TEXT NOT NULL DEFAULT 'open'",
+    "ALTER TABLE communities ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0",
+    "UPDATE communities SET visibility = 'private', join_policy = 'approval' WHERE COALESCE(is_private, 0) = 1 AND visibility = 'public'",
+    "UPDATE communities SET join_policy = 'approval' WHERE visibility IN ('private', 'hybrid') AND join_policy = 'open'",
+    "ALTER TABLE posts ADD COLUMN community_visibility TEXT NOT NULL DEFAULT 'public'",
+    "ALTER TABLE posts ADD COLUMN circle_hidden_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN circle_hidden_by TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE posts ADD COLUMN circle_hidden_reason TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE comments ADD COLUMN circle_hidden_at INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE comments ADD COLUMN circle_hidden_by TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE comments ADD COLUMN circle_hidden_reason TEXT NOT NULL DEFAULT ''",
+    "CREATE INDEX IF NOT EXISTS idx_posts_circle_scope ON posts(community_id, community_visibility, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_posts_circle_hidden ON posts(community_id, circle_hidden_at, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_comments_circle_hidden ON comments(post_id, circle_hidden_at, created_at)",
+    `CREATE TABLE IF NOT EXISTS community_requests (
+      id TEXT PRIMARY KEY,
+      community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      request_type TEXT NOT NULL CHECK (request_type IN ('join', 'invite')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled')),
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      acted_by TEXT NOT NULL DEFAULT '',
+      decision_token TEXT NOT NULL DEFAULT ''
+    )`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_community_requests_pending ON community_requests(community_id, user_id, request_type) WHERE status = 'pending'",
+    "CREATE INDEX IF NOT EXISTS idx_community_requests_circle ON community_requests(community_id, request_type, status, created_at DESC)",
+    `CREATE TABLE IF NOT EXISTS community_bans (
+      community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (community_id, user_id)
+    )`,
   ];
   // Two passes, because this list is not in dependency order: statements were
   // appended as features landed, so an ALTER can precede the CREATE TABLE it

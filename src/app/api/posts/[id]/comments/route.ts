@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
 import { renderableCommentClause } from "@/lib/commentThreads";
+import { canViewCirclePost } from "@/lib/circles";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -13,11 +14,19 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   // conversation goes with it: leaving the comments readable would leave a
   // window onto the very content the flag removed. The author keeps theirs —
   // they are still deciding what to do with the post.
-  const flagged = await db.get<{ flagged_at: number; author_id: string }>(
-    "SELECT COALESCE(flagged_at, 0) as flagged_at, author_id FROM posts WHERE id = ?",
+  const post = await db.get<{
+    flagged_at: number;
+    author_id: string;
+    community_id: string | null;
+    community_visibility: string;
+  }>(
+    "SELECT COALESCE(flagged_at, 0) as flagged_at, author_id, community_id, COALESCE(community_visibility, 'public') as community_visibility FROM posts WHERE id = ?",
     id
   );
-  if (flagged && Number(flagged.flagged_at) > 0 && flagged.author_id !== me?.id) {
+  if (!post || (Number(post.flagged_at) > 0 && post.author_id !== me?.id)) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+  if (!(await canViewCirclePost(db, post.community_id, post.community_visibility, me?.id, id))) {
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
   }
 
@@ -49,11 +58,21 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   if (!content) return NextResponse.json({ error: "Comment cannot be empty" }, { status: 400 });
 
   const db = await getDb();
-  const post = await db.get<{ id: string; author_id: string; comments_disabled: number; flagged_at: number }>(
-    "SELECT id, author_id, comments_disabled, COALESCE(flagged_at, 0) as flagged_at FROM posts WHERE id = ?",
+  const post = await db.get<{
+    id: string;
+    author_id: string;
+    comments_disabled: number;
+    flagged_at: number;
+    community_id: string | null;
+    community_visibility: string;
+  }>(
+    "SELECT id, author_id, comments_disabled, COALESCE(flagged_at, 0) as flagged_at, community_id, COALESCE(community_visibility, 'public') as community_visibility FROM posts WHERE id = ?",
     id
   );
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  if (!(await canViewCirclePost(db, post.community_id, post.community_visibility, user.id, id))) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
   // Nobody can join a conversation the audience can no longer see — not even
   // the author, whose post is now theirs to delete rather than to grow.
   if (Number(post.flagged_at) > 0) {
@@ -65,7 +84,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   let parentId: string | null = null;
   if (body.parent_id) {
     const parent = await db.get<{ id: string }>(
-      "SELECT id FROM comments WHERE id = ? AND post_id = ?",
+      `SELECT c.id FROM comments c WHERE c.id = ? AND c.post_id = ? AND ${renderableCommentClause("c")}`,
       String(body.parent_id),
       id
     );

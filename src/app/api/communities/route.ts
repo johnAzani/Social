@@ -1,73 +1,130 @@
 import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, logAudit } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
+import { normalizeCircleJoinPolicy, normalizeCircleVisibility } from "@/lib/circles";
 
-export async function GET() {
+export async function GET(req: Request) {
   const me = await getCurrentUser();
   const db = await getDb();
-  const rows = await db.all<Record<string, unknown>>(
-    `SELECT c.*,
-            (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
-            (SELECT COUNT(*) FROM posts p WHERE p.community_id = c.id AND COALESCE(p.flagged_at, 0) = 0) as post_count
-     FROM communities c
-     ORDER BY member_count DESC, c.created_at DESC`
-  );
+  const url = new URL(req.url);
+  const scope = url.searchParams.get("scope") === "mine" ? "mine" : "discover";
+  const query = String(url.searchParams.get("q") || "").trim().slice(0, 80).toLowerCase();
+  const params: Array<string | number | null> = [];
+  // Archived Circles stay discoverable to their existing members/owners from
+  // My Circles so the owner can restore them; public discovery never shows them.
+  let where = scope === "mine" ? "1 = 1" : "COALESCE(c.archived_at, 0) = 0";
 
-  const joinedSet = new Set<string>();
-  if (me) {
-    for (const r of await db.all<{ community_id: string }>("SELECT community_id FROM community_members WHERE user_id = ?", me.id)) {
-      joinedSet.add(r.community_id);
-    }
+  if (scope === "mine") {
+    if (!me) return NextResponse.json({ communities: [] });
+    where += ` AND (c.owner_id = ? OR EXISTS (
+      SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?
+    ))`;
+    params.push(me.id, me.id);
+  } else {
+    where += ` AND (
+      COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid')
+      OR c.owner_id = ?
+      OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
+      OR EXISTS (SELECT 1 FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'invite' AND cr.status = 'pending')
+    )`;
+    params.push(me?.id || "", me?.id || "", me?.id || "");
+  }
+  if (query) {
+    where += " AND (lower(c.name) LIKE ? OR lower(c.description) LIKE ? OR lower(c.category) LIKE ? OR lower(c.slug) LIKE ?)";
+    const pattern = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
+    params.push(pattern, pattern, pattern, pattern);
   }
 
-  return NextResponse.json({
-    communities: rows.map((r) => ({ ...r, is_member: joinedSet.has(String(r.id)) })),
-  });
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT c.id, c.slug, c.name, c.description, c.category, c.rules, c.avatar_url, c.cover_url,
+            c.owner_id, c.created_at, COALESCE(c.archived_at, 0) as archived_at,
+            COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) as visibility,
+            COALESCE(c.join_policy, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'approval' ELSE 'open' END) as join_policy,
+            (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
+            (SELECT COUNT(*) FROM posts p
+              WHERE p.community_id = c.id AND COALESCE(p.flagged_at, 0) = 0 AND COALESCE(p.circle_hidden_at, 0) = 0
+                AND (COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public' OR c.owner_id = ?
+                     OR EXISTS (SELECT 1 FROM community_members cm2 WHERE cm2.community_id = c.id AND cm2.user_id = ?)
+                     OR (COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public'))
+            ) as post_count,
+            CASE WHEN c.owner_id = ? OR EXISTS (SELECT 1 FROM community_members cm3 WHERE cm3.community_id = c.id AND cm3.user_id = ?) THEN 1 ELSE 0 END as is_member,
+            COALESCE((SELECT cm4.role FROM community_members cm4 WHERE cm4.community_id = c.id AND cm4.user_id = ? LIMIT 1),
+                     CASE WHEN c.owner_id = ? THEN 'owner' ELSE '' END) as member_role,
+            COALESCE((SELECT cr.id FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'join' AND cr.status = 'pending' LIMIT 1), '') as pending_request,
+            COALESCE((SELECT cr.id FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'invite' AND cr.status = 'pending' LIMIT 1), '') as pending_invite
+     FROM communities c WHERE ${where}
+     ORDER BY is_member DESC, member_count DESC, c.created_at DESC
+     LIMIT 60`,
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    me?.id || "",
+    ...params
+  );
+
+  return NextResponse.json({ communities: rows });
 }
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json();
+  // There is intentionally no lifetime creation cap, payment gate, or
+  // verification requirement. A generous hourly ceiling blocks burst spam while
+  // letting ordinary members create multiple Circles whenever they need them.
+  const limit = await rateLimit(`circle-create:${user.id}`, 10, 60 * 60_000);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "You've created several Circles recently. Please wait a little before creating another.", retry_after: limit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid Circle details" }, { status: 400 });
   const name = String(body.name || "").trim().slice(0, 60);
-  const description = String(body.description || "").trim().slice(0, 300);
-  const category = String(body.category || "General").trim().slice(0, 30);
-  const rules = String(body.rules || "").trim().slice(0, 500);
+  const description = String(body.description || "").trim().slice(0, 600);
+  const category = String(body.category || "General").trim().slice(0, 40) || "General";
+  const rules = String(body.rules || "").trim().slice(0, 2000);
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
-    .slice(0, 32);
-
+    .slice(0, 40);
   if (name.length < 3 || !slug) {
-    return NextResponse.json({ error: "Community name must be at least 3 characters." }, { status: 400 });
+    return NextResponse.json({ error: "Circle name must be at least 3 characters." }, { status: 400 });
   }
 
+  const visibility = normalizeCircleVisibility(body.visibility);
+  const joinPolicy = normalizeCircleJoinPolicy(body.join_policy, visibility);
   const db = await getDb();
   const exists = await db.get("SELECT id FROM communities WHERE slug = ?", slug);
   if (exists) return NextResponse.json({ error: "A Circle with that name already exists." }, { status: 409 });
 
   const id = newId("cir");
   const now = Date.now();
-  await db.run(
-    `INSERT INTO communities (id, slug, name, description, category, rules, owner_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,
-    slug,
-    name,
-    description,
-    category,
-    rules,
-    user.id,
-    now
-  );
-  await db.run(
-    `INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)`,
-    id,
-    user.id,
-    now
-  );
-
-  return NextResponse.json({ id, slug }, { status: 201 });
+  try {
+    await db.batch([
+      {
+        sql: `INSERT INTO communities (id, slug, name, description, category, rules, owner_id, is_private, visibility, join_policy, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [id, slug, name, description, category, rules, user.id, visibility === "private" ? 1 : 0, visibility, joinPolicy, now],
+      },
+      {
+        sql: "INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
+        params: [id, user.id, now],
+      },
+    ]);
+  } catch (error) {
+    const message = String((error as Error)?.message || error);
+    if (/unique|constraint/i.test(message)) return NextResponse.json({ error: "A Circle with that name already exists." }, { status: 409 });
+    throw error;
+  }
+  await logAudit(user.id, "circle.create", "community", id, `${visibility}/${joinPolicy}`);
+  return NextResponse.json({ id, slug, visibility, join_policy: joinPolicy }, { status: 201 });
 }

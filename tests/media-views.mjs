@@ -326,6 +326,14 @@ await check("the counting door refuses a clip it has never heard of, and rate-li
   assert.match(src, /\{ status: 429 \}/, "and the refusal is a 429 the stage can swallow silently");
 });
 
+await check("a caller-supplied post must reference the media and remain readable", async () => {
+  const src = readFileSync("src/app/api/media/[id]/view/route.ts", "utf8");
+  assert.match(src, /p\.media_url = \? OR EXISTS/);
+  assert.match(src, /FROM post_media pm WHERE pm\.post_id = p\.id AND pm\.media_url = \?/);
+  assert.match(src, /canViewPost\(db, post, user\?\.id\)/);
+  assert.match(src, /getPostMediaAccess\(db, mediaUrl, user\?\.id\)/);
+});
+
 await check("one row per viewer per clip per day is what makes the number honest", async () => {
   const src = readFileSync("src/app/api/media/[id]/view/route.ts", "utf8");
   assert.match(src, /SELECT id FROM media_views WHERE media_id = \? AND viewer_id = \? AND day = \?/, "the door asks the ledger whether this viewer already watched today");

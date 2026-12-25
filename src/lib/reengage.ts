@@ -198,6 +198,20 @@ const POST_SQL = `SELECT p.id, p.author_id, p.created_at, p.post_type,
    -- author's is not worth interrupting anybody for.
    AND COALESCE(au.is_private, 0) = 0
    AND COALESCE(au.is_suspended, 0) = 0
+   AND COALESCE(p.flagged_at, 0) = 0
+   AND COALESCE(p.circle_hidden_at, 0) = 0
+   AND (
+     p.community_id IS NULL OR EXISTS (
+       SELECT 1 FROM communities circle_scope
+       WHERE circle_scope.id = p.community_id AND COALESCE(circle_scope.archived_at, 0) = 0
+         AND (
+           COALESCE(circle_scope.visibility, CASE WHEN COALESCE(circle_scope.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
+           OR circle_scope.owner_id = ?
+           OR EXISTS (SELECT 1 FROM community_members cm_scope WHERE cm_scope.community_id = circle_scope.id AND cm_scope.user_id = ?)
+           OR (COALESCE(circle_scope.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
+         )
+     )
+   )
    AND p.author_id <> ?
    -- They already saw it: a nudge about a post you read is the fastest way to
    -- teach somebody that these pushes are noise.
@@ -215,13 +229,15 @@ export async function comebackFollowPost(userId: string, now = Date.now()): Prom
      AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower_id = ? AND f2.following_id = p.author_id)
      ORDER BY p.created_at DESC
      LIMIT ${CANDIDATES_PER_PERSON}`,
-      userId,
+      userId, // SELECT: whether the target follows this author
       now - POST_MAX_AGE_MS,
-      userId,
-      userId,
-      userId,
-      userId,
-      userId
+      userId, // Circle owner visibility
+      userId, // Circle membership
+      userId, // never the target's own post
+      userId, // unseen by this target
+      userId, // not blocked by this target
+      userId, // not muted by this target
+      userId  // follow-post path only
     )) || [];
   return bestOf(rows, "comeback_follow");
 }
@@ -234,12 +250,14 @@ export async function comebackTrendingPost(userId: string, now = Date.now()): Pr
       `${POST_SQL}
      ORDER BY p.created_at DESC
      LIMIT ${CANDIDATES_PER_PERSON}`,
-      userId,
+      userId, // SELECT: whether the target follows this author
       now - POST_MAX_AGE_MS,
-      userId,
-      userId,
-      userId,
-      userId
+      userId, // Circle owner visibility
+      userId, // Circle membership
+      userId, // never the target's own post
+      userId, // unseen by this target
+      userId, // not blocked by this target
+      userId  // not muted by this target
     )) || [];
   return bestOf(rows, "comeback_trending");
 }

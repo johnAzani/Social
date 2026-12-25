@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCloudflareBindings, getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { getPostMediaAccess } from "@/lib/circles";
+import { canViewStoryMedia } from "@/lib/story-media-access";
 import { can, effectivePermissions } from "@/lib/staff";
 import { logError } from "@/lib/error-log";
 import { readR2Object, type R2ishBucket } from "@/lib/r2-read";
@@ -9,9 +11,9 @@ import { readR2Object, type R2ishBucket } from "@/lib/r2-read";
  * Serves an uploaded asset.
  *
  * Visibility rules:
- *  - Public surfaces (post, story, avatar, cover, voice notes, anything with no
- *    recorded purpose) are readable by anyone with the id — they're public
- *    content and are served straight from the CDN cache.
+ *  - Post-backed media inherits the post's author, Circle, moderation, and
+ *    membership visibility; story media inherits its follower/close-friends
+ *    audience. Current avatars/covers are independent public profile surfaces.
  *  - `store` assets are PAID deliverables. Only the seller who owns the file
  *    and buyers with an order for a product using it may read it. The bytes are
  *    never publicly cacheable, so the gate actually holds.
@@ -40,9 +42,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
 
   const purpose = (asset.purpose || "").toLowerCase();
   const gated = purpose === "store" || purpose === "chat";
+  const user = await getCurrentUser();
 
   if (gated) {
-    const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Sign in to view this file" }, { status: 401 });
     }
@@ -90,19 +92,45 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     }
   }
 
+  const mediaUrl = `/api/media/${id}`;
+  const postAccess = await getPostMediaAccess(db, mediaUrl, user?.id);
+  const surfaceRefs = await db.get<{ has_story: number; profile_image: number }>(
+    `SELECT
+       CASE WHEN EXISTS (SELECT 1 FROM stories s WHERE s.media_url = ?) THEN 1 ELSE 0 END as has_story,
+       CASE WHEN EXISTS (SELECT 1 FROM users u WHERE u.avatar_url = ? OR u.cover_url = ?) THEN 1 ELSE 0 END as profile_image`,
+    mediaUrl,
+    mediaUrl,
+    mediaUrl
+  );
+  const hasStoryReference = Number(surfaceRefs?.has_story || 0) > 0;
+  const profileImageSurface = Number(surfaceRefs?.profile_image || 0) > 0;
+  const readableStorySurface = hasStoryReference && await canViewStoryMedia(db, mediaUrl, user?.id);
+  const readablePostSurface = postAccess.hasPostReference && postAccess.allowed;
+  const hasReadableSurface = readablePostSurface || readableStorySurface || profileImageSurface;
+  if ((postAccess.hasPostReference || hasStoryReference) && !hasReadableSurface) {
+    return NextResponse.json({ error: "Media not found" }, { status: 404 });
+  }
+  // Circle and story access can change when membership, close-friends lists,
+  // moderation, or the story's 24-hour window changes. Those bytes never enter
+  // a shared/browser cache. A live avatar/cover is a separate public surface.
+  const circleScopedMedia = postAccess.hasCircleReference && !profileImageSurface;
+  const privatePostMedia =
+    postAccess.hasPostReference && postAccess.allowed && !postAccess.publiclyAccessible && !profileImageSurface;
+  const storyScopedMedia =
+    hasStoryReference && readableStorySurface && !profileImageSurface &&
+    (!postAccess.hasPostReference || !postAccess.publiclyAccessible);
+  const accessScopedMedia = circleScopedMedia || privatePostMedia || storyScopedMedia;
+
   const headers: Record<string, string> = {
     "Content-Type": asset.mime_type,
-    // Public content is immutable and CDN/browser cached for a year.
-    //
-    // Gated content can't be public, but `no-store` (the previous value) meant
-    // every scroll past a paid file or a chat photo re-downloaded the whole
-    // thing — the opposite of what a data-saver app should do. `private` scopes
-    // it to this browser (never a shared CDN), and a strong ETag makes the next
-    // request a 304 with no body. `must-revalidate` means an expired copy is
-    // always re-checked, so revoking access still takes effect.
-    "Cache-Control": gated
-      ? "private, max-age=3600, must-revalidate, no-transform"
-      : "public, max-age=31536000, immutable",
+    // Ordinary public content is immutable and CDN/browser cached for a year.
+    // Circle, private-profile, and story-scoped media is re-authorized on every
+    // request so access changes take effect immediately.
+    "Cache-Control": accessScopedMedia
+      ? "private, no-store"
+      : gated
+        ? "private, max-age=3600, must-revalidate, no-transform"
+        : "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
     // Stored files are attachments, never active content rendered on our origin.
     "Content-Disposition": `inline; filename="${asset.filename.replace(/[^\w.\-]/g, "_")}"`,

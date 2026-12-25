@@ -340,6 +340,13 @@ jobs:
       - name: Ad duration cap suite
         run: npm run test:ad-duration
 
+      # The public transparency library has to serve its actual campaign
+      # disclosures in the first HTML response, not an empty client-only shell.
+      # The suite renders empty/error states, checks the live SSR page and API,
+      # and verifies recent ended campaigns remain visible and index gates agree.
+      - name: Ad library SSR suite
+        run: npm run test:ad-library-ssr
+
       - name: Notifications prompt suite
         run: npm run test:notif
 
@@ -566,6 +573,11 @@ jobs:
       # Follow requests and group invitations: the two paths that now need consent.
       - name: Requests (follow / group invite) suite
         run: npm run test:requests
+
+      # Circles cover free multi-create, public/private/hybrid access, invitations,
+      # approval requests, roles, reporting and archive/restore without deleting posts.
+      - name: Circles lifecycle and access suite
+        run: npm run test:circles
 
       - name: Settings surface suite
         run: npm run test:settings

@@ -1,5 +1,6 @@
 import React from "react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getDb } from "@/lib/db";
 import { PUBLIC_ORIGIN } from "@/lib/brand";
@@ -14,6 +15,7 @@ interface PostRow {
   media_type: string | null;
   created_at: number;
   community_id: string | null;
+  community_visibility?: string;
   author_username: string;
   author_name: string;
   author_avatar: string | null;
@@ -36,43 +38,51 @@ function isIndexable(post: PostRow): boolean {
 // Posts are hard-deleted in this schema (DELETE FROM posts), so there is no
 // is_deleted flag to filter on — a row that exists is a live post.
 async function getPostById(id: string): Promise<PostRow | null> {
-  try {
-    const db = await getDb();
-    const row = await db.get<PostRow>(
-      `SELECT p.id, p.content, p.media_url, p.media_mime, p.created_at, p.community_id,
-              u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar,
-              u.is_private as author_is_private, u.is_suspended as author_is_suspended
-       FROM posts p
-       JOIN users u ON u.id = p.author_id
-       WHERE p.id = ?
-         -- This page is the public share/crawler surface: there is no signed-in
-         -- author here to make an exception for, so a flagged post does not
-         -- exist on it at all. The author reads theirs in the app, on their own
-         -- profile, where the notice and the deadline live.
-         AND COALESCE(p.flagged_at, 0) = 0`,
+  const db = await getDb();
+  const row = await db.get<PostRow>(
+    `SELECT p.id, p.content, p.media_url, p.media_mime, p.created_at, p.community_id,
+            COALESCE(p.community_visibility, 'public') as community_visibility,
+            u.username as author_username, u.display_name as author_name, u.avatar_url as author_avatar,
+            u.is_private as author_is_private, u.is_suspended as author_is_suspended
+     FROM posts p
+     JOIN users u ON u.id = p.author_id
+     WHERE p.id = ?
+       -- This page is the public share/crawler surface: there is no signed-in
+       -- author here to make an exception for, so a flagged post does not
+       -- exist on it at all. Member-only Circle content is never rendered on
+       -- the anonymous share page, even when a signed-in Circle member has a
+       -- separate client API link to it.
+       AND COALESCE(p.flagged_at, 0) = 0
+       AND COALESCE(p.circle_hidden_at, 0) = 0
+       AND (p.community_id IS NULL OR EXISTS (
+         SELECT 1 FROM communities c
+         WHERE c.id = p.community_id AND COALESCE(c.archived_at, 0) = 0
+           AND (
+             COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
+             OR (COALESCE(c.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
+           )
+       ))`,
+    id
+  );
+  if (!row) return null;
+  // The share page is server-rendered for people and crawlers who never run
+  // our JS: a carousel here is pure CSS scroll-snap, no client required.
+  const slides = await db
+    .all<{ position: number; media_url: string; mime: string; width: number; height: number }>(
+      "SELECT position, media_url, mime, width, height FROM post_media WHERE post_id = ? ORDER BY position",
       id
-    );
-    if (!row) return null;
-    // The share page is server-rendered for people and crawlers who never run
-    // our JS: a carousel here is pure CSS scroll-snap, no client required.
-    const slides = await db
-      .all<{ position: number; media_url: string; mime: string; width: number; height: number }>(
-        "SELECT position, media_url, mime, width, height FROM post_media WHERE post_id = ? ORDER BY position",
-        id
-      )
-      .catch(() => []);
-    // The schema stores media_mime (e.g. "video/mp4"); the render layer below
-    // speaks media_type ("video" | anything else). Translate at the boundary —
-    // the old query selected a phantom p.media_type column and threw on every
-    // request, which the catch below silently turned into "Post not found".
-    return {
-      ...row,
-      slides: slides || [],
-      media_type: row.media_mime?.startsWith("video/") ? "video" : row.media_mime ? "image" : null,
-    };
-  } catch {
-    return null;
-  }
+    )
+    .catch(() => []);
+  // The schema stores media_mime (e.g. "video/mp4"); the render layer below
+  // speaks media_type ("video" | anything else). Translate at the boundary.
+  // The earlier query selected a phantom p.media_type column; keeping this
+  // mapping at the DB boundary prevents that failure from masquerading as a
+  // missing post.
+  return {
+    ...row,
+    slides: slides || [],
+    media_type: row.media_mime?.startsWith("video/") ? "video" : row.media_mime ? "image" : null,
+  };
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
@@ -123,6 +133,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 export default async function PublicPostPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const post = await getPostById(id);
+  if (!post) notFound();
 
   return (
     <div className="min-h-screen bg-[#0b141a] text-[#e9edef] flex flex-col">
@@ -142,19 +153,7 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
       </header>
 
       <main className="max-w-xl mx-auto w-full px-4 py-6 flex-1">
-        {!post ? (
-          <div className="rounded-2xl bg-[#111b21] border border-[#222e35] p-8 text-center space-y-3">
-            <div className="text-base font-bold">Post not found</div>
-            <p className="text-xs text-zinc-400">This post may have been deleted or the link is invalid.</p>
-            <Link
-              href="/"
-              className="inline-block px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-            >
-              Go to Elsku Feed
-            </Link>
-          </div>
-        ) : (
-          <article className="rounded-2xl bg-[#111b21] border border-[#222e35] p-5 space-y-4">
+        <article className="rounded-2xl bg-[#111b21] border border-[#222e35] p-5 space-y-4">
             <div className="flex items-center gap-3">
               <img
                 src={
@@ -207,9 +206,8 @@ export default async function PublicPostPage({ params }: { params: Promise<{ id:
                 Reply &amp; Like on Elsku →
               </Link>
             </div>
-          </article>
-        )}
-        {post && isIndexable(post) && (
+        </article>
+        {isIndexable(post) && (
           <script
             type="application/ld+json"
             dangerouslySetInnerHTML={{

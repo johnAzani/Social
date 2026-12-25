@@ -187,7 +187,10 @@ await check("the clause, the cascade and the honest header live in the source", 
   for (const p of sites) {
     assert.ok(read(p).includes("renderableCommentClause("), `${p} must count through the shared clause`);
   }
-  assert.equal(read("../src/app/api/feed/route.ts").match(/renderableCommentClause\(/g).length, 2, "feed counts twice: the ranking signal and the served count");
+  const feed = read("../src/app/api/feed/route.ts");
+  assert.ok(feed.includes('renderableCommentClause("c6")'), "the interaction signal must ignore comments the reader cannot see");
+  assert.ok(feed.includes('renderableCommentClause("c7")'), "the engagement ranking signal must ignore hidden/orphan comments");
+  assert.ok(feed.includes('renderableCommentClause("cm")'), "served headcounts and latest-comment previews must match the renderable thread");
   const del = read("../src/lib/account-deletion.ts");
   assert.match(
     del,

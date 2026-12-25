@@ -282,6 +282,7 @@ const beforeFollowing = await feedIds(visitor.cookie, "tab=following");
 const beforeProfile = await feedIds(visitor.cookie, profileOf(author.username));
 const beforeSearch = await api(`/api/search?q=${token}`, {}, visitor.cookie);
 const beforeGet = await api(`/api/posts/${post}`, {}, visitor.cookie);
+const beforeShare = await api(`/post/${post}`);
 const beforeSitemap = await api("/sitemap.xml");
 const beforeCount = await api(`/api/users/${encodeURIComponent(author.username)}`, {}, visitor.cookie);
 
@@ -294,6 +295,10 @@ await check("control: search finds it", () => {
   assert.ok(found.includes(post), `search did not surface the fixture (status ${beforeSearch.status})`);
 });
 await check("control: a visitor can open it directly", () => assert.equal(beforeGet.status, 200));
+await check("control: its server-rendered share page is a real page", () => {
+  assert.equal(beforeShare.status, 200);
+  assert.ok(beforeShare.text.includes(`Fixture post ${token}`), "the share page should render the published text");
+});
 await check("control: it is in the public sitemap", () => assert.ok(beforeSitemap.text.includes(post)));
 await check("control: it counts towards the profile's post count", () =>
   assert.ok(Number(beforeCount.data.profile?.posts_count ?? beforeCount.data.posts_count ?? 0) >= 1));
@@ -335,6 +340,11 @@ await check("it leaves search", async () => {
 await check("it leaves the public sitemap", async () => {
   const after = await api("/sitemap.xml");
   assert.ok(!after.text.includes(post));
+});
+await check("its stale public share URL becomes a hard 404, not a soft 404", async () => {
+  const after = await api(`/post/${post}`);
+  assert.equal(after.status, 404, "a page-shaped 'Post not found' response with HTTP 200 is a soft 404");
+  assert.match(after.text, /<meta name="robots" content="noindex"\/?\s*>/i, "missing share URLs must not be indexed");
 });
 await check("a visitor opening it directly gets 404, not the post", async () => {
   const after = await api(`/api/posts/${post}`, {}, visitor.cookie);

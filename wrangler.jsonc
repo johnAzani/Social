@@ -20,5 +20,8 @@
       "binding": "MEDIA_BUCKET",
       "bucket_name": "kora-media"
     }
-  ]
+  ],
+  // Keep branch previews isolated: never inherit production D1 or R2 bindings.
+  // Add dedicated preview resources here only when they are provisioned.
+  "previews": {}
 }

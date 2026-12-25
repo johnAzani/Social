@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { can, effectivePermissions } from "@/lib/staff";
 import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
+import { canAdminCircle, canViewCirclePost, getCircleSnapshot } from "@/lib/circles";
 
 /**
  * One post, in the same shape the feed returns, for deep links: a push or a
@@ -44,7 +45,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     // has stopped being part of the app.
     user.id
   );
-  if (!row) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  if (!row || !(await canViewCirclePost(db, String(row.community_id || "") || null, row.community_visibility, user.id, id))) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
 
   const [liked, reposted, bookmarked] = await Promise.all([
     db.get("SELECT 1 as x FROM likes WHERE user_id = ? AND post_id = ?", user.id, id),
@@ -75,14 +78,16 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   const { id } = await context.params;
   const db = await getDb();
-  const post = await db.get<{ id: string; author_id: string; media_url: string | null }>(
-    "SELECT id, author_id, media_url FROM posts WHERE id = ?",
+  const post = await db.get<{ id: string; author_id: string; media_url: string | null; community_id: string | null }>(
+    "SELECT id, author_id, media_url, community_id FROM posts WHERE id = ?",
     id
   );
 
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
-  // Moderators hold reports.act; the old role check gave it to them implicitly.
-  if (post.author_id !== user.id && !can(await effectivePermissions(user), "reports.act")) {
+  const circleRole = post.community_id ? (await getCircleSnapshot(db, post.community_id, user.id))?.role : null;
+  // Circle moderators can remove content from the Circle they moderate; global
+  // Trust & Safety staff keep their existing capability across the platform.
+  if (post.author_id !== user.id && !canAdminCircle(circleRole) && circleRole !== "moderator" && !can(await effectivePermissions(user), "reports.act")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -111,8 +116,13 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (!content) return NextResponse.json({ error: "Post content cannot be empty." }, { status: 400 });
 
   const db = await getDb();
-  const post = await db.get<{ id: string; author_id: string }>("SELECT id, author_id FROM posts WHERE id = ?", id);
-  if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  const post = await db.get<{ id: string; author_id: string; community_id: string | null; community_visibility: string }>(
+    "SELECT id, author_id, community_id, COALESCE(community_visibility, 'public') as community_visibility FROM posts WHERE id = ?",
+    id
+  );
+  if (!post || !(await canViewCirclePost(db, post.community_id, post.community_visibility, user.id, id))) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
   if (post.author_id !== user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   await db.run("UPDATE posts SET content = ? WHERE id = ?", content, id);
