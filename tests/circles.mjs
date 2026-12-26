@@ -607,17 +607,25 @@ function dbCountPosts(circleId) {
 const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
 const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
-check("home navigation offers For You, Circles, and Trending without a Circle posts tab", () => {
+check("the Circles home tab switches to the aggregate member feed instead of navigating", () => {
   assert.ok(appSource.includes('import { CirclesHub } from "./CirclesHub"'));
   assert.ok(appSource.includes('view === "communities" && ('));
   assert.ok(appSource.includes("<CirclesHub"));
   assert.ok(appSource.includes('{ id: "foryou", label: "For You" }'));
-  assert.ok(appSource.includes('{ id: "communities", label: "Circles" }'));
+  assert.ok(appSource.includes('{ id: "circles", label: "Circles" }'));
   assert.ok(appSource.includes('{ id: "trending", label: "Trending" }'));
-  assert.ok(!appSource.includes('label: "Circle posts"'));
-  assert.ok(!appSource.includes("Browse Circles"));
-  assert.ok(appSource.includes('setView("communities")'));
+  assert.ok(appSource.includes('const [feedTab, setFeedTab] = useState<"foryou" | "following" | "circles" | "trending">("foryou")'));
+  assert.ok(appSource.includes('aria-selected={active}'));
   assert.ok(appSource.includes('params.set("tab", feedTab)'));
+  assert.ok(appSource.includes('feedTab !== "circles"'));
+  assert.ok(appSource.includes('feedTab === "circles" &&'));
+  assert.ok(appSource.includes('onClick={() => setView("communities")}'));
+  const tabBlockStart = appSource.indexOf("Home feed tabs stay here;");
+  const panelStart = appSource.indexOf('<div id="home-panel-feed"', tabBlockStart);
+  assert.ok(tabBlockStart >= 0 && panelStart > tabBlockStart, "the Circle tab should select its feed in the existing Home view");
+  const homeTabBlock = appSource.slice(tabBlockStart, panelStart);
+  assert.ok(homeTabBlock.includes("setFeedTab(tab.id)"));
+  assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circle feed tab must not navigate to the directory route");
 });
 check("Circle cards open a member's feed on tap without the old action row", () => {
   assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));

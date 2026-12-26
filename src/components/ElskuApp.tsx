@@ -562,7 +562,7 @@ function ElskuAppInner() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
+  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "circles" | "trending">("foryou");
   /** The post this person JUST published, waiting at the top of the feed for
    *  them. loadFeed — the only writer of the list — consumes it once: prepends
    *  the card if the ranked page did not include it and scrolls to the top.
@@ -1830,7 +1830,7 @@ function ElskuAppInner() {
           if (Date.now() - seedHold.born < 60_000) {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
-            if (seed && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
+            if (seed && feedTab !== "circles" && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
               page = [seed, ...fresh.filter((p) => p.id !== seed.id)];
               // Publishing is an explicit landing action: unlike an ordinary
               // rank refresh, the new post intentionally takes the top slot.
@@ -1961,7 +1961,7 @@ function ElskuAppInner() {
   const prefetchFeeds = useCallback(async () => {
     if (typeof window === "undefined" || document.visibilityState !== "visible") return;
     const viewerId = meRef.current?.id || "anon";
-    const tabs: Array<"foryou" | "trending"> = ["foryou", "trending"];
+    const tabs: Array<"foryou" | "circles" | "trending"> = ["foryou", "circles", "trending"];
     await Promise.allSettled(
       tabs
         .filter((t) => t !== feedTab || view !== "home")
@@ -6413,6 +6413,27 @@ function ElskuAppInner() {
 
   const composerCircleTitle = composerCircleName || "Circle";
   const composerCircleIsHybrid = composerCircleType === "hybrid";
+  const openCircleFeed = (circle: Community) => {
+    setActiveCommunityId(circle.id);
+    setActiveHashtag(null);
+    setComposerCircleName(circle.name);
+    setComposerCircleType(circle.visibility || "public");
+    setComposerCircleVisibility("members");
+    setFeedTab("foryou");
+    setView("home");
+  };
+  const composeInCircle = (circle: Community) => {
+    if (!me) { setAuthModal("login"); return; }
+    setComposerCommunity(circle.id);
+    setComposerCircleName(circle.name);
+    setComposerCircleType(circle.visibility || "public");
+    setComposerCircleVisibility("members");
+    setActiveCommunityId(circle.id);
+    setActiveHashtag(null);
+    setFeedTab("foryou");
+    setView("home");
+    setComposerModalOpen(true);
+  };
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
@@ -6791,28 +6812,30 @@ function ElskuAppInner() {
                 </div>
               )}
 
-              {/* Home destinations: For You, Circles, and Trending. Circle posts stay
-                  in each Circle's feed instead of taking a separate home tab. */}
-              <div className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
+              {/* Home feed tabs stay here; Circles selects the member-only aggregate feed. */}
+              <div role="tablist" aria-label="Home feeds" className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
                 {([
                   { id: "foryou", label: "For You" },
-                  { id: "communities", label: "Circles" },
+                  { id: "circles", label: "Circles" },
                   { id: "trending", label: "Trending" },
                 ] as const).map((tab) => {
-                  const active = tab.id !== "communities" && feedTab === tab.id;
+                  const active = feedTab === tab.id;
                   return (
                     <button
                       key={tab.id}
+                      id={`home-tab-${tab.id}`}
                       type="button"
-                      aria-current={active ? "page" : undefined}
+                      role="tab"
+                      aria-selected={active}
+                      aria-controls="home-panel-feed"
                       onClick={() => {
-                        if (tab.id === "communities") {
+                        if (tab.id === "circles") {
                           setActiveCommunityId(null);
                           setActiveHashtag(null);
-                          setView("communities");
+                        } else if (!me) {
+                          setAuthModal("login");
                           return;
                         }
-                        if (!me) { setAuthModal("login"); return; }
                         setView("home");
                         setFeedTab(tab.id);
                       }}
@@ -6823,6 +6846,25 @@ function ElskuAppInner() {
                   );
                 })}
               </div>
+
+              <div id="home-panel-feed" role="tabpanel" aria-labelledby={`home-tab-${feedTab === "following" ? "foryou" : feedTab}`} className="space-y-4">
+              {feedTab === "circles" && (
+                <div className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${cardBg}`}>
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold">Posts from your Circles</h2>
+                    <p className={`mt-0.5 text-xs ${subtleText}`}>
+                      {me ? "Only posts from Circles you belong to appear here." : "Sign in to see posts from your Circles."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setView("communities")}
+                    className="shrink-0 rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/10"
+                  >
+                    Browse Circles
+                  </button>
+                </div>
+              )}
 
               {/* Trending Filters (Time Range + Country) */}
               {me && feedTab === "trending" && (
@@ -6920,7 +6962,9 @@ function ElskuAppInner() {
                 />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
-                  No posts here yet. Be the first to share something!
+                  {feedTab === "circles"
+                    ? me ? "No posts from your Circles yet. Browse Circles to find one to join." : "Sign in to see posts from your Circles."
+                    : "No posts here yet. Be the first to share something!"}
                 </div>
               ) : (
                 <>
@@ -6956,6 +7000,7 @@ function ElskuAppInner() {
                   stalled socket — otherwise the reader cannot tell slow from
                   frozen, and closes the app. */}
               <SlowHint visible={feedSlow} />
+              </div>
             </>
           )}
 
@@ -7248,27 +7293,8 @@ function ElskuAppInner() {
               initialRequestId={circleRequestDeepLink}
               cardBg={cardBg}
               subtleText={subtleText}
-              onOpenFeed={(circle) => {
-                setActiveCommunityId(circle.id);
-                setActiveHashtag(null);
-                setComposerCircleName(circle.name);
-                setComposerCircleType(circle.visibility || "public");
-                setComposerCircleVisibility("members");
-                setFeedTab("foryou");
-                setView("home");
-              }}
-              onCompose={(circle) => {
-                if (!me) { setAuthModal("login"); return; }
-                setComposerCommunity(circle.id);
-                setComposerCircleName(circle.name);
-                setComposerCircleType(circle.visibility || "public");
-                setComposerCircleVisibility("members");
-                setActiveCommunityId(circle.id);
-                setActiveHashtag(null);
-                setFeedTab("foryou");
-                setView("home");
-                setComposerModalOpen(true);
-              }}
+              onOpenFeed={openCircleFeed}
+              onCompose={composeInCircle}
               onRequireLogin={() => setAuthModal("login")}
               onToast={showToast}
             />
