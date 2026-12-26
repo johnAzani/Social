@@ -624,19 +624,32 @@ check("the Circles Home tab opens the directory in place and keeps posts scoped 
   assert.ok(appSource.includes('{ id: "trending", label: "Trending" }'));
   assert.ok(appSource.includes('const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou")'));
   assert.ok(appSource.includes('const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou")'));
-  assert.ok(appSource.includes('homeTab === "circles" ? ('));
+  assert.ok(appSource.includes('view === "home" && homeTab === "circles" ? ('));
   assert.ok(appSource.includes('<div id="home-panel-circles" role="tabpanel"'));
+  assert.ok(appSource.includes('view === "circle-feed" && ('));
+  assert.ok(appSource.includes('data-circle-feed-header'));
   assert.ok(appSource.includes('aria-selected={active}'));
   assert.ok(feedSource.includes('if (tab === "circles" && !communityId)'));
   assert.ok(feedSource.includes('p.community_id IS NULL'));
-  const tabBlockStart = appSource.indexOf("Home tabs stay in this view;");
+  const tabBlockStart = appSource.indexOf("Home tabs stay in Home;");
   const panelStart = appSource.indexOf('<div id="home-panel-circles"', tabBlockStart);
   assert.ok(tabBlockStart >= 0 && panelStart > tabBlockStart, "the Circles tab should show the directory panel in Home");
   const homeTabBlock = appSource.slice(tabBlockStart, panelStart);
   assert.ok(homeTabBlock.includes('setHomeTab("circles")'));
   assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
 });
-check("Circle cards open a member's feed on tap without the old action row", () => {
+check("Circle cards open the dedicated Circle feed page on tap without the old action row", () => {
+  const openCircle = appSource.slice(appSource.indexOf("const openCircleFeed"), appSource.indexOf("const composeInCircle"));
+  assert.match(openCircle, /setActiveCommunityId\(circle\.id\)/);
+  assert.match(openCircle, /setActiveCircle\(circle\)/);
+  assert.match(openCircle, /setView\("circle-feed"\)/);
+  assert.doesNotMatch(openCircle, /setView\("home"\)/);
+  assert.ok(appSource.includes('view === "circle-feed" || view === "shorts"'));
+  assert.ok(appSource.includes('data-circle-feed-header'));
+  assert.ok(appSource.includes('const alreadyOnFeed = view === "home" || view === "circle-feed"'));
+  const backFromCircle = appSource.slice(appSource.indexOf('if (view === "circle-feed")', appSource.indexOf("const goBack = useCallback")), appSource.indexOf("const goBack = useCallback") + 650);
+  assert.ok(backFromCircle.includes("setActiveCommunityId(null)"), "backing out of the Circle feed returns to an unscoped directory/home");
+  assert.ok(backFromCircle.includes("setActiveCircle(null)"));
   assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));
   assert.ok(hubSource.includes("if (circle.is_member && !circle.archived_at && !circle.pending_invite)"));
   assert.ok(hubSource.includes("onOpenFeed(circle)"));
