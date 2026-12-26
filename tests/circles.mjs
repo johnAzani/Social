@@ -660,6 +660,14 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.ok(!hubSource.includes(">View Circle</button>"));
   assert.ok(!hubSource.includes(">Review invitation</button>"));
 });
+check("Circle reporting is tucked into the options menu and opened on demand", () => {
+  assert.ok(hubSource.includes("aria-label={`Circle options for ${detail.name}`}"));
+  assert.ok(hubSource.includes('role="group" aria-label="Circle options"'));
+  assert.ok(hubSource.includes("setReportOpen(true)"));
+  assert.ok(hubSource.includes('role="dialog"'));
+  assert.ok(hubSource.includes('aria-label="Close report form"'));
+  assert.ok(!hubSource.includes('<h3 className="text-xs font-bold">Report this Circle</h3>'));
+});
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
   assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
   assert.ok(appSource.includes('n.type === "circle_join_request"'));
