@@ -55,7 +55,7 @@ export async function GET(req: Request) {
     params.push(pattern, pattern, pattern, pattern);
   }
   const orderBy = scope === "all"
-    ? "is_member DESC, CASE WHEN COALESCE(c.archived_at, 0) = 0 THEN 0 ELSE 1 END ASC, member_count DESC, c.created_at DESC"
+    ? "is_member DESC, CASE WHEN COALESCE(c.archived_at, 0) = 0 THEN 0 ELSE 1 END ASC, CASE WHEN pending_invite <> '' THEN 0 ELSE 1 END ASC, member_count DESC, c.created_at DESC"
     : "is_member DESC, member_count DESC, c.created_at DESC";
 
   const rows = await db.all<Record<string, unknown>>(
