@@ -39,6 +39,32 @@ export function canAdminCircle(role: CircleRole | string | null | undefined): bo
   return role === "owner" || role === "admin";
 }
 
+/** Circle images must be Elsku uploads created by the person making the change.
+ * An existing value may be retained as-is, which keeps ownership transfers from
+ * blocking unrelated edits when the previous owner uploaded the image. */
+export async function validateCircleImageUrl(
+  db: DbClient,
+  raw: unknown,
+  userId: string,
+  purpose: "avatar" | "cover",
+  existingUrl = ""
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const url = String(raw ?? "").trim().slice(0, 300);
+  if (!url || url === existingUrl) return { ok: true, url };
+  const mediaId = /^\/api\/media\/([A-Za-z0-9_-]{1,128})$/.exec(url)?.[1];
+  if (!mediaId) {
+    return { ok: false, error: `Choose a Circle ${purpose === "avatar" ? "profile photo" : "cover photo"} uploaded to Elsku.` };
+  }
+  const asset = await db.get<{ uploader_id: string; purpose: string }>(
+    "SELECT uploader_id, purpose FROM media_assets WHERE id = ?",
+    mediaId
+  );
+  if (!asset || asset.uploader_id !== userId || asset.purpose !== purpose) {
+    return { ok: false, error: `That Circle ${purpose === "avatar" ? "profile photo" : "cover photo"} is not an image you uploaded for that surface.` };
+  }
+  return { ok: true, url };
+}
+
 /**
  * Resolve one Circle's access state on the server. Owner ownership is treated as
  * membership even for legacy rows where the creator's community_members insert

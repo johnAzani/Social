@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
-import { canAdminCircle, getCircleSnapshot, normalizeCircleJoinPolicy, normalizeCircleVisibility } from "@/lib/circles";
+import { canAdminCircle, getCircleSnapshot, normalizeCircleJoinPolicy, normalizeCircleVisibility, validateCircleImageUrl } from "@/lib/circles";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -104,6 +104,10 @@ export async function PATCH(req: Request, context: Ctx) {
     return NextResponse.json({ ok: true, owner_id: targetId });
   }
 
+  const currentImages = await db.get<{ avatar_url: string; cover_url: string }>(
+    "SELECT COALESCE(avatar_url, '') as avatar_url, COALESCE(cover_url, '') as cover_url FROM communities WHERE id = ?",
+    id
+  );
   const nextVisibility = Object.prototype.hasOwnProperty.call(body, "visibility")
     ? normalizeCircleVisibility(body.visibility)
     : access.visibility;
@@ -126,6 +130,18 @@ export async function PATCH(req: Request, context: Ctx) {
   if (Object.prototype.hasOwnProperty.call(body, "rules")) {
     updates.push("rules = ?");
     params.push(String(body.rules || "").trim().slice(0, 2000));
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "avatar_url")) {
+    const image = await validateCircleImageUrl(db, body.avatar_url, user.id, "avatar", currentImages?.avatar_url || "");
+    if (!image.ok) return NextResponse.json({ error: image.error }, { status: 400 });
+    updates.push("avatar_url = ?");
+    params.push(image.url);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "cover_url")) {
+    const image = await validateCircleImageUrl(db, body.cover_url, user.id, "cover", currentImages?.cover_url || "");
+    if (!image.ok) return NextResponse.json({ error: image.error }, { status: 400 });
+    updates.push("cover_url = ?");
+    params.push(image.url);
   }
   if (Object.prototype.hasOwnProperty.call(body, "visibility")) {
     if (access.role !== "owner") return NextResponse.json({ error: "Only the Circle owner can change its visibility." }, { status: 403 });

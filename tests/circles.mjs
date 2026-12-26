@@ -47,10 +47,10 @@ async function api(path, opts = {}, cookie = "") {
   return { status: response.status, data, headers: Object.fromEntries(response.headers.entries()) };
 }
 
-async function createCircle(owner, name, visibility, join_policy) {
+async function createCircle(owner, name, visibility, join_policy, images = {}) {
   const result = await api("/api/communities", {
     method: "POST",
-    body: { name, description: `Test ${name}`, category: "Test", rules: "Be kind.", visibility, join_policy },
+    body: { name, description: `Test ${name}`, category: "Test", rules: "Be kind.", visibility, join_policy, ...images },
   }, owner.cookie);
   if (result.data.id) created.circles.push(result.data.id);
   return result;
@@ -226,7 +226,12 @@ const invitee = makeUser("circle_invitee");
 
 try {
   console.log("Circles are free, multi-create, and server-enforced");
-  const publicCircle = await createCircle(owner, `Public-${suffix}`, "public", "open");
+  const newCircleAvatarId = createMediaAsset(owner.id, "avatar");
+  const newCircleCoverId = createMediaAsset(owner.id, "cover");
+  const publicCircle = await createCircle(owner, `Public-${suffix}`, "public", "open", {
+    avatar_url: `/api/media/${newCircleAvatarId}`,
+    cover_url: `/api/media/${newCircleCoverId}`,
+  });
   const hybridCircle = await createCircle(owner, `Hybrid-${suffix}`, "hybrid", "approval");
   const privateCircle = await createCircle(owner, `Private-${suffix}`, "private", "invite");
 
@@ -245,6 +250,17 @@ try {
   const publicId = publicCircle.data.id;
   const hybridId = hybridCircle.data.id;
   const privateId = privateCircle.data.id;
+  const createdPublicCircleDetail = await api(`/api/communities/${publicId}`, {}, owner.cookie);
+  check("Circle profile photo and cover are accepted at creation and returned in the Circle profile", () => {
+    assert.equal(createdPublicCircleDetail.status, 200);
+    assert.equal(createdPublicCircleDetail.data.circle?.avatar_url, `/api/media/${newCircleAvatarId}`);
+    assert.equal(createdPublicCircleDetail.data.circle?.cover_url, `/api/media/${newCircleCoverId}`);
+  });
+  const publicCirclePhotoRead = await api(`/api/media/${newCircleAvatarId}`);
+  check("a public Circle photo is readable without signing in and not cached across visibility changes", () => {
+    assert.equal(publicCirclePhotoRead.status, 200);
+    assert.match(publicCirclePhotoRead.headers["cache-control"] || "", /private, no-store/);
+  });
   const ownerCombinedDirectory = await api("/api/communities?scope=all", {}, owner.cookie);
   const outsiderCombinedDirectory = await api("/api/communities?scope=all", {}, outsider.cookie);
   check("the combined Circle directory includes the owner's private Circle but never exposes it to outsiders", () => {
@@ -501,6 +517,48 @@ try {
     method: "PATCH", body: { visibility: "private" },
   }, outsider.cookie);
   check("a moderator cannot change owner-only Circle visibility", () => assert.equal(forbiddenSettings.status, 403));
+  const ownerCircleAvatarId = createMediaAsset(owner.id, "avatar");
+  const ownerCircleCoverId = createMediaAsset(owner.id, "cover");
+  const ownerCircleEdit = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH",
+    body: {
+      name: `Edited-${suffix}`,
+      description: "Owner-updated description",
+      category: "Community",
+      rules: "Be welcoming.",
+      avatar_url: `/api/media/${ownerCircleAvatarId}`,
+      cover_url: `/api/media/${ownerCircleCoverId}`,
+    },
+  }, owner.cookie);
+  const editedCircleDetail = await api(`/api/communities/${hybridId}`, {}, owner.cookie);
+  check("Circle owners can edit details and set a profile photo and cover", () => {
+    assert.equal(ownerCircleEdit.status, 200, JSON.stringify(ownerCircleEdit.data));
+    assert.equal(editedCircleDetail.data.circle?.name, `Edited-${suffix}`);
+    assert.equal(editedCircleDetail.data.circle?.description, "Owner-updated description");
+    assert.equal(editedCircleDetail.data.circle?.category, "Community");
+    assert.equal(editedCircleDetail.data.circle?.rules, "Be welcoming.");
+    assert.equal(editedCircleDetail.data.circle?.avatar_url, `/api/media/${ownerCircleAvatarId}`);
+    assert.equal(editedCircleDetail.data.circle?.cover_url, `/api/media/${ownerCircleCoverId}`);
+  });
+  const invalidCirclePhoto = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { avatar_url: "https://example.test/not-an-upload.jpg" },
+  }, owner.cookie);
+  check("Circle photos must be app uploads rather than arbitrary external URLs", () => assert.equal(invalidCirclePhoto.status, 400));
+  const moderatorCirclePhoto = await api(`/api/communities/${hybridId}`, {
+    method: "PATCH", body: { avatar_url: `/api/media/${ownerCircleAvatarId}` },
+  }, outsider.cookie);
+  check("Circle moderators cannot edit owner/admin-only Circle profile details", () => assert.equal(moderatorCirclePhoto.status, 403));
+  const privateCircleAvatarId = createMediaAsset(owner.id, "avatar");
+  const privateCirclePhotoEdit = await api(`/api/communities/${privateId}`, {
+    method: "PATCH", body: { avatar_url: `/api/media/${privateCircleAvatarId}` },
+  }, owner.cookie);
+  const privateCirclePhotoOwnerRead = await api(`/api/media/${privateCircleAvatarId}`, {}, owner.cookie);
+  const privateCirclePhotoOutsiderRead = await api(`/api/media/${privateCircleAvatarId}`, {}, outsider.cookie);
+  check("private Circle photos stay member-only while the owner can see them", () => {
+    assert.equal(privateCirclePhotoEdit.status, 200);
+    assert.equal(privateCirclePhotoOwnerRead.status, 200);
+    assert.equal(privateCirclePhotoOutsiderRead.status, 404);
+  });
 
   const circleReport = await api("/api/reports", {
     method: "POST", body: { target_type: "community", target_id: hybridId, reason: `test report ${suffix}` },
@@ -687,6 +745,12 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.ok(!hubSource.includes(">View Circle</button>"));
   assert.ok(!hubSource.includes(">Review invitation</button>"));
 });
+check("Circle owners can open management directly from their Circle feed", () => {
+  assert.ok(appSource.includes("aria-label={`Manage ${activeCircle.name}`}"));
+  assert.ok(appSource.includes("setCircleManagementTargetId(activeCircle.id)"));
+  assert.ok(appSource.includes("initialCircleId={circleManagementTargetId}"));
+  assert.ok(hubSource.includes("setSelectedId(initialCircleId)"));
+});
 check("Circle reporting is tucked into the options menu and opened on demand", () => {
   assert.ok(hubSource.includes("aria-label={`Circle options for ${detail.name}`}"));
   assert.ok(hubSource.includes('role="group" aria-label="Circle options"'));
@@ -709,6 +773,17 @@ check("the compact All Circles list includes invitations without a separate tab"
   assert.ok(communitiesApi.includes('requestedScope === "all" ? "all"'));
   assert.ok(communitiesApi.includes("COALESCE(c.archived_at, 0) <> 0"));
   assert.ok(communitiesApi.includes("CASE WHEN pending_invite <> '' THEN 0 ELSE 1 END ASC"));
+});
+check("the Circle directory clearly groups owned, joined, then discover Circles", () => {
+  const ownedHeading = hubSource.indexOf('title: "Circles you own"');
+  const joinedHeading = hubSource.indexOf('title: "Circles you’ve joined"');
+  const discoverHeading = hubSource.indexOf('title: "Discover Circles"');
+  assert.ok(ownedHeading >= 0 && ownedHeading < joinedHeading && joinedHeading < discoverHeading);
+  assert.ok(hubSource.includes('circle.owner_id === me.id || circle.member_role === "owner"'));
+  assert.ok(hubSource.includes('!ownedCircleIds.has(circle.id) && Boolean(circle.is_member)'));
+  assert.ok(hubSource.includes('!ownedCircleIds.has(circle.id) && !circle.is_member'));
+  assert.ok(hubSource.includes('aria-labelledby={`circle-section-${section.id}`}'));
+  assert.ok(hubSource.includes("invitations and requests are marked on each card"));
 });
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
   assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
@@ -735,6 +810,25 @@ check("cached feed pages are isolated by viewer and Circle profile reads are acc
 check("Circle changes are not faked offline; the UI waits for a server permission check", () => {
   assert.ok(hubSource.includes("Membership changes need a connection"));
   assert.ok(hubSource.includes("Creating or editing a Circle needs a connection"));
+});
+check("Circle owners can crop, preview and remove a profile photo and cover", () => {
+  assert.ok(hubSource.includes("data-circle-avatar-picker"));
+  assert.ok(hubSource.includes("data-circle-cover-picker"));
+  assert.ok(hubSource.includes("Crop Circle profile photo"));
+  assert.ok(hubSource.includes("Crop Circle cover photo"));
+  assert.ok(hubSource.includes("Remove photo"));
+  assert.ok(hubSource.includes("Remove cover"));
+  assert.ok(hubSource.includes("canEditDetails"));
+  const circlePatch = readFileSync(new URL("../src/app/api/communities/[id]/route.ts", import.meta.url), "utf8");
+  assert.ok(circlePatch.includes('body.avatar_url, user.id, "avatar"'));
+  assert.ok(circlePatch.includes('body.cover_url, user.id, "cover"'));
+  assert.ok(circlePatch.includes('updates.push("avatar_url = ?")'));
+  assert.ok(circlePatch.includes('updates.push("cover_url = ?")'));
+  assert.ok(readFileSync(new URL("../src/lib/circles.ts", import.meta.url), "utf8").includes("export async function validateCircleImageUrl"));
+  const mediaRoute = readFileSync(new URL("../src/app/api/media/[id]/route.ts", import.meta.url), "utf8");
+  assert.ok(mediaRoute.includes("hasCircleImageReference"));
+  assert.ok(mediaRoute.includes("readableCircleImageSurface"));
+  assert.ok(mediaRoute.includes('(postAccess.hasCircleReference || hasCircleImageReference) && !profileImageSurface'));
 });
 
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);

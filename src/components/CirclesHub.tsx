@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   BadgeCheck,
+  Camera,
   Check,
   CircleHelp,
   Compass,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import type { Community, User } from "./types";
 import { useConfirm } from "./ConfirmSheet";
+import ImageCropModal from "./ImageCropModal";
 import { cacheGet, cacheSet } from "@/lib/offlineCache";
 
 type Circle = Community & {
@@ -86,6 +88,8 @@ type CircleForm = {
   description: string;
   category: string;
   rules: string;
+  avatar_url: string;
+  cover_url: string;
   visibility: "public" | "private" | "hybrid";
   join_policy: "open" | "approval" | "invite";
 };
@@ -95,6 +99,8 @@ const EMPTY_FORM: CircleForm = {
   description: "",
   category: "General",
   rules: "",
+  avatar_url: "",
+  cover_url: "",
   visibility: "public",
   join_policy: "open",
 };
@@ -137,6 +143,8 @@ export function CirclesHub({
   me,
   authReady,
   initialRequestId = "",
+  initialCircleId = "",
+  onInitialCircleOpened,
   cardBg,
   subtleText,
   onOpenFeed,
@@ -147,6 +155,8 @@ export function CirclesHub({
   me: User | null;
   authReady: boolean;
   initialRequestId?: string;
+  initialCircleId?: string;
+  onInitialCircleOpened?: () => void;
   cardBg: string;
   subtleText: string;
   onOpenFeed: (circle: Circle) => void;
@@ -163,6 +173,7 @@ export function CirclesHub({
   const [detail, setDetail] = useState<Circle | null>(null);
   const [focusedRequestId, setFocusedRequestId] = useState("");
   const handledRequestDeepLink = useRef("");
+  const handledInitialCircleId = useRef("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [bans, setBans] = useState<BannedMember[]>([]);
@@ -301,6 +312,15 @@ export function CirclesHub({
   }, [authReady, selectedId, loadCircle]);
 
   useEffect(() => {
+    if (!initialCircleId || !authReady || handledInitialCircleId.current === initialCircleId) return;
+    handledInitialCircleId.current = initialCircleId;
+    setSelectedId(initialCircleId);
+    setDetail(null);
+    setProfileSection("about");
+    onInitialCircleOpened?.();
+  }, [authReady, initialCircleId, onInitialCircleOpened]);
+
+  useEffect(() => {
     if (!initialRequestId || !authReady || !me || handledRequestDeepLink.current === initialRequestId) return;
     handledRequestDeepLink.current = initialRequestId;
     let active = true;
@@ -337,6 +357,32 @@ export function CirclesHub({
   }, [focusedRequestId, requests]);
 
   const pendingInviteCount = circles.filter((circle) => Boolean(circle.pending_invite)).length;
+  const ownedCircles = me
+    ? circles.filter((circle) => circle.owner_id === me.id || circle.member_role === "owner")
+    : [];
+  const ownedCircleIds = new Set(ownedCircles.map((circle) => circle.id));
+  const joinedCircles = circles.filter((circle) => !ownedCircleIds.has(circle.id) && Boolean(circle.is_member));
+  const discoverCircles = circles.filter((circle) => !ownedCircleIds.has(circle.id) && !circle.is_member);
+  const circleSections = [
+    {
+      id: "owned",
+      title: "Circles you own",
+      description: "You’re the owner and can manage these Circles.",
+      circles: ownedCircles,
+    },
+    {
+      id: "joined",
+      title: "Circles you’ve joined",
+      description: "Your memberships, including any admin or moderator roles.",
+      circles: joinedCircles,
+    },
+    {
+      id: "discover",
+      title: "Discover Circles",
+      description: "Circles you haven’t joined yet; invitations and requests are marked on each card.",
+      circles: discoverCircles,
+    },
+  ];
 
   const openCircleProfile = (circle: Circle) => {
     setCircleOptionsOpen(false);
@@ -371,6 +417,8 @@ export function CirclesHub({
       description: detail.description || "",
       category: detail.category || "General",
       rules: detail.rules || "",
+      avatar_url: detail.avatar_url || "",
+      cover_url: detail.cover_url || "",
       visibility: detail.visibility || "public",
       join_policy: detail.join_policy || "open",
     });
@@ -676,6 +724,7 @@ export function CirclesHub({
 
   if (selectedId && detail) {
     const isManager = Boolean(detail.can_manage) || ["owner", "admin", "moderator"].includes(detail.member_role || "");
+    const canEditDetails = Boolean(detail.can_manage) || ["owner", "admin"].includes(detail.member_role || "");
     const canReadFeed = detail.visibility !== "private" || Boolean(detail.is_member);
     const canJoin = !detail.is_member && !detail.pending_invite && detail.join_policy !== "invite";
     return (
@@ -688,6 +737,12 @@ export function CirclesHub({
         {detailError ? <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">{detailError} <button type="button" onClick={() => void loadCircle(selectedId)} className="ml-2 underline">Retry</button></div> : null}
 
         <section className={`${cardClass} space-y-4`}>
+          <div className="relative h-28 overflow-hidden rounded-xl bg-gradient-to-r from-emerald-900 via-emerald-700 to-teal-500">
+            {detail.cover_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={detail.cover_url} alt={`${detail.name} cover photo`} className="h-full w-full object-cover" />
+            ) : <div className="flex h-full items-end p-3 text-xs font-semibold text-white/80">Circle cover</div>}
+          </div>
           <div className="flex items-start gap-3">
             <CircleAvatar name={detail.name} url={detail.avatar_url} />
             <div className="min-w-0 flex-1">
@@ -878,7 +933,7 @@ export function CirclesHub({
           <section className={`${cardClass} space-y-3`}>
             <h3 className="flex items-center gap-1.5 text-xs font-bold"><Settings2 className="h-3.5 w-3.5 text-emerald-500" /> Circle management</h3>
             <p className={`text-[11px] ${subtleText}`}>Roles and permissions are checked by Elsku's server on every action.</p>
-            <div className="flex flex-wrap gap-2"><button type="button" disabled={saving || !online} onClick={openEdit} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Edit Circle</button>{detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void archiveCircle(detail.archived_at ? "restore" : "archive")} className={`${buttonClass} border border-amber-500/40 text-amber-600`}>{detail.archived_at ? "Restore Circle" : "Archive Circle"}</button> : null}</div>
+            <div className="flex flex-wrap gap-2">{canEditDetails ? <button type="button" disabled={saving || !online} onClick={openEdit} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Edit Circle</button> : null}{detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void archiveCircle(detail.archived_at ? "restore" : "archive")} className={`${buttonClass} border border-amber-500/40 text-amber-600`}>{detail.archived_at ? "Restore Circle" : "Archive Circle"}</button> : null}</div>
             {detail.member_role === "owner" ? <p className={`text-[10px] ${subtleText}`}>Archiving hides the Circle and its feed but preserves every post and membership row; it does not delete data.</p> : null}
           </section>
         ) : null}
@@ -983,47 +1038,60 @@ export function CirclesHub({
         {listFailure ? <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/10 p-3 text-xs"><span>{listFailure}{circles.length ? " · showing the last saved Circle list" : ""}</span><button type="button" onClick={() => void loadCircles()} className="min-h-10 rounded-lg border border-amber-500/30 px-3 font-semibold"><RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Retry</button></div> : null}
         {listLoading && circles.length === 0 ? <p role="status" className={`py-6 text-center text-xs ${subtleText}`}>Loading Circles…</p> : null}
         {!listLoading && circles.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-300 p-7 text-center dark:border-zinc-700"><Compass className="mx-auto h-6 w-6 text-emerald-500" /><p className="mt-2 text-sm font-semibold">No Circles match that search yet.</p><p className={`mt-1 text-xs ${subtleText}`}>Try a broader topic, or create a new Circle for your community.</p><button type="button" onClick={openCreate} className="mt-3 min-h-10 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white">Create a Circle</button></div> : null}
-        <div className="grid gap-3">
-          {circles.map((circle) => {
-            const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
-            const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
-            return (
-              <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
-                <div className="flex items-start gap-2">
-                  <button
-                    type="button"
-                    aria-label={canOpenFeed ? `Open ${circle.name} feed` : `View ${circle.name} Circle`}
-                    onClick={() => openCircleFromCard(circle)}
-                    className="group flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                  >
-                    <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-bold transition-colors group-hover:text-emerald-500">{circle.name}</span>
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span>
-                        {circle.is_member ? <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[9px] font-bold text-sky-600 dark:text-sky-400">{circle.member_role === "owner" ? "Your Circle" : "Joined"}</span> : circle.pending_request ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Requested</span> : circle.pending_invite ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Invited</span> : null}
-                        <span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>
-                        {circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}
-                      </span>
-                      <span className={`mt-1 block line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
-                      <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</span>
-                    </span>
-                  </button>
-                  {canManage ? (
-                    <button
-                      type="button"
-                      aria-label={`Manage ${circle.name}`}
-                      title={`Manage ${circle.name}`}
-                      onClick={() => openCircleProfile(circle)}
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-300 text-zinc-500 transition hover:border-emerald-500 hover:text-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700"
-                    >
-                      <Settings2 className="h-4 w-4" />
-                    </button>
-                  ) : null}
+        <div className="space-y-5">
+          {circleSections.map((section) => section.circles.length ? (
+            <section key={section.id} aria-labelledby={`circle-section-${section.id}`} className="space-y-2.5">
+              <div className="flex items-start justify-between gap-3 border-b border-zinc-200 pb-2 dark:border-zinc-800">
+                <div className="min-w-0">
+                  <h3 id={`circle-section-${section.id}`} className="text-xs font-black">{section.title}</h3>
+                  <p className={`mt-0.5 text-[10px] leading-relaxed ${subtleText}`}>{section.description}</p>
                 </div>
-              </article>
-            );
-          })}
+                <span aria-label={`${section.circles.length} Circles`} className="shrink-0 rounded-full bg-zinc-500/10 px-2 py-1 text-[10px] font-bold">{section.circles.length}</span>
+              </div>
+              <div className="grid gap-3">
+                {section.circles.map((circle) => {
+                  const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
+                  const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
+                  return (
+                    <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+                      <div className="flex items-start gap-2">
+                        <button
+                          type="button"
+                          aria-label={canOpenFeed ? `Open ${circle.name} feed` : `View ${circle.name} Circle`}
+                          onClick={() => openCircleFromCard(circle)}
+                          className="group flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        >
+                          <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-bold transition-colors group-hover:text-emerald-500">{circle.name}</span>
+                              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span>
+                              {circle.is_member ? <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[9px] font-bold text-sky-600 dark:text-sky-400">{circle.member_role === "owner" ? "Your Circle" : "Joined"}</span> : circle.pending_request ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Requested</span> : circle.pending_invite ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Invited</span> : null}
+                              <span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>
+                              {circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}
+                            </span>
+                            <span className={`mt-1 block line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
+                            <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</span>
+                          </span>
+                        </button>
+                        {canManage ? (
+                          <button
+                            type="button"
+                            aria-label={`Manage ${circle.name}`}
+                            title={`Manage ${circle.name}`}
+                            onClick={() => openCircleProfile(circle)}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-300 text-zinc-500 transition hover:border-emerald-500 hover:text-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700"
+                          >
+                            <Settings2 className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null)}
         </div>
       </section>
       {formOpen ? <CircleFormModal form={form} setForm={setForm} error={formError} saving={saving} editing={editing} online={online} onVisibility={setVisibility} onClose={() => setFormOpen(false)} onSubmit={saveCircle} /> : null}
@@ -1053,10 +1121,71 @@ function CircleFormModal({
   onSubmit: (event: React.FormEvent) => void;
 }) {
   const fieldClass = "w-full rounded-xl border border-zinc-300 bg-transparent px-3 py-2.5 text-xs outline-none focus:border-emerald-500 dark:border-zinc-700";
+  const [crop, setCrop] = useState<null | { file: File; kind: "avatar" | "cover" }>(null);
+  const [uploadingImage, setUploadingImage] = useState<"avatar" | "cover" | null>(null);
+  const [imageError, setImageError] = useState("");
+
+  const uploadCircleImage = async (blob: Blob, kind: "avatar" | "cover"): Promise<boolean> => {
+    setUploadingImage(kind);
+    setImageError("");
+    try {
+      const formData = new FormData();
+      formData.append("file", blob, kind === "avatar" ? "circle-avatar.jpg" : "circle-cover.jpg");
+      formData.append("purpose", kind);
+      const response = await fetch("/api/media/upload", { method: "POST", body: formData, credentials: "same-origin" });
+      const data = (await response.json().catch(() => ({}))) as { asset?: { url?: string }; error?: string };
+      const url = String(data.asset?.url || "");
+      if (!response.ok || !url) {
+        setImageError(data.error || "Circle image upload failed.");
+        return false;
+      }
+      setForm((current) => ({ ...current, [kind === "avatar" ? "avatar_url" : "cover_url"]: url }));
+      return true;
+    } catch {
+      setImageError("Connection failed while uploading the Circle image.");
+      return false;
+    } finally {
+      setUploadingImage(null);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4" onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
+    <>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4" onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onClose(); }}>
       <form onSubmit={onSubmit} className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-3xl border border-zinc-200 bg-white p-5 text-zinc-900 dark:border-zinc-800 dark:bg-[#111b21] dark:text-zinc-100 sm:rounded-3xl" aria-label={editing ? "Edit Circle" : "Create Circle"}>
         <div className="flex items-center justify-between gap-3"><div><h2 className="text-base font-black">{editing ? "Edit Circle" : "Create a Circle"}</h2><p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">Free for every registered member. Create multiple Circles; only burst spam is rate-limited.</p></div><button type="button" aria-label="Close Circle form" onClick={onClose} className="min-h-11 min-w-11 rounded-xl hover:bg-zinc-500/10"><X className="mx-auto h-4 w-4" /></button></div>
+        <section aria-label="Circle photos" className="space-y-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+          <div>
+            <h3 className="text-xs font-bold">Circle photos</h3>
+            <p className="mt-1 text-[10px] text-zinc-500 dark:text-zinc-400">Choose a profile photo for Circle cards and a cover for the Circle page.</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <CircleAvatar name={form.name || "Circle"} url={form.avatar_url} />
+            <div className="flex flex-wrap gap-2">
+              <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                <Camera className="h-3.5 w-3.5" /> {uploadingImage === "avatar" ? "Uploading…" : "Profile photo"}
+                <input type="file" accept="image/*" data-circle-avatar-picker className="sr-only" disabled={!online || Boolean(uploadingImage)} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { setImageError(""); setCrop({ file, kind: "avatar" }); } }} />
+              </label>
+              {form.avatar_url ? <button type="button" disabled={saving || Boolean(uploadingImage)} onClick={() => setForm((current) => ({ ...current, avatar_url: "" }))} className="min-h-10 rounded-lg border border-zinc-300 px-3 text-[11px] font-semibold dark:border-zinc-700">Remove photo</button> : null}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="relative h-20 overflow-hidden rounded-lg bg-gradient-to-r from-emerald-900 via-emerald-700 to-teal-500">
+              {form.cover_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={form.cover_url} alt="Circle cover preview" className="h-full w-full object-cover" />
+              ) : <span className="flex h-full items-end p-2 text-[10px] font-semibold text-white/80">Cover preview</span>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                <Camera className="h-3.5 w-3.5" /> {uploadingImage === "cover" ? "Uploading…" : "Cover photo"}
+                <input type="file" accept="image/*" data-circle-cover-picker className="sr-only" disabled={!online || Boolean(uploadingImage)} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { setImageError(""); setCrop({ file, kind: "cover" }); } }} />
+              </label>
+              {form.cover_url ? <button type="button" disabled={saving || Boolean(uploadingImage)} onClick={() => setForm((current) => ({ ...current, cover_url: "" }))} className="min-h-10 rounded-lg border border-zinc-300 px-3 text-[11px] font-semibold dark:border-zinc-700">Remove cover</button> : null}
+            </div>
+          </div>
+          {imageError ? <p role="alert" className="rounded-lg bg-rose-500/10 p-2 text-[11px] text-rose-500">{imageError}</p> : null}
+        </section>
         <label className="block space-y-1"><span className="text-[11px] font-semibold">Circle name</span><input autoFocus required minLength={3} maxLength={60} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Abuja Founders" className={fieldClass} /></label>
         <label className="block space-y-1"><span className="text-[11px] font-semibold">Description</span><textarea maxLength={600} rows={3} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="What is this Circle for?" className={fieldClass} /></label>
         <label className="block space-y-1"><span className="text-[11px] font-semibold">Category</span><input maxLength={40} value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))} placeholder="Technology, Creative, Local…" className={fieldClass} /></label>
@@ -1069,8 +1198,24 @@ function CircleFormModal({
         <label className="block space-y-1"><span className="text-[11px] font-semibold">How can people join?</span><select value={form.visibility === "private" ? "invite" : form.join_policy} onChange={(event) => setForm((current) => ({ ...current, join_policy: event.target.value as CircleForm["join_policy"] }))} className={fieldClass}>{form.visibility === "private" ? <option value="invite">Invite-only — hidden Circles require an invitation</option> : <><option value="open">Open — join immediately</option><option value="approval">Approval — request to join</option><option value="invite">Invite-only</option></>}</select></label>
         {!online ? <p role="status" className="text-[11px] text-amber-600">You are offline. The form stays here, but no Circle change can be saved until you reconnect.</p> : null}
         {error ? <p role="alert" className="rounded-xl bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p> : null}
-        <div className="flex gap-2 pt-1"><button type="button" onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-zinc-300 text-xs font-bold dark:border-zinc-700">Cancel</button><button type="submit" disabled={saving || !online} className="min-h-11 flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create Circle"}</button></div>
+        <div className="flex gap-2 pt-1"><button type="button" disabled={saving || Boolean(uploadingImage)} onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-zinc-300 text-xs font-bold disabled:opacity-50 dark:border-zinc-700">Cancel</button><button type="submit" disabled={saving || !online || Boolean(uploadingImage)} className="min-h-11 flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create Circle"}</button></div>
       </form>
     </div>
+    {crop ? (
+      <ImageCropModal
+        file={crop.file}
+        shape={crop.kind === "avatar" ? "circle" : "rect"}
+        aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
+        outWidth={crop.kind === "avatar" ? 512 : 1280}
+        title={crop.kind === "avatar" ? "Crop Circle profile photo" : "Crop Circle cover photo"}
+        error={imageError}
+        zIndexClass="z-[80]"
+        onCancel={() => setCrop(null)}
+        onSave={async (blob) => {
+          if (await uploadCircleImage(blob, crop.kind)) setCrop(null);
+        }}
+      />
+    ) : null}
+    </>
   );
 }

@@ -28,6 +28,7 @@ export default function ImageCropModal({
   outWidth,
   title,
   error,
+  zIndexClass = "z-[60]",
   onCancel,
   onSave,
 }: {
@@ -43,6 +44,8 @@ export default function ImageCropModal({
       covers the sheet, so the sheet's alert banner alone would be invisible
       to the person staring at the crop. */
   error?: string;
+  /** Optional stacking layer when the editor is opened from another modal. */
+  zIndexClass?: string;
   onCancel: () => void;
   onSave: (blob: Blob) => void | Promise<void>;
 }) {
@@ -267,7 +270,7 @@ export default function ImageCropModal({
     // included — bubbles to a click-to-dismiss backdrop and unmounts the
     // editor, and any explanation it was showing, in the same tick.
     <div
-      className="fixed inset-0 z-[60] bg-black flex flex-col"
+      className={`fixed inset-0 ${zIndexClass} bg-black flex flex-col`}
       role="dialog"
       aria-label={title}
       onClick={(e) => e.stopPropagation()}

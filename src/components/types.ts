@@ -242,6 +242,8 @@ export interface Community {
   description: string;
   category: string;
   rules: string;
+  avatar_url?: string;
+  cover_url?: string;
   owner_id: string;
   member_count: number;
   post_count: number;
