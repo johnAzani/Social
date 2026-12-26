@@ -971,12 +971,11 @@ export function CirclesHub({
 
   return (
     <div className="space-y-4" data-circles-hub>
-      <section className={`${cardClass} flex flex-wrap items-center justify-between gap-3`}>
-        <div className="min-w-0"><h2 className="text-lg font-black">Circles</h2><p className={`mt-1 max-w-xl text-xs ${subtleText}`}>Interest communities with their own people, rules, roles and conversations — built into Elsku's existing feed and posts.</p></div>
-        <button type="button" onClick={openCreate} className={`${buttonClass} inline-flex items-center bg-emerald-600 text-white`}><Plus className="mr-1.5 h-4 w-4" /> Create Circle</button>
-      </section>
-
       <section className={`${cardClass} space-y-3`}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-black">Circles</h2>
+          <button type="button" onClick={openCreate} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white"><Plus className="h-3.5 w-3.5" /> Create Circle</button>
+        </div>
         <div role="tablist" aria-label="Circle directory" className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-200 p-1 dark:border-zinc-800">
           {([
             { id: "all", label: "All Circles" },
@@ -985,7 +984,6 @@ export function CirclesHub({
             <button key={tab.id} type="button" role="tab" aria-selected={directoryMode === tab.id} onClick={() => setDirectoryMode(tab.id)} className={`min-h-10 rounded-lg px-2 text-xs font-semibold ${directoryMode === tab.id ? "bg-emerald-600 text-white" : subtleText}`}>{tab.label}{tab.id === "invites" && circles.some((circle) => circle.pending_invite) ? <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] text-white">{circles.filter((circle) => circle.pending_invite).length}</span> : null}</button>
           ))}
         </div>
-        {directoryMode === "all" ? <p className={`text-[11px] ${subtleText}`}>Your Circles appear first, followed by public and hybrid Circles to explore.</p> : null}
         <label className="relative block">
           <span className="sr-only">Search Circles</span><Search className={`absolute left-3 top-3.5 h-4 w-4 ${subtleText}`} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search Circle name, topic or category" className="min-h-11 w-full rounded-xl border border-zinc-300 bg-transparent pl-10 pr-3 text-xs dark:border-zinc-700" />
