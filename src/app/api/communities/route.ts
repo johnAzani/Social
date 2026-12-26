@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
-import { normalizeCircleJoinPolicy, normalizeCircleVisibility } from "@/lib/circles";
+import { normalizeCircleJoinPolicy, normalizeCircleVisibility, validateCircleImageUrl } from "@/lib/circles";
 
 export async function GET(req: Request) {
   const me = await getCurrentUser();
@@ -125,6 +125,10 @@ export async function POST(req: Request) {
   const visibility = normalizeCircleVisibility(body.visibility);
   const joinPolicy = normalizeCircleJoinPolicy(body.join_policy, visibility);
   const db = await getDb();
+  const avatar = await validateCircleImageUrl(db, body.avatar_url, user.id, "avatar");
+  if (!avatar.ok) return NextResponse.json({ error: avatar.error }, { status: 400 });
+  const cover = await validateCircleImageUrl(db, body.cover_url, user.id, "cover");
+  if (!cover.ok) return NextResponse.json({ error: cover.error }, { status: 400 });
   const exists = await db.get("SELECT id FROM communities WHERE slug = ?", slug);
   if (exists) return NextResponse.json({ error: "A Circle with that name already exists." }, { status: 409 });
 
@@ -133,9 +137,9 @@ export async function POST(req: Request) {
   try {
     await db.batch([
       {
-        sql: `INSERT INTO communities (id, slug, name, description, category, rules, owner_id, is_private, visibility, join_policy, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [id, slug, name, description, category, rules, user.id, visibility === "private" ? 1 : 0, visibility, joinPolicy, now],
+        sql: `INSERT INTO communities (id, slug, name, description, category, rules, avatar_url, cover_url, owner_id, is_private, visibility, join_policy, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        params: [id, slug, name, description, category, rules, avatar.url, cover.url, user.id, visibility === "private" ? 1 : 0, visibility, joinPolicy, now],
       },
       {
         sql: "INSERT INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",

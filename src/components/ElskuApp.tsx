@@ -605,6 +605,8 @@ function ElskuAppInner() {
   const [activeCircle, setActiveCircle] = useState<Community | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
   const [circleRequestDeepLink, setCircleRequestDeepLink] = useState("");
+  const [circleManagementTargetId, setCircleManagementTargetId] = useState("");
+  const clearCircleManagementTarget = useCallback(() => setCircleManagementTargetId(""), []);
 
   // Core state
   const [posts, setPosts] = useState<Post[]>([]);
@@ -6905,6 +6907,10 @@ function ElskuAppInner() {
 
               {view === "circle-feed" && (
                 <section data-circle-feed-header className={`rounded-2xl border p-4 ${cardBg}`}>
+                  {activeCircle?.cover_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={activeCircle.cover_url} alt={`${activeCircle.name} cover`} className="mb-3 h-24 w-full rounded-xl object-cover" />
+                  ) : null}
                   <div className="flex items-start gap-3">
                     <button
                       type="button"
@@ -6915,6 +6921,10 @@ function ElskuAppInner() {
                     >
                       <ArrowLeft className="h-5 w-5" />
                     </button>
+                    {activeCircle?.avatar_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={activeCircle.avatar_url} alt={`${activeCircle.name} profile photo`} className="h-12 w-12 shrink-0 rounded-2xl object-cover" />
+                    ) : <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-500"><Users className="h-5 w-5" /></div>}
                     <div className="min-w-0 flex-1">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Circle feed</p>
                       <h1 id="circle-feed-title" className="truncate text-lg font-black">
@@ -6930,6 +6940,20 @@ function ElskuAppInner() {
                         </div>
                       )}
                     </div>
+                    {me && activeCircle && (activeCircle.owner_id === me.id || ["owner", "admin"].includes(activeCircle.member_role || "")) ? (
+                      <button
+                        type="button"
+                        aria-label={`Manage ${activeCircle.name}`}
+                        onClick={() => {
+                          setCircleManagementTargetId(activeCircle.id);
+                          setView("communities");
+                        }}
+                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 text-xs font-bold dark:border-zinc-700"
+                      >
+                        <Settings className="h-4 w-4" />
+                        <span className="hidden sm:inline">Manage</span>
+                      </button>
+                    ) : null}
                     {me && activeCircle?.is_member && (
                       <button
                         type="button"
@@ -7436,6 +7460,8 @@ function ElskuAppInner() {
               me={me}
               authReady={meResolved}
               initialRequestId={circleRequestDeepLink}
+              initialCircleId={circleManagementTargetId}
+              onInitialCircleOpened={clearCircleManagementTarget}
               cardBg={cardBg}
               subtleText={subtleText}
               onOpenFeed={openCircleFeed}

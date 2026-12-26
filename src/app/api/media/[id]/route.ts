@@ -13,7 +13,8 @@ import { readR2Object, type R2ishBucket } from "@/lib/r2-read";
  * Visibility rules:
  *  - Post-backed media inherits the post's author, Circle, moderation, and
  *    membership visibility; story media inherits its follower/close-friends
- *    audience. Current avatars/covers are independent public profile surfaces.
+ *    audience. Circle images are authorized against Circle visibility on every
+ *    read; current user avatars/covers remain independent profile surfaces.
  *  - `store` assets are PAID deliverables. Only the seller who owns the file
  *    and buyers with an order for a product using it may read it. The bytes are
  *    never publicly cacheable, so the gate actually holds.
@@ -102,18 +103,42 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     mediaUrl,
     mediaUrl
   );
+  const circleImageRefs = await db.get<{ has_reference: number; readable_reference: number }>(
+    `SELECT
+       CASE WHEN EXISTS (
+         SELECT 1 FROM communities c WHERE c.avatar_url = ? OR c.cover_url = ?
+       ) THEN 1 ELSE 0 END as has_reference,
+       CASE WHEN EXISTS (
+         SELECT 1 FROM communities c
+         WHERE (c.avatar_url = ? OR c.cover_url = ?)
+           AND (
+             c.owner_id = ?
+             OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
+             OR (COALESCE(c.archived_at, 0) = 0
+                 AND COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid'))
+           )
+       ) THEN 1 ELSE 0 END as readable_reference`,
+    mediaUrl,
+    mediaUrl,
+    mediaUrl,
+    mediaUrl,
+    user?.id || "",
+    user?.id || ""
+  );
   const hasStoryReference = Number(surfaceRefs?.has_story || 0) > 0;
   const profileImageSurface = Number(surfaceRefs?.profile_image || 0) > 0;
+  const hasCircleImageReference = Number(circleImageRefs?.has_reference || 0) > 0;
+  const readableCircleImageSurface = Number(circleImageRefs?.readable_reference || 0) > 0;
   const readableStorySurface = hasStoryReference && await canViewStoryMedia(db, mediaUrl, user?.id);
   const readablePostSurface = postAccess.hasPostReference && postAccess.allowed;
-  const hasReadableSurface = readablePostSurface || readableStorySurface || profileImageSurface;
-  if ((postAccess.hasPostReference || hasStoryReference) && !hasReadableSurface) {
+  const hasReadableSurface = readablePostSurface || readableStorySurface || profileImageSurface || readableCircleImageSurface;
+  if ((postAccess.hasPostReference || hasStoryReference || hasCircleImageReference) && !hasReadableSurface) {
     return NextResponse.json({ error: "Media not found" }, { status: 404 });
   }
-  // Circle and story access can change when membership, close-friends lists,
-  // moderation, or the story's 24-hour window changes. Those bytes never enter
-  // a shared/browser cache. A live avatar/cover is a separate public surface.
-  const circleScopedMedia = postAccess.hasCircleReference && !profileImageSurface;
+  // Circle and story access can change when membership, archive state,
+  // close-friends lists, moderation, or the story's 24-hour window changes.
+  // Those bytes never enter a shared/browser cache.
+  const circleScopedMedia = (postAccess.hasCircleReference || hasCircleImageReference) && !profileImageSurface;
   const privatePostMedia =
     postAccess.hasPostReference && postAccess.allowed && !postAccess.publiclyAccessible && !profileImageSurface;
   const storyScopedMedia =
