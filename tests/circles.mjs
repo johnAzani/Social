@@ -268,14 +268,19 @@ try {
     assert.equal(hybridMemberPost.status, 201, JSON.stringify(hybridMemberPost.data));
     assert.equal(privatePost.status, 201, JSON.stringify(privatePost.data));
   });
-  const ownerCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, owner.cookie);
-  const outsiderCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, outsider.cookie);
-  check("the Circle home-feed tab aggregates joined Circles only and stays server-scoped", () => {
-    const ownerIds = new Set((ownerCircleFeed.data.posts || []).map((post) => post.id));
-    assert.equal(ownerCircleFeed.status, 200);
-    assert.ok([publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id].every((id) => ownerIds.has(id)));
-    assert.equal(outsiderCircleFeed.status, 200);
-    assert.ok(!(outsiderCircleFeed.data.posts || []).some((post) => [publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id].includes(post.id)));
+  const ownerHomeFeed = await api("/api/feed?tab=foryou&limit=50", {}, owner.cookie);
+  const ownerTrendingFeed = await api("/api/feed?tab=trending&limit=50", {}, owner.cookie);
+  const outsiderHomeFeed = await api("/api/feed?tab=foryou&limit=50", {}, outsider.cookie);
+  const ownerCircleFeed = await api(`/api/feed?tab=foryou&communityId=${publicId}&limit=50`, {}, owner.cookie);
+  const outsiderPublicCircleFeed = await api(`/api/feed?tab=foryou&communityId=${publicId}&limit=50`, {}, outsider.cookie);
+  const legacyCirclesFeed = await api("/api/feed?tab=circles&limit=50", {}, owner.cookie);
+  check("Circle posts stay in their individual Circle feed, not combined Home feeds", () => {
+    const circlePostIds = [publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id];
+    const globalFeeds = [ownerHomeFeed, ownerTrendingFeed, outsiderHomeFeed, legacyCirclesFeed];
+    assert.ok(globalFeeds.every((feed) => feed.status === 200));
+    assert.ok(globalFeeds.every((feed) => !(feed.data.posts || []).some((post) => circlePostIds.includes(post.id))));
+    assert.ok((ownerCircleFeed.data.posts || []).some((post) => post.id === publicPost.data.id));
+    assert.ok((outsiderPublicCircleFeed.data.posts || []).some((post) => post.id === publicPost.data.id), "public Circle posts remain visible inside that Circle");
   });
 
   const noMemberPost = await createPost(outsider, `unauthorized-${suffix}`, privateId, "public");
@@ -309,10 +314,12 @@ try {
     assert.equal(memberPrivateDetail.status, 200);
     assert.equal(memberPrivateDetail.data.circle.is_member, true);
   });
-  const memberCircleFeed = await api("/api/feed?tab=circles&limit=50", {}, member.cookie);
-  check("the Circle home-feed tab includes a member's private Circle posts", () => {
-    assert.ok((memberCircleFeed.data.posts || []).some((post) => post.id === privatePost.data.id));
-    assert.ok(!(memberCircleFeed.data.posts || []).some((post) => post.id === hybridPublicPost.data.id));
+  const memberPrivateCircleFeed = await api(`/api/feed?tab=foryou&communityId=${privateId}&limit=50`, {}, member.cookie);
+  const memberHomeFeed = await api("/api/feed?tab=foryou&limit=50", {}, member.cookie);
+  check("a member sees private Circle posts only in that Circle's feed", () => {
+    assert.ok((memberPrivateCircleFeed.data.posts || []).some((post) => post.id === privatePost.data.id));
+    assert.ok(!(memberPrivateCircleFeed.data.posts || []).some((post) => post.id === hybridPublicPost.data.id));
+    assert.ok(!(memberHomeFeed.data.posts || []).some((post) => post.id === privatePost.data.id));
   });
   const outsiderPrivatePost = await api(`/api/posts/${privatePost.data.id}`, {}, outsider.cookie);
   const memberPrivatePost = await api(`/api/posts/${privatePost.data.id}`, {}, member.cookie);
@@ -607,25 +614,27 @@ function dbCountPosts(circleId) {
 const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
 const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
-check("the Circles home tab switches to the aggregate member feed instead of navigating", () => {
+const feedSource = readFileSync(new URL("../src/app/api/feed/route.ts", import.meta.url), "utf8");
+check("the Circles Home tab opens the directory in place and keeps posts scoped to one Circle", () => {
   assert.ok(appSource.includes('import { CirclesHub } from "./CirclesHub"'));
   assert.ok(appSource.includes('view === "communities" && ('));
   assert.ok(appSource.includes("<CirclesHub"));
   assert.ok(appSource.includes('{ id: "foryou", label: "For You" }'));
   assert.ok(appSource.includes('{ id: "circles", label: "Circles" }'));
   assert.ok(appSource.includes('{ id: "trending", label: "Trending" }'));
-  assert.ok(appSource.includes('const [feedTab, setFeedTab] = useState<"foryou" | "following" | "circles" | "trending">("foryou")'));
+  assert.ok(appSource.includes('const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou")'));
+  assert.ok(appSource.includes('const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou")'));
+  assert.ok(appSource.includes('homeTab === "circles" ? ('));
+  assert.ok(appSource.includes('<div id="home-panel-circles" role="tabpanel"'));
   assert.ok(appSource.includes('aria-selected={active}'));
-  assert.ok(appSource.includes('params.set("tab", feedTab)'));
-  assert.ok(appSource.includes('feedTab !== "circles"'));
-  assert.ok(appSource.includes('feedTab === "circles" &&'));
-  assert.ok(appSource.includes('onClick={() => setView("communities")}'));
-  const tabBlockStart = appSource.indexOf("Home feed tabs stay here;");
-  const panelStart = appSource.indexOf('<div id="home-panel-feed"', tabBlockStart);
-  assert.ok(tabBlockStart >= 0 && panelStart > tabBlockStart, "the Circle tab should select its feed in the existing Home view");
+  assert.ok(feedSource.includes('if (tab === "circles" && !communityId)'));
+  assert.ok(feedSource.includes('p.community_id IS NULL'));
+  const tabBlockStart = appSource.indexOf("Home tabs stay in this view;");
+  const panelStart = appSource.indexOf('<div id="home-panel-circles"', tabBlockStart);
+  assert.ok(tabBlockStart >= 0 && panelStart > tabBlockStart, "the Circles tab should show the directory panel in Home");
   const homeTabBlock = appSource.slice(tabBlockStart, panelStart);
-  assert.ok(homeTabBlock.includes("setFeedTab(tab.id)"));
-  assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circle feed tab must not navigate to the directory route");
+  assert.ok(homeTabBlock.includes('setHomeTab("circles")'));
+  assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
 });
 check("Circle cards open a member's feed on tap without the old action row", () => {
   assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));

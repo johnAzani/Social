@@ -111,7 +111,7 @@ await check("a stranger cannot fetch the card of a private author's new post", a
   assert.equal(peek.status, 404, "a private author's post must 404 for strangers, or the landing card would leak");
 });
 
-await check("a community post still belongs to the global home feed", async () => {
+await check("a Circle post appears in its own feed, not the global Home feed", async () => {
   const me = makeUser("comml");
   const comId = `com_${Math.random().toString(36).slice(2, 8)}`;
   const h = db();
@@ -129,35 +129,10 @@ await check("a community post still belongs to the global home feed", async () =
     me.cookie
   );
   assert.equal(created.status, 201);
-  // MEMBERSHIP, not rank.
-  //
-  // This check used to fetch page 1 at the default limit and assert the new post
-  // was in it — which conflates two different claims. The one it means to make is
-  // "the unscoped home feed does not filter community posts out". The one it
-  // actually made is "this post outranks 25 others", and that second claim is
-  // false by design: a brand-new post from a brand-new member has no follows, no
-  // engagement and no hashtag affinity behind it, so the score puts it wherever
-  // the score puts it. Measured against the local fixture DB (112 posts, all
-  // inside the ranking's 30-day candidate window) it lands at position ~32-35 —
-  // absent from a 25-post page, present in a 50-post one. It passed for as long
-  // as it did only because the fixture DB was smaller than the page; every post
-  // any suite ever created pushed it further down, and the ±15% score jitter
-  // decided on the day whether page 1 reached it.
-  //
-  // So walk the app's own cursor. If community posts really were excluded from
-  // the unscoped feed, no page would ever carry this post and the assertion
-  // still fails — the walk removes the false alarms without weakening the pin.
-  let found = false;
-  let cursor = null;
-  for (let page = 0; page < 8 && !found; page++) {
-    const qs = new URLSearchParams({ tab: "foryou", limit: "50" });
-    if (cursor) qs.set("cursor", cursor);
-    const feed = await api(`/api/feed?${qs}`, {}, me.cookie);
-    found = (feed.data?.posts || []).some((post) => post.id === created.data.id);
-    cursor = feed.data?.cursor;
-    if (!cursor || !feed.data?.has_more) break;
-  }
-  assert.ok(found, "the unscoped home feed must carry community posts, or landing there would hide them");
+  const globalFeed = await api("/api/feed?tab=foryou&limit=50", {}, me.cookie);
+  const circleFeed = await api(`/api/feed?tab=foryou&communityId=${comId}&limit=50`, {}, me.cookie);
+  assert.ok(!(globalFeed.data?.posts || []).some((post) => post.id === created.data.id));
+  assert.ok((circleFeed.data?.posts || []).some((post) => post.id === created.data.id));
 });
 
 await check("the cursor walk is sensitive: a post the feed excludes never appears on any page", async () => {
@@ -168,19 +143,9 @@ await check("the cursor walk is sensitive: a post the feed excludes never appear
   // filters with `p.id NOT IN (SELECT post_id FROM feed_feedback ...)`), and
   // prove the walk no longer reaches it.
   const me = makeUser("sens");
-  const comId = `com_${Math.random().toString(36).slice(2, 8)}`;
-  const h = db();
-  try {
-    h.exec(
-      `INSERT INTO communities (id, slug, name, owner_id, created_at)
-       VALUES ('${comId}', 'sens-${comId}', 'Sensitivity Test', '${me.id}', ${Date.now()})`
-    );
-  } finally {
-    h.close();
-  }
   const created = await api(
     "/api/posts",
-    { method: "POST", body: JSON.stringify({ content: "sensitivity walk check", community_id: comId }) },
+    { method: "POST", body: JSON.stringify({ content: "sensitivity walk check" }) },
     me.cookie
   );
   assert.equal(created.status, 201);
@@ -294,8 +259,8 @@ await check("the seed respects scope, expires, and is consumed once", () => {
   assert.match(loader, /activeHashtag/, "a hashtag-scoped feed must never be seeded");
   assert.match(
     loader,
-    /!activeCommunityId \|\| seedCommunity === activeCommunityId/,
-    "once landed, the scope is global: the guard must let a community post seed the unscoped feed"
+    /seedCommunity === \(activeCommunityId \|\| ""\)/,
+    "a Circle post's landing seed must match its Circle and never escape into the global feed"
   );
   const seed = appSource.slice(appSource.indexOf("publishedSeedRef = useRef"), appSource.indexOf("publishedSeedRef = useRef") + 900);
   assert.match(seed, /ttl|expires|born|at:|ts:/i, "a stranded seed must expire, not pin an old post later");

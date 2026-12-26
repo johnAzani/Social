@@ -562,7 +562,8 @@ function ElskuAppInner() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "circles" | "trending">("foryou");
+  const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou");
+  const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
   /** The post this person JUST published, waiting at the top of the feed for
    *  them. loadFeed — the only writer of the list — consumes it once: prepends
    *  the card if the ranked page did not include it and scrolls to the top.
@@ -1818,10 +1819,10 @@ function ElskuAppInner() {
         const fresh: Post[] = data.posts || [];
         pulse("feed", `${view}/${feedTab} n=${fresh.length}`);
         // Landing guarantee for the post this person just published: it waits
-        // at the top until the feed next refreshes on its own. Only loadFeed
-        // writes the list, so the seed cannot race a reload; it is consumed
-        // once and time-boxed, and a scoped feed is never seeded (a community
-        // post belongs to its community's page, a hashtag feed to its tag).
+        // at the top until its own feed refreshes. Only loadFeed writes the list,
+        // so the seed cannot race a reload; it is consumed once and time-boxed.
+        // A Circle post's seed must match that Circle's scope and cannot escape
+        // into the global Home feed (or pull a global post into a Circle).
         let page: Post[] = fresh;
         let landingOnPublishedPost = false;
         const seedHold = publishedSeedRef.current;
@@ -1830,7 +1831,7 @@ function ElskuAppInner() {
           if (Date.now() - seedHold.born < 60_000) {
             const seed = await seedHold.promise;
             const seedCommunity = String((seed as { community_id?: string | null } | null)?.community_id || "");
-            if (seed && feedTab !== "circles" && !activeHashtag && (!activeCommunityId || seedCommunity === activeCommunityId)) {
+            if (seed && !activeHashtag && seedCommunity === (activeCommunityId || "")) {
               page = [seed, ...fresh.filter((p) => p.id !== seed.id)];
               // Publishing is an explicit landing action: unlike an ordinary
               // rank refresh, the new post intentionally takes the top slot.
@@ -1961,7 +1962,7 @@ function ElskuAppInner() {
   const prefetchFeeds = useCallback(async () => {
     if (typeof window === "undefined" || document.visibilityState !== "visible") return;
     const viewerId = meRef.current?.id || "anon";
-    const tabs: Array<"foryou" | "circles" | "trending"> = ["foryou", "circles", "trending"];
+    const tabs: Array<"foryou" | "trending"> = ["foryou", "trending"];
     await Promise.allSettled(
       tabs
         .filter((t) => t !== feedTab || view !== "home")
@@ -1993,10 +1994,10 @@ function ElskuAppInner() {
   }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds]);
 
   useEffect(() => {
-    if (view !== "home") return;
+    if (view !== "home" || homeTab === "circles") return;
     const id = window.setTimeout(() => void prefetchFeeds(), 600);
     return () => window.clearTimeout(id);
-  }, [view, feedTab, trendRange, trendCountry, activeHashtag, prefetchFeeds]);
+  }, [view, homeTab, feedTab, trendRange, trendCountry, activeHashtag, prefetchFeeds]);
 
   const loadStories = useCallback(async () => {
     // The warm paint already happened in the state initialiser; this is the
@@ -4274,7 +4275,7 @@ function ElskuAppInner() {
   }, [view, me?.id, loadConversations]);
 
   useEffect(() => {
-    if (view === "home" || view === "shorts") {
+    if ((view === "home" && homeTab !== "circles") || view === "shorts") {
       void loadFeed();
     } else if (view === "notifications") {
       void markAllNotificationsRead();
@@ -4290,7 +4291,7 @@ function ElskuAppInner() {
     } else if (view === "admin") {
       void loadAdmin();
     }
-  }, [view, me?.id, loadFeed, markAllNotificationsRead, loadConversations, loadProfile, loadProfileMedia, profileUsername, profileTab, loadAdmin]);
+  }, [view, homeTab, me?.id, loadFeed, markAllNotificationsRead, loadConversations, loadProfile, loadProfileMedia, profileUsername, profileTab, loadAdmin]);
 
   // A different person always starts on their Posts tab — walking into a
   // stranger's profile mid-Reposts would show the wrong list under their name.
@@ -6128,6 +6129,10 @@ function ElskuAppInner() {
                       key={i}
                       onClick={() => {
                         setActiveHashtag(part.slice(1));
+                        if (homeTab === "circles") {
+                          setHomeTab("foryou");
+                          setFeedTab("foryou");
+                        }
                         setView("home");
                       }}
                       className="text-emerald-400 hover:underline font-medium"
@@ -6419,6 +6424,7 @@ function ElskuAppInner() {
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
     setComposerCircleVisibility("members");
+    setHomeTab("foryou");
     setFeedTab("foryou");
     setView("home");
   };
@@ -6430,6 +6436,7 @@ function ElskuAppInner() {
     setComposerCircleVisibility("members");
     setActiveCommunityId(circle.id);
     setActiveHashtag(null);
+    setHomeTab("foryou");
     setFeedTab("foryou");
     setView("home");
     setComposerModalOpen(true);
@@ -6443,6 +6450,8 @@ function ElskuAppInner() {
             onClick={() => {
               setActiveCommunityId(null);
               setActiveHashtag(null);
+              setHomeTab("foryou");
+              setFeedTab("foryou");
               setView("home");
             }}
             className="flex items-center gap-2 font-black text-lg tracking-tight"
@@ -6812,14 +6821,14 @@ function ElskuAppInner() {
                 </div>
               )}
 
-              {/* Home feed tabs stay here; Circles selects the member-only aggregate feed. */}
-              <div role="tablist" aria-label="Home feeds" className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
+              {/* Home tabs stay in this view; a Circle's posts open in that Circle's own feed. */}
+              <div role="tablist" aria-label="Home sections" className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
                 {([
                   { id: "foryou", label: "For You" },
                   { id: "circles", label: "Circles" },
                   { id: "trending", label: "Trending" },
                 ] as const).map((tab) => {
-                  const active = feedTab === tab.id;
+                  const active = homeTab === tab.id;
                   return (
                     <button
                       key={tab.id}
@@ -6827,16 +6836,17 @@ function ElskuAppInner() {
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      aria-controls="home-panel-feed"
+                      aria-controls={tab.id === "circles" ? "home-panel-circles" : "home-panel-feed"}
                       onClick={() => {
                         if (tab.id === "circles") {
                           setActiveCommunityId(null);
                           setActiveHashtag(null);
-                        } else if (!me) {
-                          setAuthModal("login");
+                          setHomeTab("circles");
                           return;
                         }
+                        if (!me) { setAuthModal("login"); return; }
                         setView("home");
+                        setHomeTab(tab.id);
                         setFeedTab(tab.id);
                       }}
                       className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${active ? "bg-emerald-600 text-white" : subtleText}`}
@@ -6847,25 +6857,21 @@ function ElskuAppInner() {
                 })}
               </div>
 
-              <div id="home-panel-feed" role="tabpanel" aria-labelledby={`home-tab-${feedTab === "following" ? "foryou" : feedTab}`} className="space-y-4">
-              {feedTab === "circles" && (
-                <div className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${cardBg}`}>
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-bold">Posts from your Circles</h2>
-                    <p className={`mt-0.5 text-xs ${subtleText}`}>
-                      {me ? "Only posts from Circles you belong to appear here." : "Sign in to see posts from your Circles."}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setView("communities")}
-                    className="shrink-0 rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/10"
-                  >
-                    Browse Circles
-                  </button>
+              {homeTab === "circles" ? (
+                <div id="home-panel-circles" role="tabpanel" aria-labelledby="home-tab-circles">
+                  <CirclesHub
+                    me={me}
+                    authReady={meResolved}
+                    cardBg={cardBg}
+                    subtleText={subtleText}
+                    onOpenFeed={openCircleFeed}
+                    onCompose={composeInCircle}
+                    onRequireLogin={() => setAuthModal("login")}
+                    onToast={showToast}
+                  />
                 </div>
-              )}
-
+              ) : (
+                <div id="home-panel-feed" role="tabpanel" aria-labelledby={`home-tab-${homeTab}`} className="space-y-4">
               {/* Trending Filters (Time Range + Country) */}
               {me && feedTab === "trending" && (
                 <div className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${cardBg}`}>
@@ -6962,9 +6968,7 @@ function ElskuAppInner() {
                 />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
-                  {feedTab === "circles"
-                    ? me ? "No posts from your Circles yet. Browse Circles to find one to join." : "Sign in to see posts from your Circles."
-                    : "No posts here yet. Be the first to share something!"}
+                  No posts here yet. Be the first to share something!
                 </div>
               ) : (
                 <>
@@ -7000,7 +7004,8 @@ function ElskuAppInner() {
                   stalled socket — otherwise the reader cannot tell slow from
                   frozen, and closes the app. */}
               <SlowHint visible={feedSlow} />
-              </div>
+                </div>
+              )}
             </>
           )}
 
@@ -7270,6 +7275,10 @@ function ElskuAppInner() {
                           key={h.tag}
                           onClick={() => {
                             setActiveHashtag(h.tag);
+                            if (homeTab === "circles") {
+                              setHomeTab("foryou");
+                              setFeedTab("foryou");
+                            }
                             setView("home");
                           }}
                           className="px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
