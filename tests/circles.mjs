@@ -619,6 +619,17 @@ check("home navigation offers For You, Circles, and Trending without a Circle po
   assert.ok(appSource.includes('setView("communities")'));
   assert.ok(appSource.includes('params.set("tab", feedTab)'));
 });
+check("Circle cards open a member's feed on tap without the old action row", () => {
+  assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));
+  assert.ok(hubSource.includes("if (circle.is_member && !circle.archived_at && !circle.pending_invite)"));
+  assert.ok(hubSource.includes("onOpenFeed(circle)"));
+  assert.ok(hubSource.includes("const openCircleProfile = (circle: Circle) =>"));
+  assert.ok(hubSource.includes("aria-label={`Manage ${circle.name}`}"));
+  assert.ok(!hubSource.includes(">Open feed</button>"));
+  assert.ok(!hubSource.includes(">Circle profile</button>"));
+  assert.ok(!hubSource.includes(">View Circle</button>"));
+  assert.ok(!hubSource.includes(">Review invitation</button>"));
+});
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
   assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
   assert.ok(appSource.includes('n.type === "circle_join_request"'));
