@@ -890,10 +890,12 @@ export function CirclesHub({
           <div
             className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
             role="presentation"
-            onClick={() => {
-              if (reporting) return;
-              setReportOpen(false);
-              setReportReason("");
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.target === e.currentTarget && !reporting) {
+                setReportOpen(false);
+                setReportReason("");
+              }
             }}
           >
             <section
