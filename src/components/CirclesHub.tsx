@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   BadgeCheck,
   Check,
-  ChevronRight,
   CircleHelp,
   Compass,
   Globe2,
@@ -320,6 +319,20 @@ export function CirclesHub({
     if (directoryMode === "invites") return circles.filter((circle) => Boolean(circle.pending_invite));
     return circles;
   }, [circles, directoryMode]);
+
+  const openCircleProfile = (circle: Circle) => {
+    setSelectedId(circle.id);
+    setDetail(null);
+    setProfileSection("about");
+  };
+
+  const openCircleFromCard = (circle: Circle) => {
+    if (circle.is_member && !circle.archived_at && !circle.pending_invite) {
+      onOpenFeed(circle);
+      return;
+    }
+    openCircleProfile(circle);
+  };
 
   const openCreate = () => {
     if (!me) return onRequireLogin();
@@ -863,23 +876,45 @@ export function CirclesHub({
         {listLoading && circles.length === 0 ? <p role="status" className={`py-6 text-center text-xs ${subtleText}`}>Loading Circles…</p> : null}
         {!listLoading && visibleCircles.length === 0 ? <div className={`rounded-xl border border-dashed border-zinc-300 p-7 text-center dark:border-zinc-700`}><Compass className="mx-auto h-6 w-6 text-emerald-500" /><p className="mt-2 text-sm font-semibold">{directoryMode === "mine" ? "You haven't joined or created a Circle yet." : directoryMode === "invites" ? "No Circle invitations waiting." : "No Circles match that search yet."}</p><p className={`mt-1 text-xs ${subtleText}`}>{directoryMode === "mine" ? "Create your own Circle for free, or explore public spaces." : directoryMode === "invites" ? "Invitations from Circle members will appear here." : "Try a broader topic, or create a new Circle for your community."}</p>{directoryMode !== "invites" ? <button type="button" onClick={openCreate} className="mt-3 min-h-10 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white">Create a Circle</button> : null}</div> : null}
         <div className="grid gap-3">
-          {visibleCircles.map((circle) => (
-            <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
-              <div className="flex items-start gap-3">
-                <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5"><h3 className="text-sm font-bold">{circle.name}</h3><span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span><span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>{circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}</div>
-                  <p className={`mt-1 line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</p>
-                  <p className={`mt-1.5 text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</p>
+          {visibleCircles.map((circle) => {
+            const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
+            const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
+            return (
+              <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+                <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    aria-label={canOpenFeed ? `Open ${circle.name} feed` : `View ${circle.name} Circle`}
+                    onClick={() => openCircleFromCard(circle)}
+                    className="group flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold transition-colors group-hover:text-emerald-500">{circle.name}</span>
+                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span>
+                        <span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>
+                        {circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}
+                      </span>
+                      <span className={`mt-1 block line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
+                      <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</span>
+                    </span>
+                  </button>
+                  {canManage ? (
+                    <button
+                      type="button"
+                      aria-label={`Manage ${circle.name}`}
+                      title={`Manage ${circle.name}`}
+                      onClick={() => openCircleProfile(circle)}
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-300 text-zinc-500 transition hover:border-emerald-500 hover:text-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-zinc-700"
+                    >
+                      <Settings2 className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {circle.pending_invite ? <button type="button" disabled={!online} onClick={() => { setSelectedId(circle.id); setDetail(circle); }} className={`${buttonClass} bg-emerald-600 text-white`}>Review invitation</button> : null}
-                {circle.is_member && !circle.archived_at ? <button type="button" onClick={() => onOpenFeed(circle)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}>Open feed</button> : null}
-                <button type="button" onClick={() => { setSelectedId(circle.id); setDetail(null); setProfileSection("about"); }} className={`${buttonClass} ${circle.is_member ? "border border-zinc-300 dark:border-zinc-700" : "bg-emerald-600 text-white"}`}>{circle.is_member ? "Circle profile" : "View Circle"}<ChevronRight className="ml-1 inline h-3.5 w-3.5" /></button>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       </section>
       {formOpen ? <CircleFormModal form={form} setForm={setForm} error={formError} saving={saving} editing={editing} online={online} onVisibility={setVisibility} onClose={() => setFormOpen(false)} onSubmit={saveCircle} /> : null}
