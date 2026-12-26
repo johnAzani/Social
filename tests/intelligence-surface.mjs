@@ -196,8 +196,8 @@ check("ranking stays out of every timeline the reader navigated to on purpose", 
   // reshuffling itself between visits.
   assert.match(
     feedSource,
-    /const scopedTimeline = !!authorUsername \|\| !!communityId \|\| !!hashtag \|\| tab === "circles";/,
-    "profile, community, hashtag and Circle timelines must share one definition of 'scoped'"
+    /const scopedTimeline = !!authorUsername \|\| !!communityId \|\| !!hashtag;/,
+    "profile, Circle-id scoped and hashtag timelines must share one definition of 'scoped'"
   );
   assert.match(
     feedSource,

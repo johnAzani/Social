@@ -127,6 +127,11 @@ export async function GET(req: Request) {
   );
 
   const me = await getCurrentUser();
+  // A legacy unscoped Circles feed would combine posts from different Circles.
+  // Circle posts are now read in their own communityId-scoped feed instead.
+  if (tab === "circles" && !communityId) {
+    return NextResponse.json({ posts: [], cursor: null, has_more: false });
+  }
   const db = await getDb();
 
   if (communityId) {
@@ -196,10 +201,9 @@ export async function GET(req: Request) {
     where += " AND COALESCE(p.flagged_at, 0) = 0";
   }
 
-  // Circle visibility is enforced in SQL on every feed surface, not just the
-  // dedicated Circle tab. Public circles are public, private posts require a
-  // membership, and hybrid circles expose only rows explicitly marked public
-  // to non-members. Archived circles disappear without detaching their posts.
+  // Circle visibility is enforced in SQL for every scoped Circle read. Public
+  // Circles are readable to everyone, private posts require membership, and a
+  // hybrid Circle exposes only explicitly public posts to non-members.
   where += ` AND (p.community_id IS NULL OR EXISTS (
     SELECT 1 FROM communities c_scope
     WHERE c_scope.id = p.community_id AND COALESCE(c_scope.archived_at, 0) = 0
@@ -212,17 +216,10 @@ export async function GET(req: Request) {
   ))`;
   params.push(me?.id || "", me?.id || "");
 
-  if (tab === "circles") {
-    if (!me) return NextResponse.json({ posts: [], cursor: null, has_more: false });
-    where += ` AND p.community_id IS NOT NULL AND EXISTS (
-      SELECT 1 FROM communities c_member_feed
-      WHERE c_member_feed.id = p.community_id AND COALESCE(c_member_feed.archived_at, 0) = 0
-        AND (c_member_feed.owner_id = ? OR EXISTS (
-          SELECT 1 FROM community_members cm_member_feed
-          WHERE cm_member_feed.community_id = c_member_feed.id AND cm_member_feed.user_id = ?
-        ))
-    )`;
-    params.push(me.id, me.id);
+  // Posts belong to their specific Circle. Keep them out of combined Home
+  // feeds and Shorts; the Circle page still reads them using `communityId`.
+  if (!communityId && !authorUsername && ["foryou", "following", "trending", "shorts"].includes(tab)) {
+    where += " AND p.community_id IS NULL";
   }
 
   // Not applied on the "reposts" and "bookmarks" tabs: there the username
@@ -359,7 +356,7 @@ export async function GET(req: Request) {
   // `cursorFor` all use it, so the (key, id) walk stays strictly monotonic even
   // when a repost lifts an old post back into the feed. It reads the joined
   // `ra` table, so it contains no placeholders of its own.
-  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag || tab === "circles";
+  const scopedTimeline = !!authorUsername || !!communityId || !!hashtag;
   const sortKey =
     tab === "bookmarks"
       ? "COALESCE(bk.bookmarked_at, p.created_at)"
