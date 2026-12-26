@@ -279,8 +279,8 @@ try {
     // per-conversation tag collapsed a burst of messages into one alert.
     assert.equal(payload.tag, `elsku-chat-${convId}-${msg.data.message.id}`);
   });
-  check("payload deep-links the tap into the conversation", () => {
-    assert.equal(payload.url, `/?chat=${convId}`, `url was ${JSON.stringify(payload.url)}`);
+  check("payload deep-links the tap to the exact message in its conversation", () => {
+    assert.equal(payload.url, `/?chat=${convId}&message=${msg.data.message.id}`, `url was ${JSON.stringify(payload.url)}`);
   });
   check("payload wears the sender's face, absolutely addressed", () => {
     const icon = String(payload.icon || "");

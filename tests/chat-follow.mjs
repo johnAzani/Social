@@ -28,7 +28,7 @@ import { register } from "node:module";
 
 register("./lib/tsx-loader.mjs", import.meta.url);
 
-const { NEAR_BOTTOM_PX, bottomGap, decideFollow, isNearBottom, mayPinOnResize } = await import("../src/lib/chatScroll.ts");
+const { NEAR_BOTTOM_PX, bottomGap, decideFollow, isNearBottom, mayPinOnResize, messageLandingScrollTop } = await import("../src/lib/chatScroll.ts");
 
 let passed = 0;
 let failed = 0;
@@ -118,6 +118,31 @@ check("the gap is measured, and an over-scrolled thread reports zero rather than
   assert.equal(bottomGap({ scrollHeight: 600, scrollTop: 0, clientHeight: 600 }), 0, "a thread shorter than the viewport is at the bottom, so it follows — badging a reader who can already see everything would be a pill that does nothing");
 });
 
+check("notification targets are fully visible in the scroll viewport above the composer", () => {
+  const top = messageLandingScrollTop({
+    currentScrollTop: 0,
+    containerHeight: 600,
+    messageTop: 800,
+    messageHeight: 100,
+    alignment: "center",
+  });
+  assert.equal(top, 550, "a short target is centered, leaving its whole 100px bubble inside the 600px viewport");
+  assert.ok(800 - top >= 0 && 800 - top + 100 <= 600, "the composer cannot cover any part of a target that fits");
+});
+
+check("first-unread landings keep their top offset, and an oversized target starts at the top", () => {
+  assert.equal(
+    messageLandingScrollTop({ currentScrollTop: 0, containerHeight: 600, messageTop: 800, messageHeight: 100, alignment: "top" }),
+    752,
+    "ordinary unread opens keep the established 48px top offset"
+  );
+  assert.equal(
+    messageLandingScrollTop({ currentScrollTop: 0, containerHeight: 600, messageTop: 800, messageHeight: 900, alignment: "center" }),
+    752,
+    "a bubble taller than the viewport cannot be fully shown, so it is top-aligned instead of centered into a clipped sliver"
+  );
+});
+
 check("a reflow may pin only while the reader is at the bottom", () => {
   assert.equal(mayPinOnResize(0), true, "the case it was written for: the Android keyboard opening must keep the newest message in view");
   assert.equal(mayPinOnResize(NEAR_BOTTOM_PX), true);
@@ -153,10 +178,18 @@ check("every pin-to-bottom site is guarded by the reader's position", () => {
   assert.ok(unguarded.length >= 1, "scrollToBottom still pins — it is what the pill's tap and the landing use");
 });
 
-check("the landing records where it put the reader, synchronously", () => {
-  const landing = /container\.scrollTop = Math\.max\(0, elTop - 48\);([\s\S]{0,400}?)return;/.exec(chat);
-  assert.ok(landing, "the first-unread landing still places the reader above the bottom");
-  assert.match(landing[1], /bottomGapRef\.current = bottomGap\(container\);/, "and says so at once: the scroll event lands a frame later, and a poll arriving in between would otherwise see gap=0 and follow the reader straight off the unread message they were shown");
+check("the first-unread landing records the reader's position synchronously", () => {
+  const landing = /alignment: "top",\n\s*\}\);([\s\S]{0,500}?)return;/.exec(chat);
+  assert.ok(landing, "the first-unread landing still uses its deliberate top alignment");
+  assert.match(landing[1], /bottomGapRef\.current = bottomGap\(container\);/, "and says so at once: the scroll event lands a frame later, and a poll arriving in between would otherwise see a stale gap and move the reader");
+});
+
+check("a message notification centers its target, while ordinary chats keep first-unread or bottom landing", () => {
+  assert.match(chat, /const target = messages\.find\(\(message\) => message\.id === activeNotificationTarget\.messageId\)/, "the tap target is not matched to the loaded message");
+  assert.match(chat, /alignment: "center"/, "the exact bubble is not fitted in the viewport above the composer");
+  assert.match(chat, /initialUnreadCount > 0/, "ordinary opens lost their first-unread landing");
+  assert.match(chat, /if \(!isFreshNotificationOpen && initialScrollDoneFor\.current === activeConvId\) return;/, "ordinary polls can now re-land a reader unexpectedly");
+  assert.match(chat, /notificationLandingDoneRef\.current = activeNotificationTarget\.requestId/, "repeated notification taps in the same chat cannot be handled separately");
 });
 
 check("the pill tells the reader what they missed, and the tap spends the count", () => {
@@ -200,8 +233,8 @@ check("the landing record is never cleared by an effect that runs after the land
   // landed, so clearing it never added anything and only ever cost a yank.
   assert.ok(!/initialScrollDoneFor\.current = null/.test(chat),
     "nothing nulls the landing record: it says WHICH conversation landed, which is already stale when another one is open");
-  assert.match(chat, /if \(initialScrollDoneFor\.current === activeConvId\) return;/,
-    "and the landing is keyed by conversation, so a switch still lands the new thread exactly once");
+  assert.match(chat, /if \(!isFreshNotificationOpen && initialScrollDoneFor\.current === activeConvId\) return;/,
+    "ordinary entries remain keyed by conversation, while an explicit notification request can re-land its requested message");
 });
 
 check("the landing flag is consumed even when nothing arrived", () => {
@@ -249,6 +282,7 @@ const THREAD = [msg("m1", "u2"), msg("m2", "u1"), msg("m3", "u2"), msg("m4", "u1
 const chatProps = (messages, over = {}) => ({
   me: ME, dark: true, dataSaver: false, nowMs: NOW,
   conversations: [CONV], activeConvId: "c1", messages, messagesLoadedFor: "c1",
+  notificationTarget: null,
   initialUnreadCount: 0, setActiveConvId: () => {}, setInitialUnreadCount: () => {},
   onReloadConversations: () => {}, onReloadMessages: () => {}, onRequireLogin: () => {},
   onTyping: () => {}, showToast: () => {},
@@ -300,6 +334,60 @@ const openThread = async (messages = THREAD) => {
   };
   return { view, el, place, gap: () => 3000 - top - 600, top: () => top };
 };
+
+await acheck("a warm notification tap waits for its around-load before falling back", async () => {
+  const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, "scrollHeight");
+  Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get() {
+      return this.classList?.contains("overscroll-contain")
+        ? 3000
+        : scrollHeightDescriptor?.get?.call(this) || 0;
+    },
+  });
+  let view;
+  try {
+    const target = { conversationId: "c1", messageId: "older-than-window", requestId: 42, loadComplete: false };
+    view = await dom.mount(h(WhatsAppChat, chatProps(THREAD, { notificationTarget: target })));
+    const container = view.container.querySelector("[class*='overscroll-contain']");
+    assert.ok(container, "the already-open chat retains its message viewport");
+    assert.equal(container.scrollTop, 0, "the current cached window cannot trigger an early bottom landing");
+
+    await view.render(h(WhatsAppChat, chatProps(THREAD, {
+      notificationTarget: { ...target, loadComplete: true },
+    })));
+    assert.equal(container.scrollTop, 3000, "only after the around request completes may a missing/deleted target fall back to the latest landing");
+  } finally {
+    if (view) await view.unmount();
+    if (scrollHeightDescriptor) Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", scrollHeightDescriptor);
+    else delete dom.window.HTMLElement.prototype.scrollHeight;
+  }
+});
+
+await acheck("an ordinary chat open still lands at the first of its unread messages", async () => {
+  let selectedConvId = null;
+  const conversations = [{ ...CONV, unread_count: 2 }];
+  const view = await dom.mount(h(WhatsAppChat, chatProps([], {
+    activeConvId: null,
+    messagesLoadedFor: null,
+    conversations,
+    setActiveConvId: (id) => { selectedConvId = id; },
+  })));
+  const row = view.container.querySelector('[data-chat-row="c1"]');
+  assert.ok(row, "the unread chat row is available");
+  await dom.tap(row);
+  assert.equal(selectedConvId, "c1", "tapping the ordinary row chooses its conversation");
+  await view.render(h(WhatsAppChat, chatProps(THREAD, {
+    activeConvId: selectedConvId,
+    messagesLoadedFor: selectedConvId,
+    conversations,
+  })));
+  const unreadLabel = [...view.container.querySelectorAll("span")].find((el) => el.textContent?.includes("2 unread messages"));
+  const firstUnread = view.container.querySelector("#msg-m3");
+  assert.ok(unreadLabel && firstUnread, "the two-message unread divider and first unread bubble are rendered");
+  assert.ok(unreadLabel.compareDocumentPosition(firstUnread) & 4, "the divider precedes m3, the second-newest incoming message, not the bottom of the thread");
+  await view.unmount();
+});
 
 await acheck("a reader parked in history is NOT moved by a poll that lands two messages", async () => {
   const t = await openThread();
@@ -419,6 +507,59 @@ await acheck("messages landing in the SAME commit as the landing do not animate 
   assert.equal(intoViewCalls.length, 0, "and nothing animated over that landing: a smooth scroll the reader watches is the complaint this whole mechanism exists to prevent");
   assert.ok(!t.view.container.querySelector("[data-new-arrivals]"), "nor badged six messages the reader was just shown");
   await t.view.unmount();
+});
+
+await acheck("a notification tap puts its exact message entirely inside the viewport", async () => {
+  const targetId = "m3";
+  const rectMethod = dom.window.Element.prototype.getBoundingClientRect;
+  const clientHeightDescriptor = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, "clientHeight");
+  const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, "scrollHeight");
+  Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get() {
+      return this.classList?.contains("overscroll-contain")
+        ? 600
+        : clientHeightDescriptor?.get?.call(this) || 0;
+    },
+  });
+  Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get() {
+      return this.classList?.contains("overscroll-contain")
+        ? 3000
+        : scrollHeightDescriptor?.get?.call(this) || 0;
+    },
+  });
+  dom.window.Element.prototype.getBoundingClientRect = function () {
+    if (this.classList?.contains("overscroll-contain")) {
+      return { x: 0, y: 100, top: 100, left: 0, right: 390, bottom: 700, width: 390, height: 600, toJSON: () => ({}) };
+    }
+    if (this.id === `msg-${targetId}`) {
+      return { x: 0, y: 900, top: 900, left: 0, right: 390, bottom: 1000, width: 390, height: 100, toJSON: () => ({}) };
+    }
+    return rectMethod.call(this);
+  };
+
+  let view;
+  try {
+    view = await dom.mount(h(WhatsAppChat, chatProps(THREAD, {
+      notificationTarget: { conversationId: "c1", messageId: targetId, requestId: 41 },
+    })));
+    const container = view.container.querySelector("[class*='overscroll-contain']");
+    assert.ok(container, "the chat's independent message viewport is mounted");
+    const topInViewport = 800 - container.scrollTop;
+    assert.ok(topInViewport >= 0, "the target begins inside the scroll viewport");
+    assert.ok(topInViewport + 100 <= container.clientHeight, "the entire target ends above the composer, not behind it");
+    assert.equal(container.scrollTop, 550, "the target is centered within the available 600px viewport");
+    assert.ok(view.container.querySelector(`#msg-${targetId} [class*='ring-2']`), "the focused notification message is briefly highlighted");
+  } finally {
+    if (view) await view.unmount();
+    dom.window.Element.prototype.getBoundingClientRect = rectMethod;
+    if (clientHeightDescriptor) Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", clientHeightDescriptor);
+    else delete dom.window.HTMLElement.prototype.clientHeight;
+    if (scrollHeightDescriptor) Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", scrollHeightDescriptor);
+    else delete dom.window.HTMLElement.prototype.scrollHeight;
+  }
 });
 
 await acheck("opening the thread at all does not scroll a reader who has no unread", async () => {

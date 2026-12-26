@@ -886,6 +886,13 @@ function ElskuAppInner() {
   const [convsLoading, setConvsLoading] = useState(true);
   const [convsFailure, setConvsFailure] = useState<NetFailure | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [chatNotificationTarget, setChatNotificationTarget] = useState<{
+    conversationId: string;
+    messageId: string | null;
+    requestId: number;
+    loadComplete: boolean;
+  } | null>(null);
+  const chatNotificationRequestRef = useRef(0);
 
   // Keep latest values in refs so the Back-button guard is registered exactly once per signed-in user
   const viewRef = useRef<NavView>(view);
@@ -2805,7 +2812,7 @@ function ElskuAppInner() {
                         Number(c.is_group || 0) === 1 && m.sender_name ? `${m.sender_name}: ${body}` : body;
                       sendPhoneNotification(c.peer_name || "New Message", preview, `elsku-chat-${c.id}-${m.id}`, {
                         senderAvatar: c.peer_avatar || undefined,
-                        url: "/",
+                        url: `/?chat=${encodeURIComponent(c.id)}&message=${encodeURIComponent(m.id)}`,
                       });
                     }
                     alerted = true;
@@ -2814,7 +2821,10 @@ function ElskuAppInner() {
                       c.peer_name || "New Message",
                       `${pending.length} new messages · ${String(pending[pending.length - 1].content || "").slice(0, 100) || "Sent you a message"}`,
                       `elsku-chat-${c.id}`,
-                      { senderAvatar: c.peer_avatar || undefined, url: "/" }
+                      {
+                        senderAvatar: c.peer_avatar || undefined,
+                        url: `/?chat=${encodeURIComponent(c.id)}&message=${encodeURIComponent(pending[pending.length - 1].id)}`,
+                      }
                     );
                     alerted = true;
                   }
@@ -2829,7 +2839,7 @@ function ElskuAppInner() {
                     ? `${unread} new messages · ${c.last_message || "Sent you a message"}`
                     : c.last_message || "Sent you a message",
                   `elsku-chat-${c.id}`,
-                  { senderAvatar: c.peer_avatar || undefined, url: "/" }
+                  { senderAvatar: c.peer_avatar || undefined, url: `/?chat=${encodeURIComponent(c.id)}` }
                 );
               }
             }
@@ -2954,7 +2964,10 @@ function ElskuAppInner() {
     }
   }, [me]);
 
-  const loadMessages = useCallback(async (convId: string, opts?: { force?: boolean }) => {
+  const loadMessages = useCallback(async (
+    convId: string,
+    opts?: { force?: boolean; around?: string; notificationRequestId?: number }
+  ) => {
     // Switching chats must never leave the previous conversation on screen while
     // the new one loads: on a slow connection that is somebody else's messages
     // sitting in the wrong chat for as long as the request takes.
@@ -2995,7 +3008,8 @@ function ElskuAppInner() {
     // clearing it at the start of each attempt would make a "not updating" strip
     // blink on and off for as long as the connection is down.
     try {
-      const res = await fetchWithTimeout(`/api/conversations/${convId}/messages`, { signal: controller.signal });
+      const around = opts?.around ? `?around=${encodeURIComponent(opts.around)}` : "";
+      const res = await fetchWithTimeout(`/api/conversations/${convId}/messages${around}`, { signal: controller.signal });
       if (reqId !== msgsReqIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
@@ -3005,7 +3019,10 @@ function ElskuAppInner() {
         if (json !== msgsJsonRef.current) {
           msgsJsonRef.current = json;
           setMessages(fresh);
-          cacheSet(`msgs_${convId}`, fresh);
+          // A notification may request an older message-centered window. Keep
+          // it in this live pane without replacing the ordinary latest-window
+          // cache a normal chat open should restore.
+          if (!opts?.around) cacheSet(`msgs_${convId}`, fresh);
         }
         setMsgsFailure(null);
         // The poll carries the group's live headcount; between polls the header
@@ -3035,6 +3052,11 @@ function ElskuAppInner() {
       if (reqId === msgsReqIdRef.current) {
         msgsInFlightRef.current = null;
         setMsgsLoading(false);
+        setChatNotificationTarget((current) => {
+          if (!current || current.conversationId !== convId || current.loadComplete) return current;
+          if (opts?.notificationRequestId != null && current.requestId !== opts.notificationRequestId) return current;
+          return { ...current, loadComplete: true };
+        });
       }
     }
   }, []);
@@ -4337,17 +4359,36 @@ function ElskuAppInner() {
     };
   }, [me?.id, view, loadConversations]);
 
-  // Smart polling for active chat (every 3.5s when tab visible)
+  // Smart polling for active chat (every 3.5s when tab visible). Wait for the
+  // conversation row on a deep-link cold load so its unread boundary is known
+  // before the messages GET advances the read cursor.
+  const activeConversationKnown = Boolean(activeConvId && conversations.some((conversation) => conversation.id === activeConvId));
+  const activeNotificationForChat =
+    chatNotificationTarget?.conversationId === activeConvId ? chatNotificationTarget : null;
+  const activeNotificationMessageId = activeNotificationForChat?.messageId || null;
+  const activeNotificationRequestId = activeNotificationForChat?.requestId ?? null;
   useEffect(() => {
     if (view !== "messages" || !activeConvId) return;
-    void loadMessages(activeConvId);
+    if (convsLoading && !activeConversationKnown) return;
+    const targetOptions = activeNotificationMessageId ? { around: activeNotificationMessageId } : undefined;
+    void loadMessages(activeConvId, activeNotificationRequestId != null
+      ? { force: true, ...(targetOptions || {}) }
+      : targetOptions);
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        void loadMessages(activeConvId);
+        void loadMessages(activeConvId, targetOptions);
       }
     }, 3500);
     return () => clearInterval(timer);
-  }, [view, activeConvId, loadMessages]);
+  }, [
+    view,
+    activeConvId,
+    loadMessages,
+    activeNotificationMessageId,
+    activeNotificationRequestId,
+    convsLoading,
+    activeConversationKnown,
+  ]);
 
 
   /**
@@ -5829,10 +5870,18 @@ function ElskuAppInner() {
       const params = new URLSearchParams(search);
       const chatId = (params.get("chat") || "").trim();
       if (chatId) {
+        const messageId = (params.get("message") || "").trim() || null;
+        setChatNotificationTarget({
+          conversationId: chatId,
+          messageId,
+          requestId: ++chatNotificationRequestRef.current,
+          loadComplete: false,
+        });
         setActiveConvId(chatId);
         setView("messages");
         return;
       }
+      setChatNotificationTarget(null);
       if (params.get("circles") === "1") {
         setCircleRequestDeepLink((params.get("circleRequest") || "").trim());
         setActiveCommunityId(null);
@@ -5893,6 +5942,15 @@ function ElskuAppInner() {
     navigator.serviceWorker.addEventListener("message", onMsg);
     return () => navigator.serviceWorker.removeEventListener("message", onMsg);
   }, [routeNotificationLink]);
+
+  useEffect(() => {
+    if (
+      chatNotificationTarget &&
+      (view !== "messages" || activeConvId !== chatNotificationTarget.conversationId)
+    ) {
+      setChatNotificationTarget(null);
+    }
+  }, [view, activeConvId, chatNotificationTarget]);
 
   const startChat = async (username: string) => {
     if (!me) {
@@ -7424,6 +7482,9 @@ function ElskuAppInner() {
               }}
               deepLink={chatDeepLink}
               onDeepLinkConsumed={() => setChatDeepLink(null)}
+              notificationTarget={
+                chatNotificationTarget?.conversationId === activeConvId ? chatNotificationTarget : null
+              }
               showToast={showToast}
             />
           )}

@@ -189,8 +189,8 @@ export async function createNotification(params: {
   const pushBody = params.pushBody || params.message || "New activity on Elsku";
   const pushTag = params.pushTag || `${BRAND_SLUG}-act-${ntfId}`;
   // Tapping a notification should land ON the thing, not on the home feed.
-  // Derived per type so every caller gets it for free; a caller that knows
-  // better can pass pushUrl (none needs to today).
+  // Derived per type so every caller gets it for free; a caller with a more
+  // precise target (a particular chat message) can pass pushUrl.
   const pushUrl = params.pushUrl || (await deepLinkFor(params.type, params.entityId || "", params.actorId));
   // Whose face it wears, and what picture it opens to. Resolved here rather than
   // by each caller so every notification in the app gets it for free, and

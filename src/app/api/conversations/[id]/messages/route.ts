@@ -35,12 +35,8 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     await db.run("UPDATE conversation_members SET last_read_at = ? WHERE conversation_id = ? AND user_id = ?", Date.now(), id, user.id);
   }
 
-  // Keep the newest window, then present it oldest-to-newest. Applying ASC
-  // before LIMIT used to return the FIRST 150 messages in a long conversation,
-  // so a newly-sent message could update the chat-list preview but never appear
-  // in the open thread. rowid makes equal-millisecond sends deterministic too.
-  const newestFirst = await db.all(
-    `SELECT m.*, u.username as sender_username, u.display_name as sender_name,
+  const messageSelect = `SELECT m.*, m.rowid as message_rowid,
+            u.username as sender_username, u.display_name as sender_name,
             COALESCE(u.avatar_url, '') as sender_avatar,
             COALESCE(cm.is_admin, 0) as sender_is_admin,
             CASE WHEN COALESCE(c.created_by, '') = m.sender_id THEN 1 ELSE 0 END as sender_is_owner,
@@ -50,7 +46,13 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
      JOIN conversations c ON c.id = m.conversation_id
      LEFT JOIN conversation_members cm ON cm.conversation_id = m.conversation_id AND cm.user_id = m.sender_id
      LEFT JOIN messages rm ON rm.id = m.reply_to_id
-     LEFT JOIN users ru ON ru.id = rm.sender_id
+     LEFT JOIN users ru ON ru.id = rm.sender_id`;
+  // Keep the newest window, then present it oldest-to-newest. Applying ASC
+  // before LIMIT used to return the FIRST 150 messages in a long conversation,
+  // so a newly-sent message could update the chat-list preview but never appear
+  // in the open thread. rowid makes equal-millisecond sends deterministic too.
+  const newestFirst = await db.all(
+    `${messageSelect}
      WHERE m.conversation_id = ?
        AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
        ${peek ? "AND m.sender_id != ? AND m.created_at > ?" : ""}
@@ -60,7 +62,57 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     user.id,
     ...(peek ? [user.id, prevLastReadAt] : [])
   );
-  const messages = newestFirst.reverse();
+  let messages = newestFirst.reverse();
+
+  // Pushes carry the message id, not just the conversation id. If that bubble
+  // has aged out of the latest window, return a bounded context window around it
+  // instead of silently falling back to the latest messages. Membership and
+  // per-reader deletions match an ordinary load.
+  const aroundMessageId = peek ? "" : String(url.searchParams.get("around") || "").trim().slice(0, 128);
+  if (aroundMessageId && !messages.some((message) => message.id === aroundMessageId)) {
+    const targetRows = await db.all(
+      `${messageSelect}
+       WHERE m.conversation_id = ?
+         AND m.id = ?
+         AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
+       LIMIT 1`,
+      id,
+      aroundMessageId,
+      user.id
+    );
+    const target = targetRows[0];
+    if (target) {
+      const targetCreatedAt = Number(target.created_at || 0);
+      const targetRowId = Number(target.message_rowid || 0);
+      const olderNewestFirst = await db.all(
+        `${messageSelect}
+         WHERE m.conversation_id = ?
+           AND (m.created_at < ? OR (m.created_at = ? AND m.rowid < ?))
+           AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
+         ORDER BY m.created_at DESC, m.rowid DESC
+         LIMIT 74`,
+        id,
+        targetCreatedAt,
+        targetCreatedAt,
+        targetRowId,
+        user.id
+      );
+      const newerOldestFirst = await db.all(
+        `${messageSelect}
+         WHERE m.conversation_id = ?
+           AND (m.created_at > ? OR (m.created_at = ? AND m.rowid > ?))
+           AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
+         ORDER BY m.created_at ASC, m.rowid ASC
+         LIMIT 75`,
+        id,
+        targetCreatedAt,
+        targetCreatedAt,
+        targetRowId,
+        user.id
+      );
+      messages = [...olderNewestFirst.reverse(), target, ...newerOldestFirst];
+    }
+  }
 
   // The read cursor for receipts is the LEAST-advanced one among the people I am
   // talking to: in a group, my message is read only when even the slowest member
@@ -126,8 +178,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       (cm) => cm.user_id !== senderId && Number(cm.joined_at || 0) <= createdAt
     );
     const seenBy = audience.filter((cm) => Number(cm.last_read_at || 0) >= createdAt).length;
+    const { message_rowid: _messageRowId, ...visibleMessage } = m;
     return {
-      ...m,
+      ...visibleMessage,
       content: goneForEveryone ? "" : (m as { content?: string }).content,
       media_url: goneForEveryone || isOpenedViewOnce ? "" : row.media_url,
       media_mime: goneForEveryone ? "" : (m as { media_mime?: string }).media_mime,
@@ -374,6 +427,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
           // poll uses the same scheme so a poll alert and a push alert for
           // the same message replace each other instead of stacking.
           pushTag: `${BRAND_SLUG}-chat-${id}-${mid}`,
+          // Carry the message itself through the tap, not just the conversation:
+          // the client can center this bubble above its fixed composer.
+          pushUrl: `/?chat=${encodeURIComponent(id)}&message=${encodeURIComponent(mid)}`,
         });
       }
     }
