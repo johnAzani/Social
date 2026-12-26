@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   BadgeCheck,
@@ -155,7 +155,6 @@ export function CirclesHub({
   onToast: (message: string) => void;
 }) {
   const confirm = useConfirm();
-  const [directoryMode, setDirectoryMode] = useState<"all" | "invites">("all");
   const [query, setQuery] = useState("");
   const [circles, setCircles] = useState<Circle[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -217,8 +216,8 @@ export function CirclesHub({
 
   const loadCircles = useCallback(async () => {
     if (!authReady) return;
-    // The directory combines existing memberships with the discoverable list;
-    // the invitation tab is only a filter over this same server-authorized set.
+    // The directory combines existing memberships and invitations with public
+    // discovery in one server-authorized list.
     const scope = "all";
     const cacheKey = `circle_directory_v3_${cacheOwner}_${scope}_${query.trim().toLowerCase() || "all"}`;
     const cached = cacheGet<Circle[] | null>(cacheKey, null);
@@ -317,7 +316,6 @@ export function CirclesHub({
         };
         if (!res.ok || !data.request) throw new Error(data.error || "This Circle request is no longer available.");
         if (!active) return;
-        setDirectoryMode("all");
         setProfileSection("requests");
         setFocusedRequestId(data.request.status === "pending" ? data.request.id : "");
         setDetail(null);
@@ -338,10 +336,7 @@ export function CirclesHub({
     return () => window.clearTimeout(timer);
   }, [focusedRequestId, requests]);
 
-  const visibleCircles = useMemo(() => {
-    if (directoryMode === "invites") return circles.filter((circle) => Boolean(circle.pending_invite));
-    return circles;
-  }, [circles, directoryMode]);
+  const pendingInviteCount = circles.filter((circle) => Boolean(circle.pending_invite)).length;
 
   const openCircleProfile = (circle: Circle) => {
     setCircleOptionsOpen(false);
@@ -973,16 +968,11 @@ export function CirclesHub({
     <div className="space-y-4" data-circles-hub>
       <section className={`${cardClass} space-y-3`}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-black">Circles</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="text-base font-black">Circles</h2>
+            {pendingInviteCount > 0 ? <span aria-label={`${pendingInviteCount} pending Circle invitation${pendingInviteCount === 1 ? "" : "s"}`} className="rounded-full bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-600">{pendingInviteCount} invite{pendingInviteCount === 1 ? "" : "s"}</span> : null}
+          </div>
           <button type="button" onClick={openCreate} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white"><Plus className="h-3.5 w-3.5" /> Create Circle</button>
-        </div>
-        <div role="tablist" aria-label="Circle directory" className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-200 p-1 dark:border-zinc-800">
-          {([
-            { id: "all", label: "All Circles" },
-            { id: "invites", label: "Invitations" },
-          ] as const).map((tab) => (
-            <button key={tab.id} type="button" role="tab" aria-selected={directoryMode === tab.id} onClick={() => setDirectoryMode(tab.id)} className={`min-h-10 rounded-lg px-2 text-xs font-semibold ${directoryMode === tab.id ? "bg-emerald-600 text-white" : subtleText}`}>{tab.label}{tab.id === "invites" && circles.some((circle) => circle.pending_invite) ? <span className="ml-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[9px] text-white">{circles.filter((circle) => circle.pending_invite).length}</span> : null}</button>
-          ))}
         </div>
         <label className="relative block">
           <span className="sr-only">Search Circles</span><Search className={`absolute left-3 top-3.5 h-4 w-4 ${subtleText}`} />
@@ -992,9 +982,9 @@ export function CirclesHub({
         {!online ? <p role="status" className="text-[11px] text-amber-600">Offline: showing this account's last saved Circle directory. Membership changes require a connection.</p> : null}
         {listFailure ? <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/10 p-3 text-xs"><span>{listFailure}{circles.length ? " · showing the last saved Circle list" : ""}</span><button type="button" onClick={() => void loadCircles()} className="min-h-10 rounded-lg border border-amber-500/30 px-3 font-semibold"><RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Retry</button></div> : null}
         {listLoading && circles.length === 0 ? <p role="status" className={`py-6 text-center text-xs ${subtleText}`}>Loading Circles…</p> : null}
-        {!listLoading && visibleCircles.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-300 p-7 text-center dark:border-zinc-700"><Compass className="mx-auto h-6 w-6 text-emerald-500" /><p className="mt-2 text-sm font-semibold">{directoryMode === "invites" ? "No Circle invitations waiting." : "No Circles match that search yet."}</p><p className={`mt-1 text-xs ${subtleText}`}>{directoryMode === "invites" ? "Invitations from Circle members will appear here." : "Try a broader topic, or create a new Circle for your community."}</p>{directoryMode === "all" ? <button type="button" onClick={openCreate} className="mt-3 min-h-10 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white">Create a Circle</button> : null}</div> : null}
+        {!listLoading && circles.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-300 p-7 text-center dark:border-zinc-700"><Compass className="mx-auto h-6 w-6 text-emerald-500" /><p className="mt-2 text-sm font-semibold">No Circles match that search yet.</p><p className={`mt-1 text-xs ${subtleText}`}>Try a broader topic, or create a new Circle for your community.</p><button type="button" onClick={openCreate} className="mt-3 min-h-10 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white">Create a Circle</button></div> : null}
         <div className="grid gap-3">
-          {visibleCircles.map((circle) => {
+          {circles.map((circle) => {
             const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
             const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
             return (

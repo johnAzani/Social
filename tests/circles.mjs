@@ -322,6 +322,7 @@ try {
     assert.ok(privateInviteRow);
     assert.equal(privateInviteRow.pending_invite, invitation?.entity_id);
     assert.equal(Number(privateInviteRow.post_count), 0);
+    assert.equal(memberCombinedWithInvite.data.communities[0]?.id, privateId, "pending invitations should surface before public discovery");
   });
   check("Circle invitations create pending, answerable notifications", () => {
     assert.equal(inviteResult.status, 201);
@@ -694,19 +695,20 @@ check("Circle reporting is tucked into the options menu and opened on demand", (
   assert.ok(hubSource.includes('aria-label="Close report form"'));
   assert.ok(!hubSource.includes('<h3 className="text-xs font-bold">Report this Circle</h3>'));
 });
-check("Discover and My Circles share an All Circles view while Invitations remains filterable", () => {
+check("the compact All Circles list includes invitations without a separate tab", () => {
   const communitiesApi = readFileSync(new URL("../src/app/api/communities/route.ts", import.meta.url), "utf8");
-  assert.ok(hubSource.includes('useState<"all" | "invites">("all")'));
   assert.ok(hubSource.includes('const scope = "all"'));
-  assert.ok(hubSource.includes('{ id: "all", label: "All Circles" }'));
-  assert.ok(hubSource.includes('{ id: "invites", label: "Invitations" }'));
   assert.ok(hubSource.includes('<h2 className="text-base font-black">Circles</h2>'));
   assert.ok(hubSource.includes("inline-flex min-h-9 items-center gap-1.5"));
+  assert.ok(hubSource.includes("pendingInviteCount > 0"));
+  assert.ok(!hubSource.includes('label: "Invitations"'));
+  assert.ok(!hubSource.includes('role="tablist" aria-label="Circle directory"'));
   assert.ok(!hubSource.includes("Interest communities with their own people"));
   assert.ok(!hubSource.includes("Your Circles appear first"));
   assert.ok(hubSource.includes('circle.member_role === "owner" ? "Your Circle" : "Joined"'));
   assert.ok(communitiesApi.includes('requestedScope === "all" ? "all"'));
   assert.ok(communitiesApi.includes("COALESCE(c.archived_at, 0) <> 0"));
+  assert.ok(communitiesApi.includes("CASE WHEN pending_invite <> '' THEN 0 ELSE 1 END ASC"));
 });
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
   assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
