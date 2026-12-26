@@ -8,12 +8,14 @@ export async function GET(req: Request) {
   const me = await getCurrentUser();
   const db = await getDb();
   const url = new URL(req.url);
-  const scope = url.searchParams.get("scope") === "mine" ? "mine" : "discover";
+  const requestedScope = url.searchParams.get("scope");
+  const scope = requestedScope === "mine" ? "mine" : requestedScope === "all" ? "all" : "discover";
   const query = String(url.searchParams.get("q") || "").trim().slice(0, 80).toLowerCase();
   const params: Array<string | number | null> = [];
-  // Archived Circles stay discoverable to their existing members/owners from
-  // My Circles so the owner can restore them; public discovery never shows them.
-  let where = scope === "mine" ? "1 = 1" : "COALESCE(c.archived_at, 0) = 0";
+  // Archived Circles stay visible to existing members/owners so they can be
+  // restored; public discovery never shows archived Circles. The combined
+  // directory is the union of both scopes, without widening private access.
+  let where = scope === "mine" || scope === "all" ? "1 = 1" : "COALESCE(c.archived_at, 0) = 0";
 
   if (scope === "mine") {
     if (!me) return NextResponse.json({ communities: [] });
@@ -21,6 +23,23 @@ export async function GET(req: Request) {
       SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?
     ))`;
     params.push(me.id, me.id);
+  } else if (scope === "all") {
+    where += ` AND (
+      (
+        COALESCE(c.archived_at, 0) = 0
+        AND (
+          COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid')
+          OR c.owner_id = ?
+          OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
+          OR EXISTS (SELECT 1 FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'invite' AND cr.status = 'pending')
+        )
+      )
+      OR (
+        COALESCE(c.archived_at, 0) <> 0
+        AND (c.owner_id = ? OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?))
+      )
+    )`;
+    params.push(me?.id || "", me?.id || "", me?.id || "", me?.id || "", me?.id || "");
   } else {
     where += ` AND (
       COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid')
@@ -35,6 +54,9 @@ export async function GET(req: Request) {
     const pattern = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
     params.push(pattern, pattern, pattern, pattern);
   }
+  const orderBy = scope === "all"
+    ? "is_member DESC, CASE WHEN COALESCE(c.archived_at, 0) = 0 THEN 0 ELSE 1 END ASC, member_count DESC, c.created_at DESC"
+    : "is_member DESC, member_count DESC, c.created_at DESC";
 
   const rows = await db.all<Record<string, unknown>>(
     `SELECT c.id, c.slug, c.name, c.description, c.category, c.rules, c.avatar_url, c.cover_url,
@@ -54,7 +76,7 @@ export async function GET(req: Request) {
             COALESCE((SELECT cr.id FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'join' AND cr.status = 'pending' LIMIT 1), '') as pending_request,
             COALESCE((SELECT cr.id FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.request_type = 'invite' AND cr.status = 'pending' LIMIT 1), '') as pending_invite
      FROM communities c WHERE ${where}
-     ORDER BY is_member DESC, member_count DESC, c.created_at DESC
+     ORDER BY ${orderBy}
      LIMIT 60`,
     me?.id || "",
     me?.id || "",

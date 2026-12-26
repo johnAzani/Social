@@ -245,6 +245,20 @@ try {
   const publicId = publicCircle.data.id;
   const hybridId = hybridCircle.data.id;
   const privateId = privateCircle.data.id;
+  const ownerCombinedDirectory = await api("/api/communities?scope=all", {}, owner.cookie);
+  const outsiderCombinedDirectory = await api("/api/communities?scope=all", {}, outsider.cookie);
+  check("the combined Circle directory includes the owner's private Circle but never exposes it to outsiders", () => {
+    const ownerIds = new Set((ownerCombinedDirectory.data.communities || []).map((circle) => circle.id));
+    const outsiderIds = new Set((outsiderCombinedDirectory.data.communities || []).map((circle) => circle.id));
+    assert.equal(ownerCombinedDirectory.status, 200);
+    assert.equal(outsiderCombinedDirectory.status, 200);
+    assert.ok(ownerIds.has(publicId));
+    assert.ok(ownerIds.has(hybridId));
+    assert.ok(ownerIds.has(privateId));
+    assert.ok(outsiderIds.has(publicId));
+    assert.ok(outsiderIds.has(hybridId));
+    assert.ok(!outsiderIds.has(privateId));
+  });
   const publicPost = await createPost(owner, `circle-public-${suffix}`, publicId, "members");
   const hybridPublicPost = await createPost(owner, `hybrid-open-${suffix}`, hybridId, "public");
   const hybridMemberPost = await createPost(owner, `hybrid-members-${suffix}`, hybridId, "members");
@@ -301,6 +315,14 @@ try {
   const invitation = (await api("/api/notifications", {}, member.cookie)).data.notifications?.find(
     (row) => row.type === "circle_invite"
   );
+  const memberCombinedWithInvite = await api("/api/communities?scope=all", {}, member.cookie);
+  const privateInviteRow = (memberCombinedWithInvite.data.communities || []).find((circle) => circle.id === privateId);
+  check("pending private Circle invitations appear in the combined directory without revealing posts", () => {
+    assert.equal(memberCombinedWithInvite.status, 200);
+    assert.ok(privateInviteRow);
+    assert.equal(privateInviteRow.pending_invite, invitation?.entity_id);
+    assert.equal(Number(privateInviteRow.post_count), 0);
+  });
   check("Circle invitations create pending, answerable notifications", () => {
     assert.equal(inviteResult.status, 201);
     assert.ok(invitation, "missing Circle invite notification");
@@ -584,14 +606,18 @@ try {
   }, owner.cookie);
   const archivedFeed = await api(`/api/feed?tab=foryou&communityId=${hybridId}`, {}, owner.cookie);
   const archivedProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, outsider.cookie);
+  const archivedCombinedDirectory = await api(`/api/communities?scope=all&q=Hybrid-${suffix}`, {}, owner.cookie);
+  const archivedDiscoverDirectory = await api(`/api/communities?scope=discover&q=Hybrid-${suffix}`, {}, owner.cookie);
   const preserved = db();
   const preservedCount = preserved.prepare("SELECT COUNT(*) as c FROM posts WHERE community_id = ?").get(hybridId)?.c;
   preserved.close();
-  check("only the owner can archive, and archiving hides feeds and profile media without deleting posts", () => {
+  check("archived Circles stay in the combined directory for their owner but leave public discovery", () => {
     assert.equal(archiveByModerator.status, 403);
     assert.equal(archiveByOwner.status, 200);
     assert.equal(archivedFeed.status, 404);
     assert.ok(!(archivedProfileMedia.data.items || []).some((item) => item.id === hybridPublicMediaId));
+    assert.ok((archivedCombinedDirectory.data.communities || []).some((circle) => circle.id === hybridId));
+    assert.ok(!(archivedDiscoverDirectory.data.communities || []).some((circle) => circle.id === hybridId));
     assert.equal(Number(preservedCount), 2);
   });
   const restore = await api(`/api/communities/${hybridId}`, {
@@ -667,6 +693,17 @@ check("Circle reporting is tucked into the options menu and opened on demand", (
   assert.ok(hubSource.includes('role="dialog"'));
   assert.ok(hubSource.includes('aria-label="Close report form"'));
   assert.ok(!hubSource.includes('<h3 className="text-xs font-bold">Report this Circle</h3>'));
+});
+check("Discover and My Circles share an All Circles view while Invitations remains filterable", () => {
+  const communitiesApi = readFileSync(new URL("../src/app/api/communities/route.ts", import.meta.url), "utf8");
+  assert.ok(hubSource.includes('useState<"all" | "invites">("all")'));
+  assert.ok(hubSource.includes('const scope = "all"'));
+  assert.ok(hubSource.includes('{ id: "all", label: "All Circles" }'));
+  assert.ok(hubSource.includes('{ id: "invites", label: "Invitations" }'));
+  assert.ok(hubSource.includes("Your Circles appear first"));
+  assert.ok(hubSource.includes('circle.member_role === "owner" ? "Your Circle" : "Joined"'));
+  assert.ok(communitiesApi.includes('requestedScope === "all" ? "all"'));
+  assert.ok(communitiesApi.includes("COALESCE(c.archived_at, 0) <> 0"));
 });
 check("join-request notifications deep-link to the manager's focused Circle request with review and answer actions", () => {
   assert.ok(appSource.includes("circleRequest=${encodeURIComponent(ent)}"));
