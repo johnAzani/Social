@@ -700,7 +700,10 @@ check("Discover and My Circles share an All Circles view while Invitations remai
   assert.ok(hubSource.includes('const scope = "all"'));
   assert.ok(hubSource.includes('{ id: "all", label: "All Circles" }'));
   assert.ok(hubSource.includes('{ id: "invites", label: "Invitations" }'));
-  assert.ok(hubSource.includes("Your Circles appear first"));
+  assert.ok(hubSource.includes('<h2 className="text-base font-black">Circles</h2>'));
+  assert.ok(hubSource.includes("inline-flex min-h-9 items-center gap-1.5"));
+  assert.ok(!hubSource.includes("Interest communities with their own people"));
+  assert.ok(!hubSource.includes("Your Circles appear first"));
   assert.ok(hubSource.includes('circle.member_role === "owner" ? "Your Circle" : "Joined"'));
   assert.ok(communitiesApi.includes('requestedScope === "all" ? "all"'));
   assert.ok(communitiesApi.includes("COALESCE(c.archived_at, 0) <> 0"));
