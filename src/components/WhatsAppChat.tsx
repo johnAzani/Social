@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { PostMedia, readMediaGeometry } from "./PostMedia";
 import SeeMoreText from "./SeeMoreText";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, isStale, loadPhase, useSlowHint } from "./LoadStates";
-import { bottomGap, decideFollow, isNearBottom, mayPinOnResize } from "@/lib/chatScroll";
+import { bottomGap, decideFollow, isNearBottom, mayPinOnResize, messageLandingScrollTop } from "@/lib/chatScroll";
 import type { NetFailure } from "@/lib/net";
 import {
   ArrowLeft,
@@ -248,6 +248,7 @@ export default function WhatsAppChat({
   onOpenStore,
   deepLink,
   onDeepLinkConsumed,
+  notificationTarget,
 }: {
   me: User | null;
   dark: boolean;
@@ -284,6 +285,8 @@ export default function WhatsAppChat({
   onOpenStore?: (storeHandle?: string) => void;
   deepLink?: { kind: "poll" | "quiz" | "event"; id: string } | null;
   onDeepLinkConsumed?: () => void;
+  /** One-shot notification navigation; a message id focuses that exact bubble. */
+  notificationTarget?: { conversationId: string; messageId: string | null; requestId: number; loadComplete?: boolean } | null;
   // Widened so this pane can offer Undo on a toast, not just report a message.
   showToast: ShowToast;
 }) {
@@ -467,18 +470,8 @@ export default function WhatsAppChat({
     deepLinkRef.current = deepLink || null;
   }, [deepLink]);
   const [quizOpen, setQuizOpen] = useState(false);
-  const [initialUnreadCount, setInitialUnreadCount] = useState(0);
-
-  useEffect(() => {
-    if (!activeConvId) {
-      setInitialUnreadCount(0);
-      return;
-    }
-    const conv = conversations.find((c) => c.id === activeConvId);
-    const count = Number(conv?.unread_count || 0);
-    if (count > 0) setInitialUnreadCount(count);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeConvId]);
+  const [initialUnreadFor, setInitialUnreadFor] = useState<{ conversationId: string; count: number } | null>(null);
+  const [notificationUnreadSnapshot, setNotificationUnreadSnapshot] = useState<{ requestId: number; count: number } | null>(null);
 
   const [followingLoading, setFollowingLoading] = useState(false);
   const [followingError, setFollowingError] = useState("");
@@ -512,9 +505,11 @@ export default function WhatsAppChat({
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  // WhatsApp opens a chat with unreads AT the first unread message (pill on top),
-  // not at the bottom — this tracks whether that initial landing happened yet.
+  // WhatsApp opens an ordinary chat with unreads AT the first unread message,
+  // otherwise at the bottom. A notification can request another landing in the
+  // already-open conversation, so that request has its own one-shot record.
   const initialScrollDoneFor = useRef<string | null>(null);
+  const notificationLandingDoneRef = useRef<number | null>(null);
   const skipFollowScrollRef = useRef(false);
   const jumpVisibleRef = useRef(false);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
@@ -665,6 +660,14 @@ export default function WhatsAppChat({
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const activeNotificationTarget = notificationTarget?.conversationId === activeConvId ? notificationTarget : null;
+  const initialUnreadCount = activeNotificationTarget
+    ? notificationUnreadSnapshot?.requestId === activeNotificationTarget.requestId
+      ? notificationUnreadSnapshot.count
+      : Number(activeConv?.unread_count || 0)
+    : initialUnreadFor?.conversationId === activeConvId
+      ? initialUnreadFor.count
+      : Number(activeConv?.unread_count || 0);
   const typingLabel = formatTyping(peerTyping, Boolean(activeConv?.is_group));
 
   const submitReport = useCallback(
@@ -1023,17 +1026,70 @@ export default function WhatsAppChat({
     }
   }, [messages, activeConvId, me]);
 
-  // One-time landing per opened chat: first unread message (WhatsApp behaviour),
-  // otherwise the bottom of the thread. Runs BEFORE PAINT (useLayoutEffect on a
-  // browser): as a plain effect it fired after the first paint, so an entering
-  // reader saw one frame of the TOP of the thread and then a jump/scroll to the
-  // landing point — "it scrolls when I come in". Re-entries never showed it
-  // because the cached messages landed in the same commit as the pane. Pre-paint
-  // placement makes first entry identical to re-entry: the thread is simply
-  // THERE, at the last message, from the first frame.
+  // Land before paint so the first frame is already at its destination. An
+  // ordinary chat opens at the first unread message (or the bottom); a message
+  // notification has a stronger destination and centers that exact bubble in
+  // the scroll viewport, which ends above the fixed composer.
   useBeforePaint(() => {
-    if (!activeConvId || messages.length === 0) return;
-    if (initialScrollDoneFor.current === activeConvId) return;
+    if (!activeConvId) return;
+    if (activeNotificationTarget && !activeConv && conversationsLoading) return;
+    if (
+      activeNotificationTarget &&
+      notificationUnreadSnapshot?.requestId !== activeNotificationTarget.requestId &&
+      (activeConv || !conversationsLoading)
+    ) {
+      // Capture the unread boundary before the first messages GET advances the
+      // read cursor; subsequent conversation-list polls must not erase the
+      // divider from the landing the reader just opened.
+      setNotificationUnreadSnapshot({
+        requestId: activeNotificationTarget.requestId,
+        count: Number(activeConv?.unread_count || 0),
+      });
+    }
+    if (messages.length === 0) return;
+
+    const isFreshNotificationOpen = Boolean(
+      activeNotificationTarget && notificationLandingDoneRef.current !== activeNotificationTarget.requestId
+    );
+    if (isFreshNotificationOpen && activeNotificationTarget?.messageId) {
+      const target = messages.find((message) => message.id === activeNotificationTarget.messageId);
+      if (!target) {
+        // The first cached window may not contain an older notification target.
+        // Wait for the authorized `?around=` read before falling back to the
+        // normal unread/bottom landing — including when this is an already-open
+        // chat, whose old messages are present before the fetch effect can start.
+        if (!activeNotificationTarget.loadComplete || messagesLoading || messagesLoadedFor !== activeConvId) return;
+      } else {
+        const el = document.getElementById(`msg-${activeNotificationTarget.messageId}`);
+        const container = messagesContainerRef.current;
+        if (!el || !container) return;
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = el.getBoundingClientRect();
+        container.scrollTop = messageLandingScrollTop({
+          currentScrollTop: container.scrollTop,
+          containerHeight: container.clientHeight,
+          messageTop: targetRect.top - containerRect.top,
+          messageHeight: targetRect.height || el.offsetHeight,
+          alignment: "center",
+        });
+        notificationLandingDoneRef.current = activeNotificationTarget.requestId;
+        initialScrollDoneFor.current = activeConvId;
+        skipFollowScrollRef.current = true;
+        bottomGapRef.current = bottomGap(container);
+        setHighlightMsgId(activeNotificationTarget.messageId);
+        window.setTimeout(() => {
+          setHighlightMsgId((current) => current === activeNotificationTarget.messageId ? null : current);
+        }, 1800);
+        return;
+      }
+    }
+
+    // A notification can intentionally re-land an already-open conversation;
+    // an ordinary poll or render still lands each conversation only once.
+    if (!isFreshNotificationOpen && initialScrollDoneFor.current === activeConvId) return;
+    if (isFreshNotificationOpen && activeNotificationTarget) {
+      notificationLandingDoneRef.current = activeNotificationTarget.requestId;
+    }
     initialScrollDoneFor.current = activeConvId;
     skipFollowScrollRef.current = true;
     if (initialUnreadCount > 0) {
@@ -1050,18 +1106,36 @@ export default function WhatsAppChat({
         const el = document.getElementById(`msg-${messages[firstUnreadIdx].id}`);
         const container = messagesContainerRef.current;
         if (el && container) {
-          const elTop = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-          container.scrollTop = Math.max(0, elTop - 48);
-          // Recorded here, synchronously: the scroll event lands a frame later,
-          // and a poll arriving in between would otherwise find gap=0 and follow
-          // the reader straight off the first-unread message they were shown.
+          const containerRect = container.getBoundingClientRect();
+          const targetRect = el.getBoundingClientRect();
+          container.scrollTop = messageLandingScrollTop({
+            currentScrollTop: container.scrollTop,
+            containerHeight: container.clientHeight,
+            messageTop: targetRect.top - containerRect.top,
+            messageHeight: targetRect.height || el.offsetHeight,
+            alignment: "top",
+          });
+          // Record this synchronously: a poll arriving before the scroll event
+          // must not mistake the deliberate unread landing for the bottom.
           bottomGapRef.current = bottomGap(container);
           return;
         }
       }
     }
     scrollToBottom();
-  }, [messages, activeConvId, initialUnreadCount, me, scrollToBottom]);
+  }, [
+    messages,
+    activeConvId,
+    activeConv,
+    activeNotificationTarget,
+    conversationsLoading,
+    initialUnreadCount,
+    notificationUnreadSnapshot?.requestId,
+    messagesLoading,
+    messagesLoadedFor,
+    me,
+    scrollToBottom,
+  ]);
 
   if (!me) {
     return (
@@ -2348,7 +2422,7 @@ export default function WhatsAppChat({
                         toggleChatSelection(c.id);
                         return;
                       }
-                      setInitialUnreadCount(unread);
+                      setInitialUnreadFor({ conversationId: c.id, count: unread });
                       setActiveConvId(c.id);
                     }}
                     onPointerDown={(e) => {

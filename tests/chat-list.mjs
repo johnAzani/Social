@@ -433,6 +433,16 @@ check("per-user conversation settings are stored on membership rows, not shared 
   assert.match(ROUTE, /ORDER BY COALESCE\(cm_me\.is_pinned, 0\) DESC, c\.updated_at DESC/, "pinned chats do not lead the list");
 });
 
+check("message notifications deep-link to their exact message and load an authorized context window", () => {
+  assert.match(ELSKU, /params\.get\("message"\)/, "the route drops the notification's message id");
+  assert.match(ELSKU, /activeNotificationMessageId \? \{ around: activeNotificationMessageId \} : undefined/, "the active chat never asks for a message-centered window");
+  assert.match(ELSKU, /&message=\$\{encodeURIComponent\(m\.id\)\}/, "per-message tray alerts still open only the conversation");
+  assert.match(MSGS_ROUTE, /searchParams\.get\("around"\)/, "the messages API cannot recover an older target outside the latest window");
+  assert.match(MSGS_ROUTE, /olderNewestFirst\.reverse\(\), target, \.\.\.newerOldestFirst/, "the target must arrive with chronological context");
+  assert.match(WHATSAPP, /alignment: "center"/, "the selected bubble is not positioned in the visible viewport above the composer");
+  assert.match(WHATSAPP, /setHighlightMsgId\(activeNotificationTarget\.messageId\)/, "the reader gets no visible confirmation of the target");
+});
+
 check("mute suppresses server fanout and the separate client notification poll", () => {
   assert.match(MSGS_ROUTE, /user_id != \? AND COALESCE\(is_muted, 0\) = 0/, "muted members would still receive a stored message notification and push");
   const poll = ELSKU.slice(
@@ -533,7 +543,7 @@ check("an entering reader never WATCHES the thread scroll: landing happens befor
   );
   assert.match(
     WHATSAPP,
-    /useBeforePaint\(\(\) => \{\s*if \(!activeConvId \|\| messages\.length === 0\) return;/,
+    /useBeforePaint\(\(\) => \{\s*if \(!activeConvId\) return;/,
     "the one-time landing is no longer pre-paint"
   );
   assert.match(WHATSAPP, /skipFollowScrollRef\.current = true;/, "the landing commit must arm the follow-skip");

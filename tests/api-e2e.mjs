@@ -226,6 +226,21 @@ async function run() {
   assert.equal(threadAfterSend.data.messages.at(-1)?.content, "Hey Amara!");
   assert.ok(threadAfterSend.data.messages.some((m) => m.content === "Old history 160"), "the newest portion of the older history is retained");
   assert.ok(!threadAfterSend.data.messages.some((m) => m.content === "Old history 1"), "the oldest message falls outside the 150-message window");
+  const messageTargetId = `msg_history_${suffix}_5`;
+  const aroundTarget = await api(
+    `/api/conversations/${cnv.data.id}/messages?around=${encodeURIComponent(messageTargetId)}`,
+    {},
+    cookie
+  );
+  assert.equal(aroundTarget.status, 200, "an older notification target must still be readable by a conversation member");
+  const targetWindow = aroundTarget.data.messages || [];
+  const targetIndex = targetWindow.findIndex((message) => message.id === messageTargetId);
+  assert.ok(targetIndex >= 0, "the requested older message must be in the returned window");
+  assert.ok(targetIndex > 0 && targetIndex < targetWindow.length - 1, "older and newer context must surround the target");
+  assert.equal(targetWindow[targetIndex - 1].id, `msg_history_${suffix}_4`, "older context stays chronologically adjacent");
+  assert.equal(targetWindow[targetIndex + 1].id, `msg_history_${suffix}_6`, "newer context stays chronologically adjacent");
+  assert.ok(targetWindow.length <= 150, "a message-centered load remains bounded");
+  assert.ok(targetWindow.every((message) => !Object.hasOwn(message, "message_rowid")), "the internal ordering key is not exposed to clients");
   const listAfterSend = await api("/api/conversations", {}, cookie);
   assert.equal(
     listAfterSend.data.conversations.find((c) => c.id === cnv.data.id)?.last_message,

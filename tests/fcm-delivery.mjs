@@ -252,8 +252,8 @@ try {
   });
   // A message push deep-links into its conversation; "/" would drop the tap on
   // the home feed and make the reader hunt for the chat they were told about.
-  check("data payload routes the tap into the conversation", () =>
-    assert.equal(payload.data.url, `/?chat=${convId}`));
+  check("data payload routes the tap to the exact message in its conversation", () =>
+    assert.equal(payload.data.url, `/?chat=${convId}&message=${msg.data.message.id}`));
   check("android tray tag is the per-message tag", () =>
     assert.match(String(payload.android.notification.tag || ""), new RegExp(`^elsku-chat-${convId}-`)));
   // WHERE the face rides, and why not where a first guess would put it:

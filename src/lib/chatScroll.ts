@@ -39,6 +39,30 @@ export function bottomGap(el: { scrollHeight: number; scrollTop: number; clientH
   return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
 }
 
+/**
+ * Scroll position for a deliberate message landing inside the chat's own
+ * viewport (the composer is a sibling below it, not part of this scroller).
+ * Notification targets are centered when they fit, so the whole message stays
+ * visible above the composer. First-unread landings retain their familiar top
+ * offset; an unusually tall message is top-aligned because no scroll position
+ * can fit it completely in the viewport.
+ */
+export function messageLandingScrollTop(input: {
+  currentScrollTop: number;
+  containerHeight: number;
+  messageTop: number;
+  messageHeight: number;
+  alignment: "top" | "center";
+}): number {
+  const contentTop = Math.max(0, input.currentScrollTop + input.messageTop);
+  const containerHeight = Math.max(0, input.containerHeight);
+  const messageHeight = Math.max(0, input.messageHeight);
+  if (input.alignment === "center" && messageHeight <= containerHeight) {
+    return Math.max(0, contentTop - (containerHeight - messageHeight) / 2);
+  }
+  return Math.max(0, contentTop - 48);
+}
+
 export function isNearBottom(gap: number): boolean {
   return gap <= NEAR_BOTTOM_PX;
 }
