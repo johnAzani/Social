@@ -270,6 +270,7 @@ const BANKS = [
 
 type NavView =
   | "home"
+  | "circle-feed"
   | "discover"
   | "shorts"
   | "communities"
@@ -489,6 +490,11 @@ function ElskuAppInner() {
       setView(target);
       return;
     }
+    if (view === "circle-feed") {
+      setActiveCommunityId(null);
+      setActiveCircle(null);
+      setActiveHashtag(null);
+    }
     const prev = viewHistoryRef.current.pop();
     if (prev && prev !== view) {
       prevViewRef.current = prev;
@@ -596,6 +602,7 @@ function ElskuAppInner() {
   const [availableCountries, setAvailableCountries] = useState<string[]>([]);
   const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number; kind?: "hashtag" | "keyword" }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
+  const [activeCircle, setActiveCircle] = useState<Community | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
   const [circleRequestDeepLink, setCircleRequestDeepLink] = useState("");
 
@@ -4275,7 +4282,7 @@ function ElskuAppInner() {
   }, [view, me?.id, loadConversations]);
 
   useEffect(() => {
-    if ((view === "home" && homeTab !== "circles") || view === "shorts") {
+    if ((view === "home" && homeTab !== "circles") || view === "circle-feed" || view === "shorts") {
       void loadFeed();
     } else if (view === "notifications") {
       void markAllNotificationsRead();
@@ -5524,12 +5531,20 @@ function ElskuAppInner() {
       const scopeUnchanged = activeCommunityId === postedCommunity && (tag === null || tagStillTrue);
       setActiveCommunityId(postedCommunity);
       if (tag && !tagStillTrue) setActiveHashtag(null);
-      const alreadyHome = view === "home";
+      const alreadyOnFeed = view === "home" || view === "circle-feed";
       if (publishedId) void landOnPublishedPost(publishedId);
-      if (alreadyHome && scopeUnchanged) void loadFeed();
-      else if (!alreadyHome) setView("home");
-      // alreadyHome with the scope just moved: the scope change re-fires the
-      // feed effect with the matching closure, and that load consumes the seed.
+      if (alreadyOnFeed && scopeUnchanged) {
+        if (view === "circle-feed" && !postedCommunity) {
+          setActiveCircle(null);
+          setHomeTab("foryou");
+          setFeedTab("foryou");
+          setView("home");
+        } else {
+          void loadFeed();
+        }
+      } else if (!alreadyOnFeed) setView("home");
+      // An unchanged feed context is refreshed explicitly above; if its scope
+      // moved, the feed effect re-fires with the matching closure and consumes the seed.
     } catch {
       // A publish that died mid-flight must say so AND release the button:
       // a stuck "Posting…" with no error is indistinguishable from a hang.
@@ -6128,6 +6143,8 @@ function ElskuAppInner() {
                     <button
                       key={i}
                       onClick={() => {
+                        setActiveCommunityId(null);
+                        setActiveCircle(null);
                         setActiveHashtag(part.slice(1));
                         if (homeTab === "circles") {
                           setHomeTab("foryou");
@@ -6416,17 +6433,18 @@ function ElskuAppInner() {
     </article>
   );
 
-  const composerCircleTitle = composerCircleName || "Circle";
-  const composerCircleIsHybrid = composerCircleType === "hybrid";
+  const composerCircleTitle = composerCircleName || (activeCommunityId === activeCircle?.id ? activeCircle.name : "") || "Circle";
+  const composerCircleIsHybrid = composerCircleType === "hybrid" ||
+    (activeCommunityId === activeCircle?.id && activeCircle?.visibility === "hybrid");
   const openCircleFeed = (circle: Community) => {
     setActiveCommunityId(circle.id);
+    setActiveCircle(circle);
     setActiveHashtag(null);
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
     setComposerCircleVisibility("members");
-    setHomeTab("foryou");
     setFeedTab("foryou");
-    setView("home");
+    setView("circle-feed");
   };
   const composeInCircle = (circle: Community) => {
     if (!me) { setAuthModal("login"); return; }
@@ -6435,10 +6453,10 @@ function ElskuAppInner() {
     setComposerCircleType(circle.visibility || "public");
     setComposerCircleVisibility("members");
     setActiveCommunityId(circle.id);
+    setActiveCircle(circle);
     setActiveHashtag(null);
-    setHomeTab("foryou");
     setFeedTab("foryou");
-    setView("home");
+    setView("circle-feed");
     setComposerModalOpen(true);
   };
   return (
@@ -6449,6 +6467,7 @@ function ElskuAppInner() {
           <button
             onClick={() => {
               setActiveCommunityId(null);
+              setActiveCircle(null);
               setActiveHashtag(null);
               setHomeTab("foryou");
               setFeedTab("foryou");
@@ -6553,14 +6572,18 @@ function ElskuAppInner() {
             ...(me ? [{ id: "settings", label: "Settings", icon: Settings }] : []),
           ].map((item) => {
             const Icon = item.icon;
-            const active = view === item.id;
+            const active = view === item.id || (item.id === "home" && view === "circle-feed");
             return (
               <button
                 key={item.id}
                 onClick={() => {
-                  setActiveCommunityId(null);
-                  setActiveHashtag(null);
+                  if (view !== "circle-feed" || item.id === "home") {
+                    setActiveCommunityId(null);
+                    setActiveCircle(null);
+                    setActiveHashtag(null);
+                  }
                   if (item.id === "settings") setSettingsPage("index");
+                  if (item.id === "home") { setHomeTab("foryou"); setFeedTab("foryou"); }
                   setView(item.id as NavView);
                 }}
                 className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
@@ -6693,12 +6716,12 @@ function ElskuAppInner() {
         /* Settings gets the full desktop width: it is a hub of lists, and a six-column
            gutter squeezed every row into ellipsis. Mobile is unchanged (grid-cols-1). */
         <main className={`${view === "settings" ? "md:col-span-9" : "md:col-span-6"} space-y-4`}>
-          {/* HOME VIEW */}
-          {view === "home" && (
+          {/* HOME AND CIRCLE FEED VIEWS */}
+          {(view === "home" || view === "circle-feed") && (
             <>
               {/* First-run onboarding: a new account has an empty feed, which is the
                   single biggest churn point. Show real people to follow instead. */}
-              {me &&
+              {view === "home" && me &&
                 onboarding?.isNew &&
                 !onboardingDismissed &&
                 onboarding.people.length > 0 && (
@@ -6782,7 +6805,7 @@ function ElskuAppInner() {
               {/* Stories Bar (signed-in users only). The rail's own file: its one
                   rule — the reader's circle first, placeholders only in the slots
                   the incoming rings will occupy — is render-tested there. */}
-              {me && (
+              {view === "home" && me && (
                 <StoriesRail
                   me={me}
                   cardBg={cardBg}
@@ -6803,8 +6826,8 @@ function ElskuAppInner() {
                 />
               )}
 
-              {/* Active Filter Banner */}
-              {(activeCommunityId || activeHashtag) && (
+              {/* Active Filter Banner — only global Home can carry a filter scope. */}
+              {view === "home" && (activeCommunityId || activeHashtag) && (
                 <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-sm">
                   <span className="font-semibold text-emerald-300">
                     {activeHashtag ? `Filtering by #${activeHashtag}` : "Filtering by Circle"}
@@ -6812,6 +6835,7 @@ function ElskuAppInner() {
                   <button
                     onClick={() => {
                       setActiveCommunityId(null);
+                      setActiveCircle(null);
                       setActiveHashtag(null);
                     }}
                     className="text-xs underline"
@@ -6821,7 +6845,50 @@ function ElskuAppInner() {
                 </div>
               )}
 
-              {/* Home tabs stay in this view; a Circle's posts open in that Circle's own feed. */}
+              {view === "circle-feed" && (
+                <section data-circle-feed-header className={`rounded-2xl border p-4 ${cardBg}`}>
+                  <div className="flex items-start gap-3">
+                    <button
+                      type="button"
+                      onClick={goBack}
+                      aria-label="Back to Circles"
+                      title="Back to Circles"
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${subtleText}`}
+                    >
+                      <ArrowLeft className="h-5 w-5" />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Circle feed</p>
+                      <h1 id="circle-feed-title" className="truncate text-lg font-black">
+                        {activeCircle?.name || "Circle"}
+                      </h1>
+                      <p className={`mt-1 text-sm ${subtleText}`}>
+                        {activeCircle?.description || "Posts shared with this Circle."}
+                      </p>
+                      {activeCircle && (
+                        <div className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs ${subtleText}`}>
+                          <span>{activeCircle.visibility === "private" ? "Private" : activeCircle.visibility === "hybrid" ? "Hybrid" : "Public"}</span>
+                          <span>{Number(activeCircle.member_count || 0)} {Number(activeCircle.member_count || 0) === 1 ? "member" : "members"}</span>
+                        </div>
+                      )}
+                    </div>
+                    {me && activeCircle?.is_member && (
+                      <button
+                        type="button"
+                        onClick={() => composeInCircle(activeCircle)}
+                        aria-label={`Post in ${activeCircle.name}`}
+                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span className="hidden sm:inline">Post</span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* Home tabs stay in Home; a Circle has its own feed page. */}
+              {view === "home" && (
               <div role="tablist" aria-label="Home sections" className={`grid grid-cols-3 rounded-xl border p-1 ${cardBg}`}>
                 {([
                   { id: "foryou", label: "For You" },
@@ -6840,11 +6907,14 @@ function ElskuAppInner() {
                       onClick={() => {
                         if (tab.id === "circles") {
                           setActiveCommunityId(null);
+                          setActiveCircle(null);
                           setActiveHashtag(null);
                           setHomeTab("circles");
                           return;
                         }
                         if (!me) { setAuthModal("login"); return; }
+                        setActiveCommunityId(null);
+                        setActiveCircle(null);
                         setView("home");
                         setHomeTab(tab.id);
                         setFeedTab(tab.id);
@@ -6856,8 +6926,9 @@ function ElskuAppInner() {
                   );
                 })}
               </div>
+              )}
 
-              {homeTab === "circles" ? (
+              {view === "home" && homeTab === "circles" ? (
                 <div id="home-panel-circles" role="tabpanel" aria-labelledby="home-tab-circles">
                   <CirclesHub
                     me={me}
@@ -6871,7 +6942,12 @@ function ElskuAppInner() {
                   />
                 </div>
               ) : (
-                <div id="home-panel-feed" role="tabpanel" aria-labelledby={`home-tab-${homeTab}`} className="space-y-4">
+                <div
+                  id={view === "circle-feed" ? "circle-feed-panel" : "home-panel-feed"}
+                  role="tabpanel"
+                  aria-labelledby={view === "circle-feed" ? "circle-feed-title" : `home-tab-${homeTab}`}
+                  className="space-y-4"
+                >
               {/* Trending Filters (Time Range + Country) */}
               {me && feedTab === "trending" && (
                 <div className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${cardBg}`}>
@@ -6958,17 +7034,17 @@ function ElskuAppInner() {
                   genuinely empty → the feed. Loading wins over failed so a retry
                   shows its skeleton rather than the error it is retrying. */}
               {loadingPosts && posts.length === 0 ? (
-                <Skeleton rows={3} shape="card" label="Loading your feed" />
+                <Skeleton rows={3} shape="card" label={view === "circle-feed" ? "Loading Circle posts" : "Loading your feed"} />
               ) : feedFailure && posts.length === 0 ? (
                 <LoadFailed
                   reason={feedFailure}
                   onRetry={loadFeed}
                   retrying={feedRefreshing}
-                  title="Your feed didn't load"
+                  title={view === "circle-feed" ? "Circle feed didn't load" : "Your feed didn't load"}
                 />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
-                  No posts here yet. Be the first to share something!
+                  {view === "circle-feed" ? "No posts in this Circle yet. Start the conversation." : "No posts here yet. Be the first to share something!"}
                 </div>
               ) : (
                 <>
@@ -7274,6 +7350,8 @@ function ElskuAppInner() {
                         <button
                           key={h.tag}
                           onClick={() => {
+                            setActiveCommunityId(null);
+                            setActiveCircle(null);
                             setActiveHashtag(h.tag);
                             if (homeTab === "circles") {
                               setHomeTab("foryou");
@@ -10374,11 +10452,20 @@ function ElskuAppInner() {
             { id: "discover", icon: Compass, label: "Search" },
           ].map((item) => {
             const Icon = item.icon;
-            const active = view === item.id;
+            const active = view === item.id || (item.id === "home" && view === "circle-feed");
             return (
               <button
                 key={item.id}
-                onClick={() => setView(item.id as NavView)}
+                onClick={() => {
+                  if (item.id === "home") {
+                    setActiveCommunityId(null);
+                    setActiveCircle(null);
+                    setActiveHashtag(null);
+                    setHomeTab("foryou");
+                    setFeedTab("foryou");
+                  }
+                  setView(item.id as NavView);
+                }}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] ${
                   active ? "text-emerald-400 font-semibold" : subtleText
                 }`}
@@ -10391,7 +10478,15 @@ function ElskuAppInner() {
 
           <div className="flex items-center justify-center">
             <button
-              onClick={() => (me ? setComposerModalOpen(true) : setAuthModal("login"))}
+              onClick={() => {
+                if (!me) { setAuthModal("login"); return; }
+                if (view === "circle-feed") {
+                  if (!activeCircle?.is_member) { showToast("Join this Circle to post"); return; }
+                  composeInCircle(activeCircle);
+                  return;
+                }
+                setComposerModalOpen(true);
+              }}
               aria-label="Create post"
               className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#00a884] to-[#128c7e] text-white flex items-center justify-center shadow-lg active:scale-95 transition"
             >
@@ -10496,6 +10591,12 @@ function ElskuAppInner() {
                       setComposerCircleType("public");
                       setComposerCircleVisibility("members");
                       setActiveCommunityId(null);
+                      setActiveCircle(null);
+                      if (view === "circle-feed") {
+                        setHomeTab("foryou");
+                        setFeedTab("foryou");
+                        setView("home");
+                      }
                     }}
                     className="shrink-0 text-[11px] underline underline-offset-2 text-zinc-500"
                   >
