@@ -11,6 +11,7 @@ import {
   LockKeyhole,
   Megaphone,
   MessageCircle,
+  MoreVertical,
   Plus,
   RefreshCw,
   Search,
@@ -180,9 +181,29 @@ export function CirclesHub({
   const [inviteNames, setInviteNames] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [reporting, setReporting] = useState(false);
+  const [circleOptionsOpen, setCircleOptionsOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [online, setOnline] = useState(true);
-
+  const circleOptionsRef = useRef<HTMLDivElement | null>(null);
   const cacheOwner = me?.id || "public";
+
+  useEffect(() => {
+    if (!circleOptionsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !circleOptionsRef.current?.contains(event.target)) {
+        setCircleOptionsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCircleOptionsOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [circleOptionsOpen]);
   useEffect(() => {
     const sync = () => setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
     sync();
@@ -321,6 +342,9 @@ export function CirclesHub({
   }, [circles, directoryMode]);
 
   const openCircleProfile = (circle: Circle) => {
+    setCircleOptionsOpen(false);
+    setReportOpen(false);
+    setReportReason("");
     setSelectedId(circle.id);
     setDetail(null);
     setProfileSection("about");
@@ -608,6 +632,7 @@ export function CirclesHub({
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) return onToast(data.error || "Could not submit the Circle report.");
       setReportReason("");
+      setReportOpen(false);
       onToast("Report submitted to the moderation team.");
     } catch {
       onToast("Connection failed — the report was not sent.");
@@ -676,6 +701,32 @@ export function CirclesHub({
               </div>
               <p className={`mt-1 text-xs ${subtleText}`}>{policyDescription(detail)}</p>
               <p className={`mt-0.5 text-[11px] ${subtleText}`}>{joinDescription(detail.join_policy)} · {detail.member_count} members · {detail.post_count} posts</p>
+            </div>
+            <div className="relative shrink-0" ref={circleOptionsRef}>
+              <button
+                type="button"
+                aria-label={`Circle options for ${detail.name}`}
+                aria-expanded={circleOptionsOpen}
+                onClick={() => setCircleOptionsOpen((open) => !open)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-300 text-zinc-600 hover:bg-zinc-500/10 dark:border-zinc-700 dark:text-zinc-300"
+              >
+                <MoreVertical className="h-5 w-5" />
+              </button>
+              {circleOptionsOpen && (
+                <div role="group" aria-label="Circle options" className="absolute right-0 top-full z-20 mt-2 w-48 rounded-xl border border-zinc-200 bg-white p-1 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCircleOptionsOpen(false);
+                      setReportReason("");
+                      setReportOpen(true);
+                    }}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <ShieldAlert className="h-4 w-4" /> Report this Circle
+                  </button>
+                </div>
+              )}
             </div>
           </div>
           {detail.description ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{detail.description}</p> : null}
@@ -826,15 +877,6 @@ export function CirclesHub({
           </section>
         ) : null}
 
-        <section className={`${cardClass} space-y-3`}>
-          <div className="flex items-center gap-2"><ShieldAlert className="h-4 w-4 text-rose-500" /><h3 className="text-xs font-bold">Report this Circle</h3></div>
-          <form onSubmit={reportCircle} className="space-y-2">
-            <label htmlFor="circle-report-reason" className={`text-[11px] ${subtleText}`}>Reports go to Elsku moderators and are not shown to the Circle owner.</label>
-            <textarea id="circle-report-reason" value={reportReason} onChange={(event) => setReportReason(event.target.value)} rows={2} maxLength={400} placeholder="Tell moderators what concerns you" className="w-full rounded-xl border border-zinc-300 bg-transparent p-3 text-xs dark:border-zinc-700" />
-            <button type="submit" disabled={reporting || !online || reportReason.trim().length < 3} className={`${buttonClass} border border-rose-500/30 text-rose-500`}>{reporting ? "Sending…" : "Submit private report"}</button>
-          </form>
-        </section>
-
         {isManager ? (
           <section className={`${cardClass} space-y-3`}>
             <h3 className="flex items-center gap-1.5 text-xs font-bold"><Settings2 className="h-3.5 w-3.5 text-emerald-500" /> Circle management</h3>
@@ -842,6 +884,82 @@ export function CirclesHub({
             <div className="flex flex-wrap gap-2"><button type="button" disabled={saving || !online} onClick={openEdit} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Edit Circle</button>{detail.member_role === "owner" ? <button type="button" disabled={saving || !online} onClick={() => void archiveCircle(detail.archived_at ? "restore" : "archive")} className={`${buttonClass} border border-amber-500/40 text-amber-600`}>{detail.archived_at ? "Restore Circle" : "Archive Circle"}</button> : null}</div>
             {detail.member_role === "owner" ? <p className={`text-[10px] ${subtleText}`}>Archiving hides the Circle and its feed but preserves every post and membership row; it does not delete data.</p> : null}
           </section>
+        ) : null}
+
+        {reportOpen ? (
+          <div
+            className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            role="presentation"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.target === e.currentTarget && !reporting) {
+                setReportOpen(false);
+                setReportReason("");
+              }
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="circle-report-title"
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-t-3xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 sm:rounded-2xl"
+            >
+              <header className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-rose-500">
+                    <ShieldAlert className="h-4 w-4" />
+                    <h2 id="circle-report-title" className="text-sm font-bold">Report Circle</h2>
+                  </div>
+                  <p className={`mt-1 text-xs ${subtleText}`}>Your report goes to Elsku moderators, not the Circle owner.</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close report form"
+                  disabled={reporting}
+                  onClick={() => {
+                    setReportOpen(false);
+                    setReportReason("");
+                  }}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-300 disabled:opacity-50 dark:border-zinc-700 ${subtleText}`}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </header>
+              <form onSubmit={reportCircle} className="space-y-3">
+                <label htmlFor="circle-report-reason" className="block text-xs font-semibold">What concerns you about {detail.name}?</label>
+                <textarea
+                  id="circle-report-reason"
+                  value={reportReason}
+                  onChange={(event) => setReportReason(event.target.value)}
+                  rows={4}
+                  maxLength={400}
+                  placeholder="Tell moderators what concerns you"
+                  className="w-full rounded-xl border border-zinc-300 bg-transparent p-3 text-sm dark:border-zinc-700"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={reporting}
+                    onClick={() => {
+                      setReportOpen(false);
+                      setReportReason("");
+                    }}
+                    className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={reporting || !online || reportReason.trim().length < 3}
+                    className={`${buttonClass} bg-rose-600 text-white hover:bg-rose-500`}
+                  >
+                    {reporting ? "Sending…" : "Submit report"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
         ) : null}
 
         {formOpen ? <CircleFormModal form={form} setForm={setForm} error={formError} saving={saving} editing={editing} online={online} onVisibility={setVisibility} onClose={() => setFormOpen(false)} onSubmit={saveCircle} /> : null}
