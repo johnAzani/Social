@@ -799,18 +799,22 @@ check("the Circles Home tab opens the directory in place and keeps posts scoped 
   assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
 });
 check("the For You feed places People and Circle recommendation rails after its first post", () => {
-  assert.ok(appSource.includes('import FeedSuggestions from "./FeedSuggestions"'));
+  assert.ok(appSource.includes('import FeedSuggestions, { preloadFeedSuggestions } from "./FeedSuggestions"'));
   assert.match(appSource, /view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me/);
+  const suggestionPreloadIndex = appSource.indexOf("void preloadFeedSuggestions(viewerId);");
+  const feedRequestIndex = appSource.indexOf('fetchWithTimeout(`/api/feed?${params.toString()}`');
+  assert.ok(suggestionPreloadIndex >= 0 && suggestionPreloadIndex < feedRequestIndex, "start recommendation requests alongside the feed request");
   assert.ok(appSource.includes("data-feed-recommendations-slot"));
   assert.match(appSource, /posts\.map\(\(post, index\) =>/);
   assert.ok(appSource.includes("{index === 0 ? feedRecommendations : null}"));
-  assert.ok(feedSuggestionsSource.includes('fetch("/api/discover"'));
-  assert.ok(feedSuggestionsSource.includes('fetch("/api/communities?scope=suggested"'));
+  assert.ok(feedSuggestionsSource.includes('fetchWithTimeout("/api/discover"'));
+  assert.ok(feedSuggestionsSource.includes('fetchWithTimeout("/api/communities?scope=suggested"'));
   assert.ok(feedSuggestionsSource.includes("data-people-suggestions"));
   assert.ok(feedSuggestionsSource.includes("People you may know"));
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
-  assert.ok(feedSuggestionsSource.includes('visibleCircles.length > 0 || circleLoadState !== "loading"'), "Circle discovery should remain visible after an empty or failed result");
+  assert.ok(feedSuggestionsSource.includes('SuggestionRailSkeleton label="people" kind="person"'), "reserve the People rail before suggestions resolve");
+  assert.ok(feedSuggestionsSource.includes('SuggestionRailSkeleton label="Circle" kind="circle"'), "reserve the Circle rail before suggestions resolve");
   assert.ok(feedSuggestionsSource.includes('role="status" aria-live="polite"'));
   assert.ok(feedSuggestionsSource.includes("No new Circles to recommend just yet"), "Circle discovery should remain visible when no joinable suggestions exist");
   assert.ok(feedSuggestionsSource.includes("Circle suggestions aren’t available right now"), "Circle discovery should explain load failures instead of disappearing");
