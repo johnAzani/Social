@@ -810,6 +810,10 @@ check("the For You feed places People and Circle recommendation rails after its 
   assert.ok(feedSuggestionsSource.includes("People you may know"));
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
+  assert.ok(feedSuggestionsSource.includes('visibleCircles.length > 0 || circleLoadState !== "loading"'), "Circle discovery should remain visible after an empty or failed result");
+  assert.ok(feedSuggestionsSource.includes('role="status" aria-live="polite"'));
+  assert.ok(feedSuggestionsSource.includes("No new Circles to recommend just yet"), "Circle discovery should remain visible when no joinable suggestions exist");
+  assert.ok(feedSuggestionsSource.includes("Circle suggestions aren’t available right now"), "Circle discovery should explain load failures instead of disappearing");
   assert.ok(feedSuggestionsSource.includes("Remove"));
   assert.ok(feedSuggestionsSource.includes("See all Circles"));
   assert.ok(feedSuggestionsSource.includes('aria-roledescription="carousel"'), "suggestion rails should expose carousel semantics");

@@ -160,6 +160,7 @@ function FeedSuggestions({
 }: Props) {
   const [people, setPeople] = useState<SuggestedPerson[]>([]);
   const [circles, setCircles] = useState<SuggestedCircle[]>([]);
+  const [circleLoadState, setCircleLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [dismissedPeople, setDismissedPeople] = useState<string[]>([]);
   const [dismissedCircles, setDismissedCircles] = useState<string[]>([]);
   const [followState, setFollowState] = useState<Record<string, "pending" | "following" | "requested">>({});
@@ -172,6 +173,7 @@ function FeedSuggestions({
   useEffect(() => {
     setDismissedPeople(cachedIdList(dismissedPeopleKey));
     setDismissedCircles(cachedIdList(dismissedCirclesKey));
+    setCircleLoadState("loading");
     setFollowState({});
     setJoinPendingId(null);
 
@@ -195,8 +197,11 @@ function FeedSuggestions({
       if (peoplePayload) {
         setPeople(Array.isArray(peoplePayload.people) ? peoplePayload.people.slice(0, SUGGESTION_LIMIT) : []);
       }
-      if (circlesPayload) {
-        setCircles(Array.isArray(circlesPayload.communities) ? circlesPayload.communities.slice(0, SUGGESTION_LIMIT) : []);
+      if (circlesPayload && Array.isArray(circlesPayload.communities)) {
+        setCircles(circlesPayload.communities.slice(0, SUGGESTION_LIMIT));
+        setCircleLoadState("ready");
+      } else {
+        setCircleLoadState("error");
       }
     };
     void loadSuggestions();
@@ -336,7 +341,7 @@ function FeedSuggestions({
     }
   };
 
-  if (visiblePeople.length === 0 && visibleCircles.length === 0) return null;
+  if (visiblePeople.length === 0 && visibleCircles.length === 0 && circleLoadState === "loading") return null;
 
   const sectionClass = `relative isolate overflow-hidden rounded-[28px] border shadow-[0_14px_42px_-32px_rgba(16,185,129,0.55)] ${cardBg}`;
   const suggestionCardClass = "w-[min(82vw,21rem)] max-w-full shrink-0 snap-start overflow-hidden rounded-[24px] border border-zinc-200/80 bg-white shadow-sm motion-safe:transition-transform motion-safe:duration-200 md:hover:-translate-y-0.5 md:hover:shadow-lg dark:border-zinc-800 dark:bg-zinc-950";
@@ -455,7 +460,7 @@ function FeedSuggestions({
         </section>
       ) : null}
 
-      {visibleCircles.length > 0 ? (
+      {visibleCircles.length > 0 || circleLoadState !== "loading" ? (
         <section data-circle-suggestions aria-labelledby="feed-circle-suggestions-title" className={sectionClass}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-teal-400/10 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-10 h-40 w-40 rounded-full bg-emerald-400/10 blur-3xl" />
@@ -475,108 +480,124 @@ function FeedSuggestions({
             <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
               Explore communities where you can share interests and meet new people.
             </p>
-            <HorizontalRail ariaLabel="Circles to explore" itemCount={visibleCircles.length}>
-              {visibleCircles.map((circle, index) => {
-                const cover = circle.cover_url || circle.avatar_url || "";
-                const joining = joinPendingId === circle.id;
-                const joinLabel = joining ? "Joining…" : circle.join_policy === "approval" ? "Request to join" : "Join Circle";
-                const memberCount = Number(circle.member_count || 0);
-                return (
-                  <article
-                    key={circle.id}
-                    role="group"
-                    aria-roledescription="slide"
-                    aria-label={`Circle ${index + 1} of ${visibleCircles.length}`}
-                    data-circle-suggestion-card
-                    className={suggestionCardClass}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenCircleProfile(circle.id)}
-                      aria-label={`View ${circle.name} Circle`}
-                      className={`group relative block aspect-[16/10] w-full overflow-hidden bg-gradient-to-br from-emerald-300 via-teal-200 to-cyan-300 text-left dark:from-emerald-950 dark:via-teal-950 dark:to-cyan-900 ${focusRing}`}
+            {visibleCircles.length > 0 ? (
+              <HorizontalRail ariaLabel="Circles to explore" itemCount={visibleCircles.length}>
+                {visibleCircles.map((circle, index) => {
+                  const cover = circle.cover_url || circle.avatar_url || "";
+                  const joining = joinPendingId === circle.id;
+                  const joinLabel = joining ? "Joining…" : circle.join_policy === "approval" ? "Request to join" : "Join Circle";
+                  const memberCount = Number(circle.member_count || 0);
+                  return (
+                    <article
+                      key={circle.id}
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label={`Circle ${index + 1} of ${visibleCircles.length}`}
+                      data-circle-suggestion-card
+                      className={suggestionCardClass}
                     >
-                      <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-emerald-800/30 dark:text-emerald-200/25">
-                        <CircleDot className="h-20 w-20" />
-                      </span>
-                      {cover ? (
-                        <img
-                          src={cover}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => { event.currentTarget.style.display = "none"; }}
-                          className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                        />
-                      ) : null}
-                      <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-zinc-950/85 via-zinc-950/5 to-zinc-950/10" />
-                      <span className="absolute left-3 right-3 top-3 flex items-center justify-between gap-2">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md">
-                          <Globe2 className="h-3 w-3 shrink-0 text-teal-200" aria-hidden="true" />
-                          <span className="truncate">{circle.visibility === "hybrid" ? "Hybrid Circle" : "Public Circle"}</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenCircleProfile(circle.id)}
+                        aria-label={`View ${circle.name} Circle`}
+                        className={`group relative block aspect-[16/10] w-full overflow-hidden bg-gradient-to-br from-emerald-300 via-teal-200 to-cyan-300 text-left dark:from-emerald-950 dark:via-teal-950 dark:to-cyan-900 ${focusRing}`}
+                      >
+                        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-emerald-800/30 dark:text-emerald-200/25">
+                          <CircleDot className="h-20 w-20" />
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[10px] font-bold text-white shadow-lg backdrop-blur-md">
-                          <Users className="h-3 w-3 text-teal-200" aria-hidden="true" /> {compactCount(memberCount)}
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(event) => { event.currentTarget.style.display = "none"; }}
+                            className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                          />
+                        ) : null}
+                        <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-zinc-950/85 via-zinc-950/5 to-zinc-950/10" />
+                        <span className="absolute left-3 right-3 top-3 flex items-center justify-between gap-2">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-white shadow-lg backdrop-blur-md">
+                            <Globe2 className="h-3 w-3 shrink-0 text-teal-200" aria-hidden="true" />
+                            <span className="truncate">{circle.visibility === "hybrid" ? "Hybrid Circle" : "Public Circle"}</span>
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[10px] font-bold text-white shadow-lg backdrop-blur-md">
+                            <Users className="h-3 w-3 text-teal-200" aria-hidden="true" /> {compactCount(memberCount)}
+                          </span>
                         </span>
-                      </span>
-                      <span className="absolute bottom-3 left-3 flex items-center gap-2">
-                        <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl border-2 border-white/80 bg-white/90 text-emerald-600 shadow-xl dark:border-white/50 dark:bg-zinc-900 dark:text-emerald-300">
-                          {circle.avatar_url ? (
-                            <img
-                              src={circle.avatar_url}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              onError={(event) => { event.currentTarget.style.display = "none"; }}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <span aria-hidden="true" className="text-sm font-black">{initials(circle.name)}</span>
-                          )}
+                        <span className="absolute bottom-3 left-3 flex items-center gap-2">
+                          <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl border-2 border-white/80 bg-white/90 text-emerald-600 shadow-xl dark:border-white/50 dark:bg-zinc-900 dark:text-emerald-300">
+                            {circle.avatar_url ? (
+                              <img
+                                src={circle.avatar_url}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                onError={(event) => { event.currentTarget.style.display = "none"; }}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span aria-hidden="true" className="text-sm font-black">{initials(circle.name)}</span>
+                            )}
+                          </span>
+                          <span className="rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold text-white backdrop-blur-md">
+                            {circle.join_policy === "approval" ? "Approval to join" : "Open to join"}
+                          </span>
                         </span>
-                        <span className="rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold text-white backdrop-blur-md">
-                          {circle.join_policy === "approval" ? "Approval to join" : "Open to join"}
-                        </span>
-                      </span>
-                    </button>
-                    <div className="space-y-3 p-3.5 sm:p-4">
-                      <div className="min-w-0">
-                        <button type="button" onClick={() => onOpenCircleProfile(circle.id)} className={`block max-w-full truncate text-left text-base font-black tracking-tight ${focusRing}`} dir="auto">
-                          {circle.name}
-                        </button>
-                        <p dir="auto" className={`mt-0.5 truncate text-[11px] font-semibold ${subtleText}`}>
-                          {circle.category || "Community"} <span aria-hidden="true">·</span> {compactCount(memberCount)} {memberCount === 1 ? "member" : "members"}
+                      </button>
+                      <div className="space-y-3 p-3.5 sm:p-4">
+                        <div className="min-w-0">
+                          <button type="button" onClick={() => onOpenCircleProfile(circle.id)} className={`block max-w-full truncate text-left text-base font-black tracking-tight ${focusRing}`} dir="auto">
+                            {circle.name}
+                          </button>
+                          <p dir="auto" className={`mt-0.5 truncate text-[11px] font-semibold ${subtleText}`}>
+                            {circle.category || "Community"} <span aria-hidden="true">·</span> {compactCount(memberCount)} {memberCount === 1 ? "member" : "members"}
+                          </p>
+                        </div>
+                        <p dir="auto" className={`line-clamp-2 min-h-8 text-xs leading-relaxed ${subtleText}`}>
+                          {circle.description || "A community to share with."}
                         </p>
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                          <button
+                            type="button"
+                            disabled={Boolean(joinPendingId)}
+                            onClick={() => void joinCircle(circle)}
+                            aria-live="polite"
+                            className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-teal-700/15 transition hover:bg-teal-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
+                          >
+                            {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                            <span className="truncate">{joinLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => dismissCircle(circle)}
+                            aria-label={`Remove ${circle.name} from suggestions`}
+                            title="Remove suggestion"
+                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
+                          >
+                            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
+                          </button>
+                        </div>
                       </div>
-                      <p dir="auto" className={`line-clamp-2 min-h-8 text-xs leading-relaxed ${subtleText}`}>
-                        {circle.description || "A community to share with."}
-                      </p>
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                        <button
-                          type="button"
-                          disabled={Boolean(joinPendingId)}
-                          onClick={() => void joinCircle(circle)}
-                          aria-live="polite"
-                          className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-teal-700/15 transition hover:bg-teal-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
-                        >
-                          {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />}
-                          <span className="truncate">{joinLabel}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => dismissCircle(circle)}
-                          aria-label={`Remove ${circle.name} from suggestions`}
-                          title="Remove suggestion"
-                          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
-                        >
-                          <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </HorizontalRail>
+                    </article>
+                  );
+                })}
+              </HorizontalRail>
+            ) : (
+              <div role="status" aria-live="polite" className="mx-4 mt-3 flex flex-col items-center rounded-[24px] border border-dashed border-teal-500/25 bg-teal-500/[0.04] px-6 py-7 text-center sm:mx-5">
+                <span className="grid h-12 w-12 place-items-center rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+                  {circleLoadState === "error" ? <Globe2 className="h-5 w-5" aria-hidden="true" /> : <CircleDot className="h-5 w-5" aria-hidden="true" />}
+                </span>
+                <h3 className="mt-3 text-sm font-extrabold tracking-tight">
+                  {circleLoadState === "error" ? "Circle suggestions aren’t available right now" : "No new Circles to recommend just yet"}
+                </h3>
+                <p className={`mt-1 max-w-sm text-xs leading-relaxed ${subtleText}`}>
+                  {circleLoadState === "error"
+                    ? "You can still browse the Circle directory to find a community."
+                    : "Joinable public and hybrid Circles will show up here when there are new ones for you."}
+                </p>
+              </div>
+            )}
             <button type="button" onClick={onOpenCircles} className={footerButtonClass}>
               See all Circles <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
