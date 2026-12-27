@@ -234,11 +234,13 @@ try {
   });
   const hybridCircle = await createCircle(owner, `Hybrid-${suffix}`, "hybrid", "approval");
   const privateCircle = await createCircle(owner, `Private-${suffix}`, "private", "invite");
+  const inviteOnlyCircle = await createCircle(owner, `InviteOnly-${suffix}`, "public", "invite");
 
   check("an unverified registered user can create multiple Circles for free", () => {
     assert.equal(publicCircle.status, 201, JSON.stringify(publicCircle.data));
     assert.equal(hybridCircle.status, 201, JSON.stringify(hybridCircle.data));
     assert.equal(privateCircle.status, 201, JSON.stringify(privateCircle.data));
+    assert.equal(inviteOnlyCircle.status, 201, JSON.stringify(inviteOnlyCircle.data));
   });
   check("created public, hybrid and private policies are persisted", () => {
     assert.equal(publicCircle.data.visibility, "public");
@@ -250,6 +252,7 @@ try {
   const publicId = publicCircle.data.id;
   const hybridId = hybridCircle.data.id;
   const privateId = privateCircle.data.id;
+  const inviteOnlyId = inviteOnlyCircle.data.id;
   const createdPublicCircleDetail = await api(`/api/communities/${publicId}`, {}, owner.cookie);
   check("Circle profile photo and cover are accepted at creation and returned in the Circle profile", () => {
     assert.equal(createdPublicCircleDetail.status, 200);
@@ -274,6 +277,21 @@ try {
     assert.ok(outsiderIds.has(publicId));
     assert.ok(outsiderIds.has(hybridId));
     assert.ok(!outsiderIds.has(privateId));
+  });
+  const suggestedPublicCircle = await api(`/api/communities?scope=suggested&q=Public-${suffix}`, {}, outsider.cookie);
+  const suggestedHybridCircle = await api(`/api/communities?scope=suggested&q=Hybrid-${suffix}`, {}, outsider.cookie);
+  const suggestedPrivateCircle = await api(`/api/communities?scope=suggested&q=Private-${suffix}`, {}, outsider.cookie);
+  const suggestedInviteOnlyCircle = await api(`/api/communities?scope=suggested&q=InviteOnly-${suffix}`, {}, outsider.cookie);
+  const anonymousSuggestedCircles = await api("/api/communities?scope=suggested");
+  const ownedSuggestedCircle = await api(`/api/communities?scope=suggested&q=Public-${suffix}`, {}, owner.cookie);
+  check("feed Circle suggestions include joinable public/hybrid Circles only for signed-in non-members", () => {
+    assert.equal(suggestedPublicCircle.status, 200);
+    assert.ok((suggestedPublicCircle.data.communities || []).some((circle) => circle.id === publicId));
+    assert.ok((suggestedHybridCircle.data.communities || []).some((circle) => circle.id === hybridId), "approval Circles can be requested");
+    assert.ok(!(suggestedPrivateCircle.data.communities || []).some((circle) => circle.id === privateId));
+    assert.ok(!(suggestedInviteOnlyCircle.data.communities || []).some((circle) => circle.id === inviteOnlyId));
+    assert.deepEqual(anonymousSuggestedCircles.data.communities, []);
+    assert.ok(!(ownedSuggestedCircle.data.communities || []).some((circle) => circle.id === publicId));
   });
 
   const unreadReader = makeUser("circle_unread_reader");
@@ -304,6 +322,7 @@ try {
   const joinPublicCircleAsMember = await api(`/api/communities/${publicId}/join`, {
     method: "POST", body: { action: "join" },
   }, invitee.cookie);
+  const joinedCircleSuggestions = await api(`/api/communities?scope=suggested&q=Public-${suffix}`, {}, invitee.cookie);
   const memberPublicPost = await createPost(invitee, `member-cannot-publish-${suffix}`, publicId, "public");
   const promotePublicAdmin = await api(`/api/communities/${publicId}/members`, {
     method: "PATCH", body: { user_id: invitee.id, action: "role", role: "admin" },
@@ -328,6 +347,7 @@ try {
 
   check("only Circle owners can publish, and a public Circle ignores hybrid audience input", () => {
     assert.equal(joinPublicCircleAsMember.status, 200);
+    assert.ok(!(joinedCircleSuggestions.data.communities || []).some((circle) => circle.id === publicId), "a member's joined Circle should disappear from recommendations");
     assert.equal(memberPublicPost.status, 403, JSON.stringify(memberPublicPost.data));
     assert.match(memberPublicPost.data.error || "", /Only the Circle owner/);
     assert.equal(promotePublicAdmin.status, 200);
@@ -521,9 +541,11 @@ try {
     assert.equal(hybridMemberDirect.status, 404);
   });
   const joinRequest = await api(`/api/communities/${hybridId}/join`, { method: "POST", body: { action: "join" } }, outsider.cookie);
-  check("approval Circles create a request instead of silently joining", () => {
+  const pendingCircleSuggestions = await api(`/api/communities?scope=suggested&q=Hybrid-${suffix}`, {}, outsider.cookie);
+  check("approval Circles stay pending after requesting and leave the recommendation rail", () => {
     assert.equal(joinRequest.status, 202);
     assert.equal(joinRequest.data.requested, true);
+    assert.ok(!(pendingCircleSuggestions.data.communities || []).some((circle) => circle.id === hybridId));
   });
   const requestNotification = (await api("/api/notifications", {}, owner.cookie)).data.notifications?.find(
     (row) => row.type === "circle_join_request" && row.entity_id === joinRequest.data.request_id
@@ -749,6 +771,7 @@ function dbCountPosts(circleId) {
 
 const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
 const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
+const feedSuggestionsSource = readFileSync(new URL("../src/components/FeedSuggestions.tsx", import.meta.url), "utf8");
 const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
 const feedSource = readFileSync(new URL("../src/app/api/feed/route.ts", import.meta.url), "utf8");
 const postApiSource = readFileSync(new URL("../src/app/api/posts/route.ts", import.meta.url), "utf8");
@@ -774,6 +797,26 @@ check("the Circles Home tab opens the directory in place and keeps posts scoped 
   const homeTabBlock = appSource.slice(tabBlockStart, panelStart);
   assert.ok(homeTabBlock.includes('setHomeTab("circles")'));
   assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
+});
+check("the For You feed places People and Circle recommendation rails after its first post", () => {
+  assert.ok(appSource.includes('import FeedSuggestions from "./FeedSuggestions"'));
+  assert.match(appSource, /view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me/);
+  assert.ok(appSource.includes("data-feed-recommendations-slot"));
+  assert.match(appSource, /posts\.map\(\(post, index\) =>/);
+  assert.ok(appSource.includes("{index === 0 ? feedRecommendations : null}"));
+  assert.ok(feedSuggestionsSource.includes('fetch("/api/discover"'));
+  assert.ok(feedSuggestionsSource.includes('fetch("/api/communities?scope=suggested"'));
+  assert.ok(feedSuggestionsSource.includes("data-people-suggestions"));
+  assert.ok(feedSuggestionsSource.includes("People you may know"));
+  assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
+  assert.ok(feedSuggestionsSource.includes("Circles to explore"));
+  assert.ok(feedSuggestionsSource.includes("Remove"));
+  assert.ok(feedSuggestionsSource.includes("See all Circles"));
+  assert.ok(feedSuggestionsSource.includes("/api/users/${encodeURIComponent(person.username)}/follow"));
+  assert.ok(feedSuggestionsSource.includes("/api/communities/${encodeURIComponent(circle.id)}/join"));
+  assert.ok(feedSuggestionsSource.includes("if (data.requested)"));
+  assert.ok(feedSuggestionsSource.includes("if (data.joined)"));
+  assert.ok(feedSuggestionsSource.includes("onOpenCircleFeed({"));
 });
 check("the Circles tab badges unread joined-Circle posts and refreshes after feed views", () => {
   assert.ok(appSource.includes("data-circle-unread-badge"));
@@ -874,7 +917,7 @@ check("the compact All Circles list includes invitations without a separate tab"
   assert.ok(!hubSource.includes("Interest communities with their own people"));
   assert.ok(!hubSource.includes("Your Circles appear first"));
   assert.ok(hubSource.includes('circle.member_role === "owner" ? "Your Circle" : "Joined"'));
-  assert.ok(communitiesApi.includes('requestedScope === "all" ? "all"'));
+  assert.ok(communitiesApi.includes('requestedScope === "all"'));
   assert.ok(communitiesApi.includes("COALESCE(c.archived_at, 0) <> 0"));
   assert.ok(communitiesApi.includes("CASE WHEN pending_invite <> '' THEN 0 ELSE 1 END ASC"));
 });

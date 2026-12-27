@@ -144,6 +144,7 @@ import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
+import FeedSuggestions from "./FeedSuggestions";
 import { CirclesHub } from "./CirclesHub";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
 import {
@@ -6628,6 +6629,29 @@ function ElskuAppInner() {
     setView("circle-feed");
     setComposerModalOpen(true);
   };
+  const feedRecommendations = view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me ? (
+    <FeedSuggestions
+      key={me.id}
+      viewerId={me.id}
+      cardBg={cardBg}
+      subtleText={subtleText}
+      onOpenProfile={openProfile}
+      onOpenPeople={() => setView("discover")}
+      onOpenCircleProfile={(circleId) => {
+        setCircleManagementTargetId(circleId);
+        setView("communities");
+      }}
+      onOpenCircleFeed={openCircleFeed}
+      onOpenCircles={() => {
+        setActiveCommunityId(null);
+        setActiveCircle(null);
+        setActiveHashtag(null);
+        setHomeTab("circles");
+        setView("home");
+      }}
+      onToast={showToast}
+    />
+  ) : null;
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
       {/* Top Header */}
@@ -7260,7 +7284,14 @@ function ElskuAppInner() {
                   {/* Cached posts with a failed refresh: keep them, say they are
                       not current, and offer the retry. */}
                   {feedFailure ? <StaleStrip reason={feedFailure} onRetry={loadFeed} className="mb-3" /> : null}
-                  <div className="space-y-3">{posts.map(renderPostCard)}</div>
+                  <div data-feed-recommendations-slot className="space-y-3">
+                    {posts.map((post, index) => (
+                      <React.Fragment key={post.id}>
+                        {renderPostCard(post)}
+                        {index === 0 ? feedRecommendations : null}
+                      </React.Fragment>
+                    ))}
+                  </div>
 
                   {/* Pagination. The sentinel auto-loads on scroll; the button is
                       the fallback for browsers/reduced-motion where IO never

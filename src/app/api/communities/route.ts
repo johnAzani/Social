@@ -9,8 +9,15 @@ export async function GET(req: Request) {
   const db = await getDb();
   const url = new URL(req.url);
   const requestedScope = url.searchParams.get("scope");
-  const scope = requestedScope === "mine" ? "mine" : requestedScope === "all" ? "all" : "discover";
+  const scope = requestedScope === "mine"
+    ? "mine"
+    : requestedScope === "all"
+      ? "all"
+      : requestedScope === "suggested"
+        ? "suggested"
+        : "discover";
   const query = String(url.searchParams.get("q") || "").trim().slice(0, 80).toLowerCase();
+  if (scope === "suggested" && !me) return NextResponse.json({ communities: [] });
   const params: Array<string | number | null> = [];
   // Archived Circles stay visible to existing members/owners so they can be
   // restored; public discovery never shows archived Circles. The combined
@@ -40,6 +47,18 @@ export async function GET(req: Request) {
       )
     )`;
     params.push(me?.id || "", me?.id || "", me?.id || "", me?.id || "", me?.id || "");
+  } else if (scope === "suggested") {
+    // Feed recommendations are only circles the member can actually join or
+    // request to join: never private, already joined/owned, pending, invite-only,
+    // archived, or blocked by a Circle ban.
+    const viewerId = me?.id || "";
+    where += ` AND COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid')
+      AND c.owner_id <> ?
+      AND NOT EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM community_requests cr WHERE cr.community_id = c.id AND cr.user_id = ? AND cr.status = 'pending')
+      AND COALESCE(c.join_policy, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'invite' ELSE 'open' END) <> 'invite'
+      AND NOT EXISTS (SELECT 1 FROM community_bans cb WHERE cb.community_id = c.id AND cb.user_id = ?)`;
+    params.push(viewerId, viewerId, viewerId, viewerId);
   } else {
     where += ` AND (
       COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) IN ('public', 'hybrid')
