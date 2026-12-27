@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { cacheGet, cacheSet } from "@/lib/offlineCache";
+import { fetchWithTimeout } from "@/lib/net";
 import type { Community } from "./types";
 
 type SuggestedPerson = {
@@ -44,6 +45,74 @@ type Props = {
 };
 
 const SUGGESTION_LIMIT = 6;
+const SUGGESTION_CACHE_TTL_MS = 60_000;
+
+type FeedSuggestionPayload = {
+  people: SuggestedPerson[] | null;
+  circles: SuggestedCircle[] | null;
+};
+
+type FeedSuggestionFlight = {
+  promise: Promise<FeedSuggestionPayload>;
+  payload: FeedSuggestionPayload | null;
+  expiresAt: number;
+};
+
+const feedSuggestionFlights = new Map<string, FeedSuggestionFlight>();
+
+export function getPreloadedFeedSuggestions(viewerId: string): FeedSuggestionPayload | null {
+  const flight = feedSuggestionFlights.get(viewerId);
+  if (!flight) return null;
+  if (flight.payload && flight.expiresAt <= Date.now()) {
+    feedSuggestionFlights.delete(viewerId);
+    return null;
+  }
+  return flight.payload;
+}
+
+/** Start discovery in parallel with the feed request; the rail joins this flight. */
+export function preloadFeedSuggestions(viewerId: string): Promise<FeedSuggestionPayload> {
+  const existing = feedSuggestionFlights.get(viewerId);
+  if (existing && (!existing.payload || existing.expiresAt > Date.now())) return existing.promise;
+
+  const fetchPeople = async (): Promise<SuggestedPerson[] | null> => {
+    try {
+      const response = await fetchWithTimeout("/api/discover", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }, 12_000);
+      if (!response.ok) return null;
+      const payload = await response.json() as { people?: unknown };
+      return Array.isArray(payload.people) ? payload.people.slice(0, SUGGESTION_LIMIT) as SuggestedPerson[] : [];
+    } catch {
+      return null;
+    }
+  };
+  const fetchCircles = async (): Promise<SuggestedCircle[] | null> => {
+    try {
+      const response = await fetchWithTimeout("/api/communities?scope=suggested", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }, 12_000);
+      if (!response.ok) return null;
+      const payload = await response.json() as { communities?: unknown };
+      return Array.isArray(payload.communities) ? payload.communities.slice(0, SUGGESTION_LIMIT) as SuggestedCircle[] : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let flight: FeedSuggestionFlight;
+  const promise = Promise.all([fetchPeople(), fetchCircles()]).then(([people, circles]) => {
+    const payload = { people, circles };
+    flight.payload = payload;
+    flight.expiresAt = Date.now() + (people || circles ? SUGGESTION_CACHE_TTL_MS : 10_000);
+    return payload;
+  });
+  flight = { promise, payload: null, expiresAt: Number.POSITIVE_INFINITY };
+  feedSuggestionFlights.set(viewerId, flight);
+  return promise;
+}
 
 function cachedIdList(key: string): string[] {
   const value = cacheGet<unknown>(key, []);
@@ -147,6 +216,52 @@ function HorizontalRail({
   );
 }
 
+function SuggestionRailSkeleton({
+  label,
+  kind,
+  cardClass,
+}: {
+  label: string;
+  kind: "person" | "circle";
+  cardClass: string;
+}) {
+  const isCircle = kind === "circle";
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="mt-2">
+      <span className="sr-only">Loading {label} suggestions…</span>
+      <div aria-hidden="true" className="no-scrollbar flex snap-x gap-3 overflow-hidden px-4 pb-3 pt-3 sm:px-5">
+        {Array.from({ length: 2 }, (_, index) => (
+          <article key={index} className={`${cardClass} animate-pulse`}>
+            <div className={`${isCircle ? "aspect-[16/10]" : "aspect-[4/3]"} bg-gradient-to-br ${isCircle ? "from-teal-100 via-cyan-50 to-emerald-100 dark:from-teal-950 dark:via-cyan-950 dark:to-emerald-950" : "from-fuchsia-100 via-orange-50 to-amber-100 dark:from-fuchsia-950 dark:via-orange-950 dark:to-amber-900"}`} />
+            {isCircle ? (
+              <div className="space-y-3 p-3.5 sm:p-4">
+                <div className="space-y-1.5">
+                  <div className="h-3 w-20 rounded-full bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-5 w-3/5 rounded-lg bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-3 w-28 rounded-full bg-zinc-100 dark:bg-zinc-900" />
+                </div>
+                <div className="h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <div className="h-11 rounded-xl bg-teal-500/10" />
+                  <div className="h-11 w-20 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 p-3.5 sm:p-4">
+                <div className="h-10 rounded-xl bg-emerald-500/[0.08]" />
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <div className="h-11 rounded-xl bg-emerald-500/10" />
+                  <div className="h-11 w-20 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
+                </div>
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function FeedSuggestions({
   viewerId,
   cardBg,
@@ -158,8 +273,13 @@ function FeedSuggestions({
   onOpenCircles,
   onToast,
 }: Props) {
-  const [people, setPeople] = useState<SuggestedPerson[]>([]);
-  const [circles, setCircles] = useState<SuggestedCircle[]>([]);
+  const initialSuggestions = getPreloadedFeedSuggestions(viewerId);
+  const [people, setPeople] = useState<SuggestedPerson[]>(() => initialSuggestions?.people || []);
+  const [circles, setCircles] = useState<SuggestedCircle[]>(() => initialSuggestions?.circles || []);
+  const [suggestionsLoaded, setSuggestionsLoaded] = useState(Boolean(initialSuggestions));
+  const [circleLoadState, setCircleLoadState] = useState<"loading" | "ready" | "error">(() =>
+    initialSuggestions ? initialSuggestions.circles ? "ready" : "error" : "loading"
+  );
   const [dismissedPeople, setDismissedPeople] = useState<string[]>([]);
   const [dismissedCircles, setDismissedCircles] = useState<string[]>([]);
   const [followState, setFollowState] = useState<Record<string, "pending" | "following" | "requested">>({});
@@ -175,35 +295,31 @@ function FeedSuggestions({
     setFollowState({});
     setJoinPendingId(null);
 
-    const controller = new AbortController();
+    const cached = getPreloadedFeedSuggestions(viewerId);
+    if (cached) {
+      setPeople(cached.people || []);
+      setCircles(cached.circles || []);
+      setSuggestionsLoaded(true);
+      setCircleLoadState(cached.circles ? "ready" : "error");
+    } else {
+      setPeople([]);
+      setCircles([]);
+      setSuggestionsLoaded(false);
+      setCircleLoadState("loading");
+    }
+
     let active = true;
     mountedRef.current = true;
-    const loadSuggestions = async () => {
-      const [peoplePayload, circlesPayload] = await Promise.all([
-        fetch("/api/discover", {
-          credentials: "same-origin",
-          cache: "no-store",
-          signal: controller.signal,
-        }).then(async (response) => response.ok ? await response.json() : null).catch(() => null),
-        fetch("/api/communities?scope=suggested", {
-          credentials: "same-origin",
-          cache: "no-store",
-          signal: controller.signal,
-        }).then(async (response) => response.ok ? await response.json() : null).catch(() => null),
-      ]);
+    void preloadFeedSuggestions(viewerId).then((payload) => {
       if (!active) return;
-      if (peoplePayload) {
-        setPeople(Array.isArray(peoplePayload.people) ? peoplePayload.people.slice(0, SUGGESTION_LIMIT) : []);
-      }
-      if (circlesPayload) {
-        setCircles(Array.isArray(circlesPayload.communities) ? circlesPayload.communities.slice(0, SUGGESTION_LIMIT) : []);
-      }
-    };
-    void loadSuggestions();
+      setPeople(payload.people || []);
+      setCircles(payload.circles || []);
+      setSuggestionsLoaded(true);
+      setCircleLoadState(payload.circles ? "ready" : "error");
+    });
     return () => {
       active = false;
       mountedRef.current = false;
-      controller.abort();
     };
   }, [viewerId, dismissedPeopleKey, dismissedCirclesKey]);
 
@@ -336,8 +452,6 @@ function FeedSuggestions({
     }
   };
 
-  if (visiblePeople.length === 0 && visibleCircles.length === 0) return null;
-
   const sectionClass = `relative isolate overflow-hidden rounded-[28px] border shadow-[0_14px_42px_-32px_rgba(16,185,129,0.55)] ${cardBg}`;
   const suggestionCardClass = "w-[min(82vw,21rem)] max-w-full shrink-0 snap-start overflow-hidden rounded-[24px] border border-zinc-200/80 bg-white shadow-sm motion-safe:transition-transform motion-safe:duration-200 md:hover:-translate-y-0.5 md:hover:shadow-lg dark:border-zinc-800 dark:bg-zinc-950";
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900";
@@ -345,7 +459,7 @@ function FeedSuggestions({
 
   return (
     <div data-feed-recommendations className="space-y-4">
-      {visiblePeople.length > 0 ? (
+      {visiblePeople.length > 0 || !suggestionsLoaded ? (
         <section data-people-suggestions aria-labelledby="feed-people-suggestions-title" className={sectionClass}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-20 h-48 w-48 rounded-full bg-emerald-400/10 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-teal-400/10 blur-3xl" />
@@ -365,89 +479,93 @@ function FeedSuggestions({
             <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
               People connected through shared follows and interests.
             </p>
-            <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length}>
-              {visiblePeople.map((person, index) => {
-                const action = followState[person.id];
-                const name = person.display_name || person.username;
-                const ActionIcon = action === "pending" ? Loader2 : action === "following" || action === "requested" ? Check : UserPlus;
-                const actionLabel = action === "pending" ? "Sending…" : action === "following" ? "Following" : action === "requested" ? "Requested" : "Follow";
-                return (
-                  <article
-                    key={person.id}
-                    role="group"
-                    aria-roledescription="slide"
-                    aria-label={`Person ${index + 1} of ${visiblePeople.length}`}
-                    data-person-suggestion-card
-                    className={suggestionCardClass}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenProfile(person.username)}
-                      aria-label={`View ${name}’s profile`}
-                      className={`group relative block aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-fuchsia-300 via-orange-200 to-amber-200 text-left dark:from-fuchsia-950 dark:via-orange-950 dark:to-amber-900 ${focusRing}`}
+            {visiblePeople.length > 0 ? (
+              <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length}>
+                {visiblePeople.map((person, index) => {
+                  const action = followState[person.id];
+                  const name = person.display_name || person.username;
+                  const ActionIcon = action === "pending" ? Loader2 : action === "following" || action === "requested" ? Check : UserPlus;
+                  const actionLabel = action === "pending" ? "Sending…" : action === "following" ? "Following" : action === "requested" ? "Requested" : "Follow";
+                  return (
+                    <article
+                      key={person.id}
+                      role="group"
+                      aria-roledescription="slide"
+                      aria-label={`Person ${index + 1} of ${visiblePeople.length}`}
+                      data-person-suggestion-card
+                      className={suggestionCardClass}
                     >
-                      <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
-                        <span className="grid h-24 w-24 place-items-center rounded-[30px] border border-white/30 bg-white/20 text-4xl font-black text-white shadow-xl backdrop-blur-sm">
-                          {initials(name)}
+                      <button
+                        type="button"
+                        onClick={() => onOpenProfile(person.username)}
+                        aria-label={`View ${name}’s profile`}
+                        className={`group relative block aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-fuchsia-300 via-orange-200 to-amber-200 text-left dark:from-fuchsia-950 dark:via-orange-950 dark:to-amber-900 ${focusRing}`}
+                      >
+                        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+                          <span className="grid h-24 w-24 place-items-center rounded-[30px] border border-white/30 bg-white/20 text-4xl font-black text-white shadow-xl backdrop-blur-sm">
+                            {initials(name)}
+                          </span>
                         </span>
-                      </span>
-                      {person.avatar_url ? (
-                        <img
-                          src={person.avatar_url}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          onError={(event) => { event.currentTarget.style.display = "none"; }}
-                          className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                        />
-                      ) : null}
-                      <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-zinc-950/10 to-zinc-950/15" />
-                      <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.13em] text-white shadow-lg backdrop-blur-md">
-                        <Sparkles className="h-3 w-3 text-emerald-300" aria-hidden="true" /> Suggested
-                      </span>
-                      <span className="absolute bottom-3 left-4 right-4">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span dir="auto" className="truncate text-lg font-black leading-tight tracking-tight text-white drop-shadow sm:text-xl">{name}</span>
-                          {person.is_verified ? <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-300 drop-shadow" aria-label="Verified" /> : null}
+                        {person.avatar_url ? (
+                          <img
+                            src={person.avatar_url}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            onError={(event) => { event.currentTarget.style.display = "none"; }}
+                            className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                          />
+                        ) : null}
+                        <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-zinc-950/10 to-zinc-950/15" />
+                        <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.13em] text-white shadow-lg backdrop-blur-md">
+                          <Sparkles className="h-3 w-3 text-emerald-300" aria-hidden="true" /> Suggested
                         </span>
-                        <span dir="auto" className="mt-0.5 block truncate text-xs font-medium text-white/75">@{person.username}</span>
-                      </span>
-                    </button>
-                    <div className="space-y-3 p-3.5 sm:p-4">
-                      <div className="flex min-h-10 items-start gap-2.5">
-                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="absolute bottom-3 left-4 right-4">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span dir="auto" className="truncate text-lg font-black leading-tight tracking-tight text-white drop-shadow sm:text-xl">{name}</span>
+                            {person.is_verified ? <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-300 drop-shadow" aria-label="Verified" /> : null}
+                          </span>
+                          <span dir="auto" className="mt-0.5 block truncate text-xs font-medium text-white/75">@{person.username}</span>
                         </span>
-                        <p dir="auto" className={`line-clamp-2 min-w-0 pt-1 text-xs leading-relaxed ${subtleText}`}>
-                          {person.reason || "A good connection for your network."}
-                        </p>
+                      </button>
+                      <div className="space-y-3 p-3.5 sm:p-4">
+                        <div className="flex min-h-10 items-start gap-2.5">
+                          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <p dir="auto" className={`line-clamp-2 min-w-0 pt-1 text-xs leading-relaxed ${subtleText}`}>
+                            {person.reason || "A good connection for your network."}
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                          <button
+                            type="button"
+                            disabled={action === "pending" || action === "following" || action === "requested"}
+                            onClick={() => void followPerson(person)}
+                            aria-live="polite"
+                            className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-emerald-700/15 transition hover:bg-emerald-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
+                          >
+                            <ActionIcon className={`h-4 w-4 shrink-0 ${action === "pending" ? "animate-spin" : ""}`} aria-hidden="true" />
+                            <span className="truncate">{actionLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => dismissPerson(person)}
+                            aria-label={`Remove ${name} from suggestions`}
+                            title="Remove suggestion"
+                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
+                          >
+                            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
+                          </button>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                        <button
-                          type="button"
-                          disabled={action === "pending" || action === "following" || action === "requested"}
-                          onClick={() => void followPerson(person)}
-                          aria-live="polite"
-                          className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-emerald-700/15 transition hover:bg-emerald-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
-                        >
-                          <ActionIcon className={`h-4 w-4 shrink-0 ${action === "pending" ? "animate-spin" : ""}`} aria-hidden="true" />
-                          <span className="truncate">{actionLabel}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => dismissPerson(person)}
-                          aria-label={`Remove ${name} from suggestions`}
-                          title="Remove suggestion"
-                          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
-                        >
-                          <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </HorizontalRail>
+                    </article>
+                  );
+                })}
+              </HorizontalRail>
+            ) : (
+              <SuggestionRailSkeleton label="people" kind="person" cardClass={suggestionCardClass} />
+            )}
             <button type="button" onClick={onOpenPeople} className={footerButtonClass}>
               See all people <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -455,26 +573,28 @@ function FeedSuggestions({
         </section>
       ) : null}
 
-      {visibleCircles.length > 0 ? (
-        <section data-circle-suggestions aria-labelledby="feed-circle-suggestions-title" className={sectionClass}>
-          <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-teal-400/10 blur-3xl" />
-          <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-10 h-40 w-40 rounded-full bg-emerald-400/10 blur-3xl" />
-          <div className="relative">
-            <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-lg shadow-teal-600/20">
-                <CircleDot className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-teal-600 dark:text-teal-400">Find your community</p>
-                <h2 id="feed-circle-suggestions-title" className="mt-0.5 truncate text-base font-black tracking-tight sm:text-lg">Circles to explore</h2>
-              </div>
-              <span className="hidden shrink-0 rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-zinc-400 sm:inline-flex">
-                Open to discover
-              </span>
-            </header>
-            <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
-              Explore communities where you can share interests and meet new people.
-            </p>
+      <section data-circle-suggestions aria-labelledby="feed-circle-suggestions-title" className={sectionClass}>
+        <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-teal-400/10 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-10 h-40 w-40 rounded-full bg-emerald-400/10 blur-3xl" />
+        <div className="relative">
+          <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-lg shadow-teal-600/20">
+              <CircleDot className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-teal-600 dark:text-teal-400">Find your community</p>
+              <h2 id="feed-circle-suggestions-title" className="mt-0.5 truncate text-base font-black tracking-tight sm:text-lg">Circles to explore</h2>
+            </div>
+            <span className="hidden shrink-0 rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-zinc-400 sm:inline-flex">
+              Open to discover
+            </span>
+          </header>
+          <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
+            Explore communities where you can share interests and meet new people.
+          </p>
+          {circleLoadState === "loading" ? (
+            <SuggestionRailSkeleton label="Circle" kind="circle" cardClass={suggestionCardClass} />
+          ) : visibleCircles.length > 0 ? (
             <HorizontalRail ariaLabel="Circles to explore" itemCount={visibleCircles.length}>
               {visibleCircles.map((circle, index) => {
                 const cover = circle.cover_url || circle.avatar_url || "";
@@ -577,12 +697,26 @@ function FeedSuggestions({
                 );
               })}
             </HorizontalRail>
-            <button type="button" onClick={onOpenCircles} className={footerButtonClass}>
-              See all Circles <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </section>
-      ) : null}
+          ) : (
+            <div role="status" aria-live="polite" className="mx-4 mt-3 flex flex-col items-center rounded-[24px] border border-dashed border-teal-500/25 bg-teal-500/[0.04] px-6 py-7 text-center sm:mx-5">
+              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+                {circleLoadState === "error" ? <Globe2 className="h-5 w-5" aria-hidden="true" /> : <CircleDot className="h-5 w-5" aria-hidden="true" />}
+              </span>
+              <h3 className="mt-3 text-sm font-extrabold tracking-tight">
+                {circleLoadState === "error" ? "Circle suggestions aren’t available right now" : "No new Circles to recommend just yet"}
+              </h3>
+              <p className={`mt-1 max-w-sm text-xs leading-relaxed ${subtleText}`}>
+                {circleLoadState === "error"
+                  ? "You can still browse the Circle directory to find a community."
+                  : "Joinable public and hybrid Circles will show up here when there are new ones for you."}
+              </p>
+            </div>
+          )}
+          <button type="button" onClick={onOpenCircles} className={footerButtonClass}>
+            See all Circles <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

@@ -144,7 +144,7 @@ import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
 import StoriesRail from "./StoriesRail";
-import FeedSuggestions from "./FeedSuggestions";
+import FeedSuggestions, { preloadFeedSuggestions } from "./FeedSuggestions";
 import { CirclesHub } from "./CirclesHub";
 import { cacheGet, cacheHas, cacheSet, drainableItems, flushOfflineOutbox, getOfflineOutbox } from "@/lib/offlineCache";
 import {
@@ -1836,6 +1836,18 @@ function ElskuAppInner() {
     feedOrderKeyRef.current = feedOrderKey;
     const flightKey = `feed/${feedOrderKey}`;
     return runFlight(feedFlightRef.current, flightKey, (registerCancel) => (async () => {
+    if (
+      viewerId !== "anon" &&
+      view === "home" &&
+      homeTab === "foryou" &&
+      feedTab === "foryou" &&
+      !activeCommunityId &&
+      !activeHashtag
+    ) {
+      // Start both recommendation endpoints alongside the first feed request,
+      // not after the first post has already landed and scrolled away.
+      void preloadFeedSuggestions(viewerId);
+    }
     const reqId = ++feedReqIdRef.current;
     const controller = new AbortController();
     registerCancel(() => controller.abort());
@@ -1969,7 +1981,7 @@ function ElskuAppInner() {
       }
     }
     })());
-  }, [view, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
+  }, [view, homeTab, feedTab, trendRange, trendCountry, activeCommunityId, activeHashtag, getSeenIds, recordSeenIds]);
 
   /**
    * Next page of the current feed. Appends, never replaces, and de-duplicates by
