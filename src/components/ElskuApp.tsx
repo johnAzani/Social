@@ -468,6 +468,7 @@ function ElskuAppInner() {
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
 
   const [view, setView] = useState<NavView>("home");
+  const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou");
   // Where Settings should land when closed, if it was opened from a screen the
   // tab history does not cover (e.g. the Admin console's Settings shortcut).
   const [settingsReturnView, setSettingsReturnView] = useState<NavView | null>(null);
@@ -475,6 +476,8 @@ function ElskuAppInner() {
     if (view !== "settings" && view !== "admin") setSettingsReturnView(null);
   }, [view]);
   const prevViewRef = useRef<NavView>("home");
+  const circleDirectoryScrollYRef = useRef<number | null>(null);
+  const circleDirectoryRestorePendingRef = useRef(false);
   useEffect(() => {
     if (prevViewRef.current !== view) {
       viewHistoryRef.current.push(prevViewRef.current);
@@ -490,20 +493,26 @@ function ElskuAppInner() {
       setView(target);
       return;
     }
+    const prev = viewHistoryRef.current.pop();
+    const target = prev && prev !== view ? prev : "home";
     if (view === "circle-feed") {
+      circleDirectoryRestorePendingRef.current =
+        (target === "home" && homeTab === "circles") || target === "communities";
+      if (!circleDirectoryRestorePendingRef.current) circleDirectoryScrollYRef.current = null;
       setActiveCommunityId(null);
       setActiveCircle(null);
       setActiveHashtag(null);
     }
-    const prev = viewHistoryRef.current.pop();
-    if (prev && prev !== view) {
-      prevViewRef.current = prev;
-      setView(prev);
-    } else {
-      prevViewRef.current = "home";
-      setView("home");
+    prevViewRef.current = target;
+    setView(target);
+  }, [view, homeTab, settingsReturnView]);
+  useEffect(() => {
+    const showingCircleDirectory = (view === "home" && homeTab === "circles") || view === "communities";
+    if (circleDirectoryRestorePendingRef.current && !showingCircleDirectory) {
+      circleDirectoryRestorePendingRef.current = false;
+      circleDirectoryScrollYRef.current = null;
     }
-  }, [view, settingsReturnView]);
+  }, [view, homeTab]);
   // ── Appearance: adopt this device's saved choice, then keep it true ─────────
   //
   // Three jobs, all of them things the old `useState(true)` dark flag could not do:
@@ -568,7 +577,6 @@ function ElskuAppInner() {
   }, []);
 
   const viewHistoryRef = useRef<NavView[]>([]);
-  const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou");
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
   const [unreadCirclePostCount, setUnreadCirclePostCount] = useState(0);
   /** The post this person JUST published, waiting at the top of the feed for
@@ -6553,7 +6561,28 @@ function ElskuAppInner() {
   const composerCircleTitle = composerCircleName || (activeCommunityId === activeCircle?.id ? activeCircle.name : "") || "Circle";
   const composerCircleIsHybrid = composerCircleType === "hybrid" ||
     (activeCommunityId === activeCircle?.id && activeCircle?.visibility === "hybrid");
+  const captureCircleDirectoryScroll = () => {
+    if (view === "circle-feed" || typeof window === "undefined") return;
+    circleDirectoryScrollYRef.current = window.scrollY;
+    circleDirectoryRestorePendingRef.current = false;
+  };
+  const restoreCircleDirectoryScroll = useCallback(() => {
+    if (!circleDirectoryRestorePendingRef.current) return;
+    const savedY = circleDirectoryScrollYRef.current;
+    if (savedY === null || typeof window === "undefined") {
+      circleDirectoryRestorePendingRef.current = false;
+      circleDirectoryScrollYRef.current = null;
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      if (!circleDirectoryRestorePendingRef.current) return;
+      window.scrollTo(0, savedY);
+      circleDirectoryRestorePendingRef.current = false;
+      circleDirectoryScrollYRef.current = null;
+    });
+  }, []);
   const openCircleFeed = (circle: Community) => {
+    captureCircleDirectoryScroll();
     setActiveCommunityId(circle.id);
     setActiveCircle(circle);
     setActiveHashtag(null);
@@ -6574,6 +6603,7 @@ function ElskuAppInner() {
       showToast("Only the Circle owner can post in this Circle.");
       return;
     }
+    captureCircleDirectoryScroll();
     setComposerCommunity(circle.id);
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
@@ -7101,6 +7131,7 @@ function ElskuAppInner() {
                     cardBg={cardBg}
                     subtleText={subtleText}
                     onOpenFeed={openCircleFeed}
+                    onDirectoryReady={restoreCircleDirectoryScroll}
                     onCompose={composeInCircle}
                     onRequireLogin={() => setAuthModal("login")}
                     onToast={showToast}
@@ -7548,6 +7579,7 @@ function ElskuAppInner() {
               cardBg={cardBg}
               subtleText={subtleText}
               onOpenFeed={openCircleFeed}
+              onDirectoryReady={restoreCircleDirectoryScroll}
               onCompose={composeInCircle}
               onRequireLogin={() => setAuthModal("login")}
               onToast={showToast}
