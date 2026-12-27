@@ -477,6 +477,7 @@ function ElskuAppInner() {
   }, [view]);
   const prevViewRef = useRef<NavView>("home");
   const circleDirectoryScrollYRef = useRef<number | null>(null);
+  const circleDirectoryTargetIdRef = useRef<string | null>(null);
   const circleDirectoryRestorePendingRef = useRef(false);
   useEffect(() => {
     if (prevViewRef.current !== view) {
@@ -498,7 +499,10 @@ function ElskuAppInner() {
     if (view === "circle-feed") {
       circleDirectoryRestorePendingRef.current =
         (target === "home" && homeTab === "circles") || target === "communities";
-      if (!circleDirectoryRestorePendingRef.current) circleDirectoryScrollYRef.current = null;
+      if (!circleDirectoryRestorePendingRef.current) {
+        circleDirectoryScrollYRef.current = null;
+        circleDirectoryTargetIdRef.current = null;
+      }
       setActiveCommunityId(null);
       setActiveCircle(null);
       setActiveHashtag(null);
@@ -511,6 +515,7 @@ function ElskuAppInner() {
     if (circleDirectoryRestorePendingRef.current && !showingCircleDirectory) {
       circleDirectoryRestorePendingRef.current = false;
       circleDirectoryScrollYRef.current = null;
+      circleDirectoryTargetIdRef.current = null;
     }
   }, [view, homeTab]);
   // ── Appearance: adopt this device's saved choice, then keep it true ─────────
@@ -6561,28 +6566,36 @@ function ElskuAppInner() {
   const composerCircleTitle = composerCircleName || (activeCommunityId === activeCircle?.id ? activeCircle.name : "") || "Circle";
   const composerCircleIsHybrid = composerCircleType === "hybrid" ||
     (activeCommunityId === activeCircle?.id && activeCircle?.visibility === "hybrid");
-  const captureCircleDirectoryScroll = () => {
+  const captureCircleDirectoryScroll = (circleId: string) => {
     if (view === "circle-feed" || typeof window === "undefined") return;
     circleDirectoryScrollYRef.current = window.scrollY;
+    circleDirectoryTargetIdRef.current = `circle-card-${circleId}`;
     circleDirectoryRestorePendingRef.current = false;
   };
   const restoreCircleDirectoryScroll = useCallback(() => {
     if (!circleDirectoryRestorePendingRef.current) return;
     const savedY = circleDirectoryScrollYRef.current;
-    if (savedY === null || typeof window === "undefined") {
+    const targetId = circleDirectoryTargetIdRef.current;
+    if ((savedY === null && !targetId) || typeof window === "undefined") {
       circleDirectoryRestorePendingRef.current = false;
       circleDirectoryScrollYRef.current = null;
+      circleDirectoryTargetIdRef.current = null;
       return;
     }
     window.requestAnimationFrame(() => {
-      if (!circleDirectoryRestorePendingRef.current) return;
-      window.scrollTo(0, savedY);
-      circleDirectoryRestorePendingRef.current = false;
-      circleDirectoryScrollYRef.current = null;
+      window.requestAnimationFrame(() => {
+        if (!circleDirectoryRestorePendingRef.current) return;
+        const targetCard = targetId ? document.getElementById(targetId) : null;
+        if (targetCard) targetCard.scrollIntoView({ block: "center" });
+        else if (savedY !== null) window.scrollTo(0, savedY);
+        circleDirectoryRestorePendingRef.current = false;
+        circleDirectoryScrollYRef.current = null;
+        circleDirectoryTargetIdRef.current = null;
+      });
     });
   }, []);
   const openCircleFeed = (circle: Community) => {
-    captureCircleDirectoryScroll();
+    captureCircleDirectoryScroll(circle.id);
     setActiveCommunityId(circle.id);
     setActiveCircle(circle);
     setActiveHashtag(null);
@@ -6603,7 +6616,7 @@ function ElskuAppInner() {
       showToast("Only the Circle owner can post in this Circle.");
       return;
     }
-    captureCircleDirectoryScroll();
+    captureCircleDirectoryScroll(circle.id);
     setComposerCommunity(circle.id);
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
