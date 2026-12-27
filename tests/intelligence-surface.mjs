@@ -17,7 +17,7 @@
 //     no posts. A blank sheet reads as "your numbers are zero";
 //   * the P1/P2/P3 bands in the admin UI are tied to the priority formula the
 //     server actually computes, and the queue is genuinely sorted by it;
-//   * the reach ping is telemetry: signed-in only, once per post per session,
+//   * the reach ping is telemetry: signed-in only, once per post per viewer per session,
 //     keepalive, and swallowed on failure;
 //   * discovery is members-only, hides while a query is typed, and cannot
 //     return a person without a reason.
@@ -154,12 +154,12 @@ check("the admin P1/P2/P3 bands are tied to the priority the server computes", (
   assert.ok(2 * 1 + 0 < 3, "a lone old report must land in the P3 band");
 });
 
-check("the reach ping is telemetry: signed-in only, once per post, never user-facing", () => {
+check("the reach ping is telemetry: signed-in only, once per post and viewer, never user-facing", () => {
   const body = around(appSource, "const pingReach", 0, 1000);
   assert.match(body, /if \(!meRef\.current\) return/, "an anonymous view has no viewer identity to record");
-  assert.match(body, /reachPingedRef\.current\.has\(id\)/, "one post is pinged once per session");
+  assert.match(body, /reachPingedRef\.current\.has\(`\$\{viewerId\}:\$\{id\}`\)/, "a post is pinged once per viewer per session");
   assert.match(body, /keepalive: true/, "the ping must survive the navigation it is fired during");
-  assert.match(body, /\.catch\(\(\) => \{\}\)/, "a failed ping must never surface in the UI");
+  assert.match(body, /} catch \{/, "a failed ping must never surface in the UI");
   assert.match(body, /slice\(0, 50\)/, "and it must stay bounded to one feed page");
 });
 

@@ -105,6 +105,7 @@ export interface Post {
   community_id: string | null;
   community_name: string | null;
   community_slug: string | null;
+  community_avatar?: string | null;
   community_visibility?: "public" | "members";
   content: string;
   post_type: string;
