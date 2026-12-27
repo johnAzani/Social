@@ -798,7 +798,7 @@ check("the Circles Home tab opens the directory in place and keeps posts scoped 
   assert.ok(homeTabBlock.includes('setHomeTab("circles")'));
   assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
 });
-check("the For You feed places People and Circle recommendation rails after its first post", () => {
+check("the For You feed separates People and Circle recommendation rails across the post stream", () => {
   assert.ok(appSource.includes('import FeedSuggestions, { preloadFeedSuggestions } from "./FeedSuggestions"'));
   assert.match(appSource, /view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me/);
   const suggestionPreloadIndex = appSource.indexOf("void preloadFeedSuggestions(viewerId);");
@@ -806,12 +806,18 @@ check("the For You feed places People and Circle recommendation rails after its 
   assert.ok(suggestionPreloadIndex >= 0 && suggestionPreloadIndex < feedRequestIndex, "start recommendation requests alongside the feed request");
   assert.ok(appSource.includes("data-feed-recommendations-slot"));
   assert.match(appSource, /posts\.map\(\(post, index\) =>/);
-  assert.ok(appSource.includes("{index === 0 ? feedRecommendations : null}"));
+  assert.ok(appSource.includes('section="people"'));
+  assert.ok(appSource.includes('section="circles"'));
+  assert.ok(appSource.includes("{index === 0 ? feedPeopleRecommendations : null}"));
+  assert.ok(appSource.includes("{index === 3 ? feedCircleRecommendations : null}"), "place Circles after four feed posts, separate from People");
+  assert.ok(appSource.includes("posts.length <= 3 ? ("), "short feeds should keep Circles below pagination rather than beside People");
   assert.ok(feedSuggestionsSource.includes('fetchWithTimeout("/api/discover"'));
   assert.ok(feedSuggestionsSource.includes('fetchWithTimeout("/api/communities?scope=suggested"'));
   assert.ok(feedSuggestionsSource.includes("data-people-suggestions"));
   assert.ok(feedSuggestionsSource.includes("People you may know"));
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
+  assert.ok(feedSuggestionsSource.includes('section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded)'));
+  assert.ok(feedSuggestionsSource.includes('section === "circles" ? ('));
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
   assert.ok(feedSuggestionsSource.includes('SuggestionRailSkeleton label="people" kind="person"'), "reserve the People rail before suggestions resolve");
   assert.ok(feedSuggestionsSource.includes('SuggestionRailSkeleton label="Circle" kind="circle"'), "reserve the Circle rail before suggestions resolve");
@@ -821,6 +827,7 @@ check("the For You feed places People and Circle recommendation rails after its 
   assert.ok(feedSuggestionsSource.includes("Remove"));
   assert.ok(feedSuggestionsSource.includes("See all Circles"));
   assert.ok(feedSuggestionsSource.includes('aria-roledescription="carousel"'), "suggestion rails should expose carousel semantics");
+  assert.match(feedSuggestionsSource, /overflow-x-auto overflow-y-hidden/, "recommendation carousels must not create a second vertical scroll area");
   assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-people-suggestions-title"'));
   assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-circle-suggestions-title"'));
   assert.ok(feedSuggestionsSource.includes('ariaLabel="People you may know"'));
