@@ -6641,28 +6641,31 @@ function ElskuAppInner() {
     setView("circle-feed");
     setComposerModalOpen(true);
   };
-  const feedRecommendations = view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me ? (
-    <FeedSuggestions
-      key={me.id}
-      viewerId={me.id}
-      cardBg={cardBg}
-      subtleText={subtleText}
-      onOpenProfile={openProfile}
-      onOpenPeople={() => setView("discover")}
-      onOpenCircleProfile={(circleId) => {
-        setCircleManagementTargetId(circleId);
-        setView("communities");
-      }}
-      onOpenCircleFeed={openCircleFeed}
-      onOpenCircles={() => {
-        setActiveCommunityId(null);
-        setActiveCircle(null);
-        setActiveHashtag(null);
-        setHomeTab("circles");
-        setView("home");
-      }}
-      onToast={showToast}
-    />
+  const feedSuggestionProps = view === "home" && homeTab === "foryou" && feedTab === "foryou" && !activeHashtag && me ? {
+    viewerId: me.id,
+    cardBg,
+    subtleText,
+    onOpenProfile: openProfile,
+    onOpenPeople: () => setView("discover"),
+    onOpenCircleProfile: (circleId: string) => {
+      setCircleManagementTargetId(circleId);
+      setView("communities");
+    },
+    onOpenCircleFeed: openCircleFeed,
+    onOpenCircles: () => {
+      setActiveCommunityId(null);
+      setActiveCircle(null);
+      setActiveHashtag(null);
+      setHomeTab("circles");
+      setView("home");
+    },
+    onToast: showToast,
+  } : null;
+  const feedPeopleRecommendations = feedSuggestionProps ? (
+    <FeedSuggestions key={`${feedSuggestionProps.viewerId}-people`} section="people" {...feedSuggestionProps} />
+  ) : null;
+  const feedCircleRecommendations = feedSuggestionProps ? (
+    <FeedSuggestions key={`${feedSuggestionProps.viewerId}-circles`} section="circles" {...feedSuggestionProps} />
   ) : null;
   return (
     <div className={`min-h-screen ${bgMain} transition-colors`}>
@@ -7300,7 +7303,8 @@ function ElskuAppInner() {
                     {posts.map((post, index) => (
                       <React.Fragment key={post.id}>
                         {renderPostCard(post)}
-                        {index === 0 ? feedRecommendations : null}
+                        {index === 0 ? feedPeopleRecommendations : null}
+                        {index === 3 ? feedCircleRecommendations : null}
                       </React.Fragment>
                     ))}
                   </div>
@@ -7326,6 +7330,9 @@ function ElskuAppInner() {
                       )
                     )}
                   </div>
+                  {posts.length <= 3 ? (
+                    <div className="pt-4">{feedCircleRecommendations}</div>
+                  ) : null}
                 </>
               )}
               {/* A load that is taking a long time says so, on 2G as well as on a
