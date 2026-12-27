@@ -570,6 +570,7 @@ function ElskuAppInner() {
   const viewHistoryRef = useRef<NavView[]>([]);
   const [homeTab, setHomeTab] = useState<"foryou" | "circles" | "trending">("foryou");
   const [feedTab, setFeedTab] = useState<"foryou" | "following" | "trending">("foryou");
+  const [unreadCirclePostCount, setUnreadCirclePostCount] = useState(0);
   /** The post this person JUST published, waiting at the top of the feed for
    *  them. loadFeed — the only writer of the list — consumes it once: prepends
    *  the card if the ranked page did not include it and scrolls to the top.
@@ -1732,23 +1733,52 @@ function ElskuAppInner() {
     () => cacheGet<string[]>(`feed_seen_${meRef.current?.id || "anon"}`, []),
     []
   );
-  // Reach ping: one request per post per browser session, fired only for
-  // signed-in readers (creator insights need a viewer identity). Deliberately
+  const circleUnreadRequestRef = useRef(0);
+  const refreshCircleUnreadCount = useCallback(async () => {
+    const requestId = ++circleUnreadRequestRef.current;
+    if (!me?.id) {
+      setUnreadCirclePostCount(0);
+      return;
+    }
+    try {
+      const res = await fetchWithTimeout("/api/communities/unread-count", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!res.ok || requestId !== circleUnreadRequestRef.current) return;
+      const data = (await res.json().catch(() => ({}))) as { unread_count?: unknown };
+      const count = Number(data.unread_count);
+      if (requestId === circleUnreadRequestRef.current && Number.isFinite(count)) {
+        setUnreadCirclePostCount(Math.max(0, Math.floor(count)));
+      }
+    } catch {
+      // The badge can stay at its last known count when the network is unavailable.
+    }
+  }, [me?.id]);
+  // Reach ping: one request per post per signed-in account in this browser
+  // session (creator insights need a viewer identity). Deliberately
   // fire-and-forget — a failed ping must never surface in the UI or block
   // anything, because it is telemetry, not a user action.
   const reachPingedRef = useRef<Set<string>>(new Set());
-  const pingReach = useCallback((ids: string[]) => {
-    if (!meRef.current) return;
-    const fresh = ids.filter((id) => id && !reachPingedRef.current.has(id));
+  const pingReach = useCallback(async (ids: string[]) => {
+    const viewerId = meRef.current?.id;
+    if (!viewerId) return;
+    // Reach is per user, so the same browser can record a post for a second
+    // signed-in account without the first account's session dedupe hiding it.
+    const fresh = ids.filter((id) => id && !reachPingedRef.current.has(`${viewerId}:${id}`));
     if (fresh.length === 0) return;
-    fresh.forEach((id) => reachPingedRef.current.add(id));
-    void fetch("/api/feed/views", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ ids: fresh.slice(0, 50) }),
-      keepalive: true,
-    }).catch(() => {});
+    fresh.forEach((id) => reachPingedRef.current.add(`${viewerId}:${id}`));
+    try {
+      await fetch("/api/feed/views", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ ids: fresh.slice(0, 50) }),
+        keepalive: true,
+      });
+    } catch {
+      // Reach tracking and unread badges never block or fail the feed.
+    }
   }, []);
 
   const recordSeenIds = useCallback((fresh: Post[]) => {
@@ -1758,11 +1788,31 @@ function ElskuAppInner() {
     const freshIds = fresh.map((p) => p.id);
     const merged = Array.from(new Set([...freshIds, ...prev])).slice(0, 120);
     cacheSet(key, merged);
-    pingReach(freshIds);
-  }, [pingReach]);
+    const hasCirclePosts = fresh.some((post) => Boolean(post.community_id));
+    void pingReach(freshIds).then(() => {
+      if (hasCirclePosts) void refreshCircleUnreadCount();
+    });
+  }, [pingReach, refreshCircleUnreadCount]);
   useEffect(() => {
     meRef.current = me;
   }, [me]);
+  useEffect(() => {
+    if (!meResolved) return;
+    const refresh = () => void refreshCircleUnreadCount();
+    refresh();
+    const interval = window.setInterval(refresh, 60_000);
+    const onFocus = () => refresh();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [meResolved, me?.id, view, homeTab, refreshCircleUnreadCount]);
 
   const loadFeed = useCallback(() => {
     const viewerId = meRef.current?.id || "anon";
@@ -6018,7 +6068,11 @@ function ElskuAppInner() {
   const subtleText = "text-zinc-500 dark:text-zinc-400";
   const inputBg = "bg-zinc-100 border-zinc-300 text-zinc-900 placeholder-zinc-500 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500";
 
-  const renderPostCard = (post: Post) => (
+  const renderPostCard = (post: Post) => {
+    const isCirclePost = Boolean(post.community_id);
+    const postIdentityName = isCirclePost ? post.community_name || "Circle" : post.author_name;
+    const postIdentityAvatar = isCirclePost ? post.community_avatar || undefined : post.author_avatar;
+    return (
     <article key={post.id} className={`post-card-opt rounded-2xl border p-4 transition ${cardBg}`}>
       {/* A flagged post reaches this card for exactly one person: its author, on
           their own profile — the server serves it to nobody else and nowhere
@@ -6045,18 +6099,20 @@ function ElskuAppInner() {
       ) : null}
       <div className="flex items-start justify-between gap-3">
         <button
-          onClick={() => openProfile(post.author_username)}
+          type="button"
+          aria-label={isCirclePost ? `Open ${postIdentityName} Circle profile` : `Open @${post.author_username} profile`}
+          onClick={() => isCirclePost ? openCircleProfileFromPost(post) : openProfile(post.author_username)}
           className="flex items-center gap-3 text-left group"
         >
-          <Avatar name={post.author_name} url={post.author_avatar} />
+          <Avatar name={postIdentityName} url={postIdentityAvatar} />
           <div>
             <div className="flex items-center gap-1.5 font-semibold text-sm group-hover:underline">
-              <span>{post.author_name}</span>
-              {post.author_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : null}
+              <span>{postIdentityName}</span>
+              {!isCirclePost && post.author_verified ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> : null}
             </div>
             <div className={`text-xs ${subtleText}`}>
-              @{post.author_username} · {timeAgo(post.created_at)}
-              {post.community_name && (
+              {isCirclePost ? "Circle" : `@${post.author_username}`} · {timeAgo(post.created_at)}
+              {!isCirclePost && post.community_name && (
                 <span className="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
                   {post.community_name}
                 </span>
@@ -6080,7 +6136,7 @@ function ElskuAppInner() {
             onClose={() => setOpenPostMenuId(null)}
             label="Post options"
             title="Post options"
-            subtitle={`@${post.author_username}`}
+            subtitle={isCirclePost ? `${postIdentityName} Circle profile` : `@${post.author_username}`}
             items={[
               {
                 id: "copy",
@@ -6093,9 +6149,9 @@ function ElskuAppInner() {
               },
               {
                 id: "view",
-                label: `View @${post.author_username}`,
-                icon: <UserIcon className="w-5 h-5" />,
-                onSelect: () => openProfile(post.author_username),
+                label: isCirclePost ? `View ${postIdentityName} profile` : `View @${post.author_username}`,
+                icon: isCirclePost ? <Users className="w-5 h-5" /> : <UserIcon className="w-5 h-5" />,
+                onSelect: () => isCirclePost ? openCircleProfileFromPost(post) : openProfile(post.author_username),
               },
               // Delete is the author's own housekeeping, so the gate is the
               // author and nothing else. There used to be a second row here
@@ -6491,7 +6547,8 @@ function ElskuAppInner() {
         </div>
       )}
     </article>
-  );
+    );
+  };
 
   const composerCircleTitle = composerCircleName || (activeCommunityId === activeCircle?.id ? activeCircle.name : "") || "Circle";
   const composerCircleIsHybrid = composerCircleType === "hybrid" ||
@@ -6506,8 +6563,17 @@ function ElskuAppInner() {
     setFeedTab("foryou");
     setView("circle-feed");
   };
+  const openCircleProfileFromPost = (post: Post) => {
+    if (!post.community_id) return;
+    setCircleManagementTargetId(post.community_id);
+    setView("communities");
+  };
   const composeInCircle = (circle: Community) => {
     if (!me) { setAuthModal("login"); return; }
+    if (circle.owner_id !== me.id) {
+      showToast("Only the Circle owner can post in this Circle.");
+      return;
+    }
     setComposerCommunity(circle.id);
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
@@ -6954,7 +7020,7 @@ function ElskuAppInner() {
                         <span className="hidden sm:inline">Manage</span>
                       </button>
                     ) : null}
-                    {me && activeCircle?.is_member && (
+                    {me && activeCircle?.owner_id === me.id && (
                       <button
                         type="button"
                         onClick={() => composeInCircle(activeCircle)}
@@ -6986,6 +7052,11 @@ function ElskuAppInner() {
                       role="tab"
                       aria-selected={active}
                       aria-controls={tab.id === "circles" ? "home-panel-circles" : "home-panel-feed"}
+                      aria-label={
+                        tab.id === "circles" && unreadCirclePostCount > 0
+                          ? `Circles, ${unreadCirclePostCount} unread Circle post${unreadCirclePostCount === 1 ? "" : "s"}`
+                          : undefined
+                      }
                       onClick={() => {
                         if (tab.id === "circles") {
                           setActiveCommunityId(null);
@@ -7003,7 +7074,19 @@ function ElskuAppInner() {
                       }}
                       className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${active ? "bg-emerald-600 text-white" : subtleText}`}
                     >
-                      {tab.label}
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        {tab.label}
+                        {tab.id === "circles" && unreadCirclePostCount > 0 ? (
+                          <span
+                            data-circle-unread-badge
+                            aria-hidden="true"
+                            title={`${unreadCirclePostCount} unread Circle post${unreadCirclePostCount === 1 ? "" : "s"}`}
+                            className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-none text-white tabular-nums"
+                          >
+                            {unreadCirclePostCount > 9 ? "9+" : unreadCirclePostCount}
+                          </span>
+                        ) : null}
+                      </span>
                     </button>
                   );
                 })}
@@ -7126,7 +7209,7 @@ function ElskuAppInner() {
                 />
               ) : posts.length === 0 ? (
                 <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg} ${subtleText}`}>
-                  {view === "circle-feed" ? "No posts in this Circle yet. Start the conversation." : "No posts here yet. Be the first to share something!"}
+                  {view === "circle-feed" ? "No posts in this Circle yet. The Circle owner can start sharing here." : "No posts here yet. Be the first to share something!"}
                 </div>
               ) : (
                 <>
@@ -10713,7 +10796,7 @@ function ElskuAppInner() {
                         </button>
                       ))}
                     </div>
-                    <p className={`text-[10px] ${subtleText}`}>Public posts can be read outside the Circle. Member posts stay inside it.</p>
+                    <p className={`text-[10px] ${subtleText}`}>As the owner, choose whether this post is public or stays inside the Circle.</p>
                   </fieldset>
                 )}
               </section>
@@ -11781,7 +11864,9 @@ function ElskuAppInner() {
       {/* Cross-Platform Share Sheet */}
       {sharePost && (() => {
         const shareUrl = `${typeof window !== "undefined" ? window.location.origin : PUBLIC_ORIGIN}/post/${sharePost.id}`;
-        const snippet = (sharePost.content || `Check out @${sharePost.author_username}'s post on Elsku`).slice(0, 140);
+        const shareIdentity = sharePost.community_id ? sharePost.community_name || "Circle" : `@${sharePost.author_username}`;
+        const shareTitle = `${sharePost.community_id ? sharePost.community_name || "Circle" : sharePost.author_name} on Elsku`;
+        const snippet = (sharePost.content || `Check out ${shareIdentity}'s post on Elsku`).slice(0, 140);
         const shareText = `${snippet}\n\n${shareUrl}`;
         const encUrl = encodeURIComponent(shareUrl);
         const encSnippet = encodeURIComponent(snippet);
@@ -11866,7 +11951,7 @@ function ElskuAppInner() {
                     onClick={async () => {
                       try {
                         await navigator.share({
-                          title: `${sharePost.author_name} on Elsku`,
+                          title: shareTitle,
                           text: snippet,
                           url: shareUrl,
                         });

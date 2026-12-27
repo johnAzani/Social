@@ -663,7 +663,7 @@ export async function GET(req: Request) {
             u.avatar_url as author_avatar, u.is_verified as author_verified,
             COALESCE(u.tips_enabled, 0) as author_tips_enabled,
             u.location as author_location,
-            c.name as community_name, c.slug as community_slug,
+            c.name as community_name, c.slug as community_slug, c.avatar_url as community_avatar,
             ra.repost_by_name, ra.repost_by_username, ra.repost_at
             ${tab === "bookmarks" ? ", bk.bookmarked_at" : ""}`;
   const fromWhere = `FROM posts p

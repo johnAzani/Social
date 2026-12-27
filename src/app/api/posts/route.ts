@@ -41,6 +41,19 @@ export async function POST(req: Request) {
 
   const db = await getDb();
 
+  let communityVisibility = "public";
+  if (communityId) {
+    const circle = await getCircleSnapshot(db, communityId, user.id);
+    if (!circle || circle.archived_at > 0) return NextResponse.json({ error: "Circle not found" }, { status: 404 });
+    if (circle.owner_id !== user.id) {
+      return NextResponse.json({ error: "Only the Circle owner can publish to it." }, { status: 403 });
+    }
+    if (circle.visibility === "private") communityVisibility = "members";
+    else if (circle.visibility === "hybrid") {
+      communityVisibility = String(body.community_visibility || "members") === "public" ? "public" : "members";
+    }
+  }
+
   // Idempotency for the offline post queue: a retry whose response died in
   // transit must not publish the same photo twice. With a key, the replay
   // answers with the post already written — exactly-once publishing over an
@@ -56,19 +69,6 @@ export async function POST(req: Request) {
     );
     if (existing) {
       return NextResponse.json({ id: existing.id, created_at: existing.created_at, deduped: true }, { status: 200 });
-    }
-  }
-
-  let communityVisibility = "public";
-  if (communityId) {
-    const circle = await getCircleSnapshot(db, communityId, user.id);
-    if (!circle || circle.archived_at > 0) return NextResponse.json({ error: "Circle not found" }, { status: 404 });
-    if (!circle.is_member) {
-      return NextResponse.json({ error: "Join this Circle before publishing to it." }, { status: 403 });
-    }
-    if (circle.visibility === "private") communityVisibility = "members";
-    else if (circle.visibility === "hybrid") {
-      communityVisibility = String(body.community_visibility || "members") === "public" ? "public" : "members";
     }
   }
 
@@ -205,9 +205,8 @@ export async function POST(req: Request) {
     mediaLqip = items[0].lqip;
   }
 
-    await db.run(
-    `INSERT INTO posts (id, author_id, community_id, community_visibility, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  const postColumns = "id, author_id, community_id, community_visibility, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at";
+  const postValues = [
     id,
     user.id,
     communityId,
@@ -224,8 +223,31 @@ export async function POST(req: Request) {
     postCountry,
     clientId,
     now,
-    now
-  );
+    now,
+  ];
+  const placeholders = postValues.map(() => "?").join(", ");
+  const inserted = communityId
+    ? await db.run(
+        `INSERT INTO posts (${postColumns}) SELECT ${placeholders}
+         WHERE EXISTS (SELECT 1 FROM communities WHERE id = ? AND owner_id = ? AND COALESCE(archived_at, 0) = 0)`,
+        ...postValues,
+        communityId,
+        user.id
+      )
+    : await db.run(`INSERT INTO posts (${postColumns}) VALUES (${placeholders})`, ...postValues);
+  if (communityId && inserted.changes === 0) {
+    const currentCircle = await db.get<{ owner_id: string; archived_at: number }>(
+      "SELECT owner_id, COALESCE(archived_at, 0) as archived_at FROM communities WHERE id = ?",
+      communityId
+    );
+    if (!currentCircle || Number(currentCircle.archived_at) > 0) {
+      return NextResponse.json({ error: "Circle not found" }, { status: 404 });
+    }
+    return NextResponse.json(
+      { error: currentCircle.owner_id === user.id ? "Circle permissions changed while publishing. Please try again." : "Only the Circle owner can publish to it." },
+      { status: currentCircle.owner_id === user.id ? 409 : 403 }
+    );
+  }
 
   // The slides, in the author's order. posts.media_url already carries the
   // first one for every legacy reader; this table is what makes it a carousel.

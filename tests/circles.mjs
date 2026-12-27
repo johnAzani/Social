@@ -275,6 +275,40 @@ try {
     assert.ok(outsiderIds.has(hybridId));
     assert.ok(!outsiderIds.has(privateId));
   });
+
+  const unreadReader = makeUser("circle_unread_reader");
+  const unreadCircle = await createCircle(owner, `Unread-${suffix}`, "public", "open");
+  const unreadCircleId = unreadCircle.data.id;
+  const postFromBeforeJoining = await createPost(owner, `before-join-${suffix}`, unreadCircleId, "public");
+  const joinUnreadCircle = await api(`/api/communities/${unreadCircleId}/join`, {
+    method: "POST", body: { action: "join" },
+  }, unreadReader.cookie);
+  const unreadAfterJoining = await api("/api/communities/unread-count", {}, unreadReader.cookie);
+  const unseenCirclePost = await createPost(owner, `unseen-after-join-${suffix}`, unreadCircleId, "public");
+  const unreadAfterNewPost = await api("/api/communities/unread-count", {}, unreadReader.cookie);
+  const markCirclePostSeen = await api("/api/feed/views", {
+    method: "POST", body: { ids: [unseenCirclePost.data.id] },
+  }, unreadReader.cookie);
+  const unreadAfterViewing = await api("/api/communities/unread-count", {}, unreadReader.cookie);
+  check("unread Circle posts count only after joining and clear when feed views are recorded", () => {
+    assert.equal(joinUnreadCircle.status, 200);
+    assert.equal(joinUnreadCircle.data.joined, true);
+    assert.equal(postFromBeforeJoining.status, 201);
+    assert.equal(unreadAfterJoining.data.unread_count, 0);
+    assert.equal(unseenCirclePost.status, 201);
+    assert.equal(unreadAfterNewPost.data.unread_count, 1);
+    assert.equal(markCirclePostSeen.status, 200);
+    assert.equal(unreadAfterViewing.data.unread_count, 0);
+  });
+
+  const joinPublicCircleAsMember = await api(`/api/communities/${publicId}/join`, {
+    method: "POST", body: { action: "join" },
+  }, invitee.cookie);
+  const memberPublicPost = await createPost(invitee, `member-cannot-publish-${suffix}`, publicId, "public");
+  const promotePublicAdmin = await api(`/api/communities/${publicId}/members`, {
+    method: "PATCH", body: { user_id: invitee.id, action: "role", role: "admin" },
+  }, owner.cookie);
+  const adminPublicPost = await createPost(invitee, `admin-cannot-publish-${suffix}`, publicId, "public");
   const publicPost = await createPost(owner, `circle-public-${suffix}`, publicId, "members");
   const hybridPublicPost = await createPost(owner, `hybrid-open-${suffix}`, hybridId, "public");
   const hybridMemberPost = await createPost(owner, `hybrid-members-${suffix}`, hybridId, "members");
@@ -292,7 +326,12 @@ try {
   follow(closeFriend.id, owner.id);
   addCloseFriend(owner.id, closeFriend.id);
 
-  check("posting requires membership and a public Circle ignores hybrid audience input", () => {
+  check("only Circle owners can publish, and a public Circle ignores hybrid audience input", () => {
+    assert.equal(joinPublicCircleAsMember.status, 200);
+    assert.equal(memberPublicPost.status, 403, JSON.stringify(memberPublicPost.data));
+    assert.match(memberPublicPost.data.error || "", /Only the Circle owner/);
+    assert.equal(promotePublicAdmin.status, 200);
+    assert.equal(adminPublicPost.status, 403, JSON.stringify(adminPublicPost.data));
     assert.equal(publicPost.status, 201, JSON.stringify(publicPost.data));
     assert.equal(hybridPublicPost.status, 201, JSON.stringify(hybridPublicPost.data));
     assert.equal(hybridMemberPost.status, 201, JSON.stringify(hybridMemberPost.data));
@@ -303,6 +342,7 @@ try {
   const outsiderHomeFeed = await api("/api/feed?tab=foryou&limit=50", {}, outsider.cookie);
   const ownerCircleFeed = await api(`/api/feed?tab=foryou&communityId=${publicId}&limit=50`, {}, owner.cookie);
   const outsiderPublicCircleFeed = await api(`/api/feed?tab=foryou&communityId=${publicId}&limit=50`, {}, outsider.cookie);
+  const publicCirclePostDetail = await api(`/api/posts/${publicPost.data.id}`, {}, owner.cookie);
   const legacyCirclesFeed = await api("/api/feed?tab=circles&limit=50", {}, owner.cookie);
   check("Circle posts stay in their individual Circle feed, not combined Home feeds", () => {
     const circlePostIds = [publicPost.data.id, hybridPublicPost.data.id, hybridMemberPost.data.id, privatePost.data.id];
@@ -311,6 +351,13 @@ try {
     assert.ok(globalFeeds.every((feed) => !(feed.data.posts || []).some((post) => circlePostIds.includes(post.id))));
     assert.ok((ownerCircleFeed.data.posts || []).some((post) => post.id === publicPost.data.id));
     assert.ok((outsiderPublicCircleFeed.data.posts || []).some((post) => post.id === publicPost.data.id), "public Circle posts remain visible inside that Circle");
+  });
+  check("Circle posts carry the Circle profile name and photo, not only the member author", () => {
+    const circlePost = (ownerCircleFeed.data.posts || []).find((post) => post.id === publicPost.data.id);
+    assert.equal(circlePost?.community_name, createdPublicCircleDetail.data.circle?.name);
+    assert.equal(circlePost?.community_avatar, `/api/media/${newCircleAvatarId}`);
+    assert.equal(publicCirclePostDetail.status, 200);
+    assert.equal(publicCirclePostDetail.data.post?.community_avatar, `/api/media/${newCircleAvatarId}`);
   });
 
   const noMemberPost = await createPost(outsider, `unauthorized-${suffix}`, privateId, "public");
@@ -495,10 +542,12 @@ try {
   });
   const approve = await api(`/api/requests/circle/${joinRequest.data.request_id}`, { method: "POST" }, owner.cookie);
   const nowMemberPost = await api(`/api/posts/${hybridMemberPost.data.id}`, {}, outsider.cookie);
-  check("owner approval adds membership and unlocks hybrid member posts", () => {
+  const joinedMemberPublishAttempt = await createPost(outsider, `joined-member-cannot-publish-${suffix}`, hybridId, "members");
+  check("owner approval unlocks member posts but does not grant Circle publishing permission", () => {
     assert.equal(approve.status, 200);
     assert.equal(approve.data.accepted, true);
     assert.equal(nowMemberPost.status, 200);
+    assert.equal(joinedMemberPublishAttempt.status, 403);
   });
   const decidedNotifications = await api("/api/notifications", {}, owner.cookie);
   const decidedRequest = decidedNotifications.data.notifications?.find((row) => row.id === requestNotification.id);
@@ -509,10 +558,12 @@ try {
     method: "PATCH", body: { user_id: outsider.id, action: "role", role: "moderator" },
   }, owner.cookie);
   const outsiderDetail = await api(`/api/communities/${hybridId}`, {}, outsider.cookie);
+  const moderatorPublishAttempt = await createPost(outsider, `moderator-cannot-publish-${suffix}`, hybridId, "members");
   check("owners can grant a moderator role and the member sees it", () => {
     assert.equal(promote.status, 200);
     assert.equal(outsiderDetail.data.circle.member_role, "moderator");
   });
+  check("Circle moderators cannot publish posts", () => assert.equal(moderatorPublishAttempt.status, 403));
   const forbiddenSettings = await api(`/api/communities/${hybridId}`, {
     method: "PATCH", body: { visibility: "private" },
   }, outsider.cookie);
@@ -700,6 +751,7 @@ const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.
 const hubSource = readFileSync(new URL("../src/components/CirclesHub.tsx", import.meta.url), "utf8");
 const offlineSource = readFileSync(new URL("../src/lib/offlinePosts.ts", import.meta.url), "utf8");
 const feedSource = readFileSync(new URL("../src/app/api/feed/route.ts", import.meta.url), "utf8");
+const postApiSource = readFileSync(new URL("../src/app/api/posts/route.ts", import.meta.url), "utf8");
 check("the Circles Home tab opens the directory in place and keeps posts scoped to one Circle", () => {
   assert.ok(appSource.includes('import { CirclesHub } from "./CirclesHub"'));
   assert.ok(appSource.includes('view === "communities" && ('));
@@ -723,6 +775,17 @@ check("the Circles Home tab opens the directory in place and keeps posts scoped 
   assert.ok(homeTabBlock.includes('setHomeTab("circles")'));
   assert.ok(!homeTabBlock.includes('setView("communities")'), "the Circles tab must not navigate to a separate directory page");
 });
+check("the Circles tab badges unread joined-Circle posts and refreshes after feed views", () => {
+  assert.ok(appSource.includes("data-circle-unread-badge"));
+  assert.ok(appSource.includes("unreadCirclePostCount > 0"));
+  assert.ok(appSource.includes('fetchWithTimeout("/api/communities/unread-count"'));
+  assert.ok(appSource.includes("if (hasCirclePosts) void refreshCircleUnreadCount()"));
+  assert.ok(appSource.includes("setInterval(refresh, 60_000)"));
+  const unreadRoute = readFileSync(new URL("../src/app/api/communities/unread-count/route.ts", import.meta.url), "utf8");
+  assert.ok(unreadRoute.includes("JOIN community_members cm"));
+  assert.ok(unreadRoute.includes("FROM post_views pv"));
+  assert.ok(unreadRoute.includes("p.created_at >= CASE"));
+});
 check("Circle cards open the dedicated Circle feed page on tap without the old action row", () => {
   const openCircle = appSource.slice(appSource.indexOf("const openCircleFeed"), appSource.indexOf("const composeInCircle"));
   assert.match(openCircle, /setActiveCommunityId\(circle\.id\)/);
@@ -744,6 +807,37 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.ok(!hubSource.includes(">Circle profile</button>"));
   assert.ok(!hubSource.includes(">View Circle</button>"));
   assert.ok(!hubSource.includes(">Review invitation</button>"));
+});
+check("Circle post cards use the Circle profile as their identity and link target", () => {
+  const cardStart = appSource.indexOf("const renderPostCard = (post: Post) =>");
+  const cardEnd = appSource.indexOf("const composerCircleTitle", cardStart);
+  const card = appSource.slice(cardStart, cardEnd);
+  assert.ok(card.includes("post.community_id"));
+  assert.ok(card.includes("post.community_avatar"));
+  assert.ok(card.includes("post.community_name || \"Circle\""));
+  assert.ok(card.includes("openCircleProfileFromPost(post)"));
+  assert.ok(card.includes("View ${postIdentityName} profile"));
+  assert.ok(appSource.includes("setCircleManagementTargetId(post.community_id)"));
+  const publicSharePage = readFileSync(new URL("../src/app/post/[id]/page.tsx", import.meta.url), "utf8");
+  assert.ok(publicSharePage.includes("post.community_name || \"Circle\""));
+  assert.ok(publicSharePage.includes("post.community_avatar"));
+});
+check("only Circle owners receive the Circle post composer and the API enforces ownership", () => {
+  assert.ok(hubSource.includes("const isCircleOwner = Boolean(me && detail.owner_id === me.id)"));
+  assert.ok(hubSource.includes("{isCircleOwner ? <button"));
+  assert.ok(appSource.includes("activeCircle?.owner_id === me.id"));
+  assert.ok(appSource.includes("if (circle.owner_id !== me.id)"));
+  assert.ok(postApiSource.includes("circle.owner_id !== user.id"));
+  assert.ok(postApiSource.includes("WHERE EXISTS (SELECT 1 FROM communities WHERE id = ? AND owner_id = ?"));
+  assert.ok(postApiSource.includes("Only the Circle owner can publish to it."));
+});
+check("joining an open Circle immediately opens its feed while approval requests stay pending", () => {
+  const joinFlow = hubSource.slice(hubSource.indexOf("const membershipAction = async"), hubSource.indexOf("const answerCircleRequest"));
+  assert.ok(joinFlow.includes("if (data.requested)"));
+  assert.ok(joinFlow.includes('else if (action === "join" && data.joined)'));
+  assert.ok(joinFlow.includes("is_member: true"));
+  assert.ok(joinFlow.includes('member_role: detail.member_role || "member"'));
+  assert.ok(joinFlow.includes("onOpenFeed(joinedCircle)"));
 });
 check("Circle owners can open management directly from their Circle feed", () => {
   assert.ok(appSource.includes("aria-label={`Manage ${activeCircle.name}`}"));

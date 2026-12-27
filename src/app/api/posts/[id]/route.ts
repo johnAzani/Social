@@ -22,7 +22,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   const row = await db.get<Record<string, unknown>>(
     `SELECT p.*, u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, COALESCE(u.is_verified, 0) as author_verified,
-            c.name as community_name, c.slug as community_slug,
+            c.name as community_name, c.slug as community_slug, c.avatar_url as community_avatar,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
             (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id AND ${renderableCommentClause("cm")}) as comment_count,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count

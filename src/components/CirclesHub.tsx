@@ -474,13 +474,23 @@ export function CirclesHub({
         credentials: "same-origin",
         body: JSON.stringify({ action }),
       });
-      const data = (await res.json().catch(() => ({}))) as { joined?: boolean; requested?: boolean; request_cancelled?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { joined?: boolean; already_member?: boolean; requested?: boolean; request_cancelled?: boolean; error?: string };
       if (!res.ok) {
         onToast(data.error || "Could not update Circle membership.");
         return;
       }
       if (data.requested) onToast("Join request sent. A Circle moderator will review it.");
-      else if (data.joined) onToast("You joined the Circle.");
+      else if (action === "join" && data.joined) {
+        const joinedCircle: Circle = {
+          ...detail,
+          is_member: true,
+          member_role: detail.member_role || "member",
+          member_count: Number(detail.member_count || 0) + (data.already_member ? 0 : 1),
+        };
+        onToast(data.already_member ? "Opening the Circle feed." : "You joined the Circle.");
+        onOpenFeed(joinedCircle);
+        return;
+      } else if (data.joined) onToast("You joined the Circle.");
       else if (data.request_cancelled) onToast("Join request cancelled.");
       else onToast(action === "leave" ? "You left the Circle." : "Circle membership updated.");
       await refreshSelected();
@@ -725,6 +735,7 @@ export function CirclesHub({
   if (selectedId && detail) {
     const isManager = Boolean(detail.can_manage) || ["owner", "admin", "moderator"].includes(detail.member_role || "");
     const canEditDetails = Boolean(detail.can_manage) || ["owner", "admin"].includes(detail.member_role || "");
+    const isCircleOwner = Boolean(me && detail.owner_id === me.id);
     const canReadFeed = detail.visibility !== "private" || Boolean(detail.is_member);
     const canJoin = !detail.is_member && !detail.pending_invite && detail.join_policy !== "invite";
     return (
@@ -792,7 +803,7 @@ export function CirclesHub({
             {detail.is_member ? (
               <>
                 {canReadFeed ? <button type="button" disabled={Boolean(detail.archived_at)} onClick={() => onOpenFeed(detail)} className={`${buttonClass} bg-emerald-600 text-white`}><MessageCircle className="mr-1.5 inline h-3.5 w-3.5" /> View Circle feed</button> : null}
-                <button type="button" disabled={saving || Boolean(detail.archived_at)} onClick={() => onCompose(detail)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}><Plus className="mr-1 inline h-3.5 w-3.5" /> Create post</button>
+                {isCircleOwner ? <button type="button" disabled={saving || Boolean(detail.archived_at)} onClick={() => onCompose(detail)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}><Plus className="mr-1 inline h-3.5 w-3.5" /> Create post</button> : null}
                 {detail.member_role !== "owner" ? <button type="button" disabled={saving} onClick={() => void membershipAction("leave")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Leave Circle</button> : null}
               </>
             ) : detail.pending_invite ? (
@@ -1193,8 +1204,8 @@ function CircleFormModal({
         <fieldset className="space-y-2"><legend className="text-[11px] font-bold">Who can read Circle posts?</legend><div className="grid gap-2 sm:grid-cols-3">{([
           { id: "public", title: "Public", detail: "Anyone can read", icon: <Globe2 className="h-4 w-4" /> },
           { id: "private", title: "Private", detail: "Members only", icon: <LockKeyhole className="h-4 w-4" /> },
-          { id: "hybrid", title: "Hybrid", detail: "Choose per post", icon: <Users className="h-4 w-4" /> },
-        ] as const).map((option) => <button type="button" key={option.id} aria-pressed={form.visibility === option.id} onClick={() => onVisibility(option.id)} className={`min-h-20 rounded-xl border p-2 text-left ${form.visibility === option.id ? "border-emerald-500 bg-emerald-500/10" : "border-zinc-300 dark:border-zinc-700"}`}><span className="flex items-center gap-1.5 text-xs font-bold">{option.icon}{option.title}</span><span className="mt-1 block text-[10px] text-zinc-500 dark:text-zinc-400">{option.detail}</span></button>)}</div><p className="text-[10px] text-zinc-500 dark:text-zinc-400">Hybrid Circles appear in discovery and allow members to publish either public posts or members-only posts. Private Circle content is never public.</p></fieldset>
+          { id: "hybrid", title: "Hybrid", detail: "Owner chooses per post", icon: <Users className="h-4 w-4" /> },
+        ] as const).map((option) => <button type="button" key={option.id} aria-pressed={form.visibility === option.id} onClick={() => onVisibility(option.id)} className={`min-h-20 rounded-xl border p-2 text-left ${form.visibility === option.id ? "border-emerald-500 bg-emerald-500/10" : "border-zinc-300 dark:border-zinc-700"}`}><span className="flex items-center gap-1.5 text-xs font-bold">{option.icon}{option.title}</span><span className="mt-1 block text-[10px] text-zinc-500 dark:text-zinc-400">{option.detail}</span></button>)}</div><p className="text-[10px] text-zinc-500 dark:text-zinc-400">Hybrid Circles appear in discovery; only the owner can publish public or members-only posts. Private Circle content is never public.</p></fieldset>
         <label className="block space-y-1"><span className="text-[11px] font-semibold">How can people join?</span><select value={form.visibility === "private" ? "invite" : form.join_policy} onChange={(event) => setForm((current) => ({ ...current, join_policy: event.target.value as CircleForm["join_policy"] }))} className={fieldClass}>{form.visibility === "private" ? <option value="invite">Invite-only — hidden Circles require an invitation</option> : <><option value="open">Open — join immediately</option><option value="approval">Approval — request to join</option><option value="invite">Invite-only</option></>}</select></label>
         {!online ? <p role="status" className="text-[11px] text-amber-600">You are offline. The form stays here, but no Circle change can be saved until you reconnect.</p> : null}
         {error ? <p role="alert" className="rounded-xl bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p> : null}
