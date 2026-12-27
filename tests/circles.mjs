@@ -791,7 +791,7 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.match(openCircle, /setActiveCommunityId\(circle\.id\)/);
   assert.match(openCircle, /setActiveCircle\(circle\)/);
   assert.match(openCircle, /setView\("circle-feed"\)/);
-  assert.match(openCircle, /captureCircleDirectoryScroll\(\)/);
+  assert.match(openCircle, /captureCircleDirectoryScroll\(circle\.id\)/);
   assert.doesNotMatch(openCircle, /setView\("home"\)/);
   assert.ok(appSource.includes('view === "circle-feed" || view === "shorts"'));
   assert.ok(appSource.includes('data-circle-feed-header'));
@@ -802,8 +802,11 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.ok(backFromCircle.includes("setActiveCircle(null)"));
   assert.ok(backFromCircle.includes("circleDirectoryRestorePendingRef.current"));
   assert.ok(appSource.includes("circleDirectoryScrollYRef.current = window.scrollY"));
+  assert.ok(appSource.includes("circleDirectoryTargetIdRef.current = `circle-card-${circleId}`"));
+  assert.ok(appSource.includes("targetCard.scrollIntoView({ block: \"center\" })"));
   assert.ok(appSource.includes("window.scrollTo(0, savedY)"));
   assert.ok(appSource.includes("onDirectoryReady={restoreCircleDirectoryScroll}"));
+  assert.ok(hubSource.includes("id={`circle-card-${circle.id}`}"));
   assert.ok(hubSource.includes("onDirectoryReady?.()"));
   assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));
   assert.ok(hubSource.includes("if (circle.is_member && !circle.archived_at && !circle.pending_invite)"));

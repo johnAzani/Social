@@ -1072,7 +1072,7 @@ export function CirclesHub({
                   const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
                   const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
                   return (
-                    <article key={circle.id} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
+                    <article key={circle.id} id={`circle-card-${circle.id}`} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
                       <div className="flex items-start gap-2">
                         <button
                           type="button"
