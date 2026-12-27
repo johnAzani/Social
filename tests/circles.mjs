@@ -812,6 +812,13 @@ check("the For You feed places People and Circle recommendation rails after its 
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
   assert.ok(feedSuggestionsSource.includes("Remove"));
   assert.ok(feedSuggestionsSource.includes("See all Circles"));
+  assert.ok(feedSuggestionsSource.includes('aria-roledescription="carousel"'), "suggestion rails should expose carousel semantics");
+  assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-people-suggestions-title"'));
+  assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-circle-suggestions-title"'));
+  assert.ok(feedSuggestionsSource.includes('ariaLabel="People you may know"'));
+  assert.ok(feedSuggestionsSource.includes('ariaLabel="Circles to explore"'));
+  assert.ok(feedSuggestionsSource.includes('dir="auto"'), "dynamic text should support international scripts");
+  assert.ok(feedSuggestionsSource.includes("Scroll to explore"));
   assert.ok(feedSuggestionsSource.includes("/api/users/${encodeURIComponent(person.username)}/follow"));
   assert.ok(feedSuggestionsSource.includes("/api/communities/${encodeURIComponent(circle.id)}/join"));
   assert.ok(feedSuggestionsSource.includes("if (data.requested)"));
