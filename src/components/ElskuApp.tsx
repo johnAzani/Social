@@ -1761,8 +1761,8 @@ function ElskuAppInner() {
   // anything, because it is telemetry, not a user action.
   const reachPingedRef = useRef<Set<string>>(new Set());
   const pingReach = useCallback(async (ids: string[]) => {
-    const viewerId = meRef.current?.id;
-    if (!viewerId) return;
+    if (!meRef.current) return;
+    const viewerId = meRef.current.id;
     // Reach is per user, so the same browser can record a post for a second
     // signed-in account without the first account's session dedupe hiding it.
     const fresh = ids.filter((id) => id && !reachPingedRef.current.has(`${viewerId}:${id}`));
