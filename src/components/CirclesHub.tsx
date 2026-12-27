@@ -145,6 +145,7 @@ export function CirclesHub({
   initialRequestId = "",
   initialCircleId = "",
   onInitialCircleOpened,
+  onDirectoryReady,
   cardBg,
   subtleText,
   onOpenFeed,
@@ -157,6 +158,7 @@ export function CirclesHub({
   initialRequestId?: string;
   initialCircleId?: string;
   onInitialCircleOpened?: () => void;
+  onDirectoryReady?: () => void;
   cardBg: string;
   subtleText: string;
   onOpenFeed: (circle: Circle) => void;
@@ -232,7 +234,11 @@ export function CirclesHub({
     const scope = "all";
     const cacheKey = `circle_directory_v3_${cacheOwner}_${scope}_${query.trim().toLowerCase() || "all"}`;
     const cached = cacheGet<Circle[] | null>(cacheKey, null);
-    if (cached && circles.length === 0) setCircles(cached);
+    let directoryReady = cached !== null;
+    if (cached) {
+      setCircles((current) => current.length === 0 ? cached : current);
+      onDirectoryReady?.();
+    }
     setListLoading(!cached);
     setListFailure("");
     try {
@@ -244,13 +250,15 @@ export function CirclesHub({
       const rows = Array.isArray(data.communities) ? data.communities : [];
       cacheSet(cacheKey, rows);
       setCircles(rows);
+      directoryReady = true;
     } catch (error) {
       setListFailure(error instanceof Error ? error.message : "Circles could not be loaded.");
       if (!cached) setCircles([]);
     } finally {
       setListLoading(false);
+      if (directoryReady) onDirectoryReady?.();
     }
-  }, [authReady, cacheOwner, query]);
+  }, [authReady, cacheOwner, onDirectoryReady, query]);
 
   useEffect(() => {
     if (!authReady) return;
