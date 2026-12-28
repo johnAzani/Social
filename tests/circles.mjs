@@ -253,6 +253,25 @@ try {
   const hybridId = hybridCircle.data.id;
   const privateId = privateCircle.data.id;
   const inviteOnlyId = inviteOnlyCircle.data.id;
+  const leaveMember = makeUser("circle_leaver");
+  const leaveMemberJoin = await api(`/api/communities/${publicId}/join`, {
+    method: "POST", body: { action: "join" },
+  }, leaveMember.cookie);
+  const leaveMemberResult = await api(`/api/communities/${publicId}/join`, {
+    method: "POST", body: { action: "leave" },
+  }, leaveMember.cookie);
+  const leaveMemberDetail = await api(`/api/communities/${publicId}`, {}, leaveMember.cookie);
+  const ownerLeaveResult = await api(`/api/communities/${publicId}/join`, {
+    method: "POST", body: { action: "leave" },
+  }, owner.cookie);
+  check("members can leave a Circle and owners cannot leave without transferring ownership", () => {
+    assert.equal(leaveMemberJoin.status, 200);
+    assert.equal(leaveMemberJoin.data.joined, true);
+    assert.equal(leaveMemberResult.status, 200);
+    assert.equal(leaveMemberResult.data.joined, false);
+    assert.equal(leaveMemberDetail.data.circle?.is_member, false);
+    assert.equal(ownerLeaveResult.status, 409);
+  });
   const createdPublicCircleDetail = await api(`/api/communities/${publicId}`, {}, owner.cookie);
   check("Circle profile photo and cover are accepted at creation and returned in the Circle profile", () => {
     assert.equal(createdPublicCircleDetail.status, 200);
@@ -815,6 +834,14 @@ check("the For You feed separates People and Circle recommendation rails across 
   assert.ok(feedSuggestionsSource.includes('fetchWithTimeout("/api/communities?scope=suggested"'));
   assert.ok(feedSuggestionsSource.includes("data-people-suggestions"));
   assert.ok(feedSuggestionsSource.includes("People you may know"));
+  assert.ok(feedSuggestionsSource.includes("return rotateSuggestedPeople(viewerId, people)"), "rotate the ranked people list between fresh suggestion loads");
+  const peopleSuggestionBlock = feedSuggestionsSource.slice(
+    feedSuggestionsSource.indexOf("<section data-people-suggestions"),
+    feedSuggestionsSource.indexOf('{section === "circles" ? (')
+  );
+  assert.doesNotMatch(peopleSuggestionBlock, /Remove suggestion|dismissPerson/, "people suggestion cards should not show a Remove button");
+  assert.doesNotMatch(peopleSuggestionBlock, /<header|Discover people|People connected through shared follows and interests|See all people/, "the People rail should omit its space-consuming heading, description, and footer");
+  assert.ok(peopleSuggestionBlock.includes("showScrollHint={false}"), "the People rail should omit its extra scroll hint and progress bar");
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
   assert.ok(feedSuggestionsSource.includes('section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded)'));
   assert.ok(feedSuggestionsSource.includes('section === "circles" ? ('));
@@ -828,7 +855,7 @@ check("the For You feed separates People and Circle recommendation rails across 
   assert.ok(feedSuggestionsSource.includes("See all Circles"));
   assert.ok(feedSuggestionsSource.includes('aria-roledescription="carousel"'), "suggestion rails should expose carousel semantics");
   assert.match(feedSuggestionsSource, /overflow-x-auto overflow-y-hidden/, "recommendation carousels must not create a second vertical scroll area");
-  assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-people-suggestions-title"'));
+  assert.ok(feedSuggestionsSource.includes('aria-label="People you may know"'));
   assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-circle-suggestions-title"'));
   assert.ok(feedSuggestionsSource.includes('ariaLabel="People you may know"'));
   assert.ok(feedSuggestionsSource.includes('ariaLabel="Circles to explore"'));
@@ -913,6 +940,14 @@ check("joining an open Circle immediately opens its feed while approval requests
   assert.ok(joinFlow.includes("is_member: true"));
   assert.ok(joinFlow.includes('member_role: detail.member_role || "member"'));
   assert.ok(joinFlow.includes("onOpenFeed(joinedCircle)"));
+});
+check("non-owner members can leave a Circle from its feed", () => {
+  const leaveFlow = appSource.slice(appSource.indexOf("const leaveActiveCircle"), appSource.indexOf("const openCircleProfileFromPost"));
+  assert.ok(leaveFlow.includes("await confirm({"), "leaving a Circle warns about losing member-only access");
+  assert.ok(leaveFlow.includes('body: JSON.stringify({ action: "leave" })'));
+  assert.ok(leaveFlow.includes("goBack()"), "leaving returns to the screen before the Circle feed");
+  assert.ok(appSource.includes("activeCircle?.is_member && activeCircle.owner_id !== me.id"));
+  assert.ok(appSource.includes("aria-label={`Leave ${activeCircle.name}`}"));
 });
 check("Circle owners can open management directly from their Circle feed", () => {
   assert.ok(appSource.includes("aria-label={`Manage ${activeCircle.name}`}"));
