@@ -618,6 +618,7 @@ function ElskuAppInner() {
   const [trendingTopics, setTrendingTopics] = useState<Array<{ tag: string; post_count: number; kind?: "hashtag" | "keyword" }>>([]);
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeCircle, setActiveCircle] = useState<Community | null>(null);
+  const [leavingCircleId, setLeavingCircleId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
   const [circleRequestDeepLink, setCircleRequestDeepLink] = useState("");
   const [circleManagementTargetId, setCircleManagementTargetId] = useState("");
@@ -6469,10 +6470,15 @@ function ElskuAppInner() {
         </button>
 
         <button
+          type="button"
+          disabled={Boolean(me && post.author_id === me.id && !post.reposted)}
           onClick={() => handleInteract(post.id, "repost")}
+          aria-label={post.reposted ? "Undo repost" : me?.id === post.author_id ? "Your post cannot be reposted" : "Repost"}
+          aria-pressed={post.reposted}
+          title={post.reposted ? "Undo repost" : me?.id === post.author_id ? "You can't repost your own post" : "Repost"}
           className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
             post.reposted ? "text-emerald-400 bg-emerald-500/10" : "hover:bg-zinc-800/40"
-          }`}
+          } disabled:cursor-not-allowed disabled:opacity-50`}
         >
           <Repeat2 className="w-4 h-4" />
           <span>{post.repost_count}</span>
@@ -6618,6 +6624,47 @@ function ElskuAppInner() {
     setFeedTab("foryou");
     setView("circle-feed");
   };
+  const leaveActiveCircle = async () => {
+    const circle = activeCircle;
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    if (!circle?.is_member || circle.owner_id === me.id || leavingCircleId) return;
+    setLeavingCircleId(circle.id);
+    try {
+      const confirmed = await confirm({
+        title: `Leave ${circle.name}?`,
+        body: "You’ll lose access to member-only posts and discussions. If this Circle requires approval or an invitation, rejoining may not be immediate.",
+        confirmLabel: "Leave Circle",
+        cancelLabel: "Stay",
+        tone: "warn",
+        icon: <LogOut className="h-5 w-5" />,
+      });
+      if (!confirmed) return;
+      const response = await fetch(`/api/communities/${encodeURIComponent(circle.id)}/join`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "leave" }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { joined?: boolean; error?: string };
+      if (!response.ok) {
+        showToast(data.error || "Could not leave this Circle.");
+        return;
+      }
+      if (data.joined) {
+        showToast("Your Circle membership is still active. Please try again.");
+        return;
+      }
+      showToast(`You left ${circle.name}.`);
+      goBack();
+    } catch {
+      showToast("Connection failed — Circle membership was not changed.");
+    } finally {
+      setLeavingCircleId(null);
+    }
+  };
   const openCircleProfileFromPost = (post: Post) => {
     if (!post.community_id) return;
     setCircleManagementTargetId(post.community_id);
@@ -6646,7 +6693,6 @@ function ElskuAppInner() {
     cardBg,
     subtleText,
     onOpenProfile: openProfile,
-    onOpenPeople: () => setView("discover"),
     onOpenCircleProfile: (circleId: string) => {
       setCircleManagementTargetId(circleId);
       setView("communities");
@@ -7100,6 +7146,19 @@ function ElskuAppInner() {
                       >
                         <Settings className="h-4 w-4" />
                         <span className="hidden sm:inline">Manage</span>
+                      </button>
+                    ) : null}
+                    {me && activeCircle?.is_member && activeCircle.owner_id !== me.id ? (
+                      <button
+                        type="button"
+                        disabled={leavingCircleId === activeCircle.id}
+                        aria-label={`Leave ${activeCircle.name}`}
+                        title={`Leave ${activeCircle.name}`}
+                        onClick={() => void leaveActiveCircle()}
+                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500/35 px-2.5 text-xs font-bold text-rose-600 hover:bg-rose-500/5 disabled:opacity-60 dark:text-rose-400"
+                      >
+                        {leavingCircleId === activeCircle.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
+                        <span>{leavingCircleId === activeCircle.id ? "Leaving…" : "Leave"}</span>
                       </button>
                     ) : null}
                     {me && activeCircle?.owner_id === me.id && (

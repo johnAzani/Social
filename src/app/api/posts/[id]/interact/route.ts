@@ -64,6 +64,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       await db.run("DELETE FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
     }
+    if (post.author_id === user.id) {
+      return NextResponse.json({ error: "You can't repost your own post." }, { status: 409 });
+    }
     // Reposting a private account's post would dangle it in front of followers
     // who never asked to see that account — and while the feed's privacy clause
     // would still hide the post itself, the counter and the notification would

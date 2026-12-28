@@ -38,7 +38,6 @@ type Props = {
   cardBg: string;
   subtleText: string;
   onOpenProfile: (username: string) => void;
-  onOpenPeople: () => void;
   onOpenCircleProfile: (circleId: string) => void;
   onOpenCircleFeed: (circle: Community) => void;
   onOpenCircles: () => void;
@@ -60,6 +59,17 @@ type FeedSuggestionFlight = {
 };
 
 const feedSuggestionFlights = new Map<string, FeedSuggestionFlight>();
+
+/** Keep the ranked candidates, but cycle the previously first person to the end. */
+function rotateSuggestedPeople(viewerId: string, people: SuggestedPerson[]): SuggestedPerson[] {
+  const firstPersonKey = `feed_suggestions_people_first_v1_${viewerId}`;
+  const previousFirstId = cacheGet<string>(firstPersonKey, "");
+  const previousIndex = people.findIndex((person) => person.id === previousFirstId);
+  const startIndex = people.length > 1 && previousIndex >= 0 ? (previousIndex + 1) % people.length : 0;
+  const rotated = startIndex > 0 ? [...people.slice(startIndex), ...people.slice(0, startIndex)] : people;
+  if (rotated[0]) cacheSet(firstPersonKey, rotated[0].id);
+  return rotated;
+}
 
 export function getPreloadedFeedSuggestions(viewerId: string): FeedSuggestionPayload | null {
   const flight = feedSuggestionFlights.get(viewerId);
@@ -84,7 +94,8 @@ export function preloadFeedSuggestions(viewerId: string): Promise<FeedSuggestion
       }, 12_000);
       if (!response.ok) return null;
       const payload = await response.json() as { people?: unknown };
-      return Array.isArray(payload.people) ? payload.people.slice(0, SUGGESTION_LIMIT) as SuggestedPerson[] : [];
+      const people = Array.isArray(payload.people) ? payload.people.slice(0, SUGGESTION_LIMIT) as SuggestedPerson[] : [];
+      return rotateSuggestedPeople(viewerId, people);
     } catch {
       return null;
     }
@@ -141,10 +152,12 @@ function HorizontalRail({
   ariaLabel,
   itemCount,
   children,
+  showScrollHint = true,
 }: {
   ariaLabel: string;
   itemCount: number;
   children: React.ReactNode;
+  showScrollHint?: boolean;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
   const [scrollState, setScrollState] = useState({ overflow: false, progress: 0, rtl: false });
@@ -201,7 +214,7 @@ function HorizontalRail({
       >
         {children}
       </div>
-      {scrollState.overflow ? (
+      {showScrollHint && scrollState.overflow ? (
         <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-0.5">
           <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500">
             Scroll to explore
@@ -270,7 +283,6 @@ function FeedSuggestions({
   cardBg,
   subtleText,
   onOpenProfile,
-  onOpenPeople,
   onOpenCircleProfile,
   onOpenCircleFeed,
   onOpenCircles,
@@ -342,14 +354,6 @@ function FeedSuggestions({
     ),
     [circles, dismissedCircles]
   );
-
-  const dismissPerson = (person: SuggestedPerson) => {
-    setDismissedPeople((current) => {
-      const next = Array.from(new Set([...current, ...cachedIdList(dismissedPeopleKey), person.id]));
-      cacheSet(dismissedPeopleKey, next);
-      return next;
-    });
-  };
 
   const rememberHandledPerson = (personId: string) => {
     const next = Array.from(new Set([...cachedIdList(dismissedPeopleKey), personId]));
@@ -463,27 +467,12 @@ function FeedSuggestions({
   return (
     <div data-feed-recommendations data-feed-recommendation-section={section} className="space-y-4">
       {section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded) ? (
-        <section data-people-suggestions aria-labelledby="feed-people-suggestions-title" className={sectionClass}>
+        <section data-people-suggestions aria-label="People you may know" className={sectionClass}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-20 h-48 w-48 rounded-full bg-emerald-400/10 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-teal-400/10 blur-3xl" />
           <div className="relative">
-            <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-600/20">
-                <Users className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">Discover people</p>
-                <h2 id="feed-people-suggestions-title" className="mt-0.5 truncate text-base font-black tracking-tight sm:text-lg">People you may know</h2>
-              </div>
-              <span className="hidden shrink-0 rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-zinc-400 sm:inline-flex">
-                For your network
-              </span>
-            </header>
-            <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
-              People connected through shared follows and interests.
-            </p>
             {visiblePeople.length > 0 ? (
-              <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length}>
+              <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length} showScrollHint={false}>
                 {visiblePeople.map((person, index) => {
                   const action = followState[person.id];
                   const name = person.display_name || person.username;
@@ -540,27 +529,16 @@ function FeedSuggestions({
                             {person.reason || "A good connection for your network."}
                           </p>
                         </div>
-                        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                          <button
-                            type="button"
-                            disabled={action === "pending" || action === "following" || action === "requested"}
-                            onClick={() => void followPerson(person)}
-                            aria-live="polite"
-                            className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-emerald-700/15 transition hover:bg-emerald-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
-                          >
-                            <ActionIcon className={`h-4 w-4 shrink-0 ${action === "pending" ? "animate-spin" : ""}`} aria-hidden="true" />
-                            <span className="truncate">{actionLabel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => dismissPerson(person)}
-                            aria-label={`Remove ${name} from suggestions`}
-                            title="Remove suggestion"
-                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
-                          >
-                            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={action === "pending" || action === "following" || action === "requested"}
+                          onClick={() => void followPerson(person)}
+                          aria-live="polite"
+                          className={`flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-emerald-700/15 transition hover:bg-emerald-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
+                        >
+                          <ActionIcon className={`h-4 w-4 shrink-0 ${action === "pending" ? "animate-spin" : ""}`} aria-hidden="true" />
+                          <span className="truncate">{actionLabel}</span>
+                        </button>
                       </div>
                     </article>
                   );
@@ -569,9 +547,6 @@ function FeedSuggestions({
             ) : (
               <SuggestionRailSkeleton label="people" kind="person" cardClass={suggestionCardClass} />
             )}
-            <button type="button" onClick={onOpenPeople} className={footerButtonClass}>
-              See all people <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </section>
       ) : null}

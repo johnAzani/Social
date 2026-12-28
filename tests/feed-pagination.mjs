@@ -13,6 +13,7 @@
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const BASE = "http://127.0.0.1:3000";
 const sfx = Date.now().toString().slice(-6);
@@ -136,6 +137,9 @@ console.log(`repeat of page 2 → ${bIds.size} unique ids (expected ${(p2.data.p
 // Reposts tab lists it, and privacy/block/suspension guards still win.
 console.log("\n== repost distribution ==");
 {
+  const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
+  assert.ok(appSource.includes('disabled={Boolean(me && post.author_id === me.id && !post.reposted)}'), "the UI must disable new reposts on your own posts");
+  assert.ok(appSource.includes('aria-label={post.reposted ? "Undo repost" : me?.id === post.author_id ? "Your post cannot be reposted" : "Repost"}'), "an existing repost should be explicitly an undo action");
   const mkPost = (authorId, text) => {
     const db = open();
     const now = Date.now();
@@ -166,6 +170,15 @@ console.log("\n== repost distribution ==");
   const pre = await api("/api/feed?tab=following&limit=50", {}, cara.cookie);
   assert.equal(pre.status, 200);
   const postId = mkPost(alice.id, `repost me ${sfx}`);
+  const selfRepost = await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, alice.cookie);
+  assert.equal(selfRepost.status, 409, "the original author must not be allowed to create a repost of their own post");
+  assert.match(selfRepost.data.error || "", /can't repost your own post/i);
+  const selfRepostDb = open();
+  const selfRepostCount = selfRepostDb.prepare(
+    "SELECT COUNT(*) AS count FROM reposts WHERE user_id = ? AND post_id = ?"
+  ).get(alice.id, postId).count;
+  selfRepostDb.close();
+  assert.equal(Number(selfRepostCount), 0, "a rejected self-repost must not create a repost record");
   assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
     "an unfollowed author's post must not be in the Following feed before a repost");
 
@@ -193,7 +206,9 @@ console.log("\n== repost distribution ==");
   //    (reposts are public, but the tab is always the OWNER's list); his Posts
   //    tab does not contain it, since a repost is not an original.
   const bobReposts = await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`, {}, bob.cookie);
-  assert.ok(findPost(bobReposts.data.posts, postId), "the Reposts tab must list what the account reposted");
+  const bobRepostedRow = findPost(bobReposts.data.posts, postId);
+  assert.ok(bobRepostedRow, "the Reposts tab must list what the account reposted");
+  assert.equal(bobRepostedRow.reposted, true, "your repost should be represented as an undo action, not a second repost");
   const crossView = await api(`/api/feed?username=${bob.name}&tab=reposts&limit=50`, {}, cara.cookie);
   const xrow = findPost(crossView.data.posts, postId);
   assert.ok(xrow, "another visitor sees the profile owner's reposts too");
