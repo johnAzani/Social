@@ -843,6 +843,12 @@ check("the For You feed separates People and Circle recommendation rails across 
   assert.doesNotMatch(peopleSuggestionBlock, /<header|Discover people|People connected through shared follows and interests|See all people/, "the People rail should omit its space-consuming heading, description, and footer");
   assert.ok(peopleSuggestionBlock.includes("showScrollHint={false}"), "the People rail should omit its extra scroll hint and progress bar");
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
+  const circleSuggestionStart = feedSuggestionsSource.indexOf("<section data-circle-suggestions");
+  const circleSuggestionEnd = feedSuggestionsSource.indexOf("</section>", circleSuggestionStart);
+  const circleSuggestionBlock = feedSuggestionsSource.slice(circleSuggestionStart, circleSuggestionEnd);
+  assert.doesNotMatch(circleSuggestionBlock, /<header|Find your community|Explore communities where you can share interests and meet new people|See all Circles/, "the Circle rail should omit its space-consuming heading, description, and footer");
+  assert.doesNotMatch(circleSuggestionBlock, /Remove suggestion|Open to join|Approval to join/, "Circle cards should not show Remove or join-policy badges");
+  assert.ok(circleSuggestionBlock.includes('onClick={() => void joinCircle(circle)}'), "Circle cards should retain their Join/Request to join action");
   assert.ok(feedSuggestionsSource.includes('section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded)'));
   assert.ok(feedSuggestionsSource.includes('section === "circles" ? ('));
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
@@ -851,12 +857,10 @@ check("the For You feed separates People and Circle recommendation rails across 
   assert.ok(feedSuggestionsSource.includes('role="status" aria-live="polite"'));
   assert.ok(feedSuggestionsSource.includes("No new Circles to recommend just yet"), "Circle discovery should remain visible when no joinable suggestions exist");
   assert.ok(feedSuggestionsSource.includes("Circle suggestions aren’t available right now"), "Circle discovery should explain load failures instead of disappearing");
-  assert.ok(feedSuggestionsSource.includes("Remove"));
-  assert.ok(feedSuggestionsSource.includes("See all Circles"));
   assert.ok(feedSuggestionsSource.includes('aria-roledescription="carousel"'), "suggestion rails should expose carousel semantics");
   assert.match(feedSuggestionsSource, /overflow-x-auto overflow-y-hidden/, "recommendation carousels must not create a second vertical scroll area");
   assert.ok(feedSuggestionsSource.includes('aria-label="People you may know"'));
-  assert.ok(feedSuggestionsSource.includes('aria-labelledby="feed-circle-suggestions-title"'));
+  assert.ok(feedSuggestionsSource.includes('aria-label="Circles to explore"'));
   assert.ok(feedSuggestionsSource.includes('ariaLabel="People you may know"'));
   assert.ok(feedSuggestionsSource.includes('ariaLabel="Circles to explore"'));
   assert.ok(feedSuggestionsSource.includes('dir="auto"'), "dynamic text should support international scripts");

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from "react";
 import { FUND_CURRENCIES } from "@/lib/fx";
 import { kindOfMime, undecodableMessage, type MediaKind } from "@/lib/media-format";
 import {
@@ -220,6 +220,8 @@ import ApkUpdateDialog from "./ApkUpdateDialog";
 import SettingsHub, { type SettingsPage } from "./settings/SettingsHub";
 import { installBackGuard } from "@/lib/backGuard";
 import { notifyPrefsFromRow, type NotifyPrefs } from "@/lib/notify-prefs";
+
+const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 interface WalletTxItem {
   id: string;
@@ -477,6 +479,8 @@ function ElskuAppInner() {
     if (view !== "settings" && view !== "admin") setSettingsReturnView(null);
   }, [view]);
   const prevViewRef = useRef<NavView>("home");
+  const profileReturnScrollRef = useRef<{ view: NavView; scrollY: number } | null>(null);
+  const profileScrollRestoreRef = useRef<{ view: NavView; scrollY: number } | null>(null);
   const circleDirectoryScrollYRef = useRef<number | null>(null);
   const circleDirectoryTargetIdRef = useRef<string | null>(null);
   const circleDirectoryRestorePendingRef = useRef(false);
@@ -497,6 +501,11 @@ function ElskuAppInner() {
     }
     const prev = viewHistoryRef.current.pop();
     const target = prev && prev !== view ? prev : "home";
+    if (view === "profile") {
+      const savedScroll = profileReturnScrollRef.current;
+      profileScrollRestoreRef.current = savedScroll?.view === target ? savedScroll : null;
+      profileReturnScrollRef.current = null;
+    }
     if (view === "circle-feed") {
       circleDirectoryRestorePendingRef.current =
         (target === "home" && homeTab === "circles") || target === "communities";
@@ -511,6 +520,12 @@ function ElskuAppInner() {
     prevViewRef.current = target;
     setView(target);
   }, [view, homeTab, settingsReturnView]);
+  useBrowserLayoutEffect(() => {
+    const restore = profileScrollRestoreRef.current;
+    if (!restore || restore.view !== view) return;
+    profileScrollRestoreRef.current = null;
+    window.scrollTo({ top: restore.scrollY, behavior: "auto" });
+  }, [view]);
   useEffect(() => {
     const showingCircleDirectory = (view === "home" && homeTab === "circles") || view === "communities";
     if (circleDirectoryRestorePendingRef.current && !showingCircleDirectory) {
@@ -5922,6 +5937,9 @@ function ElskuAppInner() {
   };
 
   const openProfile = (username: string) => {
+    if (typeof window !== "undefined") {
+      profileReturnScrollRef.current = { view, scrollY: window.scrollY };
+    }
     setProfileUsername(username);
     setView("profile");
   };
@@ -6698,13 +6716,6 @@ function ElskuAppInner() {
       setView("communities");
     },
     onOpenCircleFeed: openCircleFeed,
-    onOpenCircles: () => {
-      setActiveCommunityId(null);
-      setActiveCircle(null);
-      setActiveHashtag(null);
-      setHomeTab("circles");
-      setView("home");
-    },
     onToast: showToast,
   } : null;
   const feedPeopleRecommendations = feedSuggestionProps ? (
