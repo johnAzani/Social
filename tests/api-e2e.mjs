@@ -185,7 +185,22 @@ async function run() {
 
   // 6. Like, Repost, Bookmark
   assert.equal((await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "like" }) }, cookie)).data.active, true);
-  assert.equal((await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, cookie)).data.active, true);
+  const selfRepost = await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, cookie);
+  assert.equal(selfRepost.status, 409, "an author cannot repost their own post");
+  const repostAuthorCookie = await googleUser({ username: `source_${suffix}`, email: `source_${suffix}@kora.social` });
+  const sourcePost = await api(
+    "/api/posts",
+    { method: "POST", body: JSON.stringify({ content: "E2E repost source" }) },
+    repostAuthorCookie
+  );
+  assert.equal(sourcePost.status, 201, `repost source post failed: ${JSON.stringify(sourcePost.data)}`);
+  const repost = await api(
+    `/api/posts/${sourcePost.data.id}/interact`,
+    { method: "POST", body: JSON.stringify({ action: "repost" }) },
+    cookie
+  );
+  assert.equal(repost.status, 200, `repost failed: ${JSON.stringify(repost.data)}`);
+  assert.equal(repost.data.active, true, "reposting another user's post should activate the repost");
   assert.equal((await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "bookmark" }) }, cookie)).data.active, true);
 
   // 7. Comment
