@@ -4,14 +4,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   Check,
-  ChevronRight,
   CircleDot,
   Globe2,
   Loader2,
   Sparkles,
   UserPlus,
   Users,
-  X,
 } from "lucide-react";
 import { cacheGet, cacheSet } from "@/lib/offlineCache";
 import { fetchWithTimeout } from "@/lib/net";
@@ -40,7 +38,6 @@ type Props = {
   onOpenProfile: (username: string) => void;
   onOpenCircleProfile: (circleId: string) => void;
   onOpenCircleFeed: (circle: Community) => void;
-  onOpenCircles: () => void;
   onToast: (message: string) => void;
 };
 
@@ -256,18 +253,12 @@ function SuggestionRailSkeleton({
                   <div className="h-3 w-28 rounded-full bg-zinc-100 dark:bg-zinc-900" />
                 </div>
                 <div className="h-8 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                  <div className="h-11 rounded-xl bg-teal-500/10" />
-                  <div className="h-11 w-20 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
-                </div>
+                <div className="h-11 rounded-xl bg-teal-500/10" />
               </div>
             ) : (
               <div className="space-y-3 p-3.5 sm:p-4">
                 <div className="h-10 rounded-xl bg-emerald-500/[0.08]" />
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                  <div className="h-11 rounded-xl bg-emerald-500/10" />
-                  <div className="h-11 w-20 rounded-xl bg-zinc-100 dark:bg-zinc-900" />
-                </div>
+                <div className="h-11 rounded-xl bg-emerald-500/10" />
               </div>
             )}
           </article>
@@ -285,7 +276,6 @@ function FeedSuggestions({
   onOpenProfile,
   onOpenCircleProfile,
   onOpenCircleFeed,
-  onOpenCircles,
   onToast,
 }: Props) {
   const initialSuggestions = getPreloadedFeedSuggestions(viewerId);
@@ -462,7 +452,6 @@ function FeedSuggestions({
   const sectionClass = `relative isolate overflow-hidden rounded-[28px] border shadow-[0_14px_42px_-32px_rgba(16,185,129,0.55)] ${cardBg}`;
   const suggestionCardClass = "w-[min(82vw,21rem)] max-w-full shrink-0 snap-start overflow-hidden rounded-[24px] border border-zinc-200/80 bg-white shadow-sm motion-safe:transition-transform motion-safe:duration-200 md:hover:-translate-y-0.5 md:hover:shadow-lg dark:border-zinc-800 dark:bg-zinc-950";
   const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900";
-  const footerButtonClass = `flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-zinc-200/80 px-4 text-xs font-bold transition-colors hover:bg-emerald-500/5 hover:text-emerald-600 dark:border-zinc-800 dark:hover:text-emerald-400 ${subtleText} ${focusRing}`;
 
   return (
     <div data-feed-recommendations data-feed-recommendation-section={section} className="space-y-4">
@@ -552,25 +541,10 @@ function FeedSuggestions({
       ) : null}
 
       {section === "circles" ? (
-        <section data-circle-suggestions aria-labelledby="feed-circle-suggestions-title" className={sectionClass}>
+        <section data-circle-suggestions aria-label="Circles to explore" className={sectionClass}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-teal-400/10 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-10 h-40 w-40 rounded-full bg-emerald-400/10 blur-3xl" />
           <div className="relative">
-            <header className="flex items-center gap-3 px-4 pb-2 pt-4 sm:px-5">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-lg shadow-teal-600/20">
-                <CircleDot className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-teal-600 dark:text-teal-400">Find your community</p>
-                <h2 id="feed-circle-suggestions-title" className="mt-0.5 truncate text-base font-black tracking-tight sm:text-lg">Circles to explore</h2>
-              </div>
-              <span className="hidden shrink-0 rounded-full border border-zinc-200/80 bg-white/60 px-2.5 py-1 text-[10px] font-semibold text-zinc-500 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-zinc-400 sm:inline-flex">
-                Open to discover
-              </span>
-            </header>
-            <p className={`px-4 pb-1 text-xs leading-relaxed sm:px-5 ${subtleText}`}>
-              Explore communities where you can share interests and meet new people.
-            </p>
             {circleLoadState === "loading" ? (
               <SuggestionRailSkeleton label="Circle" kind="circle" cardClass={suggestionCardClass} />
             ) : visibleCircles.length > 0 ? (
@@ -618,7 +592,7 @@ function FeedSuggestions({
                             <Users className="h-3 w-3 text-teal-200" aria-hidden="true" /> {compactCount(memberCount)}
                           </span>
                         </span>
-                        <span className="absolute bottom-3 left-3 flex items-center gap-2">
+                        <span className="absolute bottom-3 left-3">
                           <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl border-2 border-white/80 bg-white/90 text-emerald-600 shadow-xl dark:border-white/50 dark:bg-zinc-900 dark:text-emerald-300">
                             {circle.avatar_url ? (
                               <img
@@ -632,9 +606,6 @@ function FeedSuggestions({
                             ) : (
                               <span aria-hidden="true" className="text-sm font-black">{initials(circle.name)}</span>
                             )}
-                          </span>
-                          <span className="rounded-full border border-white/20 bg-zinc-950/35 px-2.5 py-1.5 text-[9px] font-bold text-white backdrop-blur-md">
-                            {circle.join_policy === "approval" ? "Approval to join" : "Open to join"}
                           </span>
                         </span>
                       </button>
@@ -650,27 +621,16 @@ function FeedSuggestions({
                         <p dir="auto" className={`line-clamp-2 min-h-8 text-xs leading-relaxed ${subtleText}`}>
                           {circle.description || "A community to share with."}
                         </p>
-                        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                          <button
-                            type="button"
-                            disabled={Boolean(joinPendingId)}
-                            onClick={() => void joinCircle(circle)}
-                            aria-live="polite"
-                            className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-teal-700/15 transition hover:bg-teal-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
-                          >
-                            {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />}
-                            <span className="truncate">{joinLabel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => dismissCircle(circle)}
-                            aria-label={`Remove ${circle.name} from suggestions`}
-                            title="Remove suggestion"
-                            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-bold text-zinc-600 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-rose-900 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 ${focusRing}`}
-                          >
-                            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Remove
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(joinPendingId)}
+                          onClick={() => void joinCircle(circle)}
+                          aria-live="polite"
+                          className={`flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 text-xs font-extrabold text-white shadow-sm shadow-teal-700/15 transition hover:bg-teal-500 disabled:cursor-default disabled:opacity-75 ${focusRing}`}
+                        >
+                          {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                          <span className="truncate">{joinLabel}</span>
+                        </button>
                       </div>
                     </article>
                   );
@@ -691,9 +651,6 @@ function FeedSuggestions({
                 </p>
               </div>
             )}
-            <button type="button" onClick={onOpenCircles} className={footerButtonClass}>
-              See all Circles <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </section>
       ) : null}

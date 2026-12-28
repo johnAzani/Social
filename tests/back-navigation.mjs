@@ -374,6 +374,12 @@ console.log("The app wires both halves");
     assert.ok(/persisted/.test(app), "the pageshow handler ignores `persisted`");
     assert.ok(/void loadMe\(\)/.test(app), "a restore does not re-read the session");
   });
+  check("profile Back returns to the saved feed scroll position", () => {
+    const openProfile = app.slice(app.indexOf("const openProfile ="), app.indexOf("// Shared profile links"));
+    assert.ok(openProfile.includes("profileReturnScrollRef.current = { view, scrollY: window.scrollY }"));
+    assert.ok(app.includes("profileScrollRestoreRef.current = savedScroll?.view === target ? savedScroll : null"));
+    assert.ok(app.includes('window.scrollTo({ top: restore.scrollY, behavior: "auto" })'));
+  });
 }
 
 console.log("The reported sequence, end to end");
