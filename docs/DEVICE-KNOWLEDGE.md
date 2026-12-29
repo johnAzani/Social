@@ -2210,6 +2210,29 @@ flat ladder, dropped stories hook, sleeping wake, un-reset success), and the
 courier formatter proven three ways offline: fresh lift, deduped lift, and a
 ring-only lift with every report already carried.
 
+**Amendment, 2026-12-29 — the network event the ladder never listened for, and
+three notices for one outage.** The owner's next screenshot arrived with the
+internet already back (4G lit) and FOUR notices stacked on the home screen:
+the offline-copy banner fixed over the header, the connection banner clipped
+mid-sentence underneath it, the stories rail's "Couldn't reach Elsku…" panel,
+and the feed's stale strip — all for one launch-moment drop. Three defects,
+each now pinned: (1) `network`/`offline`/`timeout` failures refused the
+ladder (rightly — no polling a dead radio) but nothing re-asked when the
+radio returned, despite this section's own "waits for its own network event"
+promise having no listener behind it; `useFailureAutoRetry` now subscribes to
+`online` and to waking into view for exactly those classes, once per event,
+never while hidden. (2) The notices stacked because each layer spoke
+independently: the shell now computes one `noticeCovered` (offline copy
+served OR connection trouble) and home panels under it go `quiet` — retry
+button and a screen-reader-only sentence, no visible repetition — while a
+`panel` that owns an empty content area is never hushed. (3) The offline-copy
+banner was a `fixed` overlay that covered the sticky header (and, in the
+build the screenshot ran, clipped the banner beneath it): it now renders
+in flow inside the header, in the connection banner's own slot family, and
+it clears itself when `/api/build` proves the served copy IS the current
+build — the worker knows only that the network failed, never the copy's age,
+so a launch blip no longer latches an "older copy" alarm until Reload.
+
 ## 39. "Comments (5)" over three rows, again — one reply deeper than we looked
 
 The r234 screenshot titled a sheet "Comments (5)" over three rows, and r234

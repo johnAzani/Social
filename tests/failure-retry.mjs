@@ -45,7 +45,7 @@ function Probe({ initialFailure = null }) {
   const [failure, setFailure] = useState(initialFailure);
   const [retries, setRetries] = useState(0);
   useFailureAutoRetry(failure, () => setRetries((n) => n + 1));
-  return React.createElement("div", { "data-probe": "" }, React.createElement("span", { "data-retries": "" }, String(retries)), React.createElement("button", { type: "button", "data-set": "server", onClick: () => setFailure("server") }, "server"), React.createElement("button", { type: "button", "data-set": "offline", onClick: () => setFailure("offline") }, "offline"), React.createElement("button", { type: "button", "data-set": "clear", onClick: () => setFailure(null) }, "clear"));
+  return React.createElement("div", { "data-probe": "" }, React.createElement("span", { "data-retries": "" }, String(retries)), React.createElement("button", { type: "button", "data-set": "server", onClick: () => setFailure("server") }, "server"), React.createElement("button", { type: "button", "data-set": "offline", onClick: () => setFailure("offline") }, "offline"), React.createElement("button", { type: "button", "data-set": "network", onClick: () => setFailure("network") }, "network"), React.createElement("button", { type: "button", "data-set": "clear", onClick: () => setFailure(null) }, "clear"));
 }
 
 const mountProbe = async (initialFailure) => {
@@ -112,6 +112,50 @@ await check("an offline phone waits for its network event, not for a poll — an
   });
   await flush();
   assert.ok(retries() >= 1, "waking the tab did not wake the ladder — the retry waits another full rung while the human stares at a stale banner");
+});
+
+await check("a network failure heals when the connection returns — the online event, not a thumb", async () => {
+  // The 2026-12-29 screenshot: internet back on the phone (4G bars lit), and
+  // three notices still standing — "Couldn't reach Elsku… connection
+  // dropped", "Showing the last copy that loaded — the connection dropped".
+  // Both are `network` failures: the ladder rightly refuses to POLL them
+  // (the radio just failed), but nothing ever re-asked when the radio came
+  // back. The file's own promise — "an offline phone waits for its network
+  // event instead of burning its radio" — had no listener behind it.
+  const { retries } = await mountProbe("network");
+  await delay(RETRY_BASE_MS + 1_500);
+  await act(async () => {});
+  assert.equal(retries(), 0, "a network failure polled on a timer — the radio just failed; recovery is an event, not a metronome");
+  await act(async () => {
+    window.dispatchEvent(new window.Event("online"));
+  });
+  await flush();
+  assert.ok(retries() >= 1, "the connection returned and the surface never re-asked — the notice waits for a thumb after the internet is already back");
+});
+
+await check("waking the tab also re-asks a network failure, exactly once per waking", async () => {
+  const { container, retries } = await mountProbe("network");
+  Object.defineProperty(document, "hidden", { value: true, configurable: true, writable: true });
+  try {
+    await act(async () => {
+      window.dispatchEvent(new window.Event("online"));
+    });
+    await flush();
+    assert.equal(retries(), 0, "a hidden tab re-asked on the online event — it should sleep until someone is looking");
+    Object.defineProperty(document, "hidden", { value: false, configurable: true, writable: true });
+    await act(async () => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    await flush();
+    assert.ok(retries() >= 1, "the human came back, the connection had recovered underneath, and the surface still did not re-ask");
+    const settled = retries();
+    await delay(1_200);
+    await act(async () => {});
+    assert.equal(retries(), settled, "one waking becomes a stream of retries — the event path must fire per event, not per rung");
+  } finally {
+    Object.defineProperty(document, "hidden", { value: false, configurable: true, writable: true });
+    await tapSet(container, "clear").catch(() => {});
+  }
 });
 
 await check("the classifier only hands retryable failures to the ladder", async () => {

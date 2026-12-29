@@ -893,6 +893,14 @@ function ElskuAppInner() {
     feedFailure === "network" ||
     notifFailure === "offline" ||
     notifFailure === "network";
+  /**
+   * One voice at a time. When either global notice is on screen — the
+   * offline-copy banner (which already merges the connection wording) or
+   * the connection banner itself — home panels keep their retry buttons
+   * but drop their repeated prose (`quiet`). The 2026-12-29 screenshot
+   * stacked all three announcements of one outage in a single viewport.
+   */
+  const noticeCovered = offlineCopyServed || connectionTrouble;
   // Read the real permission on the very first render instead of starting at
   // "default". Starting at "default" made the mandatory notifications gate paint
   // for one frame on every refresh for anyone who had ALREADY granted it, then
@@ -6800,6 +6808,16 @@ function ElskuAppInner() {
               : "Connection trouble — requests aren't getting through. Anything already loaded stays on screen, and each panel can be retried."}
           </div>
         ) : null}
+        {/* Offline-copy notice, in flow in the header directly beneath the
+            connection banner's slot. The two are mutually exclusive (the
+            banner above yields while `offlineCopyServed`), so sharing one
+            flow means they can never overlap — the fixed overlay this
+            replaced clipped this very banner under itself in the owner's
+            2026-12-29 screenshot. */}
+        <OfflineCopyBanner
+          connectionTrouble={connectionTrouble}
+          onServedFromCacheChange={setOfflineCopyServed}
+        />
         {needsPolicyAcceptance && (
           <div className="border-t border-emerald-500/30 bg-emerald-500/10">
             <div className="max-w-6xl mx-auto px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
@@ -7079,6 +7097,7 @@ function ElskuAppInner() {
                   hasStories={stories.length > 0}
                   storiesKnown={storiesKnown}
                   storiesFailure={storiesFailure}
+                  noticeCovered={noticeCovered}
                   myStories={myStories}
                   storyGroups={storyGroups}
                   seenMap={storySeen}
@@ -7369,7 +7388,7 @@ function ElskuAppInner() {
                 <>
                   {/* Cached posts with a failed refresh: keep them, say they are
                       not current, and offer the retry. */}
-                  {feedFailure ? <StaleStrip reason={feedFailure} onRetry={loadFeed} className="mb-3" /> : null}
+                  {feedFailure ? <StaleStrip reason={feedFailure} onRetry={loadFeed} quiet={noticeCovered} className="mb-3" /> : null}
                   <div data-feed-recommendations-slot className="space-y-3">
                     {posts.map((post, index) => (
                       <React.Fragment key={post.id}>
@@ -10873,12 +10892,6 @@ function ElskuAppInner() {
           })}
         </div>
       </nav>
-
-      {/* Combine the stale-shell and connection notices instead of stacking two banners. */}
-      <OfflineCopyBanner
-        connectionTrouble={connectionTrouble}
-        onServedFromCacheChange={setOfflineCopyServed}
-      />
 
       {/* Full-screen Create Post composer with the Status composer Back rhythm. */}
       {composerModalOpen && (
