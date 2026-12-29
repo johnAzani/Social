@@ -61,6 +61,8 @@ Object.defineProperty(dom.window.navigator, "serviceWorker", {
   configurable: true,
 });
 
+const { BUILD_ID } = await import("../src/generated/build-id.ts");
+
 let OfflineCopyBanner = null;
 let importError = null;
 try {
@@ -125,6 +127,89 @@ await check("the shell suppresses the duplicate connection banner when the offli
   const bannerMount = appSource.slice(mountAt, mountAt + 220);
   assert.ok(bannerMount.includes("connectionTrouble={connectionTrouble}"));
   assert.ok(bannerMount.includes("onServedFromCacheChange={setOfflineCopyServed}"));
+});
+
+await check("a served copy that proves itself current steps down on its own", async () => {
+  // The worker cannot know the age of what it served — it only knows the
+  // network failed. On a launch-day radio blip it serves THIS morning's
+  // copy and the banner calls it an older offline copy until a human taps
+  // Reload, however healthy the connection is by the time they look. The
+  // server can settle it: /api/build serves the live build id, and when it
+  // matches the running bundle the copy is current and the alarm is false.
+  dom.stubFetch(async (url) =>
+    String(url).includes("/api/build")
+      ? { ok: true, status: 200, body: { id: BUILD_ID } }
+      : { ok: false, status: 404, body: {} }
+  );
+  let signaled = null;
+  const view = await dom.mount(React.createElement(OfflineCopyBanner, {
+    onReload: () => {},
+    onServedFromCacheChange: (served) => { signaled = served; },
+  }));
+  await dom.act(async () => {
+    swBus.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "elsku-served-from-cache" } })
+    );
+  });
+  await dom.flush();
+  await dom.flush();
+  assert.ok(!/offline copy/i.test(view.text), "served from cache but proven current: no alarm, no Reload tap required");
+  assert.equal(signaled, false, "and the shell is told the notice stepped down, so its own banner logic is free again");
+  await view.unmount();
+});
+
+await check("a served copy the server says is NOT current keeps its banner", async () => {
+  dom.stubFetch(async (url) =>
+    String(url).includes("/api/build")
+      ? { ok: true, status: 200, body: { id: "someone-elses-build-0" } }
+      : { ok: false, status: 404, body: {} }
+  );
+  const view = await dom.mount(React.createElement(OfflineCopyBanner, { onReload: () => {} }));
+  await dom.act(async () => {
+    swBus.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "elsku-served-from-cache" } })
+    );
+  });
+  await dom.flush();
+  await dom.flush();
+  assert.match(view.text, /offline copy/i, "the copy really is behind the server: say so");
+  assert.ok(view.button(/Reload/i), "and keep the way out");
+  await view.unmount();
+});
+
+await check("the banner sits in the page flow inside the header, not fixed over it", async () => {
+  // The 2026-12-29 screenshot: the fixed banner covers the top of the
+  // sticky header, and the (then-unsuppressed) connection banner peeks out
+  // from underneath it, clipped mid-sentence. A notice that overlays the
+  // thing it describes reads as breakage, whatever it says.
+  const view = await dom.mount(React.createElement(OfflineCopyBanner, { onReload: () => {} }));
+  await dom.act(async () => {
+    swBus.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "elsku-served-from-cache" } })
+    );
+  });
+  await dom.flush();
+  const strip = view.q("[role='status']");
+  assert.ok(strip, "the banner renders");
+  assert.doesNotMatch(strip.className, /\bfixed\b/, "not position:fixed over the header — in flow, pushing nothing under itself");
+  await view.unmount();
+  const headerAt = appSource.indexOf("<header");
+  const mountAt = appSource.indexOf("<OfflineCopyBanner");
+  const headerEnd = appSource.indexOf("</header>", headerAt);
+  assert.ok(
+    mountAt > headerAt && mountAt < headerEnd,
+    "mounted inside the sticky header, in the slot family the connection banner occupies — the two can never overlap because they share one flow"
+  );
+});
+
+await check("the shell tells the home panels when its global notice is already speaking", async () => {
+  // One outage, one sentence. The stories rail and the feed strip keep
+  // their retry buttons under a global notice but drop their prose
+  // (`quiet`) — the screenshot's stack of three announcements of a single
+  // dropped connection is the composition this wiring exists to prevent.
+  assert.match(appSource, /const noticeCovered = offlineCopyServed \|\| connectionTrouble;/);
+  assert.match(appSource, /<StoriesRail[\s\S]*?noticeCovered=\{noticeCovered\}/, "the rail is told");
+  assert.match(appSource, /<StaleStrip[^>]*quiet=\{noticeCovered\}/, "and the feed strip goes quiet under the global notice");
 });
 
 await check("the banner is mounted where the whole app can see it", async () => {

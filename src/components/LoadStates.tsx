@@ -214,6 +214,7 @@ export function LoadFailed({
   retrying = false,
   title = "This didn't load",
   variant = "panel",
+  quiet = false,
   className = "",
 }: {
   onRetry?: (() => void) | null;
@@ -226,6 +227,15 @@ export function LoadFailed({
    * a big icon would be louder than the thing it is describing.
    */
   variant?: "panel" | "inline";
+  /**
+   * The shell's global notice is already on screen saying why — a panel
+   * repeating the sentence under it is the stack in the 2026-12-29
+   * screenshot (three announcements of one outage). Quiet keeps the icon,
+   * the retry button and a screen-reader-only copy of the reason, and
+   * drops the visible prose. Inline only: a `panel` is the sole content
+   * when nothing loaded, and hushing it would resurrect silence-as-empty.
+   */
+  quiet?: boolean;
   className?: string;
 }) {
   // The icon carries the same distinction the copy does: is this the reader's
@@ -233,6 +243,32 @@ export function LoadFailed({
   const Icon = reason === "offline" ? WifiOff : reason === "server" ? ServerCrash : CloudOff;
 
   if (variant === "inline") {
+    if (quiet) {
+      return (
+        <div
+          role="status"
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 ${className}`}
+        >
+          <span className="sr-only">{failureMessage(reason)}</span>
+          <Icon className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retrying}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2 py-1 text-[10px] font-bold text-amber-600 hover:bg-amber-500/10 disabled:opacity-60 dark:text-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
+            >
+              {retrying ? (
+                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              )}
+              {retrying ? "Retrying…" : "Retry"}
+            </button>
+          )}
+        </div>
+      );
+    }
     return (
       <div
         role="alert"
@@ -297,10 +333,17 @@ export function LoadFailed({
 export function StaleStrip({
   onRetry,
   reason = null,
+  quiet = false,
   className = "",
 }: {
   onRetry?: (() => void) | null;
   reason?: NetFailure | null;
+  /**
+   * A global notice above this strip already says the connection is down.
+   * Quiet keeps the strip's retry button and a screen-reader-only copy of
+   * the sentence, and drops the visible repetition (see LoadFailed).
+   */
+  quiet?: boolean;
   className?: string;
 }) {
   return (
@@ -308,9 +351,13 @@ export function StaleStrip({
       role="status"
       className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] dark:border-zinc-800 dark:bg-zinc-900/70 ${className}`}
     >
-      <span className="font-semibold text-zinc-500 dark:text-zinc-400">
-        Showing the last copy that loaded — {failurePhrase(reason)}.
-      </span>
+      {quiet ? (
+        <span className="sr-only">Showing the last copy that loaded — {failurePhrase(reason)}.</span>
+      ) : (
+        <span className="font-semibold text-zinc-500 dark:text-zinc-400">
+          Showing the last copy that loaded — {failurePhrase(reason)}.
+        </span>
+      )}
       {onRetry && (
         <button
           type="button"

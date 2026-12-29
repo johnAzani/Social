@@ -9,9 +9,16 @@
  * succeeds, and so does this: 4s, 8s, 16s … capped at five minutes, jittered
  * so a fleet of phones does not knock in unison.
  *
- * Only a SERVER failure (or an unclassified one) retries itself. A device
- * that knows it is offline waits for its own network event instead — polling
- * a radio that is off is a battery, not a retry.
+ * Only a SERVER failure (or an unclassified one) retries itself on the
+ * ladder. A device that knows it is offline — or whose radio just dropped
+ * a request (`network`/`timeout`) — does not poll: it waits for its own
+ * recovery events, the browser's `online` transition and the tab waking
+ * into view, and re-asks then. That second half was always the documented
+ * intention and never had a listener behind it: the 2026-12-29 screenshot
+ * shows internet back on the phone (4G lit) with "connection dropped"
+ * notices still standing, because nothing re-asked after the radio
+ * returned. Polling a dead radio is a battery; listening for its return
+ * costs nothing and heals on the moment.
  */
 import React from "react";
 import type { NetFailure } from "./net";
@@ -38,6 +45,14 @@ export function shouldAutoRetry(failure: NetFailure | null): boolean {
  * dark. The attempt counter lives in state because the failure VALUE does
  * not change between attempts — "server" again is no re-render, and an
  * effect that never re-runs is a retry that fires once.
+ *
+ * Failures the ladder refuses (`offline`/`network`/`timeout`) take the
+ * event path instead: no timer at all, one re-ask per recovery event —
+ * the browser announcing it is back `online`, or the tab becoming visible
+ * again (the human returning is itself evidence the episode had time to
+ * end). An `online` event that lands while hidden does not retry into
+ * the dark; the visibility listener is the one that fires on waking.
+ * Success still clears everything through the surface's own loader.
  */
 export function useFailureAutoRetry(failure: NetFailure | null, retry: () => void): void {
   const [attempt, setAttempt] = React.useState(0);
@@ -48,7 +63,18 @@ export function useFailureAutoRetry(failure: NetFailure | null, retry: () => voi
       setAttempt((a) => (a === 0 ? a : 0));
       return;
     }
-    if (!shouldAutoRetry(failure)) return;
+    if (!shouldAutoRetry(failure)) {
+      const recover = () => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        void retryRef.current();
+      };
+      window.addEventListener("online", recover);
+      document.addEventListener("visibilitychange", recover);
+      return () => {
+        window.removeEventListener("online", recover);
+        document.removeEventListener("visibilitychange", recover);
+      };
+    }
     if (typeof document !== "undefined" && document.hidden) {
       const onVisible = () => {
         // Waking is itself the retry: the human is back, the episode has had

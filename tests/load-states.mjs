@@ -383,6 +383,42 @@ check("stale markup carries both themes and no junk", () => {
   assertNoJunk(html, "stale strip");
 });
 
+/*
+ * One voice at a time. The 2026-12-29 screenshot stacked three notices on
+ * the home screen at once: the offline-copy banner, a failed stories rail
+ * ("Couldn't reach Elsku…"), and the feed's stale strip — the same outage
+ * announced three times in one viewport. When the shell's global notice is
+ * already on screen (`quiet`), a panel keeps its retry affordance and its
+ * screen-reader sentence, but drops the visible prose: the global notice
+ * is the sentence; the panel's job is the button.
+ */
+check("quiet failures keep the retry and drop the repeated prose", () => {
+  const inline = render(h(LoadFailed, { onRetry: () => {}, reason: "network", variant: "inline", quiet: true }));
+  assert.match(inline, /Retry/, "the way out survives being quiet");
+  assert.match(inline, /sr-only/, "the reason is still there for assistive tech");
+  assert.doesNotMatch(
+    inline.replace(/<span class="sr-only">[^<]*<\/span>/, ""),
+    /connection dropped before this loaded/,
+    "…but the sentence is not repeated visibly under a global notice that already said it"
+  );
+  const strip = render(h(StaleStrip, { onRetry: () => {}, reason: "network", quiet: true }));
+  assert.match(strip, /Retry/, "the feed's way out survives being quiet");
+  assert.match(strip, /sr-only/, "and its reason too, off-screen");
+  assert.doesNotMatch(
+    strip.replace(/<span class="sr-only">[^<]*<\/span>/, ""),
+    /Showing the last copy that loaded/,
+    "…while the visible strip breaks its silence"
+  );
+});
+
+check("a panel that owns its content area is never quieted into silence", () => {
+  // `panel` is the ONLY thing on screen when a feed has no cached posts:
+  // hushing it would resurrect "there is nothing here" for a failed load.
+  const html = render(h(LoadFailed, { onRetry: () => {}, reason: "network", quiet: true }));
+  assert.doesNotMatch(html, /sr-only/, "panel variant keeps its spoken reason visible");
+  assert.match(html, /connection dropped before this loaded/);
+});
+
 /* ── slow, not dead ──────────────────────────────────────────────────────── */
 
 say("SlowHint: a slow load is not a silent one");

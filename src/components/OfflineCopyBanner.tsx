@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { BUILD_ID } from "@/generated/build-id";
 
 /**
  * "You are looking at an older copy of Elsku."
@@ -11,6 +12,24 @@ import { RefreshCw } from "lucide-react";
  * worker now posts `elsku-served-from-cache` at that moment; this holds the
  * message on screen with a way out, because a banner a person can act on beats a
  * diagnosis they have to guess.
+ *
+ * Two refinements earned by the 2026-12-29 screenshot ("Why am I getting these
+ * warnings — I have internet, and why so many?"):
+ *
+ *  - IN FLOW, IN THE HEADER. This used to be a `fixed` overlay card, which sat
+ *    ON the sticky header and, in the build that screenshot ran, clipped the
+ *    connection banner peeking out from underneath it. It now renders as a
+ *    strip in the header's own flow, in the slot family the connection banner
+ *    occupies (the shell suppresses that banner while this one shows), so the
+ *    two notices share one flow and can never overlap.
+ *  - PROVEN CURRENT, STEPS DOWN. The worker knows only that the network
+ *    failed — not the age of what it served. A launch-moment radio blip serves
+ *    this morning's copy and the old banner called it an older offline copy
+ *    until a human tapped Reload, however healthy the connection later became.
+ *    The server can settle it: `/api/build` serves the live build id, and when
+ *    it matches the running bundle the copy IS current, so the banner clears
+ *    itself (and tells the shell, freeing its connection banner). Unreachable
+ *    server proves nothing, so the banner stays; an `online` event re-asks.
  *
  * `onReload` is a seam for tests: reloading is the one thing jsdom will not do.
  */
@@ -38,11 +57,43 @@ export function OfflineCopyBanner({
     return () => navigator.serviceWorker.removeEventListener("message", onMsg);
   }, [onServedFromCacheChange]);
 
+  // A copy that proves itself current needs no alarm. The check runs when the
+  // worker speaks, and again on every `online` transition — a verdict asked
+  // for on a dead radio is not a verdict (the stale-tab check in the shell
+  // follows the same rule).
+  useEffect(() => {
+    if (!servedFromCache) return;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const res = await fetch("/api/build", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = (await res.json().catch(() => null)) as { id?: string } | null;
+        const live = String(d?.id || "");
+        if (cancelled || !live || !BUILD_ID || live !== BUILD_ID) return;
+        setServedFromCache(false);
+        onServedFromCacheChange?.(false);
+      } catch {
+        /* unreachable proves nothing either way — the banner stays */
+      }
+    };
+    void check();
+    const onOnline = () => void check();
+    if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+    return () => {
+      cancelled = true;
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+    };
+  }, [servedFromCache, onServedFromCacheChange]);
+
   if (!servedFromCache) return null;
 
   return (
-    <div role="status" className="fixed top-0 inset-x-0 z-[60] px-3 pt-2 pointer-events-none">
-      <div className="pointer-events-auto mx-auto flex max-w-lg items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-[11px] text-amber-200 backdrop-blur">
+    <div
+      role="status"
+      className="bg-amber-500/20 border-t border-amber-500/30 px-3 py-1.5"
+    >
+      <div className="mx-auto flex max-w-lg items-center gap-2 text-[11px] text-amber-200">
         <span className="flex-1">
           {connectionTrouble
             ? "Older offline copy; connection trouble. Some updates may be missing. Retry any failed panel."

@@ -61,6 +61,7 @@ export default function StoriesRail({
   myStories,
   storyGroups,
   seenMap,
+  noticeCovered = false,
   onRetry,
   onMyStatusClick,
   onOpenCreate,
@@ -86,6 +87,12 @@ export default function StoriesRail({
   storyGroups: Story[][];
   /** storyId → truthy for statuses this device has already watched (ring goes grey). */
   seenMap: Record<string, number>;
+  /**
+   * The shell's global notice is already on screen explaining the outage.
+   * The rail's failure strip then keeps only its retry (quiet) instead of
+   * announcing the same dropped connection a second time.
+   */
+  noticeCovered?: boolean;
   onRetry: () => void;
   onMyStatusClick: () => void;
   onOpenCreate: () => void;
@@ -94,7 +101,7 @@ export default function StoriesRail({
   return (
     <div className="space-y-2">
       {storiesFailure && !hasStories ? (
-        <LoadFailed variant="inline" reason={storiesFailure} onRetry={onRetry} retrying={storiesLoading} />
+        <LoadFailed variant="inline" quiet={noticeCovered} reason={storiesFailure} onRetry={onRetry} retrying={storiesLoading} />
       ) : null}
       <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1 pt-0.5 px-0.5">
         {/* My Status tile: first in the tray and first in the markup, in every

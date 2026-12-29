@@ -5808,3 +5808,56 @@ video-instant **46/46** (run twice, stable), video-autopsy **14/14**
 (including a unit check of the strike/reset/seek rules), video-recovery
 **3/3**, overlay-composition **5/5**, media-transcode **13/13**, and
 `tsc --noEmit` clean.
+
+### One notice at a time: recovery events, quiet panels, a banner in the flow — December 2026
+
+The owner's screenshot: internet on (4G lit), and four warnings stacked over
+the home screen — the offline-copy banner fixed over the header, the
+connection banner clipped underneath it, the stories rail's "Couldn't reach
+Elsku…" panel, and the feed's "Showing the last copy that loaded" strip.
+"Why am I getting these warnings, I have internet, and why so many — it does
+not look good."
+
+Why, traced end to end: the service worker is network-first for documents
+and answers from cache only when the fetch *fails*, so a launch-moment radio
+drop serves the cached shell and posts `elsku-served-from-cache` — and that
+banner latched forever (nothing cleared it short of a manual Reload, however
+healthy the connection became). The same blip failed the stories and feed
+loads as `network` failures — and the auto-retry ladder refuses those
+classes by design (no polling a dead radio) while the documented "waits for
+its own network event" half had no listener behind it, so they waited for a
+thumb even after the internet returned. And each layer announced the outage
+independently, on top of each other.
+
+Fixes, one per defect:
+
+- **Recovery events** (`src/lib/failureRetry.ts`): `offline`/`network`/
+  `timeout` failures now re-ask once per recovery event — the `online`
+  transition, or the tab waking into view — never on a timer, never while
+  hidden. The ladder for `server`/`unknown` is unchanged.
+- **One voice** (`LoadStates`, `StoriesRail`, `ElskuApp`): the shell computes
+  `noticeCovered` (offline copy served OR connection trouble). Under it, the
+  stories rail's failure strip and the feed's stale strip go `quiet` — retry
+  button and a screen-reader-only reason kept, visible prose dropped. A
+  `panel` that owns an empty content area is never quieted.
+- **Banner in the flow, proven-current clears** (`OfflineCopyBanner`): no
+  longer a `fixed` overlay covering the sticky header; it renders as a strip
+  inside the header, in the connection banner's slot family (mutually
+  exclusive with it, as before). And when the worker serves from cache, the
+  banner asks `/api/build`: if the live build id matches the running bundle,
+  the copy is current, so it steps down on its own and tells the shell —
+  no Reload tap demanded by a launch blip. Unreachable proves nothing, so
+  the banner stays; `online` re-asks.
+
+Decision note: the banner still latches when the server proves the copy
+really is behind — that sentence is true and Reload is its way out. What
+changed is *who may speak, how often, and for how long*: one global notice,
+panels reduced to their buttons underneath it, and every notice able to
+clear itself the moment its reason ends.
+
+Rule 4 fail-first (new checks only, against the old code): stale-shell
+**8/11** (build-match clear, in-flow placement, wiring), load-states
+**148/149** (quiet prose), failure-retry **2 failures** (online-event and
+wake recovery). After the fix: stale-shell **11/11**, load-states **149/149**,
+failure-retry all checks, overlays **5/5**, story-video-preview-dom **1/1**,
+`tsc --noEmit` clean, production build clean.
