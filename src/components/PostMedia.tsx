@@ -19,7 +19,14 @@
 import React, { useState } from "react";
 import { dominantColorHex, normalizeHexColor } from "@/lib/dominant-color";
 import { LQIP_EDGE, normalizeLqip } from "@/lib/lqip";
-import { autopsyNote, maybeAutopsy, probePaint, sniffCodec } from "@/lib/video-autopsy";
+import {
+  autopsyNote,
+  maybeAutopsy,
+  noteNightProbe,
+  probePaint,
+  sniffCodec,
+  type NightEvidence,
+} from "@/lib/video-autopsy";
 import { inAppShell, noteOnce, presenterPreference, rememberPresenter } from "@/lib/app-shell";
 import { pulse } from "@/lib/pulse";
 
@@ -775,13 +782,17 @@ export function PostMedia({
   // format explains it, and no page can see a hardware overlay lie. So inside
   // the shell the stage stops depending on that overlay: a canvas wears the
   // picture, and the canvas is asked to prove its pixels. Where the pixels are
-  // night, the canvas steps down rather than becoming a second black sheet, and
-  // the person is told. A door hands the picture back to the phone's own player,
-  // because a cure the person cannot refuse is not a cure.
+  // SUSTAINED night (noteNightProbe: black samples at advancing playback
+  // times, never one), the canvas steps down rather than becoming a second
+  // black sheet, and the person is told. A door hands the picture back to the
+  // phone's own player, because a cure the person cannot refuse is not a cure.
   const [shell, setShell] = useState(false);
   const [paintVerdict, setPaintVerdict] = useState("");
   const [optOut, setOptOut] = useState(false);
   const nightRef = React.useRef(false);
+  // The sustained-night evidence for THIS canvas session: one black sample
+  // is a frame, three at advancing playback times are a verdict.
+  const nightEvRef = React.useRef<NightEvidence>({ strikes: 0, firstTime: null, lastTime: null });
   React.useEffect(() => {
     setShell(inAppShell());
     const pref = presenterPreference();
@@ -799,6 +810,10 @@ export function PostMedia({
   }, [isVideo, shell, optOut, videoFailed, loaded]);
   React.useEffect(() => {
     if (!isVideo || !canvasMode) return;
+    // A fresh canvas session judges from zero: strikes against the previous
+    // clip, or against the phone's own player before the person handed the
+    // picture back, are not evidence against this one.
+    nightEvRef.current = { strikes: 0, firstTime: null, lastTime: null };
     const probe = () => {
       const v = videoRef.current;
       if (!v) return;
@@ -809,16 +824,25 @@ export function PostMedia({
       if (v.paused || v.readyState < 2) return;
       const paint = probePaint(v);
       setPaintVerdict(paint);
-      if (paint === "black") {
+      // One black sample is a frame, not a verdict (rep__aaf0c3fff96c2c07db63:
+      // sixty seconds played, then a single black read-back stepped the
+      // canvas down for good). Sustained black at advancing playback times
+      // is the accusation; any painted sample in between clears it.
+      if (noteNightProbe(nightEvRef.current, paint, v.currentTime)) {
+        const ev = nightEvRef.current;
         nightRef.current = true;
         canvasModeRef.current = false;
         setCanvasMode(false);
-        autopsyNote(url, "presenter: pixels are night, canvas stepped down");
+        autopsyNote(
+          url,
+          `presenter: pixels are night, canvas stepped down (${ev.strikes} samples, ${ev.firstTime?.toFixed(1) ?? "?"}s-${ev.lastTime?.toFixed(1) ?? "?"}s)`
+        );
         pulse("media", "presenter stepped down: pixels are night");
         if (playingRef.current) {
           setBlind(true);
           void maybeAutopsy("playing-blind", { url, dataSaver, stage: stageRef.current });
         }
+        nightEvRef.current = { strikes: 0, firstTime: null, lastTime: null };
         return;
       }
       // Speak only when the pixels can be proved. An unmeasurable canvas
@@ -1302,6 +1326,7 @@ export function PostMedia({
               } else {
                 rememberPresenter("canvas");
                 nightRef.current = false;
+                nightEvRef.current = { strikes: 0, firstTime: null, lastTime: null };
                 setOptOut(false);
                 canvasModeRef.current = true;
                 setCanvasMode(true);

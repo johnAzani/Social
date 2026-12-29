@@ -5764,3 +5764,47 @@ Wrangler dry run; moderation-flag **56/56**. The local route returned **200**
 with `Ad Transparency Library | Elsku`, no loading shell, and correct
 `noindex` plus sitemap omission when empty. These changes are local to the
 current branch and have not been deployed to production.
+
+### Shell presenter: sustained night, not one black sample — December 2026
+
+The 2026-12-28 diagnostics inbox carried rep__aaf0c3fff96c2c07db63: a clip
+that played for sixty seconds across seven bursts (1,857 frames presented,
+7 dropped) with `presenter: pixels are night, canvas stepped down` as its
+last word. One black `probePaint` sample while playing had stepped the
+canvas down for the life of the stage (`nightRef`) and declared the stage
+blind. One sample cannot tell a decoder yielding night from a fade to
+black, a black opening frame, or a dark scene crossing the probe threshold
+for an instant — and the step-down was permanent, so a transient frame
+convicted a working clip.
+
+Decision: the presenter now requires SUSTAINED night (`noteNightProbe` in
+`src/lib/video-autopsy.ts`) — three black samples at advancing playback
+times (each ≥0.25 s of `currentTime` from the last counted one). A stalled
+clip parked on one black frame counts once, however often it is probed;
+the stall path already owns stalls. Any non-black verdict — painted,
+dark-varied, or unmeasurable — clears the strikes, because the picture
+answered. Paused/not-ready probes still judge nothing, as before. The
+step-down autopsy note now carries the span it was convicted on
+(`3 samples, Xs-Ys`), and the evidence resets on a fresh canvas session
+and when the person hands the picture back through the presenter door.
+
+Rejected: real-time spacing alone (700 ms probes on a stalled black frame
+would accumulate a verdict against one frame), and changing `probePaint`'s
+black threshold (its verdicts also feed the autopsy confession for every
+other trigger; the threshold was not the defect — the single-sample
+sentencing was).
+
+Test contract note: the two sustained-night fixtures in
+`tests/video-instant.mjs` now advance `currentTime` between probes the way
+playback does. The old fixtures held time still, which under the new
+contract is one frame probed repeatedly — correctly not a verdict. Their
+assertions are unchanged; the fixtures now stage the scene their labels
+always claimed ("with time advancing").
+
+Rule 4 fail-first: the new real-DOM check "a momentarily black frame does
+not step the canvas down for good" failed against the old code (**45/46**
+video-instant checks, that check the only failure). After the fix:
+video-instant **46/46** (run twice, stable), video-autopsy **14/14**
+(including a unit check of the strike/reset/seek rules), video-recovery
+**3/3**, overlay-composition **5/5**, media-transcode **13/13**, and
+`tsc --noEmit` clean.
