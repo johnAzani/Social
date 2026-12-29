@@ -82,7 +82,11 @@ await check("the worker tells the page when a navigation was answered from cache
 await check("the page holds that message on screen, with a way out", async () => {
   assert.ok(OfflineCopyBanner && !importError, `OfflineCopyBanner must import: ${importError?.message}`);
   let reloaded = 0;
-  const view = await dom.mount(React.createElement(OfflineCopyBanner, { onReload: () => (reloaded += 1) }));
+  let cacheNoticeSignaled = false;
+  const view = await dom.mount(React.createElement(OfflineCopyBanner, {
+    onReload: () => (reloaded += 1),
+    onServedFromCacheChange: (served) => { cacheNoticeSignaled = served; },
+  }));
   assert.ok(!/offline copy/i.test(view.text), "quiet until the worker speaks");
   await dom.act(async () => {
     swBus.dispatchEvent(
@@ -91,12 +95,36 @@ await check("the page holds that message on screen, with a way out", async () =>
   });
   await dom.flush();
   assert.match(view.text, /offline copy/i, "the copy is named, in words a person reads");
+  assert.equal(cacheNoticeSignaled, true, "the app shell is told so it can suppress a duplicate connection banner");
   assert.match(view.text, /Reload/i, "and the way out is a button, not a lecture");
   const btn = view.button(/Reload/i);
   assert.ok(btn, "the button exists to a finger");
   await dom.tap(btn);
   assert.equal(reloaded, 1, "and it actually reloads");
   await view.unmount();
+});
+
+await check("an offline-copy and connection warning render as one notice", async () => {
+  const view = await dom.mount(React.createElement(OfflineCopyBanner, { connectionTrouble: true }));
+  await dom.act(async () => {
+    swBus.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "elsku-served-from-cache" } })
+    );
+  });
+  await dom.flush();
+  assert.match(view.text, /older offline copy/i);
+  assert.match(view.text, /connection trouble/i);
+  assert.match(view.text, /retry any failed panel/i);
+  assert.match(view.text, /Reload/i, "keep the update action available");
+  await view.unmount();
+});
+
+await check("the shell suppresses the duplicate connection banner when the offline-copy notice is active", async () => {
+  assert.ok(appSource.includes("connectionTrouble && !offlineCopyServed"));
+  const mountAt = appSource.lastIndexOf("<OfflineCopyBanner");
+  const bannerMount = appSource.slice(mountAt, mountAt + 220);
+  assert.ok(bannerMount.includes("connectionTrouble={connectionTrouble}"));
+  assert.ok(bannerMount.includes("onServedFromCacheChange={setOfflineCopyServed}"));
 });
 
 await check("the banner is mounted where the whole app can see it", async () => {

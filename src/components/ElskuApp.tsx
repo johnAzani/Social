@@ -459,6 +459,7 @@ function ElskuAppInner() {
   const dark = resolveDark(appearance.theme, systemPrefersDark);
   const [dataSaver, setDataSaver] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
+  const [offlineCopyServed, setOfflineCopyServed] = useState(false);
   const [me, setMe] = useState<User | null>(null);
   // True once the first /api/auth/me round-trip settles. Until then the header shows a
   // neutral placeholder instead of the logged-out "Sign in" button — a refresh must never
@@ -6785,7 +6786,7 @@ function ElskuAppInner() {
             `navigator.onLine`, which stays true behind a captive portal and on
             WiFi with no upstream — precisely when this banner is needed and
             precisely when it never used to appear. */}
-        {connectionTrouble ? (
+        {connectionTrouble && !offlineCopyServed ? (
           <div
             role="status"
             className="bg-amber-500/20 border-t border-amber-500/30 text-amber-300 text-[11px] font-semibold text-center py-1 px-3"
@@ -10873,8 +10874,11 @@ function ElskuAppInner() {
         </div>
       </nav>
 
-      {/* A shell that admits when it is a copy: see OfflineCopyBanner. */}
-      <OfflineCopyBanner />
+      {/* Combine the stale-shell and connection notices instead of stacking two banners. */}
+      <OfflineCopyBanner
+        connectionTrouble={connectionTrouble}
+        onServedFromCacheChange={setOfflineCopyServed}
+      />
 
       {/* Full-screen Create Post composer with the Status composer Back rhythm. */}
       {composerModalOpen && (
