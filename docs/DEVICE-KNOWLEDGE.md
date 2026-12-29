@@ -519,7 +519,13 @@ So the shell stops depending on that layer:
   means the decoder itself yields night, so the canvas steps DOWN (a canvas over
   night is a second black sheet), the phone's own layer gets the picture back,
   and the person is told with three doors. `dark-varied` is never accused — a
-  night scene is a night scene, not a fault.
+  night scene is a night scene, not a fault. And one `black` sample accuses
+  nobody: since rep__aaf0c3fff96c2c07db63 (a clip that played sixty seconds
+  and 1,857 frames, then stepped down on a single read-back) the verdict is
+  SUSTAINED night — `noteNightProbe` counts black samples only at advancing
+  playback times (≥0.25 s apart) and needs three; a stalled black frame
+  counts once, however often it is probed, and any non-black answer clears
+  the strikes. The step-down note carries the span it was convicted on.
 - **A door hands the picture back**: "Use my phone's player" / "Repaint in the
   app", remembered in `elsku.video-presenter`. A cure the person cannot refuse
   is not a cure, and the native layer keeps the phone's own controls.

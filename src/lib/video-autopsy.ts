@@ -83,6 +83,50 @@ export function probePaint(video: HTMLVideoElement): string {
 }
 
 /**
+ * Sustained night: the evidence a single black sample cannot give.
+ *
+ * One `probePaint` read-back of "black" while a clip plays cannot tell a
+ * decoder yielding night from one sampled frame — a fade to black, a black
+ * opening, a dark scene crossing the mean-luminance threshold for an
+ * instant. The 2026-12-28 inbox report (rep__aaf0c3fff96c2c07db63) is the
+ * measure: a clip that played for sixty seconds across seven bursts, 1,857
+ * frames presented, stepped down and declared blind on one sample —
+ * `presenter: pixels are night, canvas stepped down`, paint=black in the
+ * confession taken at that same instant.
+ *
+ * So the accusation needs sustained black at ADVANCING playback times:
+ * `NIGHT_STRIKES` black samples, each at least `NIGHT_STEP_S` of playback
+ * time from the last counted one. A stalled clip parked on one black frame
+ * counts once, however often it is probed — the stall path owns stalls. Any
+ * non-black verdict (painted, dark-varied, or unmeasurable) clears the
+ * strikes: the picture answered, and the answer is believed.
+ */
+export interface NightEvidence {
+  strikes: number;
+  firstTime: number | null;
+  lastTime: number | null;
+}
+
+export const NIGHT_STRIKES = 3;
+export const NIGHT_STEP_S = 0.25;
+
+/** Fold one paint verdict into the night evidence. True only when sustained. */
+export function noteNightProbe(ev: NightEvidence, paint: string, currentTime: number): boolean {
+  if (paint !== "black") {
+    ev.strikes = 0;
+    ev.firstTime = null;
+    ev.lastTime = null;
+    return false;
+  }
+  if (ev.lastTime === null || Math.abs(currentTime - ev.lastTime) >= NIGHT_STEP_S) {
+    ev.strikes += 1;
+    ev.lastTime = currentTime;
+    if (ev.firstTime === null) ev.firstTime = currentTime;
+  }
+  return ev.strikes >= NIGHT_STRIKES;
+}
+
+/**
  * Name the first video codec FourCC in a byte window. The moov box sits where
  * the phone parked it, so callers sniff both ends. Pure bytes, no lies: no
  * mark found means "unknown".

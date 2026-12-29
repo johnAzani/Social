@@ -1029,10 +1029,20 @@ await check("a decoder that yields night is not covered by a second black sheet"
       );
       const v = await readyVideo(view);
       Object.defineProperty(v, "paused", { configurable: true, value: false });
+      // Night is a verdict about SUSTAINED black: the probes land at
+      // advancing playback times, the way a playing clip's clock does.
+      // Playback time stands still in jsdom unless the fixture moves it.
+      let t = 0;
+      Object.defineProperty(v, "currentTime", { configurable: true, value: t });
+      const tick = setInterval(() => {
+        t += 0.3;
+        Object.defineProperty(v, "currentTime", { configurable: true, value: t });
+      }, 20);
       await dom.act(async () => {
         v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 90));
+        await new Promise((r) => setTimeout(r, 220));
       });
+      clearInterval(tick);
       assert.ok(
         !view.container.querySelector("[data-media-canvas]"),
         "when the pixels themselves are night, a canvas over them is just another black sheet"
@@ -1042,6 +1052,84 @@ await check("a decoder that yields night is not covered by a second black sheet"
       await view.unmount();
     });
   } finally {
+    dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
+  }
+});
+
+await check("a momentarily black frame does not step the canvas down for good", async () => {
+  // The 2026-12-28 inbox report rep__aaf0c3fff96c2c07db63: a clip played for
+  // sixty seconds across seven bursts (1,857 frames presented), and ONE
+  // black pixel sample — `presenter: pixels are night, canvas stepped
+  // down` — ended the canvas for good and declared the stage blind. A
+  // single sampled frame cannot tell a decoder yielding night from a fade,
+  // a black opening, or a dark scene crossing the probe's threshold for an
+  // instant. The verdict must be SUSTAINED black at advancing playback
+  // times; a painted sample in between is the picture coming back, and the
+  // canvas must still be wearing it.
+  let videoEl = null;
+  const origCtx = dom.window.HTMLCanvasElement.prototype.getContext;
+  dom.window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() {},
+    getImageData: (_x, _y, w, h) => {
+      const data = new Uint8ClampedArray(Math.max(1, w * h * 4));
+      if (!videoEl || videoEl.currentTime < 10.35) data.fill(0);
+      else
+        for (let i = 0; i < data.length; i += 4) {
+          data[i] = (i * 7) % 251;
+          data[i + 1] = (i * 13) % 249;
+          data[i + 2] = (i * 29) % 247;
+          data[i + 3] = 255;
+        }
+      return { data, width: w, height: h };
+    },
+  });
+  const proto = dom.window.HTMLMediaElement.prototype;
+  const origRvfc = proto.requestVideoFrameCallback;
+  proto.requestVideoFrameCallback = function (cb) {
+    cb(0, {});
+    return 1;
+  };
+  try {
+    await withShellUa(async () => {
+      dom.window.localStorage.clear();
+      const view = await dom.mount(
+        React.createElement(PostMedia, {
+          url: "/api/media/shell-fade",
+          mime: "video/mp4",
+          width: 1280,
+          height: 720,
+          codec: "avc1",
+          paintProbeMs: 20,
+          frameGraceMs: 120,
+        })
+      );
+      const v = await readyVideo(view);
+      videoEl = v;
+      let t = 10.0;
+      Object.defineProperty(v, "currentTime", { configurable: true, value: t });
+      Object.defineProperty(v, "paused", { configurable: true, value: false });
+      const tick = setInterval(() => {
+        t += 0.3;
+        Object.defineProperty(v, "currentTime", { configurable: true, value: t });
+      }, 20);
+      await dom.act(async () => {
+        v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 260));
+      });
+      clearInterval(tick);
+      assert.ok(
+        view.container.querySelector("[data-media-canvas]"),
+        "a fade through black is not a decoder yielding night: the canvas must still be wearing the picture when the pixels come back"
+      );
+      assert.ok(
+        !view.container.querySelector("[data-media-blind]"),
+        "and a clip that paints again must never be accused of blindness on one sample"
+      );
+      await view.unmount();
+    });
+  } finally {
+    if (origRvfc) proto.requestVideoFrameCallback = origRvfc;
+    else delete proto.requestVideoFrameCallback;
     dom.window.HTMLCanvasElement.prototype.getContext = origCtx;
   }
 });
@@ -1355,10 +1443,18 @@ await check("the presenter judges pixels only while there is something to judge"
       assert.ok(!view.container.querySelector("[data-media-blind]"), "and it is not an accusation either");
       Object.defineProperty(v, "paused", { configurable: true, value: false });
       Object.defineProperty(v, "currentTime", { configurable: true, value: 6.5 });
+      // Sustained night means playing time actually advancing between
+      // probes, so the fixture moves the clock the way playback does.
+      let t = 6.5;
+      const tick = setInterval(() => {
+        t += 0.3;
+        Object.defineProperty(v, "currentTime", { configurable: true, value: t });
+      }, 20);
       await dom.act(async () => {
         v.dispatchEvent(new dom.window.Event("playing", { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 90));
+        await new Promise((r) => setTimeout(r, 220));
       });
+      clearInterval(tick);
       assert.ok(
         !view.container.querySelector("[data-media-canvas]"),
         "playing, with time advancing and the pixels still night: now the canvas steps down"

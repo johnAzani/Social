@@ -45,6 +45,7 @@ globalThis.sessionStorage = dom.window.sessionStorage;
 globalThis.window = dom.window;
 const React = (await import("react")).default;
 const { PostMedia } = await import("../src/components/PostMedia.tsx");
+const { noteNightProbe } = await import("../src/lib/video-autopsy.ts");
 
 const reports = () =>
   dom.calls.filter((c) => String(c.url).includes("/api/diagnostics/video-report") && c.init?.method === "POST");
@@ -450,6 +451,30 @@ await check("the courier's token survives its own generation", async () => {
     /branches:\s*\n\s*-\s*main/,
     "and the courier must run on the merged main: a PR-head run proves nothing, the inbox lives on main"
   );
+});
+
+await check("night is sustained black at advancing times, never one sample", async () => {
+  // rep__aaf0c3fff96c2c07db63: sixty seconds played, then ONE black sample
+  // stepped the canvas down and declared blindness. The verdict is now
+  // evidence over time: black samples at advancing playback times count,
+  // the same frame probed twice counts once, and any non-black answer —
+  // painted, dark-varied, or unmeasurable — clears the strikes.
+  const ev = { strikes: 0, firstTime: null, lastTime: null };
+  assert.equal(noteNightProbe(ev, "black", 10.0), false, "the first black sample is a frame, not a verdict");
+  assert.equal(noteNightProbe(ev, "black", 10.1), false, "and the same frame probed again is still one frame");
+  assert.equal(ev.strikes, 1, "…counted once");
+  assert.equal(noteNightProbe(ev, "black", 10.3), false, "a second sample at advancing time is suspicion, not proof");
+  assert.equal(noteNightProbe(ev, "painted", 10.6), false, "the picture answers painted: believed, and the strikes clear");
+  assert.equal(ev.strikes, 0, "…back to zero");
+  assert.equal(noteNightProbe(ev, "black", 11.0), false);
+  assert.equal(noteNightProbe(ev, "black", 11.3), false);
+  assert.equal(noteNightProbe(ev, "black", 11.6), true, "three black samples at advancing times are sustained night");
+  assert.equal(noteNightProbe(ev, "tainted", 12.0), false, "an unmeasurable read-back accuses nobody");
+  assert.equal(ev.strikes, 0, "…and clears what came before");
+  const seeked = { strikes: 0, firstTime: null, lastTime: null };
+  noteNightProbe(seeked, "black", 5.0);
+  noteNightProbe(seeked, "black", 4.0);
+  assert.equal(seeked.strikes, 2, "a seek backwards is still a different frame, not the same one twice");
 });
 
 console.log(
