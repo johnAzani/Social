@@ -1019,13 +1019,20 @@ check("Circle changes are not faked offline; the UI waits for a server permissio
   assert.ok(hubSource.includes("Membership changes need a connection"));
   assert.ok(hubSource.includes("Creating or editing a Circle needs a connection"));
 });
-check("Circle owners can crop, preview and remove a profile photo and cover", () => {
+check("Circle owners can crop, preview and remove a profile photo — and no cover is offered", () => {
+  // Owner's call, 2026-12-30: a Circle's image is its profile photo only.
+  // The form keeps the avatar crop/preview/remove flow; every cover control
+  // (picker, preview, remove, cover crop) is gone. The API pins below stay:
+  // the field remains accepted and stored for back-compat, it is simply no
+  // longer presented or rendered anywhere.
   assert.ok(hubSource.includes("data-circle-avatar-picker"));
-  assert.ok(hubSource.includes("data-circle-cover-picker"));
   assert.ok(hubSource.includes("Crop Circle profile photo"));
-  assert.ok(hubSource.includes("Crop Circle cover photo"));
   assert.ok(hubSource.includes("Remove photo"));
-  assert.ok(hubSource.includes("Remove cover"));
+  assert.ok(!hubSource.includes("data-circle-cover-picker"), "no cover picker in the Circle form");
+  assert.ok(!hubSource.includes("Crop Circle cover photo"), "no cover crop step");
+  assert.ok(!hubSource.includes("Remove cover"), "no cover remove control");
+  assert.ok(!hubSource.includes("Cover photo"), "no cover upload affordance remains");
+  assert.ok(!hubSource.includes("Cover preview"), "no cover preview in the form");
   assert.ok(hubSource.includes("canEditDetails"));
   const circlePatch = readFileSync(new URL("../src/app/api/communities/[id]/route.ts", import.meta.url), "utf8");
   assert.ok(circlePatch.includes('body.avatar_url, user.id, "avatar"'));
@@ -1037,6 +1044,13 @@ check("Circle owners can crop, preview and remove a profile photo and cover", ()
   assert.ok(mediaRoute.includes("hasCircleImageReference"));
   assert.ok(mediaRoute.includes("readableCircleImageSurface"));
   assert.ok(mediaRoute.includes('(postAccess.hasCircleReference || hasCircleImageReference) && !profileImageSurface'));
+});
+
+check("no Circle surface renders a cover banner — the profile photo is the image", () => {
+  assert.ok(!hubSource.includes("cover photo"), "the Circle page header renders no cover image or placeholder strip");
+  assert.ok(!hubSource.includes("Circle cover"), "…not even the gradient placeholder the header fell back to");
+  assert.ok(!appSource.includes("activeCircle?.cover_url"), "the circle feed header renders no cover banner either");
+  assert.ok(hubSource.includes("CircleAvatar"), "and the profile photo remains the Circle's one image");
 });
 
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);

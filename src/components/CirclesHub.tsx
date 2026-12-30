@@ -89,6 +89,8 @@ type CircleForm = {
   category: string;
   rules: string;
   avatar_url: string;
+  // Retained in the payload for back-compat; not presented in the form —
+  // a Circle's image is its profile photo only.
   cover_url: string;
   visibility: "public" | "private" | "hybrid";
   join_policy: "open" | "approval" | "invite";
@@ -115,8 +117,8 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-function CircleAvatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" }) {
-  const dimensions = size === "sm" ? "h-9 w-9 text-xs" : "h-12 w-12 text-sm";
+function CircleAvatar({ name, url, size = "md" }: { name: string; url?: string; size?: "sm" | "md" | "lg" }) {
+  const dimensions = size === "sm" ? "h-9 w-9 text-xs" : size === "lg" ? "h-16 w-16 text-lg" : "h-12 w-12 text-sm";
   return url ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={url} alt="" className={`${dimensions} shrink-0 rounded-2xl object-cover`} />
@@ -756,14 +758,9 @@ export function CirclesHub({
         {detailError ? <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">{detailError} <button type="button" onClick={() => void loadCircle(selectedId)} className="ml-2 underline">Retry</button></div> : null}
 
         <section className={`${cardClass} space-y-4`}>
-          <div className="relative h-28 overflow-hidden rounded-xl bg-gradient-to-r from-emerald-900 via-emerald-700 to-teal-500">
-            {detail.cover_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={detail.cover_url} alt={`${detail.name} cover photo`} className="h-full w-full object-cover" />
-            ) : <div className="flex h-full items-end p-3 text-xs font-semibold text-white/80">Circle cover</div>}
-          </div>
+          {/* Profile photo only: a Circle carries no banner image (owner's call). */}
           <div className="flex items-start gap-3">
-            <CircleAvatar name={detail.name} url={detail.avatar_url} />
+            <CircleAvatar name={detail.name} url={detail.avatar_url} size="lg" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-black break-words">{detail.name}</h2>
@@ -1140,17 +1137,17 @@ function CircleFormModal({
   onSubmit: (event: React.FormEvent) => void;
 }) {
   const fieldClass = "w-full rounded-xl border border-zinc-300 bg-transparent px-3 py-2.5 text-xs outline-none focus:border-emerald-500 dark:border-zinc-700";
-  const [crop, setCrop] = useState<null | { file: File; kind: "avatar" | "cover" }>(null);
-  const [uploadingImage, setUploadingImage] = useState<"avatar" | "cover" | null>(null);
+  const [crop, setCrop] = useState<File | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [imageError, setImageError] = useState("");
 
-  const uploadCircleImage = async (blob: Blob, kind: "avatar" | "cover"): Promise<boolean> => {
-    setUploadingImage(kind);
+  const uploadCircleImage = async (blob: Blob): Promise<boolean> => {
+    setUploadingImage(true);
     setImageError("");
     try {
       const formData = new FormData();
-      formData.append("file", blob, kind === "avatar" ? "circle-avatar.jpg" : "circle-cover.jpg");
-      formData.append("purpose", kind);
+      formData.append("file", blob, "circle-avatar.jpg");
+      formData.append("purpose", "avatar");
       const response = await fetch("/api/media/upload", { method: "POST", body: formData, credentials: "same-origin" });
       const data = (await response.json().catch(() => ({}))) as { asset?: { url?: string }; error?: string };
       const url = String(data.asset?.url || "");
@@ -1158,13 +1155,13 @@ function CircleFormModal({
         setImageError(data.error || "Circle image upload failed.");
         return false;
       }
-      setForm((current) => ({ ...current, [kind === "avatar" ? "avatar_url" : "cover_url"]: url }));
+      setForm((current) => ({ ...current, avatar_url: url }));
       return true;
     } catch {
       setImageError("Connection failed while uploading the Circle image.");
       return false;
     } finally {
-      setUploadingImage(null);
+      setUploadingImage(false);
     }
   };
 
@@ -1176,31 +1173,16 @@ function CircleFormModal({
         <section aria-label="Circle photos" className="space-y-3 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
           <div>
             <h3 className="text-xs font-bold">Circle photos</h3>
-            <p className="mt-1 text-[10px] text-zinc-500 dark:text-zinc-400">Choose a profile photo for Circle cards and a cover for the Circle page.</p>
+            <p className="mt-1 text-[10px] text-zinc-500 dark:text-zinc-400">Choose the profile photo shown for this Circle everywhere it appears.</p>
           </div>
           <div className="flex items-center gap-3">
             <CircleAvatar name={form.name || "Circle"} url={form.avatar_url} />
             <div className="flex flex-wrap gap-2">
               <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                <Camera className="h-3.5 w-3.5" /> {uploadingImage === "avatar" ? "Uploading…" : "Profile photo"}
-                <input type="file" accept="image/*" data-circle-avatar-picker className="sr-only" disabled={!online || Boolean(uploadingImage)} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { setImageError(""); setCrop({ file, kind: "avatar" }); } }} />
+                <Camera className="h-3.5 w-3.5" /> {uploadingImage ? "Uploading…" : "Profile photo"}
+                <input type="file" accept="image/*" data-circle-avatar-picker className="sr-only" disabled={!online || uploadingImage} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { setImageError(""); setCrop(file); } }} />
               </label>
-              {form.avatar_url ? <button type="button" disabled={saving || Boolean(uploadingImage)} onClick={() => setForm((current) => ({ ...current, avatar_url: "" }))} className="min-h-10 rounded-lg border border-zinc-300 px-3 text-[11px] font-semibold dark:border-zinc-700">Remove photo</button> : null}
-            </div>
-          </div>
-          <div className="space-y-2">
-            <div className="relative h-20 overflow-hidden rounded-lg bg-gradient-to-r from-emerald-900 via-emerald-700 to-teal-500">
-              {form.cover_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={form.cover_url} alt="Circle cover preview" className="h-full w-full object-cover" />
-              ) : <span className="flex h-full items-end p-2 text-[10px] font-semibold text-white/80">Cover preview</span>}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                <Camera className="h-3.5 w-3.5" /> {uploadingImage === "cover" ? "Uploading…" : "Cover photo"}
-                <input type="file" accept="image/*" data-circle-cover-picker className="sr-only" disabled={!online || Boolean(uploadingImage)} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) { setImageError(""); setCrop({ file, kind: "cover" }); } }} />
-              </label>
-              {form.cover_url ? <button type="button" disabled={saving || Boolean(uploadingImage)} onClick={() => setForm((current) => ({ ...current, cover_url: "" }))} className="min-h-10 rounded-lg border border-zinc-300 px-3 text-[11px] font-semibold dark:border-zinc-700">Remove cover</button> : null}
+              {form.avatar_url ? <button type="button" disabled={saving || uploadingImage} onClick={() => setForm((current) => ({ ...current, avatar_url: "" }))} className="min-h-10 rounded-lg border border-zinc-300 px-3 text-[11px] font-semibold dark:border-zinc-700">Remove photo</button> : null}
             </div>
           </div>
           {imageError ? <p role="alert" className="rounded-lg bg-rose-500/10 p-2 text-[11px] text-rose-500">{imageError}</p> : null}
@@ -1217,21 +1199,21 @@ function CircleFormModal({
         <label className="block space-y-1"><span className="text-[11px] font-semibold">How can people join?</span><select value={form.visibility === "private" ? "invite" : form.join_policy} onChange={(event) => setForm((current) => ({ ...current, join_policy: event.target.value as CircleForm["join_policy"] }))} className={fieldClass}>{form.visibility === "private" ? <option value="invite">Invite-only — hidden Circles require an invitation</option> : <><option value="open">Open — join immediately</option><option value="approval">Approval — request to join</option><option value="invite">Invite-only</option></>}</select></label>
         {!online ? <p role="status" className="text-[11px] text-amber-600">You are offline. The form stays here, but no Circle change can be saved until you reconnect.</p> : null}
         {error ? <p role="alert" className="rounded-xl bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p> : null}
-        <div className="flex gap-2 pt-1"><button type="button" disabled={saving || Boolean(uploadingImage)} onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-zinc-300 text-xs font-bold disabled:opacity-50 dark:border-zinc-700">Cancel</button><button type="submit" disabled={saving || !online || Boolean(uploadingImage)} className="min-h-11 flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create Circle"}</button></div>
+        <div className="flex gap-2 pt-1"><button type="button" disabled={saving || uploadingImage} onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-zinc-300 text-xs font-bold disabled:opacity-50 dark:border-zinc-700">Cancel</button><button type="submit" disabled={saving || !online || uploadingImage} className="min-h-11 flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : editing ? "Save changes" : "Create Circle"}</button></div>
       </form>
     </div>
     {crop ? (
       <ImageCropModal
-        file={crop.file}
-        shape={crop.kind === "avatar" ? "circle" : "rect"}
-        aspect={crop.kind === "avatar" ? 1 : 1280 / 427}
-        outWidth={crop.kind === "avatar" ? 512 : 1280}
-        title={crop.kind === "avatar" ? "Crop Circle profile photo" : "Crop Circle cover photo"}
+        file={crop}
+        shape="circle"
+        aspect={1}
+        outWidth={512}
+        title="Crop Circle profile photo"
         error={imageError}
         zIndexClass="z-[80]"
         onCancel={() => setCrop(null)}
         onSave={async (blob) => {
-          if (await uploadCircleImage(blob, crop.kind)) setCrop(null);
+          if (await uploadCircleImage(blob)) setCrop(null);
         }}
       />
     ) : null}
