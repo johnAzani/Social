@@ -5861,3 +5861,49 @@ Rule 4 fail-first (new checks only, against the old code): stale-shell
 wake recovery). After the fix: stale-shell **11/11**, load-states **149/149**,
 failure-retry all checks, overlays **5/5**, story-video-preview-dom **1/1**,
 `tsc --noEmit` clean, production build clean.
+
+### The trapped copy: reload past the worker, not through it — December 2026
+
+The owner's next screenshot (2026-12-30 07:19): "Nothing have changed." The
+banner wording — "offline copy of Elsku **from an earlier visit**" — is the
+2026-12-18 build's (PR #320). The phone was running a two-week-old bundle
+through the #420 and #422 deploys, i.e. it was reporting bugs those deploys
+had already fixed, from code that no longer exists on the server.
+
+Why the self-heal never healed it: the stale-tab check (PR #278) was already
+in that copy, but its escape was a plain `location.reload()` — which
+navigates through the service worker. The worker is network-first for
+documents and falls back to its cached "/" when the fetch fails; on a phone
+whose radio is still waking at launch, the reload's own navigation failed
+the same way the launch had, the worker resurrected the old shell, and the
+30s throttle politely waited. Every path out depended on the same flaky
+fetch succeeding at the same moment, and the one layer that could answer
+without the network was the layer causing the trap.
+
+Fixes, one per link:
+
+- **Worker v15** (`public/sw.js`): the cache name moves (bytes must change
+  for phones to fetch a new worker at all), and install now seeds the shell
+  with `fetch("/", { cache: "reload" })` past the HTTP cache instead of
+  `cache.addAll`, which would happily re-cache the trapped copy itself. The
+  fallback copy a phone may be answered with tomorrow is this build.
+- **Reload past the worker** (`src/lib/freshReload.ts`, used by the stale
+  check and the Settings "tap to update" button): arm the
+  `controllerchange` guard, unregister the worker, purge every cache, then
+  reload uncontrolled to the network. Safe because it runs only after a
+  successful build verdict proved connectivity; the next load re-registers
+  the worker and push subscription as a first visit does, and the offline
+  outbox (IndexedDB) is untouched.
+- **Cache-busted verdicts**: every `/api/build` comparison (stale check,
+  Settings verdict, banner proven-current) now appends `?cb=<ts>` beside
+  `no-store`, so no intermediary that caches despite the header can
+  pronounce an old copy "current" forever.
+
+Intentional pin changes: `tests/profile-realtime.mjs` now pins
+`forceFreshReload()` (was `window.location.reload()`) and the cache floor
+v15; `tests/stale-shell.mjs` re-anchors its flaky-4G region on the throttle
+key. Rule 4 fail-first: stale-shell **11/16** pre-fix (exactly the five new
+checks). After: stale-shell **16/16**, profile-realtime **12/12**,
+load-states **149/149**, crop-dom **8/8**, overlays **5/5**, `tsc --noEmit`
+clean, production build clean. Recorded also in `docs/KNOWN-ISSUES.md` and
+`docs/DEVICE-KNOWLEDGE.md` §26 (amendment).

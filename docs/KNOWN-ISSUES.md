@@ -4,6 +4,19 @@ Pre-existing failures and deferred bugs, recorded so they are tracked in the
 repository history instead of living in conversation lore. Add new entries at
 the top; delete an entry only when the fix lands.
 
+## Fixed: a trapped old copy could not update itself (owner's phone, 2026-12-30)
+
+The phone ran the 2026-12-18 bundle on 2026-12-30 — banner wording in the
+screenshot proves it — through two deploys that fixed the reported notices.
+The stale-tab self-reload existed in that copy but navigated through the
+service worker, whose cached "/" answered every reload whose navigation
+fetch failed while the radio woke: the escape reproduced the trap. Fixed on
+three links: worker v15 seeds its shell via a `cache: "reload"` fetch (not
+`addAll`); stale reloads go past the worker (`forceFreshReload`:
+unregister + purge caches + reload, armed by a proven-network verdict);
+`/api/build` verdicts are cache-busted. Pinned in `tests/stale-shell.mjs`
+(behavior test for the reload order) and `tests/profile-realtime.mjs`.
+
 ## Fixed: web push + FCM payload title/tag (was the long-standing CI red)
 
 For months this was mislabelled "environmental: no VAPID keys in CI". CI does
