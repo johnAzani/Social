@@ -5907,3 +5907,28 @@ checks). After: stale-shell **16/16**, profile-realtime **12/12**,
 load-states **149/149**, crop-dom **8/8**, overlays **5/5**, `tsc --noEmit`
 clean, production build clean. Recorded also in `docs/KNOWN-ISSUES.md` and
 `docs/DEVICE-KNOWLEDGE.md` §26 (amendment).
+
+### Circles: profile photo only, no cover — December 2026
+
+Owner's call: "In the circles I want you to remove cover photo leave only
+the profile photo." The cover banner appeared in three places — the Circle
+page header (with a gradient "Circle cover" placeholder when unset), the
+circle-feed header, and the create/edit form (preview, picker, remove,
+dedicated crop step). All three are gone; the Circle page header now leads
+with a larger (`lg`) profile photo, and the form's photo section offers the
+avatar crop/preview/remove flow only (state simplified accordingly: one
+crop file, one uploading flag, one upload path).
+
+Scope decision: UI-only. The `cover_url` column, API acceptance and media
+reference checks are untouched — existing circles keep their stored value
+invisibly, older clients keep working, and the API pins in
+`tests/circles.mjs` (creation/edit acceptance, photo-endpoint validation,
+media visibility) all stand unchanged. Personal-profile covers are not
+Circles and are untouched. The form still round-trips the field so an edit
+never silently wipes a value the API still accepts.
+
+Rule 4 fail-first: the rewritten cover check plus a new
+"no Circle surface renders a cover banner" check failed **67/69** against
+the old UI (exactly those two). After: circles **69/69** against a fresh
+production build and server, load-states **149/149**, crop-dom **8/8**,
+`tsc --noEmit` clean.

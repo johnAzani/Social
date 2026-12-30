@@ -7140,10 +7140,6 @@ function ElskuAppInner() {
 
               {view === "circle-feed" && (
                 <section data-circle-feed-header className={`rounded-2xl border p-4 ${cardBg}`}>
-                  {activeCircle?.cover_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={activeCircle.cover_url} alt={`${activeCircle.name} cover`} className="mb-3 h-24 w-full rounded-xl object-cover" />
-                  ) : null}
                   <div className="flex items-start gap-3">
                     <button
                       type="button"
