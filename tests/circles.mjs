@@ -1118,5 +1118,14 @@ check("Circle posts carry their tip on the post itself, not buried in the option
   assert.ok(appSource.includes("Tip the author of this post"), "a Circle post with no jar attached still offers its tip on the card");
 });
 
+check("a Circle's profile photo is framed as a perfect circle, not a rounded square", () => {
+  // Owner's report (2026-12-30): on the Circle page the photo frame "is not
+  // even a perfect circle". CircleAvatar must round fully at every size.
+  const avatarStart = hubSource.indexOf("function CircleAvatar");
+  const avatarBlock = hubSource.slice(avatarStart, hubSource.indexOf("function policyDescription", avatarStart));
+  assert.ok(avatarStart >= 0 && avatarBlock.includes("rounded-full"), "the avatar frame must be a true circle");
+  assert.ok(!avatarBlock.includes("rounded-2xl"), "a rounded square is not a perfect circle");
+});
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

@@ -6019,3 +6019,30 @@ Rule 4 fail-first: the preset pin moved to the default-aware form plus a
 new visibility check failed **74/76** pre-fix. After, fresh build + server:
 circles **76/76**, intelligence-surface **13/13**, intelligence VERIFIED,
 feed-pagination VERIFIED, load-states **149/149**, crop-dom **8/8**.
+
+### Circle profile photos survive the cleanup and render as perfect circles — December 2026
+
+Owner's report, with a screenshot of the MEGALIFE CHRISTIAN CENTRE Circle
+page: the profile photo shows a broken-image icon, and the frame "is not
+even a perfect circle."
+
+Two separate faults. The broken image was the media cleanup: its one
+reference rule (`isReferenced` in `src/lib/media-cleanup.ts`) asked posts,
+stories, messages, user avatars/covers, ads and store products — but never
+`communities`. A Circle's photo is referenced only by the Circle row, so to
+the daily sweep it looked like a day-old orphan, and the sweep deleted the
+asset (row and R2 bytes) while the Circle still pointed at it. Every Circle
+avatar older than the grace day was a broken image waiting for the next
+sweep. The circle frame was simpler: `CircleAvatar` rounded with
+`rounded-2xl` — a rounded square — at every size.
+
+The cleanup now counts a Circle's avatar/cover as a live reference (the same
+surface the media route already serves), and `CircleAvatar` rounds fully
+(`rounded-full`) for both the photo and the initials fallback. Rule 4
+fail-first: media-cascade **19/21** and circles **76/77** pre-fix (the sweep
+visibly freed the fixture Circle avatar); after, fresh build + server:
+media-cascade **21/21**, circles **77/77**, carousel-viewer **13/13**.
+
+Circles whose photo was already swept before this fix keep a broken image
+until the owner re-uploads the photo — the bytes are gone — but no new
+upload can be eaten again.
