@@ -224,7 +224,9 @@ await check("the story menu and the comment menu speak sheet too", () => {
 await check("see-less stays gated to other people's posts, and stays a button", () => {
   const at = appSrc.indexOf("data-see-less");
   assert.ok(at >= 0, "the see-less marker must survive the redesign");
-  const window_ = appSrc.slice(Math.max(0, at - 1200), at + 700);
+  // Window spans the whole not-your-post branch, which grew a nested
+  // Circle-tip gate (Circle posts tip from the card chip, not this menu).
+  const window_ = appSrc.slice(Math.max(0, at - 2000), at + 700);
   assert.match(window_, /me\?\.id !== post\.author_id/, "see-less must stay inside the not-your-post branch");
   assert.match(window_, /See less like this/, "the control must say what it does");
   const sheetAt = sheetSrc.indexOf("data-sheet-item");

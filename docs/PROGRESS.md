@@ -6008,10 +6008,12 @@ amber Tip chip — "Tip $X" when a jar is attached, a plain "Tip" opening the
 sheet at the usual default when none is — and the options menu loses its
 Tip item on Circle posts (the chip is the door; regular posts keep the menu
 item). The author still sees only their static "Tip $X attached" label when
-a jar exists, and nothing when it doesn't. One pin in
-`tests/intelligence-surface.mjs` widened its look-back window to span the
-menu branch (which grew the nested Circle gate); its assertion — see-less
-inside the not-your-post branch — is unchanged.
+a jar exists, and nothing when it doesn't. Two pins
+(`tests/intelligence-surface.mjs`, `tests/action-sheet.mjs`) widened their
+look-back windows to span the menu branch (which grew the nested Circle
+gate); their assertions — see-less inside the not-your-post branch — are
+unchanged. (The action-sheet pin surfaced only in CI; the failed step was
+identified from the step list and reproduced locally.)
 
 Rule 4 fail-first: the preset pin moved to the default-aware form plus a
 new visibility check failed **74/76** pre-fix. After, fresh build + server:
