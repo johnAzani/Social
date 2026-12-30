@@ -138,8 +138,17 @@ console.log(`repeat of page 2 → ${bIds.size} unique ids (expected ${(p2.data.p
 console.log("\n== repost distribution ==");
 {
   const appSource = readFileSync(new URL("../src/components/ElskuApp.tsx", import.meta.url), "utf8");
-  assert.ok(appSource.includes('disabled={Boolean(me && post.author_id === me.id && !post.reposted)}'), "the UI must disable new reposts on your own posts");
-  assert.ok(appSource.includes('aria-label={post.reposted ? "Undo repost" : me?.id === post.author_id ? "Your post cannot be reposted" : "Repost"}'), "an existing repost should be explicitly an undo action");
+  // Owner's call (2026-12-30): "I should not be able to repost my post or
+  // repost my repost." On your own post there is no repost button at all —
+  // just the count others gave it, not tappable. On a post you reposted,
+  // the button is undo-only, and undoing from your own Reposts tab takes
+  // the card out of the list instead of leaving a fresh "Repost" offer on
+  // what was your repost. Exactly one repost tap target may exist.
+  assert.ok(appSource.includes('{me && post.author_id === me.id ? ('), "the repost button is not rendered on your own posts at all");
+  assert.ok(appSource.includes('aria-label={`Reposted ${post.repost_count}'), "your own post shows its repost count without any repost action");
+  assert.ok(appSource.includes('aria-label={post.reposted ? "Undo repost" : "Repost"}'), "an existing repost should be explicitly an undo action");
+  assert.equal(appSource.split('handleInteract(post.id, "repost")').length - 1, 1, "exactly one repost tap target exists — the non-author button");
+  assert.ok(appSource.includes("setProfilePosts((cur) => cur.filter((p) => p.id !== postId))"), "undoing on your own Reposts tab removes the card instead of leaving a fresh Repost offer");
   const mkPost = (authorId, text) => {
     const db = open();
     const now = Date.now();
@@ -194,6 +203,12 @@ console.log("\n== repost distribution ==");
   assert.ok(Number(surfaced.repost_at) > 0, "attribution needs the repost time");
   assert.equal(surfaced.author_username, alice.name, "the post itself still belongs to its author");
   assert.ok(Number(surfaced.repost_count) >= 1, "repost_count must reflect the repost");
+  {
+    const cdb = open();
+    const n = cdb.prepare("SELECT COUNT(*) AS count FROM reposts WHERE user_id = ? AND post_id = ?").get(bob.id, postId).count;
+    cdb.close();
+    assert.equal(Number(n), 1, "one repost tap creates exactly one repost record — never a stack");
+  }
 
   // 3. The author gets a notification about the repost.
   const notif = await api("/api/notifications", {}, alice.cookie);
@@ -229,6 +244,12 @@ console.log("\n== repost distribution ==");
   // 6. Blocked author: bob reposts again, cara blocks alice → post hidden even
   //    though a followee reposted it.
   await api(`/api/posts/${postId}/interact`, { method: "POST", body: JSON.stringify({ action: "repost" }) }, bob.cookie);
+  {
+    const cdb = open();
+    const n = cdb.prepare("SELECT COUNT(*) AS count FROM reposts WHERE user_id = ? AND post_id = ?").get(bob.id, postId).count;
+    cdb.close();
+    assert.equal(Number(n), 1, "re-reposting after an undo still leaves exactly one record — a repost of my repost can never stack duplicates");
+  }
   const block = await api(`/api/users/${alice.name}/block`, { method: "POST" }, cara.cookie);
   assert.equal(block.status, 200, `block failed: ${JSON.stringify(block.data)}`);
   assert.ok(!findPost((await api("/api/feed?tab=following&limit=50", {}, cara.cookie)).data.posts, postId),
