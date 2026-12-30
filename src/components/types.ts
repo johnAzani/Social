@@ -141,6 +141,8 @@ export interface Post {
   liked: boolean;
   reposted: boolean;
   bookmarked: boolean;
+  /** Tip jar attached to a Circle post by its owner, in cents (0/absent = none). */
+  tip_amount_cents?: number;
   /** Whose repost surfaced this card in the viewer's feed (null for originals). */
   repost_by_name?: string | null;
   /**

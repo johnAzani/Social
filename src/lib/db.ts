@@ -869,6 +869,7 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN is_forwarded INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN boosted_until INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE posts ADD COLUMN tip_amount_cents INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN is_ad INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE posts ADD COLUMN ad_campaign_id TEXT",
     "ALTER TABLE transactions ADD COLUMN metadata_json TEXT NOT NULL DEFAULT ''",

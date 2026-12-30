@@ -8,6 +8,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { logEvent } from "@/lib/analytics";
 import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 import { getCircleSnapshot } from "@/lib/circles";
+import { isCircleTipPreset } from "@/lib/tips";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -51,6 +52,30 @@ export async function POST(req: Request) {
     if (circle.visibility === "private") communityVisibility = "members";
     else if (circle.visibility === "hybrid") {
       communityVisibility = String(body.community_visibility || "members") === "public" ? "public" : "members";
+    }
+  }
+
+  // An attached tip is a Circle-post jar: preset amounts only, Circle posts
+  // only, and the author's tips must be switched on — the same gates the
+  // spend route enforces when a reader actually pays it. Nothing moves at
+  // publish time; the amount rides on the post for readers to tip against.
+  const tipAmountCents = Math.floor(Number(body.tip_amount_cents || 0)) || 0;
+  if (tipAmountCents < 0) {
+    return NextResponse.json({ error: "Invalid tip amount." }, { status: 400 });
+  }
+  if (tipAmountCents > 0) {
+    if (!communityId) {
+      return NextResponse.json({ error: "A tip can only be attached to a Circle post." }, { status: 400 });
+    }
+    if (!isCircleTipPreset(tipAmountCents)) {
+      return NextResponse.json({ error: "Choose one of the preset tip amounts." }, { status: 400 });
+    }
+    const tipAuthor = await db.get<{ tips_enabled: number }>(
+      "SELECT COALESCE(tips_enabled, 0) as tips_enabled FROM users WHERE id = ?",
+      user.id
+    );
+    if (!Number(tipAuthor?.tips_enabled || 0)) {
+      return NextResponse.json({ error: "Turn on tips in Settings before attaching one to a post." }, { status: 403 });
     }
   }
 
@@ -205,7 +230,7 @@ export async function POST(req: Request) {
     mediaLqip = items[0].lqip;
   }
 
-  const postColumns = "id, author_id, community_id, community_visibility, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at";
+  const postColumns = "id, author_id, community_id, community_visibility, content, post_type, media_url, media_mime, media_alt, media_width, media_height, media_bg_color, media_lqip, country_code, client_id, created_at, updated_at, tip_amount_cents";
   const postValues = [
     id,
     user.id,
@@ -224,6 +249,7 @@ export async function POST(req: Request) {
     clientId,
     now,
     now,
+    tipAmountCents,
   ];
   const placeholders = postValues.map(() => "?").join(", ");
   const inserted = communityId
