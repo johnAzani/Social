@@ -55,7 +55,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const rand = (n = 6) => Math.random().toString(36).slice(2, 2 + n);
-const created = { users: [], posts: [], assets: [], stories: [], staff: [] };
+const created = { users: [], posts: [], assets: [], stories: [], staff: [], communities: [] };
 
 function db() {
   return openTestDb();
@@ -76,6 +76,7 @@ function cleanup() {
       d.prepare("DELETE FROM posts WHERE id = ?").run(id);
     }
     for (const id of created.assets) d.prepare("DELETE FROM media_assets WHERE id = ?").run(id);
+    for (const id of created.communities) d.prepare("DELETE FROM communities WHERE id = ?").run(id);
     for (const id of created.staff) d.prepare("DELETE FROM staff_access WHERE user_id = ?").run(id);
     for (const id of created.users) {
       for (const t of ["sessions", "notifications", "likes", "post_seen", "feed_feedback"]) {
@@ -210,6 +211,22 @@ function setAvatar(userId, mediaId) {
   }
 }
 
+function makeCommunity(ownerId, mediaId) {
+  const d = db();
+  const id = `com_${rand(9)}`;
+  const now = Date.now();
+  try {
+    d.prepare(
+      `INSERT INTO communities (id, slug, name, avatar_url, owner_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(id, `cascade_${rand(9)}`, "Cascade Circle", `/api/media/${mediaId}`, ownerId, now);
+    created.communities.push(id);
+    return id;
+  } finally {
+    d.close();
+  }
+}
+
 function assetExists(mediaId) {
   const d = db();
   try {
@@ -330,6 +347,13 @@ await check("a moderator's remove_content deletes the post's media too", () => {
 // full regression run some earlier suite may have kicked it seconds before
 // this one arrives — so the sweep is given up to three kick windows to land
 // rather than one read. A solo run takes the first.
+// A Circle's profile photo: referenced ONLY by the communities row. The
+// owner's report (2026-12-30) is a public Circle page whose photo renders as a
+// broken image — the sweep must treat the Circle as a reference or it eats
+// every Circle avatar a day after upload.
+const circleAvatarAsset = makeAsset(owner.id, { createdAt: Date.now() - 25 * HOUR, purpose: "avatar" });
+makeCommunity(owner.id, circleAvatarAsset);
+
 const oldOrphan = makeAsset(owner.id, { createdAt: Date.now() - 25 * HOUR });
 const youngOrphan = makeAsset(owner.id, { createdAt: Date.now() - 2 * HOUR });
 let gallery = null;
@@ -343,6 +367,8 @@ await check("a day-old orphan with nothing referencing it is swept from storage"
   assert.equal(assetExists(oldOrphan), false, "the sweep left a day-old orphan behind"));
 await check("but an upload only two hours old is untouched — a composition in progress is not litter", () =>
   assert.equal(assetExists(youngOrphan), true, "the sweep ate an upload inside its grace day"));
+await check("but a Circle's profile photo is a reference, not litter — the sweep leaves it alone", () =>
+  assert.equal(assetExists(circleAvatarAsset), true, "the sweep deleted a Circle's profile photo; the Circle page shows a broken image"));
 
 // 7 — the gallery's own numbers agree with what is left
 await check("the gallery totals no longer count the dead", () => {
@@ -370,6 +396,7 @@ await check("one library owns the rule, so no deletion path can drift from it", 
   assert.match(cleanupLib, /messages/, "and messages");
   assert.match(cleanupLib, /avatar_url/, "and the profile picture");
   assert.match(cleanupLib, /store_products/, "and store products — a sold file is the buyer's");
+  assert.match(cleanupLib, /communities/, "and a Circle's profile photo — the communities row is its only reference");
 });
 await check("an expired story is not a reference: its media is storage, not content", () =>
   assert.match(cleanupLib, /expires_at\s*>/, "the sweep must treat only LIVE stories as references"));

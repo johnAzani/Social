@@ -121,9 +121,9 @@ function CircleAvatar({ name, url, size = "md" }: { name: string; url?: string; 
   const dimensions = size === "sm" ? "h-9 w-9 text-xs" : size === "lg" ? "h-16 w-16 text-lg" : "h-12 w-12 text-sm";
   return url ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={url} alt="" className={`${dimensions} shrink-0 rounded-2xl object-cover`} />
+    <img src={url} alt="" className={`${dimensions} shrink-0 rounded-full object-cover`} />
   ) : (
-    <span className={`${dimensions} shrink-0 rounded-2xl bg-emerald-500/15 text-emerald-500 font-black inline-flex items-center justify-center`} aria-hidden="true">
+    <span className={`${dimensions} shrink-0 rounded-full bg-emerald-500/15 text-emerald-500 font-black inline-flex items-center justify-center`} aria-hidden="true">
       {initials(name)}
     </span>
   );

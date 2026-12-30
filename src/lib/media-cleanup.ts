@@ -12,8 +12,10 @@
 // One rule decides everything here:
 //
 //   a media row goes when NOTHING left on Elsku references it — no post, no
-//   LIVE story, no undeleted message, no current avatar or cover, no ad
-//   campaign or creative, no store product.
+//   LIVE story, no undeleted message, no current avatar, cover or Circle
+//   photo, no ad campaign or creative, no store product. (The Circle term
+//   arrived 2026-12-30: without it the sweep ate every Circle avatar a day
+//   after upload and the Circle page showed a broken image.)
 //
 // That rule is what makes cascading safe. A photo two posts share survives the
 // first post's deletion; the picture that is still somebody's avatar survives
@@ -79,18 +81,21 @@ async function isReferenced(
        OR EXISTS(SELECT 1 FROM stories WHERE media_url = ? AND expires_at > ?)
        OR EXISTS(SELECT 1 FROM messages WHERE media_url = ? AND COALESCE(is_deleted, 0) = 0)
        OR EXISTS(SELECT 1 FROM users WHERE avatar_url = ? OR cover_url = ?)
+       OR EXISTS(SELECT 1 FROM communities WHERE avatar_url = ? OR cover_url = ?)
        OR EXISTS(SELECT 1 FROM ad_campaigns WHERE creative_url = ?)
        OR EXISTS(SELECT 1 FROM ad_creatives WHERE creative_url = ?)
        OR EXISTS(SELECT 1 FROM store_products WHERE file_media_id = ?)
      AS one`,
     // One bind per placeholder, IN PLACEHOLDER ORDER: posts, post_media,
-    // stories(url, now), messages, users(avatar, cover), ad_campaigns,
-    // ad_creatives, store_products. Drift here once threw "wrong number of
+    // stories(url, now), messages, users(avatar, cover),
+    // communities(avatar, cover), ad_campaigns, ad_creatives, store_products. Drift here once threw "wrong number of
     // bindings" per probe and every deletion silently kept its bytes.
     url,
     url,
     url,
     now,
+    url,
+    url,
     url,
     url,
     url,
