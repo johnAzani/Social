@@ -58,7 +58,10 @@ check("a ranked post explains itself in the card, in the server's own words", ()
 });
 
 check("'see less like this' is a real button, and never offered on your own post", () => {
-  const block = around(appSource, "data-see-less", 1200, 700);
+  // The window spans the whole not-your-post menu branch, which grew a
+  // nested Circle-tip gate (Circle posts tip from the card chip instead) —
+  // the assertion is about the branch, not the distance to it.
+  const block = around(appSource, "data-see-less", 2000, 700);
   assert.match(block, /me\?\.id !== post\.author_id/, "see-less must stay inside the not-your-post branch");
   assert.match(block, /See less like this/, "the control must say what it does");
   assert.match(block, /EyeOff/, "and show it");

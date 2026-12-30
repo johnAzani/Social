@@ -6152,6 +6152,7 @@ function ElskuAppInner() {
 
   const renderPostCard = (post: Post) => {
     const isCirclePost = Boolean(post.community_id);
+    const attachedTipCents = Number(post.tip_amount_cents || 0);
     const postIdentityName = isCirclePost ? post.community_name || "Circle" : post.author_name;
     const postIdentityAvatar = isCirclePost ? post.community_avatar || undefined : post.author_avatar;
     return (
@@ -6272,19 +6273,26 @@ function ElskuAppInner() {
               // gate is the point, and tests/intelligence-surface.mjs pins it.
               ...(me?.id !== post.author_id
                 ? [
-                    {
-                      id: "tip",
-                      label: "Tip creator ($)",
-                      tone: "accent" as const,
-                      icon: <Banknote className="w-5 h-5" />,
-                      onSelect: () => {
-                        if (me) {
-                          setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
-                        } else {
-                          setAuthModal("login");
-                        }
-                      },
-                    },
+                    // Circle posts carry their tip on the post itself (the
+                    // Tip chip) — "see it on the post, not in options". The
+                    // menu door remains for regular posts only.
+                    ...(post.community_id
+                      ? []
+                      : [
+                          {
+                            id: "tip",
+                            label: "Tip creator ($)",
+                            tone: "accent" as const,
+                            icon: <Banknote className="w-5 h-5" />,
+                            onSelect: () => {
+                              if (me) {
+                                setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
+                              } else {
+                                setAuthModal("login");
+                              }
+                            },
+                          },
+                        ]),
                     {
                       id: "see-less",
                       label: "See less like this",
@@ -6504,36 +6512,43 @@ function ElskuAppInner() {
         </div>
       )}
 
-      {/* Attached tip: the Circle owner's jar on this post. Readers open the
-          tip sheet preset to the attached amount; the author sees their own
-          jar as a label, never a button to tip themselves. */}
-      {post.community_id && Number(post.tip_amount_cents || 0) > 0 ? (
-        <div className="mt-2 flex">
-          {me && me.id === post.author_id ? (
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-500"
-              aria-label={`Attached tip ${fmtUsd(Number(post.tip_amount_cents))}`}
-            >
-              <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> Tip {fmtUsd(Number(post.tip_amount_cents))} attached
-            </span>
-          ) : (
+      {/* Circle posts carry their tip here, on the post — every Circle post
+          shows it to readers whether or not a jar is attached ("Tip $5" with
+          one, a plain "Tip" without, opening the sheet at the usual default).
+          The author sees their own jar as a label, never a button to tip
+          themselves, and the options menu keeps no tip door for Circle
+          posts: this chip is the door. */}
+      {post.community_id ? (
+        me && me.id === post.author_id ? (
+          attachedTipCents > 0 ? (
+            <div className="mt-2 flex">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-500"
+                aria-label={`Attached tip ${fmtUsd(attachedTipCents)}`}
+              >
+                <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> Tip {fmtUsd(attachedTipCents)} attached
+              </span>
+            </div>
+          ) : null
+        ) : (
+          <div className="mt-2 flex">
             <button
               type="button"
               onClick={() => {
                 if (me) {
-                  setTipAmount(Number(post.tip_amount_cents));
+                  setTipAmount(Math.max(attachedTipCents, 500));
                   setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
                 } else {
                   setAuthModal("login");
                 }
               }}
-              aria-label={`Tip ${fmtUsd(Number(post.tip_amount_cents))} on this post`}
+              aria-label={attachedTipCents > 0 ? `Tip ${fmtUsd(attachedTipCents)} on this post` : "Tip the author of this post"}
               className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-500 transition hover:bg-amber-500/20"
             >
-              <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> Tip {fmtUsd(Number(post.tip_amount_cents))}
+              <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> {attachedTipCents > 0 ? `Tip ${fmtUsd(attachedTipCents)}` : "Tip"}
             </button>
-          )}
-        </div>
+          </div>
+        )
       ) : null}
 
       {/* Action bar */}

@@ -5994,3 +5994,28 @@ rejected; composer/card wiring pins) failed **70/75** pre-fix. After, on a
 fresh production build + server: circles **75/75**, feed-pagination
 **VERIFIED**, load-states **149/149**, crop-dom **8/8**, `tsc --noEmit` and
 build clean.
+
+### Circle tips live on the post, not in the options menu — December 2026
+
+Owner's follow-up, with a screenshot of a three-day-old Circle post showing
+no tip anywhere: "For circles I want to see it on the post not in options."
+The jar chip from the previous entry only rendered when a tip had been
+attached at compose time, so every existing Circle post hid its tip behind
+the "⋯" menu's "Tip creator" item.
+
+Now every Circle post carries its tip on the card: readers always see the
+amber Tip chip — "Tip $X" when a jar is attached, a plain "Tip" opening the
+sheet at the usual default when none is — and the options menu loses its
+Tip item on Circle posts (the chip is the door; regular posts keep the menu
+item). The author still sees only their static "Tip $X attached" label when
+a jar exists, and nothing when it doesn't. Two pins
+(`tests/intelligence-surface.mjs`, `tests/action-sheet.mjs`) widened their
+look-back windows to span the menu branch (which grew the nested Circle
+gate); their assertions — see-less inside the not-your-post branch — are
+unchanged. (The action-sheet pin surfaced only in CI; the failed step was
+identified from the step list and reproduced locally.)
+
+Rule 4 fail-first: the preset pin moved to the default-aware form plus a
+new visibility check failed **74/76** pre-fix. After, fresh build + server:
+circles **76/76**, intelligence-surface **13/13**, intelligence VERIFIED,
+feed-pagination VERIFIED, load-states **149/149**, crop-dom **8/8**.

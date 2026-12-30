@@ -1103,10 +1103,20 @@ check("no Circle surface renders a cover banner — the profile photo is the ima
   check("the composer offers the attached tip, and the card chip opens the tip sheet preset to it", () => {
     assert.ok(appSource.includes("Attach a tip to this post"), "composer fieldset exists");
     assert.ok(appSource.includes("composerTipCents"), "composer holds the chosen amount");
-    assert.ok(appSource.includes("setTipAmount(Number(post.tip_amount_cents))"), "the card chip presets the tip sheet to the attached amount");
+    assert.ok(appSource.includes("setTipAmount(Math.max(attachedTipCents, 500))"), "the card chip presets the tip sheet to the attached amount (or the usual default when none is attached)");
     assert.ok(appSource.includes("tip_amount_cents: composerCommunity"), "publish sends the attached tip with the post");
   });
 }
+
+check("Circle posts carry their tip on the post itself, not buried in the options menu", () => {
+  // Owner's follow-up (2026-12-30): "I want to see it on the post not in
+  // options." A Circle post with no jar attached still shows the Tip chip;
+  // the menu keeps its Tip creator door for regular posts only.
+  assert.ok(appSource.includes("const attachedTipCents = Number(post.tip_amount_cents || 0);"), "the card reads the attached amount once");
+  assert.ok(appSource.includes("...(post.community_id"), "the options menu skips its Tip item on Circle posts — the chip on the post is the door");
+  assert.ok(appSource.includes('"Tip creator ($)"'), "regular posts keep the menu tip door");
+  assert.ok(appSource.includes("Tip the author of this post"), "a Circle post with no jar attached still offers its tip on the card");
+});
 
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
