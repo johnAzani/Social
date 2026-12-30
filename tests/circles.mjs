@@ -1053,5 +1053,60 @@ check("no Circle surface renders a cover banner — the profile photo is the ima
   assert.ok(hubSource.includes("CircleAvatar"), "and the profile photo remains the Circle's one image");
 });
 
+// ── Attached tips on Circle posts ──────────────────────────────────────────
+// Owner's call (2026-12-30): "circles post to have tips attached to the
+// post". Only the Circle owner publishes to a Circle, so the attached amount
+// is the owner's tip jar carried on that post: a reader taps it and the
+// existing tip flow pays the owner (90% creator earning, post referenced on
+// the transaction). Circle-post-only, preset amounts only, and the author's
+// tips must be enabled — the same gate the spend route enforces.
+{
+  const tipOwner = makeUser("circle_tipowner");
+  const tipOffOwner = makeUser("circle_tipoff");
+  {
+    const d = db();
+    d.prepare("UPDATE users SET tips_enabled = 1 WHERE id = ?").run(tipOwner.id);
+    d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    d.close();
+  }
+  const tipCircle = await createCircle(tipOwner, `TipCircle-${suffix}`, "public", "open");
+  const tipOffCircle = await createCircle(tipOffOwner, `TipOff-${suffix}`, "public", "open");
+  const tipPost = await api("/api/posts", { method: "POST", body: { content: `tip jar ${suffix}`, community_id: tipCircle.data.id, tip_amount_cents: 500 } }, tipOwner.cookie);
+  if (tipPost.data.id) created.posts.push(tipPost.data.id);
+  const tipDetail = tipPost.data.id ? await api(`/api/posts/${tipPost.data.id}`, {}, tipOwner.cookie) : { data: {} };
+  check("a Circle post can carry an attached tip, returned on the post", () => {
+    assert.equal(tipPost.status, 201, JSON.stringify(tipPost.data));
+    assert.equal(Number(tipDetail.data.post?.tip_amount_cents || 0), 500);
+  });
+  const plainTip = await api("/api/posts", { method: "POST", body: { content: `tip plain ${suffix}`, tip_amount_cents: 500 } }, tipOwner.cookie);
+  if (plainTip.data.id) created.posts.push(plainTip.data.id);
+  check("a tip cannot be attached to a non-Circle post", () => {
+    assert.equal(plainTip.status, 400, JSON.stringify(plainTip.data));
+  });
+  const oddTip = await api("/api/posts", { method: "POST", body: { content: `tip odd ${suffix}`, community_id: tipCircle.data.id, tip_amount_cents: 333 } }, tipOwner.cookie);
+  if (oddTip.data.id) created.posts.push(oddTip.data.id);
+  check("only preset tip amounts can be attached", () => {
+    assert.equal(oddTip.status, 400, JSON.stringify(oddTip.data));
+  });
+  const offTip = await api("/api/posts", { method: "POST", body: { content: `tip off ${suffix}`, community_id: tipOffCircle.data.id, tip_amount_cents: 500 } }, tipOffOwner.cookie);
+  if (offTip.data.id) created.posts.push(offTip.data.id);
+  check("attaching a tip requires tips to be enabled on the author's account", () => {
+    assert.equal(offTip.status, 403, JSON.stringify(offTip.data));
+  });
+  const noTipPost = await api("/api/posts", { method: "POST", body: { content: `tip none ${suffix}`, community_id: tipCircle.data.id } }, tipOwner.cookie);
+  if (noTipPost.data.id) created.posts.push(noTipPost.data.id);
+  const noTipDetail = noTipPost.data.id ? await api(`/api/posts/${noTipPost.data.id}`, {}, tipOwner.cookie) : { data: {} };
+  check("a Circle post with no tip attached reports zero, not a missing field", () => {
+    assert.equal(noTipPost.status, 201, JSON.stringify(noTipPost.data));
+    assert.equal(Number(noTipDetail.data.post?.tip_amount_cents || 0), 0);
+  });
+  check("the composer offers the attached tip, and the card chip opens the tip sheet preset to it", () => {
+    assert.ok(appSource.includes("Attach a tip to this post"), "composer fieldset exists");
+    assert.ok(appSource.includes("composerTipCents"), "composer holds the chosen amount");
+    assert.ok(appSource.includes("setTipAmount(Number(post.tip_amount_cents))"), "the card chip presets the tip sheet to the attached amount");
+    assert.ok(appSource.includes("tip_amount_cents: composerCommunity"), "publish sends the attached tip with the post");
+  });
+}
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

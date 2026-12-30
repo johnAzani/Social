@@ -77,6 +77,8 @@ export interface QueuedPost {
   communityId: string | null;
   /** Public posts are opt-in inside hybrid Circles; queued membership posts remain scoped. */
   communityVisibility: "public" | "members";
+  /** Tip jar attached to a Circle post, in cents (0 = none). Rides along so a queued post publishes with its tip intact. */
+  tipAmountCents: number;
   pollOptions: string[];
   mediaAlt: string;
   slides: QueuedSlide[];
@@ -142,6 +144,7 @@ function normalizePost(raw: unknown): QueuedPost | null {
     postType: String(r.postType || (slides.length ? "image" : "text")),
     communityId: r.communityId ? String(r.communityId) : null,
     communityVisibility: r.communityVisibility === "public" ? "public" : "members",
+    tipAmountCents: Math.floor(Number(r.tipAmountCents || 0)) || 0,
     pollOptions,
     mediaAlt: String(r.mediaAlt || ""),
     slides,
@@ -192,6 +195,7 @@ export function queueOfflinePost(input: {
   ownerId?: string;
   communityId?: string | null;
   communityVisibility?: "public" | "members";
+  tipAmountCents?: number;
   pollOptions?: string[];
   mediaAlt?: string;
   slides?: Array<Partial<QueuedSlide>>;
@@ -221,6 +225,7 @@ export function queueOfflinePost(input: {
     postType: String(input.postType || (slides.length ? "image" : "text")),
     communityId: input.communityId ? String(input.communityId) : null,
     communityVisibility: input.communityVisibility === "public" ? "public" : "members",
+    tipAmountCents: Math.floor(Number(input.tipAmountCents || 0)) || 0,
     pollOptions,
     mediaAlt: String(input.mediaAlt || ""),
     slides,
@@ -449,6 +454,7 @@ export async function flushOfflinePosts(currentUserId?: string): Promise<PostFlu
             media_alt: item.mediaAlt,
             community_id: item.communityId,
             community_visibility: item.communityVisibility,
+            tip_amount_cents: item.tipAmountCents || 0,
             poll_options: item.pollOptions,
             client_id: item.clientId,
           }),

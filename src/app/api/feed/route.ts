@@ -878,6 +878,7 @@ export async function GET(req: Request) {
         liked: Boolean(row.liked),
         reposted: Boolean(row.reposted),
         bookmarked: Boolean(row.bookmarked),
+        tip_amount_cents: Number(row.tip_amount_cents || 0),
         // The two most recent likers, as columns: this was one extra query per
         // served row (the classic N+1 — up to 25 round-trips for one page).
         recent_likers: [row.liker_1, row.liker_2].filter(

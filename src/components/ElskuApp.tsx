@@ -141,6 +141,7 @@ import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { useFailureAutoRetry } from "@/lib/failureRetry";
 import { forceFreshReload } from "@/lib/freshReload";
+import { CIRCLE_TIP_PRESETS_CENTS } from "@/lib/tips";
 import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
@@ -1129,6 +1130,8 @@ function ElskuAppInner() {
   const [composerCircleName, setComposerCircleName] = useState("");
   const [composerCircleType, setComposerCircleType] = useState<"public" | "private" | "hybrid">("public");
   const [composerCircleVisibility, setComposerCircleVisibility] = useState<"public" | "members">("members");
+  /** Tip jar attached to the Circle post being composed, in cents (0 = none). */
+  const [composerTipCents, setComposerTipCents] = useState(0);
   /** Media staged for a post. While `file` is set, `url` is a local object URL
    *  and NOTHING has left the device — the preview renders from those bytes.
    *  At Post time the file uploads and `url` becomes the asset url, `file` null. */
@@ -5553,6 +5556,7 @@ function ElskuAppInner() {
           ownerId: me?.id || "",
           communityId: composerCommunity || activeCommunityId || null,
           communityVisibility: composerCircleVisibility,
+          tipAmountCents: composerCommunity || activeCommunityId ? composerTipCents : 0,
           pollOptions: showPollBuilder ? pollOptions : [],
           slides,
         });
@@ -5567,6 +5571,7 @@ function ElskuAppInner() {
         setPollOptions(["", ""]);
         closeComposer();
         setComposerCommunity("");
+        setComposerTipCents(0);
         setComposerCircleName("");
         setComposerCircleType("public");
         setComposerCircleVisibility("members");
@@ -5647,6 +5652,7 @@ function ElskuAppInner() {
           media_urls: mediaUrls,
           community_id: composerCommunity || activeCommunityId || null,
           community_visibility: composerCircleVisibility,
+          tip_amount_cents: composerCommunity || activeCommunityId ? composerTipCents : 0,
           poll_options: showPollBuilder ? pollOptions : [],
         }),
       });
@@ -5675,6 +5681,7 @@ function ElskuAppInner() {
       const publishedId = String(data.id || "");
       const postedCommunity = composerCommunity || activeCommunityId || null;
       setComposerCommunity("");
+      setComposerTipCents(0);
       setComposerCircleName("");
       setComposerCircleType("public");
       setComposerCircleVisibility("members");
@@ -6497,6 +6504,38 @@ function ElskuAppInner() {
         </div>
       )}
 
+      {/* Attached tip: the Circle owner's jar on this post. Readers open the
+          tip sheet preset to the attached amount; the author sees their own
+          jar as a label, never a button to tip themselves. */}
+      {post.community_id && Number(post.tip_amount_cents || 0) > 0 ? (
+        <div className="mt-2 flex">
+          {me && me.id === post.author_id ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-500"
+              aria-label={`Attached tip ${fmtUsd(Number(post.tip_amount_cents))}`}
+            >
+              <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> Tip {fmtUsd(Number(post.tip_amount_cents))} attached
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (me) {
+                  setTipAmount(Number(post.tip_amount_cents));
+                  setTipModal({ recipientId: post.author_id, username: post.author_username, postId: post.id });
+                } else {
+                  setAuthModal("login");
+                }
+              }}
+              aria-label={`Tip ${fmtUsd(Number(post.tip_amount_cents))} on this post`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-500 transition hover:bg-amber-500/20"
+            >
+              <Banknote className="w-3.5 h-3.5" aria-hidden="true" /> Tip {fmtUsd(Number(post.tip_amount_cents))}
+            </button>
+          )}
+        </div>
+      ) : null}
+
       {/* Action bar */}
       <div className={`mt-3 pt-2.5 border-t ${"border-zinc-100 dark:border-zinc-800/80"} flex items-center justify-between text-xs ${subtleText}`}>
         <button
@@ -6738,6 +6777,7 @@ function ElskuAppInner() {
       return;
     }
     captureCircleDirectoryScroll(circle.id);
+    setComposerTipCents(0);
     setComposerCommunity(circle.id);
     setComposerCircleName(circle.name);
     setComposerCircleType(circle.visibility || "public");
@@ -10969,6 +11009,7 @@ function ElskuAppInner() {
                     type="button"
                     onClick={() => {
                       setComposerCommunity("");
+                      setComposerTipCents(0);
                       setComposerCircleName("");
                       setComposerCircleType("public");
                       setComposerCircleVisibility("members");
@@ -11011,6 +11052,33 @@ function ElskuAppInner() {
                     <p className={`text-[10px] ${subtleText}`}>As the owner, choose whether this post is public or stays inside the Circle.</p>
                   </fieldset>
                 )}
+                <fieldset className="space-y-1">
+                  <legend className="text-[11px] font-semibold">Attach a tip to this post (optional)</legend>
+                  {me?.tips_enabled ? (
+                    <>
+                      <div className="grid grid-cols-5 gap-2">
+                        {[{ label: "None", value: 0 }, ...CIRCLE_TIP_PRESETS_CENTS.map((v) => ({ label: `$${v / 100}`, value: v as number }))].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={composerTipCents === opt.value}
+                            onClick={() => setComposerTipCents(opt.value)}
+                            className={`min-h-11 rounded-xl border px-2 text-xs font-semibold ${
+                              composerTipCents === opt.value
+                                ? "border-emerald-500 bg-emerald-500/15 text-emerald-500"
+                                : "border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className={`text-[10px] ${subtleText}`}>Readers see this amount on the post and can tip it to you in one tap — paid from their wallet, you keep 90%.</p>
+                    </>
+                  ) : (
+                    <p className={`text-[10px] ${subtleText}`}>Turn on tips in your profile Settings to attach one to a Circle post.</p>
+                  )}
+                </fieldset>
               </section>
             )}
             {/* Inline Live Hashtag-Highlighting Editor */}

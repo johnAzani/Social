@@ -60,6 +60,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       liked: Boolean(liked),
       reposted: Boolean(reposted),
       bookmarked: Boolean(bookmarked),
+      tip_amount_cents: Number(row.tip_amount_cents || 0),
       poll: null,
       is_following_author: Boolean(
         await db.get(

@@ -5961,3 +5961,36 @@ tap, and still exactly one after undo + re-repost). After: feed-pagination
 **FEED PAGINATION VERIFIED** against a fresh production build and server
 (pagination, repost distribution, bookmarks), load-states **149/149**,
 crop-dom **8/8**, `tsc --noEmit` clean.
+
+### Tips attached to Circle posts — December 2026
+
+Owner's ask: "circles post to have tips attached to the post." Tracing the
+existing tip flow first: a tip already rides the post menu ("Tip creator")
+to its author with the transaction referencing the post — but the amount
+was chosen per reader, per tap, and nothing was *attached* to the post
+itself. Only the Circle owner publishes to a Circle, so the design that
+fits is the owner's tip jar on their post:
+
+- **Attached at compose time**: the "Posting in Circle" composer section
+  gains an optional preset amount (None/$1/$5/$10/$25 — `src/lib/tips.ts`,
+  the same values the tip sheet offers), shown only with tips enabled on
+  the author's account; otherwise the section says so plainly. The amount
+  is stored on the post (`posts.tip_amount_cents`, migrated with the usual
+  additive ALTER) and rides the offline queue too, so a queued Circle post
+  publishes with its jar intact.
+- **Server gates** (`POST /api/posts`): attached tip is Circle-post-only
+  (400 otherwise), preset-only (400), and requires `tips_enabled` (403) —
+  the same honesty rules the spend route enforces when a reader pays. No
+  money moves at publish.
+- **On the card**: a Circle post with a jar shows an amber "Tip $X" chip to
+  everyone but its author — one tap opens the existing tip sheet preset to
+  the attached amount, the post already referenced on the transaction
+  (90% creator earning, unchanged). The author sees a static "Tip $X
+  attached" label. Regular posts are completely untouched.
+
+Rule 4 fail-first: five new checks in `tests/circles.mjs` (attached tip
+stored and returned; non-Circle rejected; non-preset rejected; tips-off
+rejected; composer/card wiring pins) failed **70/75** pre-fix. After, on a
+fresh production build + server: circles **75/75**, feed-pagination
+**VERIFIED**, load-states **149/149**, crop-dom **8/8**, `tsc --noEmit` and
+build clean.
