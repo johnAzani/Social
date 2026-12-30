@@ -1,10 +1,30 @@
 // Elsku Offline-First PWA Service Worker
-const CACHE_NAME = "elsku-offline-v14";
+// v15 (2026-12-30): a phone stayed trapped on the v14-era shell for two days
+// because install seeded the cache with whatever the HTTP cache held —
+// possibly the old copy itself. The name bump is also the mechanism: phones
+// only fetch a new worker when the script bytes change, and trapped copies
+// are exactly the ones that must receive this one.
+const CACHE_NAME = "elsku-offline-v15";
 const SHELL_URLS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      // The shell is fetched past every cache (`reload` bypasses the HTTP
+      // cache too, where addAll would not): the fallback copy this worker
+      // may answer with tomorrow must be THIS build, not the one the phone
+      // happened to hold when the update check ran.
+      try {
+        const fresh = await fetch("/", { cache: "reload" });
+        if (fresh.ok) await cache.put("/", fresh.clone());
+        else await cache.addAll(["/"]);
+      } catch {
+        try { await cache.addAll(["/"]); } catch { /* offline install seeds what it can below */ }
+      }
+      await cache.addAll(SHELL_URLS.filter((u) => u !== "/"));
+      await self.skipWaiting();
+    })()
   );
 });
 

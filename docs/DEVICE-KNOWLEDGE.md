@@ -1081,6 +1081,27 @@ id says which code was shipped; the boot line says which branch of it executed.
 Either one alone leaves the reader guessing, and guessing is what §0 exists to
 prevent.
 
+**Amendment, 2026-12-30 — the stamp said which build, and the phone still
+could not leave it.** The owner's 07:19 screenshot showed the 2026-12-18
+banner wording ("offline copy … from an earlier visit"): the phone was
+running a two-week-old bundle two days after the deploy that fixed the very
+notices it displayed, *with* §26's build stamp and the #278 stale-tab reload
+already inside that bundle. The reload was the trap's accomplice:
+`location.reload()` navigates through the worker, whose network-first fetch
+falls back to its cached "/" when the radio is still waking — so the escape
+reproduced the prison, throttle included, launch after launch. Three links
+closed: the worker (v15) now seeds its shell with a `cache: "reload"` fetch
+past the HTTP cache instead of `addAll` re-caching whatever the phone held;
+the stale reload (automatic and the Settings tap alike) goes through
+`forceFreshReload` — guard armed, worker unregistered, every cache purged,
+*then* reload — which is safe precisely because it only runs after a
+successful build verdict proved the network up; and every `/api/build`
+verdict is cache-busted (`?cb=`) so no intermediary answering despite
+`no-store` can pronounce an old copy "current" forever. The rule this adds
+to §26: **a recovery path must not route through the layer that caused the
+stuck state** — not the worker for a stale shell, not the cache for a
+verdict.
+
 ## 27. The wall, timed — and the server's own words
 
 The attributed digest (§26) closed both holes it was built for, and immediately

@@ -140,6 +140,7 @@ import { hasPostComposerDraft } from "@/lib/post-composer";
 import { OfflineCopyBanner } from "./OfflineCopyBanner";
 import { failureMessage, failureOf, fetchWithTimeout, httpFailure, isAbort, type NetFailure } from "@/lib/net";
 import { useFailureAutoRetry } from "@/lib/failureRetry";
+import { forceFreshReload } from "@/lib/freshReload";
 import { runFlight, type FlightSlot } from "@/lib/feedFlight";
 import { mergeFeedRefreshInVisibleOrder } from "@/lib/feed-order";
 import { LoadFailed, Skeleton, SlowHint, StaleStrip, loadPhase, targetPhase, useSlowHint } from "./LoadStates";
@@ -4355,7 +4356,10 @@ function ElskuAppInner() {
     const mine = BUILD_ID;
     const check = async () => {
       try {
-        const res = await fetch("/api/build", { cache: "no-store" });
+        // Cache-busted as well as no-store: an intermediary that caches
+        // despite the header would answer "current" forever, and this
+        // verdict is the only door out of a trapped copy.
+        const res = await fetch(`/api/build?cb=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
         const d = (await res.json().catch(() => null)) as { id?: string } | null;
         const live = String(d?.id || "");
@@ -4363,7 +4367,11 @@ function ElskuAppInner() {
         const last = Number(sessionStorage.getItem("elsku-stale-reload") || 0);
         if (Date.now() - last < 30_000) return;
         sessionStorage.setItem("elsku-stale-reload", String(Date.now()));
-        window.location.reload();
+        // Past the worker, not through it: a plain reload navigates through
+        // the cache that is trapping this tab, and a failed navigation
+        // fetch resurrects the old shell from it (2026-12-30). The verdict
+        // just fetched proves the network is up — safe to step past.
+        void forceFreshReload();
       } catch {
         // offline or request blocked — nothing to compare, stay on this build
       }
@@ -14741,7 +14749,7 @@ export function EditProfileModal({
     let live = true;
     (async () => {
       try {
-        const res = await fetch("/api/build", { cache: "no-store" });
+        const res = await fetch(`/api/build?cb=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
         const d = (await res.json().catch(() => null)) as { id?: string } | null;
         if (!live || !d?.id) return;
@@ -15168,7 +15176,7 @@ export function EditProfileModal({
               <button
                 type="button"
                 data-stale-update
-                onClick={() => window.location.reload()}
+                onClick={() => void forceFreshReload()}
                 className="text-rose-400 font-bold underline underline-offset-2"
               >
                 outdated — tap to update

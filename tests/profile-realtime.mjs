@@ -161,8 +161,8 @@ check("a tab older than the deploy reloads itself instead of running old code", 
   // as "still broken". The guard compares the baked id with the live one on
   // boot, on bfcache restore and on every return to the foreground.
   assert.match(appSource, /import \{ BUILD_ID \} from "@\/generated\/build-id"/, "the client must carry the compiled-in build id");
-  assert.match(appSource, /fetch\("\/api\/build", \{ cache: "no-store" \}\)/, "the client must ask the server which build is live");
-  assert.match(appSource, /window\.location\.reload\(\)/, "a stale tab must reload itself");
+  assert.match(appSource, /fetch\(`\/api\/build\?cb=\$\{Date\.now\(\)\}`, \{ cache: "no-store" \}\)/, "the client must ask the server which build is live — cache-busted, so no intermediary can answer it stale");
+  assert.match(appSource, /forceFreshReload\(\)/, "a stale tab must reload itself past the worker, not through its cache");
   assert.match(appSource, /elsku-stale-reload/, "the reload must be throttled so no loop is possible");
   assert.match(appSource, /event\.persisted\) void check\(\)/, "a bfcache restore must re-check the build");
   assert.match(appSource, /document\.visibilityState === "visible"\) void check\(\)/, "returning to the tab must re-check the build");

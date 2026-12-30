@@ -66,7 +66,7 @@ export function OfflineCopyBanner({
     let cancelled = false;
     const check = async () => {
       try {
-        const res = await fetch("/api/build", { cache: "no-store" });
+        const res = await fetch(`/api/build?cb=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
         const d = (await res.json().catch(() => null)) as { id?: string } | null;
         const live = String(d?.id || "");

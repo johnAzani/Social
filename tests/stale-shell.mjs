@@ -233,10 +233,102 @@ await check("a stale check that fails on flaky 4G gets another chance", async ()
   // The existing check skips entirely when the fetch throws — correct for a dead
   // connection, but it must not be the LAST word: the moment the radio recovers
   // is the moment the verdict becomes available.
-  const at = appSource.indexOf('fetch("/api/build"');
+  const at = appSource.indexOf("elsku-stale-reload");
   assert.ok(at !== -1);
   const region = appSource.slice(at - 1500, at + 2500);
   assert.match(region, /"online"/, "re-checked when the connection returns");
+});
+
+/*
+ * The trapped copy. 2026-12-30, 07:19 — the owner's phone still showed the
+ * 2026-12-18 banner wording ("offline copy … from an earlier visit") two
+ * days and three deploys after the fixes it was reporting as missing. The
+ * stale check existed in that copy and never fired a useful reload: every
+ * escape depended on a fetch succeeding at that exact moment, and the
+ * reload itself navigated THROUGH the worker whose cached "/" was the trap
+ * — a failed navigation fetch resurrects the old shell from cache, throttle
+ * and all. A reload that runs only when the network is healthy must not
+ * route through the one layer that can answer it from the past.
+ */
+await check("a stale tab reloads PAST the worker — unregister, purge, then reload", async () => {
+  const { forceFreshReload } = await import("../src/lib/freshReload.ts");
+  const order = [];
+  const prevSW = dom.window.navigator.serviceWorker;
+  Object.defineProperty(dom.window.navigator, "serviceWorker", {
+    value: {
+      getRegistration: async () => ({
+        unregister: async () => {
+          // The controllerchange guard must already be armed when the worker
+          // goes away, or its reload — not ours — fires first.
+          order.push(`unregister(guard=${dom.window.sessionStorage.getItem("elsku_sw_reloaded")})`);
+        },
+      }),
+    },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "caches", {
+    value: {
+      keys: async () => ["elsku-offline-v14", "elsku-offline-v15"],
+      delete: async (k) => { order.push(`purge:${k}`); return true; },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: dom.window.sessionStorage,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    await forceFreshReload(() => order.push("reload"));
+  } finally {
+    Object.defineProperty(dom.window.navigator, "serviceWorker", { value: prevSW, configurable: true });
+    delete globalThis.caches;
+    delete globalThis.sessionStorage;
+  }
+  assert.equal(order[0], "unregister(guard=1)", "guard armed before unregister, so the worker's own controllerchange cannot pre-empt the reload");
+  assert.ok(order.includes("purge:elsku-offline-v14") && order.includes("purge:elsku-offline-v15"), "every cache the trap could answer from is deleted");
+  assert.equal(order[order.length - 1], "reload", "and only then does the page reload — uncontrolled, straight to the network");
+});
+
+await check("with no worker to step past, the fresh reload still happens", async () => {
+  const { forceFreshReload } = await import("../src/lib/freshReload.ts");
+  Object.defineProperty(dom.window.navigator, "serviceWorker", { value: undefined, configurable: true });
+  Object.defineProperty(globalThis, "caches", { value: undefined, configurable: true, writable: true });
+  try {
+    let reloaded = false;
+    await forceFreshReload(() => { reloaded = true; });
+    assert.ok(reloaded, "a browser without service workers still gets its reload");
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+await check("the worker installs a shell fetched past every cache, under a new name", async () => {
+  const v = Number((swSource.match(/elsku-offline-v(\d+)/) || [])[1] || 0);
+  assert.ok(v >= 15, `the cache name must move on so phones fetch a new worker at all (saw v${v})`);
+  const installAt = swSource.indexOf('addEventListener("install"');
+  assert.ok(installAt !== -1, "install handler present");
+  const region = swSource.slice(installAt, installAt + 1200);
+  assert.match(region, /cache:\s*"reload"/, "the shell is re-fetched bypassing HTTP cache — addAll would happily re-cache the old copy");
+  assert.ok(
+    region.indexOf("skipWaiting") > region.indexOf("cache:"),
+    "the fresh shell is stored before the new worker takes over the page"
+  );
+});
+
+await check("the build verdict cannot be answered from an intermediary's cache", async () => {
+  assert.match(appSource, /\/api\/build\?cb=/, "the stale check busts any cache that ignores no-store");
+  const bannerSrc = readFileSync(new URL("../src/components/OfflineCopyBanner.tsx", import.meta.url), "utf8");
+  assert.match(bannerSrc, /\/api\/build\?cb=/, "and the banner's proven-current check busts it too");
+});
+
+await check("both reload doors — the automatic one and the settings tap — go past the worker", async () => {
+  const staleAt = appSource.indexOf("elsku-stale-reload");
+  assert.match(appSource.slice(staleAt - 600, staleAt + 600), /forceFreshReload/, "the automatic stale reload steps past the worker");
+  const btnAt = appSource.indexOf("data-stale-update");
+  assert.ok(btnAt !== -1, "the manual update button is there");
+  assert.match(appSource.slice(btnAt - 300, btnAt + 400), /forceFreshReload/, "…and the human's tap uses the same door, not a plain reload through the trap");
 });
 
 console.log(
