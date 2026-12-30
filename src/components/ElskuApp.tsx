@@ -5772,6 +5772,19 @@ function ElskuAppInner() {
       // it is listed on the reposter's profile Reposts tab.
       const nowReposted = await res.json().then((d) => Boolean(d?.active)).catch(() => true);
       showToast(nowReposted ? "Reposted to your followers" : "Repost removed");
+      // On my own Reposts tab an undone repost leaves the list at once: the
+      // card must not linger there offering a fresh "Repost" on what was my
+      // repost a moment ago — you cannot repost your repost.
+      if (
+        !nowReposted &&
+        view === "profile" &&
+        profileTab === "reposts" &&
+        me &&
+        profileUsername &&
+        me.username.toLowerCase() === profileUsername.toLowerCase()
+      ) {
+        setProfilePosts((cur) => cur.filter((p) => p.id !== postId));
+      }
     }
     if (res.ok && action === "vote") {
       void loadFeed();
@@ -6504,20 +6517,33 @@ function ElskuAppInner() {
           <span>{post.comment_count}</span>
         </button>
 
-        <button
-          type="button"
-          disabled={Boolean(me && post.author_id === me.id && !post.reposted)}
-          onClick={() => handleInteract(post.id, "repost")}
-          aria-label={post.reposted ? "Undo repost" : me?.id === post.author_id ? "Your post cannot be reposted" : "Repost"}
-          aria-pressed={post.reposted}
-          title={post.reposted ? "Undo repost" : me?.id === post.author_id ? "You can't repost your own post" : "Repost"}
-          className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
-            post.reposted ? "text-emerald-400 bg-emerald-500/10" : "hover:bg-zinc-800/40"
-          } disabled:cursor-not-allowed disabled:opacity-50`}
-        >
-          <Repeat2 className="w-4 h-4" />
-          <span>{post.repost_count}</span>
-        </button>
+        {me && post.author_id === me.id ? (
+          // Your own post carries no repost action at all — the count other
+          // people gave it stays visible, but there is nothing to tap. (The
+          // API refuses it too: 409, pinned in tests/feed-pagination.mjs.)
+          <span
+            className={`flex items-center gap-1.5 px-2 py-1 ${subtleText}`}
+            aria-label={`Reposted ${post.repost_count} ${post.repost_count === 1 ? "time" : "times"}`}
+            title="Reposts of your post"
+          >
+            <Repeat2 className="w-4 h-4" />
+            <span>{post.repost_count}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleInteract(post.id, "repost")}
+            aria-label={post.reposted ? "Undo repost" : "Repost"}
+            aria-pressed={post.reposted}
+            title={post.reposted ? "Undo repost" : "Repost"}
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition ${
+              post.reposted ? "text-emerald-400 bg-emerald-500/10" : "hover:bg-zinc-800/40"
+            }`}
+          >
+            <Repeat2 className="w-4 h-4" />
+            <span>{post.repost_count}</span>
+          </button>
+        )}
 
         <button
           onClick={() => handleInteract(post.id, "bookmark")}

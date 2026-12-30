@@ -5932,3 +5932,32 @@ Rule 4 fail-first: the rewritten cover check plus a new
 the old UI (exactly those two). After: circles **69/69** against a fresh
 production build and server, load-states **149/149**, crop-dom **8/8**,
 `tsc --noEmit` clean.
+
+### You cannot repost your post, and you cannot repost your repost — December 2026
+
+Owner's rule: "I should not be able to repost my post or repost my repost."
+Trace first: the API already refused a first self-repost (409, pinned), a
+repost is a toggle over one row (`INSERT OR IGNORE`), and the feed computes
+`reposted` per viewer — so duplicates were never creatable. What remained
+wrong was the affordance in the app's one post card: on your own post the
+repost button still rendered (greyed, with a tooltip a touch screen cannot
+show), and on your own Reposts tab an undone card stayed in the list with a
+live "Repost" button — a fresh repost offered on what had just been your
+repost.
+
+Now: your own post renders no repost button at all — the count other people
+gave it stays as a static, non-interactive label ("Reposted N times"). On a
+post you reposted, the button is undo-only (as before), and a successful
+undo while your own Reposts tab is showing removes the card from the list
+at once, so it can never flip back into a "Repost" offer there. Exactly one
+repost tap target exists in the app — the non-author button — pinned by
+count. The 409 self-repost refusal and its no-row-written guarantee are
+unchanged and still pinned.
+
+Rule 4 fail-first: the rewritten pins in `tests/feed-pagination.mjs` failed
+against the old card ("the repost button is not rendered on your own posts
+at all"); two new API pins joined them (exactly one repost record after a
+tap, and still exactly one after undo + re-repost). After: feed-pagination
+**FEED PAGINATION VERIFIED** against a fresh production build and server
+(pagination, repost distribution, bookmarks), load-states **149/149**,
+crop-dom **8/8**, `tsc --noEmit` clean.
