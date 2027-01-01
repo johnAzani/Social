@@ -841,7 +841,7 @@ check("the For You feed separates People and Circle recommendation rails across 
   );
   assert.doesNotMatch(peopleSuggestionBlock, /Remove suggestion|dismissPerson/, "people suggestion cards should not show a Remove button");
   assert.doesNotMatch(peopleSuggestionBlock, /<header|Discover people|People connected through shared follows and interests|See all people/, "the People rail should omit its space-consuming heading, description, and footer");
-  assert.ok(peopleSuggestionBlock.includes("showScrollHint={false}"), "the People rail should omit its extra scroll hint and progress bar");
+  assert.ok(!peopleSuggestionBlock.includes("showScrollHint={false}"), "the People rail shows its scroll hint like Circles (owner, 2027-01-01)");
   assert.ok(feedSuggestionsSource.includes("data-circle-suggestions"));
   const circleSuggestionStart = feedSuggestionsSource.indexOf("<section data-circle-suggestions");
   const circleSuggestionEnd = feedSuggestionsSource.indexOf("</section>", circleSuggestionStart);
@@ -1450,6 +1450,43 @@ check("engaging without joining brings up the join prompt with a join button", (
   assert.ok(commentsSheetSource.includes("can_interact === false"), "commenting gates at submit inside the sheet");
   assert.ok(commentsSheetSource.includes("onJoinPrompt"), "the sheet asks the app to bring up the join prompt");
 });
+
+
+// ── Suggested people scroll like Circles (2027-01-01): "It have being
+// showing one user only and I am supposed to scroll just like circles."
+// The people rail was already a carousel, but /api/discover only returned
+// graph-connected people — a viewer whose graph yields one person got a
+// one-card rail with nothing to swipe. The connected tier still leads;
+// backfill (most-followed members the viewer does not follow, each with a
+// truthful reason) fills the rail, and the scroll hint shows like Circles'.
+{
+  const scrollViewer = makeUser("scroll_viewer");
+  const scrollConnector = makeUser("scroll_connector");
+  const scrollTarget = makeUser("scroll_target");
+  follow(scrollViewer.id, scrollConnector.id);
+  follow(scrollConnector.id, scrollTarget.id);
+  const discovery = await api(`/api/discover`, {}, scrollViewer.cookie);
+  const suggested = discovery.data.people || [];
+  check("discover backfills the people rail past the one connected person", () => {
+    assert.equal(discovery.status, 200, JSON.stringify(discovery.data));
+    const target = suggested.find((person) => person.id === scrollTarget.id);
+    assert.ok(target, "the one genuinely connected person is still suggested");
+    assert.ok(String(target.reason).includes(scrollConnector.username), "and still named through the mutual follow");
+    assert.ok(!suggested.some((person) => person.id === scrollConnector.id), "somebody the viewer already follows is never backfilled in");
+    assert.ok(!suggested.some((person) => person.id === scrollViewer.id), "the viewer is never suggested to themselves");
+    assert.ok(suggested.length >= 4, `the rail has somewhere to scroll (got ${suggested.length})`);
+    assert.ok(suggested.length <= 6, "the rail stays bounded");
+    assert.ok(suggested.every((person) => typeof person.reason === "string" && person.reason.length > 0), "every backfilled person still carries a reason");
+  });
+  check("the people rail carries the same scroll invitation as Circles", () => {
+    const block = feedSuggestionsSource.slice(
+      feedSuggestionsSource.indexOf("<section data-people-suggestions"),
+      feedSuggestionsSource.indexOf('{section === "circles" ? (')
+    );
+    assert.ok(block.includes('ariaLabel="People you may know"'), "the people rail is the same carousel");
+    assert.ok(!block.includes("showScrollHint={false}"), "the Scroll-to-explore hint is no longer suppressed");
+  });
+}
 
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

@@ -461,7 +461,7 @@ function FeedSuggestions({
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-teal-400/10 blur-3xl" />
           <div className="relative">
             {visiblePeople.length > 0 ? (
-              <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length} showScrollHint={false}>
+              <HorizontalRail ariaLabel="People you may know" itemCount={visiblePeople.length}>
                 {visiblePeople.map((person, index) => {
                   const action = followState[person.id];
                   const name = person.display_name || person.username;
