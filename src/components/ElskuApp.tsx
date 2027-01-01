@@ -5767,7 +5767,7 @@ function ElskuAppInner() {
     const approval = post.community_join_policy === "approval";
     const ok = await confirm({
       title: `Join ${post.community_name || "this Circle"}?`,
-      body: "Members can like, comment, bookmark and repost posts in this Circle.",
+      body: "Members can like, comment, bookmark and vote on posts in this Circle.",
       confirmLabel: approval ? "Request to join" : "Join Circle",
       cancelLabel: "Not now",
       tone: "accent",
@@ -6704,7 +6704,10 @@ function ElskuAppInner() {
           <span>{post.comment_count}</span>
         </button>
 
-        {me && post.author_id === me.id ? (
+        {/* Circle posts carry no repost action at all (2027-01-01): no
+            button, no count. The one exception is undoing a repost made
+            before the removal, so it does not strand in the Reposts tab. */}
+        {post.community_id && !post.reposted ? null : me && post.author_id === me.id ? (
           // Your own post carries no repost action at all — the count other
           // people gave it stays visible, but there is nothing to tap. (The
           // API refuses it too: 409, pinned in tests/feed-pagination.mjs.)

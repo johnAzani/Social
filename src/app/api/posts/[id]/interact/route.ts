@@ -33,13 +33,14 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
   }
   // Circle posts are readable beyond the membership but engaged with only
-  // inside it (2027-01-01): like, repost, bookmark and vote all need a seat
-  // in the Circle. The owner counts as a member (snapshot role).
+  // inside it (2027-01-01): like, bookmark and vote all need a seat in the
+  // Circle. The owner counts as a member (snapshot role). Repost is covered
+  // separately below — it does not exist on Circle posts at all.
   if (post.community_id) {
     const snapshot = await getCircleSnapshot(db, post.community_id, user.id);
     if (!snapshot?.is_member) {
       return NextResponse.json(
-        { error: "Only Circle members can engage with its posts. Join the Circle to like, repost, bookmark and vote." },
+        { error: "Only Circle members can engage with its posts. Join the Circle to like, bookmark and vote." },
         { status: 403 }
       );
     }
@@ -75,6 +76,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     if (exists) {
       await db.run("DELETE FROM reposts WHERE user_id = ? AND post_id = ?", user.id, id);
       return NextResponse.json({ active: false });
+    }
+    // Circle posts carry no repost at all (2027-01-01): a Circle is a room,
+    // not a broadcast. The undo above has already run, so a repost made
+    // before the removal can still be taken down; a new one is refused for
+    // member and outsider alike.
+    if (post.community_id) {
+      return NextResponse.json({ error: "Reposting is not available for Circle posts." }, { status: 403 });
     }
     if (post.author_id === user.id) {
       return NextResponse.json({ error: "You can't repost your own post." }, { status: 409 });

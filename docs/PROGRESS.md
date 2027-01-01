@@ -6165,3 +6165,20 @@ the same prompt with the draft intact, reading still open. The header's
 own Join button now shares the same join helper. Rule 4 fail-first:
 circles **103/104** pre-fix; after, fresh build + server: circles
 **104/104**, confirm-safety **42/42**, overlays **5/5**, `tsc` clean.
+
+### Repost removed from Circle posts — January 2027
+
+Owner's call: "Remove repost in circles post." Circle posts no longer
+carry a repost action anywhere: the card renders no repost button and
+no count for them, and the interact endpoint refuses a new repost on a
+Circle post (403, "Reposting is not available for Circle posts.") for
+member and outsider alike. Two things deliberately survive: undoing a
+repost made before the removal (the button still shows for that one
+case, and the endpoint's delete path runs before the refusal), so
+nothing strands in a Reposts tab; and reposting regular posts, which
+the feed suite still pins end to end. The join prompt and membership
+message stop promising reposting ("like, comment, bookmark and vote").
+Rule 4 fail-first: circles **106/108** pre-fix; after, fresh build +
+server: circles **108/108**, feed-pagination VERIFIED (its own-post
+pin updated to the new branch chain), action-sheet **15/15**,
+intelligence-surface **13/13**, `tsc` clean.
