@@ -7273,75 +7273,79 @@ function ElskuAppInner() {
               )}
 
               {view === "circle-feed" && (
-                <section data-circle-feed-header className={`rounded-2xl border p-4 ${cardBg}`}>
-                  <div className="flex items-start gap-3">
+                <section data-circle-feed-header className={`rounded-3xl border p-4 sm:p-5 ${cardBg}`}>
+                  <div className="flex items-start gap-3.5">
                     <button
                       type="button"
                       onClick={goBack}
                       aria-label="Back to Circles"
                       title="Back to Circles"
-                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${subtleText}`}
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border ${subtleText}`}
                     >
                       <ArrowLeft className="h-5 w-5" />
                     </button>
-                    {activeCircle?.avatar_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={activeCircle.avatar_url} alt={`${activeCircle.name} profile photo`} className="h-12 w-12 shrink-0 rounded-2xl object-cover" />
-                    ) : <div aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-500"><Users className="h-5 w-5" /></div>}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Circle feed</p>
-                      <h1 id="circle-feed-title" className="truncate text-lg font-black">
+                    <Avatar name={activeCircle?.name || "Circle"} url={activeCircle?.avatar_url} size="lg" />
+                    <div className="min-w-0 flex-1 pt-1">
+                      <h1 id="circle-feed-title" className="text-[19px] font-bold leading-snug line-clamp-2">
                         {activeCircle?.name || "Circle"}
                       </h1>
-                      <p className={`mt-1 text-sm ${subtleText}`}>
+                      <p className={`mt-1 text-sm leading-relaxed line-clamp-2 ${subtleText}`}>
                         {activeCircle?.description || "Posts shared with this Circle."}
                       </p>
-                      {activeCircle && (
-                        <div className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs ${subtleText}`}>
-                          <span>{activeCircle.visibility === "private" ? "Private" : activeCircle.visibility === "hybrid" ? "Hybrid" : "Public"}</span>
-                          <span>{Number(activeCircle.member_count || 0)} {Number(activeCircle.member_count || 0) === 1 ? "member" : "members"}</span>
-                        </div>
-                      )}
                     </div>
-                    {me && activeCircle && (activeCircle.owner_id === me.id || ["owner", "admin"].includes(activeCircle.member_role || "")) ? (
-                      <button
-                        type="button"
-                        aria-label={`Manage ${activeCircle.name}`}
-                        onClick={() => {
-                          setCircleManagementTargetId(activeCircle.id);
-                          setView("communities");
-                        }}
-                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-300 px-3 text-xs font-bold dark:border-zinc-700"
-                      >
-                        <Settings className="h-4 w-4" />
-                        <span className="hidden sm:inline">Manage</span>
-                      </button>
-                    ) : null}
-                    {me && activeCircle?.is_member && activeCircle.owner_id !== me.id ? (
-                      <button
-                        type="button"
-                        disabled={leavingCircleId === activeCircle.id}
-                        aria-label={`Leave ${activeCircle.name}`}
-                        title={`Leave ${activeCircle.name}`}
-                        onClick={() => void leaveActiveCircle()}
-                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500/35 px-2.5 text-xs font-bold text-rose-600 hover:bg-rose-500/5 disabled:opacity-60 dark:text-rose-400"
-                      >
-                        {leavingCircleId === activeCircle.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
-                        <span>{leavingCircleId === activeCircle.id ? "Leaving…" : "Leave"}</span>
-                      </button>
-                    ) : null}
-                    {me && activeCircle?.owner_id === me.id && (
-                      <button
-                        type="button"
-                        onClick={() => composeInCircle(activeCircle)}
-                        aria-label={`Post in ${activeCircle.name}`}
-                        className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span className="hidden sm:inline">Post</span>
-                      </button>
-                    )}
                   </div>
+                  {activeCircle && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className={`inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 px-2.5 py-1 text-xs font-semibold dark:border-zinc-700/70 ${subtleText}`}>
+                        {activeCircle.visibility === "private" ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : <Globe className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {activeCircle.visibility === "private" ? "Private" : activeCircle.visibility === "hybrid" ? "Hybrid" : "Public"}
+                      </span>
+                      <span className={`inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 px-2.5 py-1 text-xs font-semibold dark:border-zinc-700/70 ${subtleText}`}>
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                        {Number(activeCircle.member_count || 0)} {Number(activeCircle.member_count || 0) === 1 ? "member" : "members"}
+                      </span>
+                      <div className="ml-auto flex items-center gap-2">
+                        {me && (activeCircle.owner_id === me.id || ["owner", "admin"].includes(activeCircle.member_role || "")) ? (
+                          <button
+                            type="button"
+                            aria-label={`Manage ${activeCircle.name}`}
+                            onClick={() => {
+                              setCircleManagementTargetId(activeCircle.id);
+                              setView("communities");
+                            }}
+                            className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-zinc-300 px-3.5 text-xs font-bold dark:border-zinc-700"
+                          >
+                            <Settings className="h-4 w-4" />
+                            <span className="hidden sm:inline">Manage</span>
+                          </button>
+                        ) : null}
+                        {me && activeCircle?.is_member && activeCircle.owner_id !== me.id ? (
+                          <button
+                            type="button"
+                            disabled={leavingCircleId === activeCircle.id}
+                            aria-label={`Leave ${activeCircle.name}`}
+                            title={`Leave ${activeCircle.name}`}
+                            onClick={() => void leaveActiveCircle()}
+                            className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/35 px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-500/5 disabled:opacity-60 dark:text-rose-400"
+                          >
+                            {leavingCircleId === activeCircle.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
+                            <span>{leavingCircleId === activeCircle.id ? "Leaving…" : "Leave"}</span>
+                          </button>
+                        ) : null}
+                        {me && activeCircle?.owner_id === me.id && (
+                          <button
+                            type="button"
+                            onClick={() => composeInCircle(activeCircle)}
+                            aria-label={`Post in ${activeCircle.name}`}
+                            className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500"
+                          >
+                            <Plus className="h-4 w-4" />
+                            <span className="hidden sm:inline">Post</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </section>
               )}
 

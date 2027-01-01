@@ -1237,5 +1237,28 @@ check("a Circle's profile photo is framed as a perfect circle, not a rounded squ
   });
 }
 
+
+// ── Circle feed header redesign (2027-01-01): "I don't like the header it is
+// not world class standard" — with a screenshot: the Circle name was being
+// squeezed into a truncated one-liner ("NLPP OG…") by the action buttons
+// crowding its row, the description broke mid-phrase, and the avatar was a
+// generic icon in a square. The header now: wrapping name, two-line-clamped
+// description, the shared <Avatar> (photo or initials, true circle), meta
+// chips, and the actions moved to their own row clear of the title. Every
+// handler and aria-label is unchanged.
+check("the Circle feed header gives the name room to wrap and keeps actions clear of it", () => {
+  const headerStart = appSource.indexOf("data-circle-feed-header");
+  const headerBlock = appSource.slice(headerStart, appSource.indexOf("{/* Home tabs stay in Home;", headerStart));
+  assert.ok(headerStart >= 0 && headerBlock.length > 0, "the header exists");
+  assert.ok(headerBlock.includes("line-clamp-2"), "name and description wrap to two lines instead of amputating");
+  assert.ok(!headerBlock.includes("truncate text-lg"), "the old one-line squeeze on the title is gone");
+  assert.ok(headerBlock.includes("<Avatar") && headerBlock.includes('size="lg"'), "the header reuses the app avatar — photo or initials in a true circle");
+  assert.ok(!headerBlock.includes(">Circle feed<"), "the eyebrow label that spent vertical space saying little is gone");
+  assert.ok(headerBlock.includes("rounded-full"), "meta chips and actions wear the softer full-round treatment");
+  assert.ok(headerBlock.includes('aria-label="Back to Circles"'), "back behaviour and label preserved");
+  assert.ok(headerBlock.includes('id="circle-feed-title"'), "the title keeps its anchor");
+  assert.ok(headerBlock.includes("Leave") && headerBlock.includes("Manage"), "member/owner actions preserved");
+});
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
