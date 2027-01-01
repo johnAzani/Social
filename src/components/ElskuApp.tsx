@@ -6792,6 +6792,12 @@ function ElskuAppInner() {
     setComposerCircleVisibility("members");
     setFeedTab("foryou");
     setView("circle-feed");
+    // The directory and the feed share one window scroll: opening a feed
+    // from a card deep in the list must land at the feed's header, not at
+    // the directory's scroll depth (2027-01-01 — the reader had to hunt
+    // upward for the back button). The saved directory position above is
+    // captured first and untouched: goBack still restores it.
+    window.scrollTo({ top: 0 });
   };
   const leaveActiveCircle = async () => {
     const circle = activeCircle;

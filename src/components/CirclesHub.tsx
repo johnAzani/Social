@@ -1097,7 +1097,7 @@ export function CirclesHub({
                               {circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}
                             </span>
                             <span className={`mt-1 block line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
-                            <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} members · {circle.post_count || 0} readable posts · {joinDescription(circle.join_policy)}</span>
+                            <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} {Number(circle.member_count || 0) === 1 ? "member" : "members"} · {circle.post_count || 0} readable {Number(circle.post_count || 0) === 1 ? "post" : "posts"} · {joinDescription(circle.join_policy)}</span>
                           </span>
                         </button>
                         {canManage ? (

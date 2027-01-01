@@ -6105,3 +6105,19 @@ when signed out). Rule 4 fail-first: circles **91/93** pre-fix (the two
 client checks; the live API checks passed throughout, proving the server
 was already right); after, fresh build + server: circles **93/93**, `tsc`
 clean.
+
+### A Circle feed opens at its header — January 2027
+
+Owner's report, with screenshots: "I clicked NLPP this is now it show
+inside I have to scroll down to see the header." The directory and the
+Circle feed share one window scroll. `openCircleFeed` dutifully captured
+the directory's scroll depth for the way back but never reset it on the
+way in, so tapping a card deep in the list landed the reader mid-feed —
+header and back button scrolled above the fold, hunt-first navigation.
+
+Opening a feed now scrolls to the top (`window.scrollTo({ top: 0 })`,
+the same idiom the publish-landing uses), after the capture, so going
+back still restores the exact directory spot. The same screenshots showed
+"1 members · 1 readable posts" on the directory cards; the counts now
+agree in number. Rule 4 fail-first: circles **93/94** pre-fix; after,
+fresh build + server: circles **94/94**, `tsc` clean.

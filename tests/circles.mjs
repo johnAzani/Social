@@ -1305,5 +1305,19 @@ check("the Circle feed header gives the name room to wrap and keeps actions clea
   });
 }
 
+
+// ── A feed opens at its header (2027-01-01): "I clicked NLPP this is now it
+// show inside I have to scroll down to see the header" — the directory and
+// the feed share one window scroll, and opening a feed kept the directory's
+// scroll depth, landing the reader mid-feed with the back button above the
+// fold. Card counts pluralize on the same visit ("1 members · 1 readable
+// posts" in the owner's own screenshot).
+check("opening a Circle feed starts at its header, and card counts agree in number", () => {
+  const openCircle = appSource.slice(appSource.indexOf("const openCircleFeed"), appSource.indexOf("const composeInCircle"));
+  assert.ok(openCircle.includes("scrollTo({ top: 0"), "the feed opens at the top — header and back button in sight");
+  assert.ok(hubSource.includes('=== 1 ? "member" : "members"'), "one member is '1 member'");
+  assert.ok(hubSource.includes('=== 1 ? "post" : "posts"'), "one readable post is '1 readable post'");
+});
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
