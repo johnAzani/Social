@@ -5715,6 +5715,74 @@ function ElskuAppInner() {
     }
   };
 
+  // The join door, shared by the feed header and the engage-without-a-seat
+  // prompt below: one API call, three outcomes. Errors toast here so both
+  // callers stay one-liners.
+  const requestJoinCircle = async (circleId: string): Promise<"joined" | "requested" | null> => {
+    try {
+      const response = await fetch(`/api/communities/${encodeURIComponent(circleId)}/join`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "join" }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { joined?: boolean; requested?: boolean; error?: string };
+      if (!response.ok) {
+        showToast(data.error || "Could not join this Circle.");
+        return null;
+      }
+      if (data.requested) return "requested";
+      return data.joined ? "joined" : null;
+    } catch {
+      showToast("Connection failed — Circle membership was not changed.");
+      return null;
+    }
+  };
+
+  // After a join, every list in view must know the reader now belongs:
+  // can_interact flips true so the very next tap engages instead of
+  // re-prompting, and the header's member count follows.
+  const patchCircleMembership = (circleId: string) => {
+    const patch = (prev: Post[]) => prev.map((p) => (p.community_id === circleId ? { ...p, can_interact: true } : p));
+    setPosts(patch);
+    setProfilePosts(patch);
+    setCommentsPost((prev) => (prev && prev.community_id === circleId ? { ...prev, can_interact: true } : prev));
+    setActiveCircle((prev) =>
+      prev && prev.id === circleId
+        ? { ...prev, is_member: true, member_role: prev.member_role || "member", member_count: Number(prev.member_count || 0) + 1 }
+        : prev
+    );
+  };
+
+  // Bringing up the join door (2027-01-01): trying to engage with a Circle's
+  // post without a seat in it used to earn a dead-end toast. Now the tap
+  // itself opens the ask — the Circle's avatar, the plain consequence, one
+  // emerald button — and joining patches the lists in view.
+  const promptJoinCircle = async (post: Post) => {
+    if (!post.community_id) return;
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    const approval = post.community_join_policy === "approval";
+    const ok = await confirm({
+      title: `Join ${post.community_name || "this Circle"}?`,
+      body: "Members can like, comment, bookmark and repost posts in this Circle.",
+      confirmLabel: approval ? "Request to join" : "Join Circle",
+      cancelLabel: "Not now",
+      tone: "accent",
+      icon: <Avatar name={post.community_name || "Circle"} url={post.community_avatar || undefined} size="md" />,
+    });
+    if (!ok) return;
+    const outcome = await requestJoinCircle(post.community_id);
+    if (outcome === "joined") {
+      patchCircleMembership(post.community_id);
+      showToast(`You joined ${post.community_name || "the Circle"}.`);
+    } else if (outcome === "requested") {
+      showToast(`Request sent to ${post.community_name || "the Circle"}.`);
+    }
+  };
+
   const handleInteract = async (postId: string, action: "like" | "repost" | "bookmark" | "vote", optionId?: string) => {
     if (!me) {
       setAuthModal("login");
@@ -5722,13 +5790,13 @@ function ElskuAppInner() {
     }
     // Circle posts are readable beyond the membership but engaged with only
     // inside it (2027-01-01) — the API enforces the same rule; here the tap
-    // teaches it instead of firing a request that must fail.
+    // brings up the join prompt instead of firing a request that must fail.
     const known =
       posts.find((p) => p.id === postId) ||
       profilePosts.find((p) => p.id === postId) ||
       (commentsPost?.id === postId ? commentsPost : undefined);
     if (known?.community_id && known.can_interact === false) {
-      showToast(`Join ${known.community_name || "the Circle"} to engage with its posts`);
+      void promptJoinCircle(known);
       return;
     }
     // If a ranked response is already in flight, remember that the reader has
@@ -6864,30 +6932,14 @@ function ElskuAppInner() {
     if (!circle || circle.is_member || joiningCircleId) return;
     setJoiningCircleId(circle.id);
     try {
-      const response = await fetch(`/api/communities/${encodeURIComponent(circle.id)}/join`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "join" }),
-      });
-      const data = (await response.json().catch(() => ({}))) as { joined?: boolean; requested?: boolean; error?: string };
-      if (!response.ok) {
-        showToast(data.error || "Could not join this Circle.");
-        return;
-      }
-      if (data.requested) {
+      const outcome = await requestJoinCircle(circle.id);
+      if (outcome === "requested") {
         setActiveCircle((prev) => (prev && prev.id === circle.id ? { ...prev, pending_request: prev.pending_request || "pending" } : prev));
         showToast(`Request sent to ${circle.name}.`);
-      } else {
-        setActiveCircle((prev) =>
-          prev && prev.id === circle.id
-            ? { ...prev, is_member: true, member_role: prev.member_role || "member", member_count: Number(prev.member_count || 0) + 1 }
-            : prev
-        );
+      } else if (outcome === "joined") {
+        patchCircleMembership(circle.id);
         showToast(`You joined ${circle.name}.`);
       }
-    } catch {
-      showToast("Connection failed — Circle membership was not changed.");
     } finally {
       setJoiningCircleId(null);
     }
@@ -12037,6 +12089,7 @@ function ElskuAppInner() {
           }}
           onRequireLogin={() => setAuthModal("login")}
           showToast={showToast}
+          onJoinPrompt={(post) => void promptJoinCircle(post)}
         />
       )}
 

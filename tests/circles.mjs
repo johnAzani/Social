@@ -1396,5 +1396,25 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
   });
 }
 
+
+// ── The join prompt (2027-01-01): "I want it to bring up join button
+// instead if you have not joined when you like comment or bookmark" —
+// engaging without a seat used to earn a dead-end toast. Now the tap
+// itself brings up the join ask (the Circle's avatar, the plain
+// consequence, one emerald button), joining patches every list in view so
+// the next tap just works, and the comments sheet routes its submit
+// through the same prompt while reading stays open.
+check("engaging without joining brings up the join prompt with a join button", () => {
+  const handler = appSource.slice(appSource.indexOf("const handleInteract"), appSource.indexOf("const handleDeletePost"));
+  assert.ok(handler.includes("promptJoinCircle"), "the tap opens the join prompt");
+  assert.ok(!handler.includes("to engage with its posts"), "the dead-end toast is gone");
+  assert.ok(appSource.includes("const promptJoinCircle"), "the prompt helper exists");
+  assert.ok(appSource.includes('confirmLabel: approval ? "Request to join" : "Join Circle"'), "the prompt's button joins — or asks, for approval Circles");
+  assert.ok(feedSource.includes("community_join_policy"), "feed rows carry the Circle's join policy for the prompt's wording");
+  const commentsSheetSource = readFileSync(new URL("../src/components/CommentsSheet.tsx", import.meta.url), "utf8");
+  assert.ok(commentsSheetSource.includes("can_interact === false"), "commenting gates at submit inside the sheet");
+  assert.ok(commentsSheetSource.includes("onJoinPrompt"), "the sheet asks the app to bring up the join prompt");
+});
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

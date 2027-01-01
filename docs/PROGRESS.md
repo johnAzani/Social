@@ -6147,3 +6147,21 @@ and the client's tap gate covers it too. Non-members tapping bookmark on
 a Circle post get the same "Join … to engage" teaching toast; regular
 posts bookmark as before. Rule 4 fail-first: circles **101/103** pre-fix;
 after, fresh build + server: circles **103/103**, `tsc` clean.
+
+### Engaging without joining brings up the join button — January 2027
+
+Owner's follow-up: "I want it to bring up join button instead if you have
+not joined when you like comment or bookmark you know what I mean." The
+dead-end toast from the members-only entries is replaced by the ask
+itself: tapping like, repost, bookmark or vote on a Circle post without
+a seat now opens the app's confirm sheet — the Circle's avatar, "Join
+<Circle>?", the plain consequence ("Members can like, comment, bookmark
+and repost posts in this Circle."), and one emerald button ("Join
+Circle", or "Request to join" for approval Circles, from the new
+`community_join_policy` on feed/detail rows). Joining patches every list
+in view (posts, profile, the open comments sheet, the feed header), so
+the next tap just works; the comments sheet routes its submit through
+the same prompt with the draft intact, reading still open. The header's
+own Join button now shares the same join helper. Rule 4 fail-first:
+circles **103/104** pre-fix; after, fresh build + server: circles
+**104/104**, confirm-safety **42/42**, overlays **5/5**, `tsc` clean.
