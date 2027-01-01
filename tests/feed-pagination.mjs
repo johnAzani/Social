@@ -144,7 +144,10 @@ console.log("\n== repost distribution ==");
   // the button is undo-only, and undoing from your own Reposts tab takes
   // the card out of the list instead of leaving a fresh "Repost" offer on
   // what was your repost. Exactly one repost tap target may exist.
-  assert.ok(appSource.includes('{me && post.author_id === me.id ? ('), "the repost button is not rendered on your own posts at all");
+  // Circle posts join the no-repost rule (2027-01-01): the leading branch
+  // renders nothing for them (legacy undo excepted) before the own-post
+  // branch is even reached.
+  assert.ok(appSource.includes("{post.community_id && !post.reposted ? null : me && post.author_id === me.id ? ("), "the repost button is not rendered on your own posts at all — nor on Circle posts");
   assert.ok(appSource.includes('aria-label={`Reposted ${post.repost_count}'), "your own post shows its repost count without any repost action");
   assert.ok(appSource.includes('aria-label={post.reposted ? "Undo repost" : "Repost"}'), "an existing repost should be explicitly an undo action");
   assert.equal(appSource.split('handleInteract(post.id, "repost")').length - 1, 1, "exactly one repost tap target exists — the non-author button");

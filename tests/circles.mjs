@@ -1394,6 +1394,41 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
     const interactHandler = appSource.slice(appSource.indexOf("const handleInteract"), appSource.indexOf("const handleDeletePost"));
     assert.ok(!interactHandler.includes('action !== "bookmark"'), "no bookmark exemption remains at the tap");
   });
+
+  // ── Repost is gone from Circle posts (2027-01-01): "Remove repost in
+  // circles post." No button on the card, and the API refuses a new repost
+  // from member and outsider alike. One door stays open on purpose:
+  // undoing a repost made before the removal, so it cannot strand forever
+  // in a Reposts tab with no way to take it down.
+  const memberRepost = await engAct(engPost.data.id, "repost", engMember.cookie);
+  check("a member cannot repost a Circle post — repost is removed there", () => {
+    assert.equal(memberRepost.status, 403, JSON.stringify(memberRepost.data));
+    assert.match(String(memberRepost.data.error || ""), /Reposting is not available/);
+  });
+  const plainRepost = await engAct(engPlain.data.id, "repost", engOutsider.cookie);
+  check("repost still works on regular posts", () => {
+    assert.equal(plainRepost.status, 200, JSON.stringify(plainRepost.data));
+    assert.equal(plainRepost.data.active, true, JSON.stringify(plainRepost.data));
+  });
+  {
+    const d = db();
+    try {
+      d.prepare("INSERT OR IGNORE INTO reposts (user_id, post_id, created_at) VALUES (?, ?, ?)").run(engMember.id, engPost.data.id, Date.now());
+    } finally {
+      d.close();
+    }
+  }
+  const legacyUndo = await engAct(engPost.data.id, "repost", engMember.cookie);
+  check("undoing a pre-removal repost still works", () => {
+    assert.equal(legacyUndo.status, 200, JSON.stringify(legacyUndo.data));
+    assert.equal(legacyUndo.data.active, false, JSON.stringify(legacyUndo.data));
+  });
+  check("the card carries no repost action for Circle posts, and the copy stops promising one", () => {
+    assert.ok(appSource.includes("post.community_id && !post.reposted"), "Circle posts render no repost button (legacy undo excepted)");
+    assert.ok(interactSource.includes("Reposting is not available for Circle posts"), "the API refuses new Circle reposts");
+    assert.ok(!interactSource.includes("to like, repost, bookmark and vote"), "the join message no longer promises reposting");
+    assert.ok(appSource.includes("Members can like, comment, bookmark and vote"), "the join prompt stops promising reposting");
+  });
 }
 
 
