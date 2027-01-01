@@ -6046,3 +6046,23 @@ media-cascade **21/21**, circles **77/77**, carousel-viewer **13/13**.
 Circles whose photo was already swept before this fix keep a broken image
 until the owner re-uploads the photo — the bytes are gone — but no new
 upload can be eaten again.
+
+### Circle owners can pin a Circle post to the top of the Circle — December 2026
+
+Owner's request: "I want circle owners to be able to pin a circle post,"
+resolved in the options bottom sheet ("Pin to top of Circle" / "Unpin
+post"), gated server-side on Circle ownership (`can_pin` rides the feed and
+detail responses; `POST /api/posts/[id]/pin` re-checks before writing).
+Scope question settled with the owner: any post in their Circle — which in
+practice is every post there, since only the owner publishes into a Circle
+in the first place.
+
+Pinned posts lead the Circle feed, most recently pinned first (`pinned_at`),
+and leave the chronological walk entirely: page 1 fetches them through the
+same guarded feed select and prepends them, while cursor and `has_more` are
+minted from the unpinned rows only, so the existing `(created_at, id)`
+keyset is untouched and a pinned post is served exactly once. Pinned cards
+carry a "Pinned" badge. Rule 4 fail-first: circles **77/89** pre-fix (the
+endpoint did not exist); after, fresh build + server: circles **89/89**,
+feed-pin **15/15**, feed-pagination VERIFIED, intelligence-surface **13/13**,
+action-sheet **15/15**, `tsc` clean.

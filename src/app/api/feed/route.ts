@@ -729,6 +729,8 @@ export async function GET(req: Request) {
      FROM (${inner}) h`;
 
   let rows: Record<string, unknown>[];
+  // Circle pins prepended above the walk on page 1 (plain path below).
+  let pinnedPrepended = 0;
   if (ranked) {
     // The score is a pure function of the components, composed one layer out
     // so the cursor can compare against it without re-binding a single
@@ -822,13 +824,31 @@ export async function GET(req: Request) {
   } else {
     rows = await db.all<Record<string, unknown>>(
       hydrate(
-        `${selectBody} ORDER BY ${pinActive ? "CASE WHEN p.id = ? THEN 1 ELSE 0 END DESC, " : ""}${sortKey} DESC, p.id DESC LIMIT ?`
+        // A Circle feed's walk excludes pinned rows outright: they ride above
+        // it (fetched just below on page 1), so the (created_at, id) keyset
+        // never has to reason about two segments and paging serves every
+        // post exactly once.
+        `${selectBody}${communityId ? " AND COALESCE(p.is_pinned, 0) = 0" : ""} ORDER BY ${pinActive ? "CASE WHEN p.id = ? THEN 1 ELSE 0 END DESC, " : ""}${sortKey} DESC, p.id DESC LIMIT ?`
       ),
       ...hydrateParams,
       ...baseParams,
       ...(pinActive ? [pinId] : []),
       limit
     );
+    if (communityId && !cursor) {
+      // The Circle owner's pins, most recently pinned first, fetched through
+      // the same guarded selectBody — a second query with its own eligibility
+      // rules would be a second chance to leak a post this viewer cannot see.
+      const pinnedRows = await db.all<Record<string, unknown>>(
+        hydrate(
+          `${selectBody} AND COALESCE(p.is_pinned, 0) = 1 ORDER BY p.pinned_at DESC, p.created_at DESC, p.id DESC`
+        ),
+        ...hydrateParams,
+        ...baseParams
+      );
+      pinnedPrepended = pinnedRows.length;
+      rows = [...pinnedRows, ...rows];
+    }
   }
 
   // No viewer-history preload here any more: `liked`, `reposted`, `bookmarked`
@@ -836,6 +856,20 @@ export async function GET(req: Request) {
   // asks about the rows on THIS page instead of downloading the viewer's whole
   // history to ask about them in memory.
   const mutedSet = new Set(mutedAuthorIds.map(String));
+
+  // The pin door, computed once per request: only this Circle's owner sees
+  // `can_pin` (the feed reports it; POST /api/posts/[id]/pin enforces it).
+  // One PK lookup, and only on Circle-feed requests.
+  let canPinInCircle = false;
+  if (communityId && me) {
+    const circleRow = await db.get<{ owner_id: string; archived_at: number | null }>(
+      "SELECT owner_id, archived_at FROM communities WHERE id = ?",
+      communityId
+    );
+    canPinInCircle = Boolean(
+      circleRow && circleRow.owner_id === me.id && !(Number(circleRow.archived_at || 0) > 0)
+    );
+  }
 
   // One row shape, one enrichment path. The discovery source below runs its rows
   // through this SAME function, so a post cannot reach the client half-described
@@ -879,6 +913,9 @@ export async function GET(req: Request) {
         reposted: Boolean(row.reposted),
         bookmarked: Boolean(row.bookmarked),
         tip_amount_cents: Number(row.tip_amount_cents || 0),
+        is_pinned: Number(row.is_pinned || 0),
+        pinned_at: Number(row.pinned_at || 0),
+        can_pin: Boolean(canPinInCircle && row.community_id),
         // The two most recent likers, as columns: this was one extra query per
         // served row (the classic N+1 — up to 25 round-trips for one page).
         recent_likers: [row.liker_1, row.liker_2].filter(
@@ -928,6 +965,10 @@ export async function GET(req: Request) {
   // scorer and the discovery blend read and annotate it by name.
   const pollsByPost = await loadPollsForPosts(db, rows, me?.id);
   const enriched: Array<Record<string, unknown>> = rows.map((r) => enrichRow(r, pollsByPost));
+  // The cursor and has_more describe the chronological WALK, so on a
+  // Circle feed's first page they are minted from the unpinned rows only:
+  // a cursor cut from a pinned row would re-serve the walk beneath it.
+  const mainEnriched = pinnedPrepended > 0 ? enriched.slice(pinnedPrepended) : enriched;
 
   // Ranked tabs: sort by score, then re-order greedily so no single author
   // dominates a run (divide by 1.7^timesAlreadyPicked). A slight random jitter
@@ -1164,16 +1205,16 @@ export async function GET(req: Request) {
     return NextResponse.json({
       posts: await attachMediaLists(db, enriched as Array<Record<string, unknown> & { id: string }>),
       trendingTopics,
-      cursor: cursorFor(enriched),
+      cursor: cursorFor(mainEnriched),
       // `has_more` is exact: the query asked for one page, so a full page means
       // there is probably more; an empty or short page is the end.
-      has_more: enriched.length === limit,
+      has_more: mainEnriched.length === limit,
       meta: { detectedCountry, activeCountry, availableCountries, range },
     });
   }
 
-  let mainCursor = cursorFor(enriched);
-  let mainHasMore = enriched.length === limit;
+  let mainCursor = cursorFor(mainEnriched);
+  let mainHasMore = mainEnriched.length === limit;
 
   // ── Stage 2b: the reserved discovery budget ──────────────────────────────
   // A second, bounded retrieval whose rows are guaranteed slots on the page,
@@ -1343,8 +1384,8 @@ export async function GET(req: Request) {
       // Cursor and `has_more` describe the RANKED window, and are captured before
       // the blend: the walk continues through the algorithm's own ordering, with
       // discovery riding along inside each page rather than moving the window.
-      mainCursor = cursorFor(enriched);
-      mainHasMore = enriched.length === limit;
+      mainCursor = cursorFor(mainEnriched);
+      mainHasMore = mainEnriched.length === limit;
       const blended = [...enriched];
       chosen.forEach((row, k) => {
         const at = Math.min(blended.length, DISCOVERY_FIRST_SLOT + k * DISCOVERY_SPACING);

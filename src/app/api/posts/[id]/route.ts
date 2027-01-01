@@ -23,6 +23,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     `SELECT p.*, u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, COALESCE(u.is_verified, 0) as author_verified,
             c.name as community_name, c.slug as community_slug, c.avatar_url as community_avatar,
+            c.owner_id as community_owner_id, COALESCE(c.archived_at, 0) as community_archived_at,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) as like_count,
             (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id AND ${renderableCommentClause("cm")}) as comment_count,
             (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) as repost_count
@@ -61,6 +62,11 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       reposted: Boolean(reposted),
       bookmarked: Boolean(bookmarked),
       tip_amount_cents: Number(row.tip_amount_cents || 0),
+      is_pinned: Number(row.is_pinned || 0),
+      pinned_at: Number(row.pinned_at || 0),
+      can_pin: Boolean(
+        row.community_id && String(row.community_owner_id || "") === user.id && !(Number(row.community_archived_at || 0) > 0)
+      ),
       poll: null,
       is_following_author: Boolean(
         await db.get(

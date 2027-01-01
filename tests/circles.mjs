@@ -1127,5 +1127,115 @@ check("a Circle's profile photo is framed as a perfect circle, not a rounded squ
   assert.ok(!avatarBlock.includes("rounded-2xl"), "a rounded square is not a perfect circle");
 });
 
+
+// ── Owner pinning (2026-12-30): "I want circle owners to be able to pin a
+// circle post" — the owner replied to the scope question by asking for the
+// bottom-sheet entry; resolved as owner-only over ANY post in their Circle
+// (pinning is curation of their own room). Pinned posts lead the Circle feed
+// (most recently pinned first) and leave the chronological walk, so paging
+// serves each post exactly once.
+{
+  const pinOwner = makeUser("pin_owner");
+  const pinMember = makeUser("pin_member");
+  const pinOutsider = makeUser("pin_outsider");
+  const pinCircle = await createCircle(pinOwner, `PinCircle-${suffix}`, "public", "open");
+  const pinCircleId = pinCircle.data.id;
+  await api(`/api/communities/${pinCircleId}/join`, { method: "POST", body: { action: "join" } }, pinMember.cookie);
+  // Only a Circle's owner publishes into it (POST /api/posts enforces it),
+  // so every post here is the owner's — pinning curates the owner's own
+  // broadcasts, and a member's pin attempt below is the ownership proof.
+  const oldestPost = await createPost(pinOwner, `pin oldest ${suffix}`, pinCircleId, "public");
+  const middlePost = await createPost(pinOwner, `pin middle ${suffix}`, pinCircleId, "public");
+  const newestPost = await createPost(pinOwner, `pin newest ${suffix}`, pinCircleId, "public");
+  const plainPost = await createPost(pinOwner, `pin plain ${suffix}`, null, undefined);
+  const pinAs = (postId, cookie, body = { pinned: true }) =>
+    api(`/api/posts/${postId}/pin`, { method: "POST", body }, cookie);
+  const circleFeedIds = async (cookie) => {
+    const feed = await api(`/api/feed?tab=foryou&communityId=${pinCircleId}&limit=50`, {}, cookie);
+    return feed.data.posts || [];
+  };
+
+  const memberPin = await pinAs(oldestPost.data.id, pinMember.cookie);
+  check("a Circle member cannot pin — pinning is the owner's power", () => {
+    assert.equal(memberPin.status, 403, JSON.stringify(memberPin.data));
+  });
+  const outsiderPin = await pinAs(oldestPost.data.id, pinOutsider.cookie);
+  check("a non-member cannot pin either", () => {
+    assert.equal(outsiderPin.status, 403, JSON.stringify(outsiderPin.data));
+  });
+  const anonPin = await pinAs(oldestPost.data.id, "");
+  check("pinning requires signing in", () => {
+    assert.equal(anonPin.status, 401, JSON.stringify(anonPin.data));
+  });
+  const plainPin = await pinAs(plainPost.data.id, pinOwner.cookie);
+  check("only Circle posts can be pinned", () => {
+    assert.equal(plainPin.status, 400, JSON.stringify(plainPin.data));
+  });
+
+  const ownerPin = await pinAs(oldestPost.data.id, pinOwner.cookie);
+  check("the Circle owner can pin a post in their Circle", () => {
+    assert.equal(ownerPin.status, 200, JSON.stringify(ownerPin.data));
+    assert.equal(ownerPin.data.pinned, true);
+    assert.ok(Number(ownerPin.data.pinned_at) > 0, "the pin carries its moment");
+  });
+  const ownerFeedPinned = await circleFeedIds(pinOwner.cookie);
+  check("the pinned post leads the Circle feed, marked pinned, and the owner rows carry can_pin", () => {
+    assert.equal(ownerFeedPinned[0]?.id, oldestPost.data.id, "oldest post pinned above newer ones");
+    assert.equal(Number(ownerFeedPinned[0]?.is_pinned || 0), 1);
+    assert.equal(ownerFeedPinned[0]?.can_pin, true);
+  });
+  const memberFeedPinned = await circleFeedIds(pinMember.cookie);
+  check("members see the pinned post first but get no pin door", () => {
+    assert.equal(memberFeedPinned[0]?.id, oldestPost.data.id);
+    assert.ok(!memberFeedPinned[0]?.can_pin, "can_pin is the owner's alone");
+  });
+  const pinnedDetail = await api(`/api/posts/${oldestPost.data.id}`, {}, pinOwner.cookie);
+  check("the post detail agrees: pinned, and pinnable by this owner", () => {
+    assert.equal(Number(pinnedDetail.data.post?.is_pinned || 0), 1);
+    assert.equal(pinnedDetail.data.post?.can_pin, true);
+  });
+
+  const secondPin = await pinAs(newestPost.data.id, pinOwner.cookie);
+  const twoPinFeed = await circleFeedIds(pinOwner.cookie);
+  check("the most recently pinned post leads, ahead of the earlier pin", () => {
+    assert.equal(secondPin.status, 200, JSON.stringify(secondPin.data));
+    assert.deepEqual(twoPinFeed.slice(0, 2).map((p) => p.id), [newestPost.data.id, oldestPost.data.id]);
+  });
+  const unpin = await pinAs(newestPost.data.id, pinOwner.cookie, { pinned: false });
+  const afterUnpinFeed = await circleFeedIds(pinOwner.cookie);
+  check("unpinning returns the post to its chronological place", () => {
+    assert.equal(unpin.status, 200, JSON.stringify(unpin.data));
+    assert.equal(unpin.data.pinned, false);
+    assert.deepEqual(afterUnpinFeed.slice(0, 3).map((p) => p.id), [oldestPost.data.id, newestPost.data.id, middlePost.data.id]);
+  });
+
+  const walkExtra = [];
+  for (let i = 0; i < 4; i += 1) {
+    const extra = await createPost(pinOwner, `pin walk ${suffix} ${i}`, pinCircleId, "public");
+    walkExtra.push(extra.data.id);
+  }
+  const allPinIds = [oldestPost.data.id, middlePost.data.id, newestPost.data.id, ...walkExtra];
+  const walkPage1 = await api(`/api/feed?tab=foryou&communityId=${pinCircleId}&limit=5`, {}, pinOwner.cookie);
+  const walkPage2 = walkPage1.data.cursor
+    ? await api(`/api/feed?tab=foryou&communityId=${pinCircleId}&limit=5&cursor=${encodeURIComponent(walkPage1.data.cursor)}`, {}, pinOwner.cookie)
+    : { data: { posts: [] } };
+  check("the paged Circle feed serves the pinned post once, first, and every post exactly once", () => {
+    const page1Ids = (walkPage1.data.posts || []).map((p) => p.id);
+    const page2Ids = (walkPage2.data.posts || []).map((p) => p.id);
+    assert.equal(page1Ids[0], oldestPost.data.id, "pinned post leads page 1");
+    assert.equal(walkPage1.data.has_more, true, "page 1 is full — the walk continues");
+    const seen = [...page1Ids, ...page2Ids];
+    assert.equal(new Set(seen).size, seen.length, `no duplicates across pages: ${seen.join(",")}`);
+    assert.deepEqual(new Set(seen), new Set(allPinIds), "every post served exactly once");
+  });
+
+  check("the options bottom sheet offers the owner the pin, gated on can_pin", () => {
+    assert.ok(appSource.includes("Pin to top of Circle"), "the sheet names the act");
+    assert.ok(appSource.includes("Unpin post"), "and its undo");
+    assert.ok(appSource.includes("post.can_pin"), "the door is server-computed ownership");
+    assert.ok(appSource.includes("handlePinPost"), "the sheet calls the pin handler");
+  });
+}
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
