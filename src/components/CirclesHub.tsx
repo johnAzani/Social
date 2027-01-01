@@ -404,7 +404,14 @@ export function CirclesHub({
   };
 
   const openCircleFromCard = (circle: Circle) => {
-    if (circle.is_member && !circle.archived_at && !circle.pending_invite) {
+    // Reading a Circle's feed never requires joining it (2027-01-01):
+    // members land on the feed, and so does anyone else when the Circle is
+    // open to read — public, or a hybrid's public page. That is the same
+    // rule the feed API enforces; the card simply stops contradicting it.
+    // Private Circles and pending invitations still open the profile, where
+    // membership is asked for and answered.
+    const readable = circle.visibility !== "private";
+    if (!circle.archived_at && !circle.pending_invite && (circle.is_member || readable)) {
       onOpenFeed(circle);
       return;
     }
@@ -805,9 +812,12 @@ export function CirclesHub({
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
+            {/* The feed offer precedes the membership branches: reading never
+                requires joining (2027-01-01), so anyone who may read this
+                Circle is offered its feed before being asked to join it. */}
+            {canReadFeed ? <button type="button" disabled={Boolean(detail.archived_at)} onClick={() => onOpenFeed(detail)} className={`${buttonClass} bg-emerald-600 text-white`}><MessageCircle className="mr-1.5 inline h-3.5 w-3.5" /> View Circle feed</button> : null}
             {detail.is_member ? (
               <>
-                {canReadFeed ? <button type="button" disabled={Boolean(detail.archived_at)} onClick={() => onOpenFeed(detail)} className={`${buttonClass} bg-emerald-600 text-white`}><MessageCircle className="mr-1.5 inline h-3.5 w-3.5" /> View Circle feed</button> : null}
                 {isCircleOwner ? <button type="button" disabled={saving || Boolean(detail.archived_at)} onClick={() => onCompose(detail)} className={`${buttonClass} border border-emerald-500/40 text-emerald-500`}><Plus className="mr-1 inline h-3.5 w-3.5" /> Create post</button> : null}
                 {detail.member_role !== "owner" ? <button type="button" disabled={saving} onClick={() => void membershipAction("leave")} className={`${buttonClass} border border-zinc-300 dark:border-zinc-700`}>Leave Circle</button> : null}
               </>

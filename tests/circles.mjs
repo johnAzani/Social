@@ -905,7 +905,9 @@ check("Circle cards open the dedicated Circle feed page on tap without the old a
   assert.ok(hubSource.includes("id={`circle-card-${circle.id}`}"));
   assert.ok(hubSource.includes("onDirectoryReady?.()"));
   assert.ok(hubSource.includes("onClick={() => openCircleFromCard(circle)}"));
-  assert.ok(hubSource.includes("if (circle.is_member && !circle.archived_at && !circle.pending_invite)"));
+  const cardTap = hubSource.slice(hubSource.indexOf("const openCircleFromCard"), hubSource.indexOf("const openCreate"));
+  assert.ok(cardTap.includes('circle.visibility !== "private"'), "a readable Circle's card opens its feed without joining first (2027-01-01)");
+  assert.ok(cardTap.includes("onOpenFeed(circle)"), "the card still lands readers on the feed");
   assert.ok(hubSource.includes("onOpenFeed(circle)"));
   assert.ok(hubSource.includes("const openCircleProfile = (circle: Circle) =>"));
   assert.ok(hubSource.includes("aria-label={`Manage ${circle.name}`}"));
@@ -1259,6 +1261,49 @@ check("the Circle feed header gives the name room to wrap and keeps actions clea
   assert.ok(headerBlock.includes('id="circle-feed-title"'), "the title keeps its anchor");
   assert.ok(headerBlock.includes("Leave") && headerBlock.includes("Manage"), "member/owner actions preserved");
 });
+
+
+// ── Feeds are readable without joining (2027-01-01): "On circles you don't
+// need to join a circle to see circles feeds." The API always enforced
+// visibility (public readable to all, private members-only); the client
+// contradicted it — non-members were routed to the profile, where the feed
+// button hid inside the member branch. Now: readable cards open the feed,
+// the profile offers it before asking for membership, and the feed header
+// carries a Join door for readers who are not members.
+{
+  const readOwner = makeUser("read_owner");
+  const readOutsider = makeUser("read_outsider");
+  const readCircle = await createCircle(readOwner, `ReadCircle-${suffix}`, "public", "open");
+  const readPost = await createPost(readOwner, `readable ${suffix}`, readCircle.data.id, "public");
+  const readPrivate = await createCircle(readOwner, `ReadPrivate-${suffix}`, "private", "invite");
+  await createPost(readOwner, `hidden ${suffix}`, readPrivate.data.id, "members");
+  const anonPublicFeed = await api(`/api/feed?tab=foryou&communityId=${readCircle.data.id}&limit=50`);
+  const outsiderPublicFeed = await api(`/api/feed?tab=foryou&communityId=${readCircle.data.id}&limit=50`, {}, readOutsider.cookie);
+  const anonPrivateFeed = await api(`/api/feed?tab=foryou&communityId=${readPrivate.data.id}&limit=50`);
+  check("a public Circle's feed reads without joining — signed out or not a member", () => {
+    for (const feed of [anonPublicFeed, outsiderPublicFeed]) {
+      assert.equal(feed.status, 200, JSON.stringify(feed.data).slice(0, 160));
+      assert.ok((feed.data.posts || []).some((post) => post.id === readPost.data.id), "the owner's post is served to a non-member");
+    }
+  });
+  check("a private Circle's feed stays members-only", () => {
+    assert.equal(anonPrivateFeed.status, 404, JSON.stringify(anonPrivateFeed.data).slice(0, 160));
+  });
+  check("the profile offers the feed before it asks for membership, and the feed header offers Join", () => {
+    const actionsStart = hubSource.indexOf('<div className="flex flex-wrap gap-2">', hubSource.indexOf("canReadFeed"));
+    const actionsBlock = hubSource.slice(actionsStart, hubSource.indexOf("Your role:", actionsStart));
+    assert.ok(actionsStart >= 0 && actionsBlock.includes("View Circle feed"), "the feed offer exists on the profile");
+    assert.ok(
+      actionsBlock.indexOf("View Circle feed") < actionsBlock.indexOf("detail.is_member ?"),
+      "the offer precedes the membership branches — readable beats joined"
+    );
+    const headerStart = appSource.indexOf("data-circle-feed-header");
+    const headerBlock = appSource.slice(headerStart, appSource.indexOf("{/* Home tabs stay in Home;", headerStart));
+    assert.ok(headerBlock.includes("Join Circle"), "non-members reading the feed get the join door");
+    assert.ok(headerBlock.includes("joinActiveCircle"), "the header join calls the handler");
+    assert.ok(headerBlock.includes("Request to join"), "approval Circles ask instead of promising");
+  });
+}
 
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
