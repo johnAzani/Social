@@ -95,6 +95,7 @@ import {
   ShieldCheck,
   PiggyBank,
   Pencil,
+  Pin,
   ChevronLeft,
   ChevronRight,
   BarChart3,
@@ -5827,6 +5828,37 @@ function ElskuAppInner() {
     }
   };
 
+  // Pinning is the Circle owner's curation of their own room. The pin route
+  // re-checks ownership server-side (`can_pin` on the post is only the
+  // door), and the act is reversible and silent — nothing is removed from
+  // anyone and nobody is notified — so no confirm sheet: fire, patch the
+  // card's state, toast. The post takes its place at the top of the Circle
+  // feed on the next load of that feed.
+  const handlePinPost = async (post: Post) => {
+    const pinning = Number(post.is_pinned || 0) !== 1;
+    try {
+      const res = await fetch(`/api/posts/${post.id}/pin`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pinned: pinning }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { pinned?: boolean; pinned_at?: number; error?: string };
+      if (res.ok) {
+        const patch = (prev: Post[]) =>
+          prev.map((p) =>
+            p.id === post.id ? { ...p, is_pinned: data.pinned ? 1 : 0, pinned_at: Number(data.pinned_at || 0) } : p
+          );
+        setPosts(patch);
+        setProfilePosts(patch);
+        showToast(data.pinned ? "Pinned to the top of the Circle" : "Post unpinned");
+      } else {
+        showToast(data.error || "Could not update the pin");
+      }
+    } catch {
+      showToast("Check your connection and try again");
+    }
+  };
+
   // ── Moderation, where moderation belongs ──────────────────────────────────
   // Taking somebody's content down is a staff act, so it is offered only in the
   // admin console, on the report that asked for it — never in the member menu
@@ -6195,6 +6227,11 @@ function ElskuAppInner() {
             </div>
             <div className={`text-xs ${subtleText}`}>
               {isCirclePost ? "Circle" : `@${post.author_username}`} · {timeAgo(post.created_at)}
+              {isCirclePost && Number(post.is_pinned || 0) === 1 && (
+                <span className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
+                  <Pin className="w-3 h-3" /> Pinned
+                </span>
+              )}
               {!isCirclePost && post.community_name && (
                 <span className="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
                   {post.community_name}
@@ -6266,6 +6303,22 @@ function ElskuAppInner() {
                       tone: "accent" as const,
                       icon: <Pencil className="w-5 h-5" />,
                       onSelect: () => setEditingPost({ id: post.id, content: post.content }),
+                    },
+                  ]
+                : []),
+              // Pinning, the Circle owner's one editorial power over their own
+              // room — in this sheet because the owner asked for it there
+              // (2026-12-30). It arranges the owner's Circle page and removes
+              // nothing from anyone; can_pin is server-computed ownership and
+              // the pin route re-checks it before touching the post.
+              ...(post.can_pin
+                ? [
+                    {
+                      id: "pin",
+                      label: Number(post.is_pinned || 0) === 1 ? "Unpin post" : "Pin to top of Circle",
+                      tone: "accent" as const,
+                      icon: <Pin className="w-5 h-5" />,
+                      onSelect: () => void handlePinPost(post),
                     },
                   ]
                 : []),
