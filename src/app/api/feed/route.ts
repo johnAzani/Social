@@ -664,6 +664,7 @@ export async function GET(req: Request) {
             COALESCE(u.tips_enabled, 0) as author_tips_enabled,
             u.location as author_location,
             c.name as community_name, c.slug as community_slug, c.avatar_url as community_avatar,
+            c.join_policy as community_join_policy,
             ra.repost_by_name, ra.repost_by_username, ra.repost_at
             ${tab === "bookmarks" ? ", bk.bookmarked_at" : ""}`;
   const fromWhere = `FROM posts p

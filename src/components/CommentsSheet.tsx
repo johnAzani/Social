@@ -43,6 +43,7 @@ export default function CommentsSheet({
   onChanged,
   onRequireLogin,
   showToast,
+  onJoinPrompt,
   pollMs = 8000,
 }: {
   post: Post;
@@ -52,6 +53,8 @@ export default function CommentsSheet({
   onChanged: () => void;
   onRequireLogin: () => void;
   showToast: (msg: string) => void;
+  /** Bring up the Circle join prompt (commenting without a seat). */
+  onJoinPrompt?: (post: Post) => void;
   /** The live-refresh interval; tests pass a small one, 0 disables. */
   pollMs?: number;
 }) {
@@ -180,6 +183,13 @@ export default function CommentsSheet({
     if (!me) return onRequireLogin();
     const content = draft.trim();
     if (!content) return;
+    // Commenting in a Circle is members-only: bring up the join door
+    // instead of firing a request that must fail (2027-01-01). Reading
+    // stays open — this only intercepts the send, draft intact.
+    if (post.community_id && post.can_interact === false && onJoinPrompt) {
+      onJoinPrompt(post);
+      return;
+    }
     setSending(true);
     try {
       const res = await fetch(`/api/posts/${post.id}/comments`, {
