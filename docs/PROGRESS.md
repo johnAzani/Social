@@ -6137,3 +6137,13 @@ comment readers keep reading — the sheet's submit surfaces the server's
 message. Rule 4 fail-first: circles **98/103** pre-fix; after, fresh
 build + server: circles **103/103**, feed-pin VERIFIED, feed-pagination
 VERIFIED, `tsc` clean.
+
+### Bookmarking a Circle post is members-only too — January 2027
+
+Owner's follow-up: "I want same for bookmark in circles post." The
+bookmark exemption from the previous entry is closed on both sides: the
+interact route's membership gate no longer skips `action === "bookmark"`,
+and the client's tap gate covers it too. Non-members tapping bookmark on
+a Circle post get the same "Join … to engage" teaching toast; regular
+posts bookmark as before. Rule 4 fail-first: circles **101/103** pre-fix;
+after, fresh build + server: circles **103/103**, `tsc` clean.

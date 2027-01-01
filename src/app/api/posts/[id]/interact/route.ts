@@ -33,14 +33,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
   }
   // Circle posts are readable beyond the membership but engaged with only
-  // inside it (2027-01-01): like, repost and vote need a seat in the Circle.
-  // Bookmarking is exempt — private to the bookmarker, invisible to everyone
-  // else. The owner counts as a member (snapshot role).
-  if (post.community_id && action !== "bookmark") {
+  // inside it (2027-01-01): like, repost, bookmark and vote all need a seat
+  // in the Circle. The owner counts as a member (snapshot role).
+  if (post.community_id) {
     const snapshot = await getCircleSnapshot(db, post.community_id, user.id);
     if (!snapshot?.is_member) {
       return NextResponse.json(
-        { error: "Only Circle members can engage with its posts. Join the Circle to like, repost and vote." },
+        { error: "Only Circle members can engage with its posts. Join the Circle to like, repost, bookmark and vote." },
         { status: 403 }
       );
     }
