@@ -638,6 +638,7 @@ function ElskuAppInner() {
   const [activeCommunityId, setActiveCommunityId] = useState<string | null>(null);
   const [activeCircle, setActiveCircle] = useState<Community | null>(null);
   const [leavingCircleId, setLeavingCircleId] = useState<string | null>(null);
+  const [joiningCircleId, setJoiningCircleId] = useState<string | null>(null);
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
   const [circleRequestDeepLink, setCircleRequestDeepLink] = useState("");
   const [circleManagementTargetId, setCircleManagementTargetId] = useState("");
@@ -6833,6 +6834,47 @@ function ElskuAppInner() {
       setLeavingCircleId(null);
     }
   };
+  // Joining from the feed header: reading a Circle's feed never required
+  // membership (2027-01-01), so the header offers the same door the profile
+  // does — no confirm sheet for joining, and the reader stays on the feed
+  // they came to read. Approval Circles turn the tap into a request.
+  const joinActiveCircle = async () => {
+    const circle = activeCircle;
+    if (!me) {
+      setAuthModal("login");
+      return;
+    }
+    if (!circle || circle.is_member || joiningCircleId) return;
+    setJoiningCircleId(circle.id);
+    try {
+      const response = await fetch(`/api/communities/${encodeURIComponent(circle.id)}/join`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "join" }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { joined?: boolean; requested?: boolean; error?: string };
+      if (!response.ok) {
+        showToast(data.error || "Could not join this Circle.");
+        return;
+      }
+      if (data.requested) {
+        setActiveCircle((prev) => (prev && prev.id === circle.id ? { ...prev, pending_request: prev.pending_request || "pending" } : prev));
+        showToast(`Request sent to ${circle.name}.`);
+      } else {
+        setActiveCircle((prev) =>
+          prev && prev.id === circle.id
+            ? { ...prev, is_member: true, member_role: prev.member_role || "member", member_count: Number(prev.member_count || 0) + 1 }
+            : prev
+        );
+        showToast(`You joined ${circle.name}.`);
+      }
+    } catch {
+      showToast("Connection failed — Circle membership was not changed.");
+    } finally {
+      setJoiningCircleId(null);
+    }
+  };
   const openCircleProfileFromPost = (post: Post) => {
     if (!post.community_id) return;
     setCircleManagementTargetId(post.community_id);
@@ -7331,6 +7373,21 @@ function ElskuAppInner() {
                             {leavingCircleId === activeCircle.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
                             <span>{leavingCircleId === activeCircle.id ? "Leaving…" : "Leave"}</span>
                           </button>
+                        ) : null}
+                        {!activeCircle.is_member && !activeCircle.pending_invite && !activeCircle.pending_request ? (
+                          <button
+                            type="button"
+                            disabled={joiningCircleId === activeCircle.id}
+                            aria-label={`Join ${activeCircle.name}`}
+                            onClick={() => void joinActiveCircle()}
+                            className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-60"
+                          >
+                            {joiningCircleId === activeCircle.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                            <span>{joiningCircleId === activeCircle.id ? "Joining…" : activeCircle.join_policy === "approval" ? "Request to join" : "Join Circle"}</span>
+                          </button>
+                        ) : null}
+                        {activeCircle.pending_request ? (
+                          <span className="inline-flex min-h-10 items-center rounded-full bg-amber-500/10 px-3.5 text-xs font-bold text-amber-600 dark:text-amber-400">Request pending</span>
                         ) : null}
                         {me && activeCircle?.owner_id === me.id && (
                           <button

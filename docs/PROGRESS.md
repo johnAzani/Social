@@ -6084,3 +6084,24 @@ row at the card's foot, clear of the title. Rule 4 fail-first: circles
 clean. Two older pins wanted the previous optional-chained gate strings
 verbatim; restored (`activeCircle?.is_member`, `activeCircle?.owner_id`) —
 semantically unchanged inside the gate.
+
+### Reading a Circle's feed never requires joining it — January 2027
+
+Owner's rule, stated plainly: "On circles you don't need to join a circle
+to see circles feeds." The feed API already enforced exactly that (public
+Circles readable by anyone, hybrid public posts readable, private
+members-only — pinned live in the suite), but the client contradicted its
+own API: tapping a public Circle's card as a non-member landed on the
+profile, where the "View Circle feed" button hid inside the member branch
+behind Join, and the feed header offered non-members no door at all.
+
+Now the readable path is direct everywhere: a readable Circle's card opens
+its feed for members and non-members alike (private Circles and pending
+invitations still open the profile, where membership is decided); the
+profile's feed offer precedes the membership branches; and the feed header
+carries a Join door for readers who are not members ("Request to join" for
+approval Circles, a quiet "Request pending" chip after asking, login prompt
+when signed out). Rule 4 fail-first: circles **91/93** pre-fix (the two
+client checks; the live API checks passed throughout, proving the server
+was already right); after, fresh build + server: circles **93/93**, `tsc`
+clean.
