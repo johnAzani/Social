@@ -3,7 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
 import { renderableCommentClause } from "@/lib/commentThreads";
-import { canViewCirclePost } from "@/lib/circles";
+import { canViewCirclePost, getCircleSnapshot } from "@/lib/circles";
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -77,6 +77,17 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   // the author, whose post is now theirs to delete rather than to grow.
   if (Number(post.flagged_at) > 0) {
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+  // Reading a Circle is open to everyone; commenting in it is members-only
+  // (2027-01-01). The sheet surfaces this message verbatim on submit.
+  if (post.community_id) {
+    const snapshot = await getCircleSnapshot(db, post.community_id, user.id);
+    if (!snapshot?.is_member) {
+      return NextResponse.json(
+        { error: "Only Circle members can comment on its posts. Join the Circle to join the conversation." },
+        { status: 403 }
+      );
+    }
   }
   if (post.comments_disabled) return NextResponse.json({ error: "Comments are disabled on this post" }, { status: 403 });
 

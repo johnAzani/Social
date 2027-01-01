@@ -871,6 +871,22 @@ export async function GET(req: Request) {
     );
   }
 
+  // Memberships the viewer holds, for `can_interact`: reading a Circle is
+  // open to everyone, engaging with its posts is members-only (2027-01-01).
+  // The owner counts as a member (snapshot role), hence the owned union.
+  // Loaded only when the page actually carries Circle posts, so the common
+  // Home feed pays nothing for it.
+  const viewerCircleIds = new Set<string>();
+  if (me && rows.some((r) => r.community_id)) {
+    const memberships = await db.all<{ community_id: string }>(
+      "SELECT community_id FROM community_members WHERE user_id = ?",
+      me.id
+    );
+    for (const row of memberships || []) viewerCircleIds.add(String(row.community_id));
+    const owned = await db.all<{ id: string }>("SELECT id FROM communities WHERE owner_id = ?", me.id);
+    for (const row of owned || []) viewerCircleIds.add(String(row.id));
+  }
+
   // One row shape, one enrichment path. The discovery source below runs its rows
   // through this SAME function, so a post cannot reach the client half-described
   // depending on which retrieval found it.
@@ -916,6 +932,7 @@ export async function GET(req: Request) {
         is_pinned: Number(row.is_pinned || 0),
         pinned_at: Number(row.pinned_at || 0),
         can_pin: Boolean(canPinInCircle && row.community_id),
+        can_interact: !row.community_id || viewerCircleIds.has(String(row.community_id)),
         // The two most recent likers, as columns: this was one extra query per
         // served row (the classic N+1 — up to 25 round-trips for one page).
         recent_likers: [row.liker_1, row.liker_2].filter(

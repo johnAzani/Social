@@ -67,6 +67,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
       can_pin: Boolean(
         row.community_id && String(row.community_owner_id || "") === user.id && !(Number(row.community_archived_at || 0) > 0)
       ),
+      can_interact: Boolean(
+        !row.community_id || (await getCircleSnapshot(db, String(row.community_id), user.id))?.is_member
+      ),
       poll: null,
       is_following_author: Boolean(
         await db.get(

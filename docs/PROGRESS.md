@@ -6121,3 +6121,19 @@ back still restores the exact directory spot. The same screenshots showed
 "1 members · 1 readable posts" on the directory cards; the counts now
 agree in number. Rule 4 fail-first: circles **93/94** pre-fix; after,
 fresh build + server: circles **94/94**, `tsc` clean.
+
+### Liking and commenting in a Circle are members-only — January 2027
+
+Owner's rule: "People can not like or comment if they have not joined the
+circle." Reading a Circle's feed needs no membership (previous entry);
+engaging now needs a seat in it. The interact route (like, repost, vote)
+and the comments route reject non-members of a Circle post with a 403
+naming the remedy; bookmarking stays open (private, invisible), regular
+posts are untouched, and the Circle owner counts as a member. Feed and
+detail rows carry `can_interact` (computed from the viewer's memberships,
+loaded only when the page carries Circle posts), and the like/repost/vote
+tap teaches the rule with a toast instead of firing a doomed request;
+comment readers keep reading — the sheet's submit surfaces the server's
+message. Rule 4 fail-first: circles **98/103** pre-fix; after, fresh
+build + server: circles **103/103**, feed-pin VERIFIED, feed-pagination
+VERIFIED, `tsc` clean.
