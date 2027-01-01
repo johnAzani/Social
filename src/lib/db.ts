@@ -699,6 +699,10 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS idx_likes_post ON likes(post_id, user_id)",
   "CREATE INDEX IF NOT EXISTS idx_reposts_post ON reposts(post_id, user_id)",
   "CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id, follower_id)",
+  // blocked_users PK is (blocker_id, blocked_id) — but discover also probes
+  // the reverse direction ("who blocked them": blocker_id WHERE blocked_id = ?)
+  // twice per request, which was a full scan of the table.
+  "CREATE INDEX IF NOT EXISTS idx_blocked_blocked ON blocked_users(blocked_id, blocker_id)",
   "CREATE INDEX IF NOT EXISTS idx_conv_members_user ON conversation_members(user_id, conversation_id)",
   "CREATE INDEX IF NOT EXISTS idx_community_members_user ON community_members(user_id, community_id)",
   "CREATE INDEX IF NOT EXISTS idx_post_hashtags_tag ON post_hashtags(hashtag_id, post_id)",

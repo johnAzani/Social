@@ -849,7 +849,7 @@ check("the For You feed separates People and Circle recommendation rails across 
   assert.doesNotMatch(circleSuggestionBlock, /<header|Find your community|Explore communities where you can share interests and meet new people|See all Circles/, "the Circle rail should omit its space-consuming heading, description, and footer");
   assert.doesNotMatch(circleSuggestionBlock, /Remove suggestion|Open to join|Approval to join/, "Circle cards should not show Remove or join-policy badges");
   assert.ok(circleSuggestionBlock.includes('onClick={() => void joinCircle(circle)}'), "Circle cards should retain their Join/Request to join action");
-  assert.ok(feedSuggestionsSource.includes('section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded)'));
+  assert.ok(feedSuggestionsSource.includes('section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded || peopleLoadState !== "ready")'), "the people rail stays mounted while loading or in its error state");
   assert.ok(feedSuggestionsSource.includes('section === "circles" ? ('));
   assert.ok(feedSuggestionsSource.includes("Circles to explore"));
   assert.ok(feedSuggestionsSource.includes('SuggestionRailSkeleton label="people" kind="person"'), "reserve the People rail before suggestions resolve");
@@ -1485,6 +1485,49 @@ check("engaging without joining brings up the join prompt with a join button", (
     );
     assert.ok(block.includes('ariaLabel="People you may know"'), "the people rail is the same carousel");
     assert.ok(!block.includes("showScrollHint={false}"), "the Scroll-to-explore hint is no longer suppressed");
+  });
+}
+
+
+// ── Discover tiers stay honest (2027-01-01 audit): connected suggestions
+// (a real graph reason) always lead the rail — the between-loads rotation
+// cycles only within that tier, so backfill can never leapfrog a real
+// connection to the front — every person carries the tier flag, and a
+// failed people load shows an error state instead of silently vanishing
+// (the Circles rail already did; the people rail just disappeared).
+{
+  const tierViewer = makeUser("tier_viewer");
+  const tierConnector = makeUser("tier_connector");
+  const tierTargetA = makeUser("tier_target_a");
+  const tierTargetB = makeUser("tier_target_b");
+  follow(tierViewer.id, tierConnector.id);
+  follow(tierConnector.id, tierTargetA.id);
+  follow(tierConnector.id, tierTargetB.id);
+  const tierDiscovery = await api(`/api/discover`, {}, tierViewer.cookie);
+  const tierPeople = tierDiscovery.data.people || [];
+  check("connected suggestions lead the rail and backfill follows, each flagged", () => {
+    assert.equal(tierDiscovery.status, 200, JSON.stringify(tierDiscovery.data));
+    for (const target of [tierTargetA, tierTargetB]) {
+      const row = tierPeople.find((person) => person.id === target.id);
+      assert.ok(row, "both genuinely connected people are suggested");
+      assert.equal(row.connected, true, "connected tier is flagged as such");
+      assert.ok(String(row.reason).includes(tierConnector.username), "reason names the mutual follow");
+    }
+    const firstBackfill = tierPeople.findIndex((person) => person.connected === false);
+    assert.ok(firstBackfill >= 2, "backfill exists and follows the connected tier");
+    assert.ok(tierPeople.slice(firstBackfill).every((person) => person.connected === false), "no connected person trails the backfill");
+    assert.equal(tierPeople.filter((person) => person.connected).length, 2, "exactly the two graph-connected people are flagged");
+    assert.ok(
+      tierPeople.slice(firstBackfill).some((person) => /^(Followed by \d+ people|Followed by 1 person|Active on Elsku)$/.test(String(person.reason))),
+      "backfilled people carry a truthful count/generic reason"
+    );
+  });
+  check("rotation cycles within the connected tier only", () => {
+    assert.ok(feedSuggestionsSource.includes("people.filter((person) => person.connected)"), "rotation reads the tier flag");
+  });
+  check("a failed people load shows the rail's error state instead of vanishing", () => {
+    assert.ok(feedSuggestionsSource.includes("peopleLoadState"), "people load state is tracked like circles");
+    assert.ok(feedSuggestionsSource.includes("People suggestions aren’t available right now"), "the error card exists");
   });
 }
 
