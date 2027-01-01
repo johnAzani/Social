@@ -6182,3 +6182,22 @@ Rule 4 fail-first: circles **106/108** pre-fix; after, fresh build +
 server: circles **108/108**, feed-pagination VERIFIED (its own-post
 pin updated to the new branch chain), action-sheet **15/15**,
 intelligence-surface **13/13**, `tsc` clean.
+
+### Suggested people scroll like Circles — January 2027
+
+Owner's report: "It have being showing one user only and I am supposed
+to scroll just like circles." Diagnosis: the people rail already was a
+carousel, but `/api/discover` only returned graph-connected people
+(shared-follow/tag affinity, limit 5) — a viewer one follow away from a
+single stranger got exactly one person and a one-card rail with nothing
+to swipe, and the rail suppressed its "Scroll to explore" hint besides.
+Now the connected tier still leads untouched; when it yields fewer than
+six, the endpoint backfills with the most-followed members the viewer
+does not follow (same self/suspended/block/already-following
+exclusions), each carrying a truthful reason — a real follower count
+("Followed by 7 people") or the existing generic, never a fabricated
+connection. The people rail shows the scroll hint and progress bar
+exactly like Circles. Rule 4 fail-first: circles **107/110** pre-fix;
+after, fresh build + server: circles **110/110**, intelligence
+VERIFIED, intelligence-surface VERIFIED (reason pin updated to the new
+ladder), moderation-flag **56/56**, `tsc` clean.

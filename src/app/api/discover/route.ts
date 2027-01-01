@@ -14,7 +14,8 @@ export async function GET(req: Request) {
   const db = await getDb();
 
   // PEOPLE: shared followees (they follow someone I follow) weighted double,
-  // plus hashtag affinity (they post about tags I have liked).
+  // plus hashtag affinity (they post about tags I have liked). The rail is a
+  // carousel of six; connected candidates lead, backfill fills (below).
   const people = await db.all<Record<string, unknown>>(
     `SELECT * FROM (
        SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified,
@@ -43,6 +44,37 @@ export async function GET(req: Request) {
     user.id
   );
 
+  // The feed rail is a carousel: a viewer whose graph yields one person
+  // (2027-01-01: "showing one user only and I am supposed to scroll just
+  // like circles") gets a one-card rail with nothing to swipe. Backfill
+  // after the connected tier — same exclusions, ordered by how many members
+  // already follow them — so the rail always has somewhere to scroll.
+  // Backfilled candidates carry a follower-count reason below, never a
+  // fabricated connection.
+  const PEOPLE_LIMIT = 6;
+  if (people.length < PEOPLE_LIMIT) {
+    const knownIds = people.map((person) => String(person.id));
+    const backfill = await db.all<Record<string, unknown>>(
+      `SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified,
+              0 as shared_follows, 0 as tag_affinity,
+              (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) as follower_count
+       FROM users u
+       WHERE u.id != ? AND u.is_suspended = 0
+         AND u.id NOT IN (SELECT following_id FROM follows WHERE follower_id = ?)
+         AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocked_id = ?)
+         AND u.id NOT IN (SELECT blocker_id FROM blocked_users WHERE blocked_id = ?)
+         ${knownIds.length > 0 ? `AND u.id NOT IN (${knownIds.map(() => "?").join(", ")})` : ""}
+       ORDER BY follower_count DESC, u.created_at DESC
+       LIMIT ${PEOPLE_LIMIT - people.length}`,
+      user.id,
+      user.id,
+      user.id,
+      user.id,
+      ...knownIds
+    );
+    people.push(...backfill);
+  }
+
   const peopleWithReasons = [];
   for (const p of people) {
     let reason = "";
@@ -66,7 +98,17 @@ export async function GET(req: Request) {
         String(p.id),
         user.id
       );
-      reason = tag ? `Posts about #${tag.tag}, which you like` : "Active on Elsku";
+      // Tag misses and backfilled candidates still owe the reader words:
+      // a tag they actually share, a follower count that is actually true,
+      // or the honest generic — never a fabricated connection.
+      const followers = Number(p.follower_count || 0);
+      reason = tag
+        ? `Posts about #${tag.tag}, which you like`
+        : followers === 1
+          ? "Followed by 1 person"
+          : followers > 1
+            ? `Followed by ${followers} people`
+            : "Active on Elsku";
     }
     peopleWithReasons.push({
       id: String(p.id),

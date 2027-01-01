@@ -186,7 +186,7 @@ check("discovery is members-only, hides while searching, and always gives a reas
   );
   assert.match(
     discoverSource,
-    /reason = tag \? `Posts about #\$\{tag\.tag\}, which you like` : "Active on Elsku"/,
+    /`Posts about #\$\{tag\.tag\}, which you like`[\s\S]*`Followed by \$\{followers\} people`[\s\S]*"Active on Elsku"/,
     "every suggestion must leave the server with a reason"
   );
   assert.match(discoverSource, /Followed by \$\{mutuals/, "a graph suggestion must name the mutual connection");
