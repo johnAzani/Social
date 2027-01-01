@@ -1323,8 +1323,8 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
 // ── Engagement is members-only (2027-01-01): "People can not like or
 // comment if they have not joined the circle." Reading a Circle's feed
 // needs no membership (previous entry); participating does — like, repost,
-// vote and comment require a seat in the Circle, enforced server-side.
-// Bookmarking stays open (private, invisible), regular posts are untouched,
+// vote, bookmark and comment require a seat in the Circle, enforced
+// server-side (bookmark joined 2027-01-01: "I want same for bookmark").
 // and the owner counts as a member. The client teaches the rule at the tap
 // instead of firing a request that must fail.
 {
@@ -1354,8 +1354,8 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
     assert.equal(outsiderComment.status, 403, JSON.stringify(outsiderComment.data));
   });
   const outsiderBookmark = await engAct(engPost.data.id, "bookmark", engOutsider.cookie);
-  check("but bookmarking stays open — it is private and invisible", () => {
-    assert.equal(outsiderBookmark.status, 200, JSON.stringify(outsiderBookmark.data));
+  check("bookmarking a Circle post is members-only too", () => {
+    assert.equal(outsiderBookmark.status, 403, JSON.stringify(outsiderBookmark.data));
   });
   const memberLike = await engAct(engPost.data.id, "like", engMember.cookie);
   const memberComment = await engComment(engPost.data.id, engMember.cookie);
@@ -1369,8 +1369,10 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
     assert.equal(ownerLike.status, 200, JSON.stringify(ownerLike.data));
   });
   const outsiderPlainLike = await engAct(engPlain.data.id, "like", engOutsider.cookie);
+  const outsiderPlainBookmark = await engAct(engPlain.data.id, "bookmark", engOutsider.cookie);
   check("the rule is Circle-scoped: regular posts engage as before", () => {
     assert.equal(outsiderPlainLike.status, 200, JSON.stringify(outsiderPlainLike.data));
+    assert.equal(outsiderPlainBookmark.status, 200, JSON.stringify(outsiderPlainBookmark.data));
   });
   const outsiderFeed = await api(`/api/feed?tab=foryou&communityId=${engCircleId}&limit=50`, {}, engOutsider.cookie);
   const memberFeed = await api(`/api/feed?tab=foryou&communityId=${engCircleId}&limit=50`, {}, engMember.cookie);
@@ -1388,6 +1390,9 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
     assert.ok(interactSource.includes("Only Circle members can engage"), "the interact route names the rule");
     assert.ok(commentsSource.includes("Only Circle members can comment"), "the comments route names the rule");
     assert.ok(appSource.includes("can_interact === false"), "the client gates the tap on can_interact");
+    assert.ok(!interactSource.includes('action !== "bookmark"'), "no bookmark exemption remains server-side");
+    const interactHandler = appSource.slice(appSource.indexOf("const handleInteract"), appSource.indexOf("const handleDeletePost"));
+    assert.ok(!interactHandler.includes('action !== "bookmark"'), "no bookmark exemption remains at the tap");
   });
 }
 
