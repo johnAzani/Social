@@ -6066,3 +6066,21 @@ carry a "Pinned" badge. Rule 4 fail-first: circles **77/89** pre-fix (the
 endpoint did not exist); after, fresh build + server: circles **89/89**,
 feed-pin **15/15**, feed-pagination VERIFIED, intelligence-surface **13/13**,
 action-sheet **15/15**, `tsc` clean.
+
+### The Circle feed header, rebuilt to a standard — January 2027
+
+Owner's report, with a screenshot: "I don't like the header it is not world
+class standard." The old header squeezed the Circle's name into a truncated
+one-liner ("NLPP OG…") because the action buttons shared its row, broke the
+description mid-phrase, showed a generic people-icon in a square instead of
+the Circle's photo/initials, and spent a line on a "Circle feed" eyebrow.
+
+Rebuilt markup-only (every handler and aria-label preserved): the name wraps
+to two lines at 19px bold, the description clamps at two lines, the avatar is
+the shared app `Avatar` (photo or initials, a true circle), visibility and
+member count wear quiet icon chips, and Manage/Leave/Post moved to their own
+row at the card's foot, clear of the title. Rule 4 fail-first: circles
+**89/90** pre-fix; after, fresh build + server: circles **90/90**, `tsc`
+clean. Two older pins wanted the previous optional-chained gate strings
+verbatim; restored (`activeCircle?.is_member`, `activeCircle?.owner_id`) —
+semantically unchanged inside the gate.
