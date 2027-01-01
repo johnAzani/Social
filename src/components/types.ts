@@ -146,6 +146,7 @@ export interface Post {
   is_pinned?: number;
   pinned_at?: number;
   can_pin?: boolean;
+  can_interact?: boolean;
   /** Whose repost surfaced this card in the viewer's feed (null for originals). */
   repost_by_name?: string | null;
   /**

@@ -1319,5 +1319,77 @@ check("opening a Circle feed starts at its header, and card counts agree in numb
   assert.ok(hubSource.includes('=== 1 ? "post" : "posts"'), "one readable post is '1 readable post'");
 });
 
+
+// ── Engagement is members-only (2027-01-01): "People can not like or
+// comment if they have not joined the circle." Reading a Circle's feed
+// needs no membership (previous entry); participating does — like, repost,
+// vote and comment require a seat in the Circle, enforced server-side.
+// Bookmarking stays open (private, invisible), regular posts are untouched,
+// and the owner counts as a member. The client teaches the rule at the tap
+// instead of firing a request that must fail.
+{
+  const engOwner = makeUser("engage_owner");
+  const engMember = makeUser("engage_member");
+  const engOutsider = makeUser("engage_outsider");
+  const engCircle = await createCircle(engOwner, `Engage-${suffix}`, "public", "open");
+  const engCircleId = engCircle.data.id;
+  await api(`/api/communities/${engCircleId}/join`, { method: "POST", body: { action: "join" } }, engMember.cookie);
+  const engPost = await createPost(engOwner, `engage ${suffix}`, engCircleId, "public");
+  const engPlain = await createPost(engOwner, `plain engage ${suffix}`, null, undefined);
+  const engAct = (postId, action, cookie) =>
+    api(`/api/posts/${postId}/interact`, { method: "POST", body: { action } }, cookie);
+  const engComment = (postId, cookie) =>
+    api(`/api/posts/${postId}/comments`, { method: "POST", body: { content: `engaging ${suffix}` } }, cookie);
+
+  const outsiderLike = await engAct(engPost.data.id, "like", engOutsider.cookie);
+  check("a non-member cannot like a Circle post", () => {
+    assert.equal(outsiderLike.status, 403, JSON.stringify(outsiderLike.data));
+  });
+  const outsiderRepost = await engAct(engPost.data.id, "repost", engOutsider.cookie);
+  check("nor repost one — engagement is membership", () => {
+    assert.equal(outsiderRepost.status, 403, JSON.stringify(outsiderRepost.data));
+  });
+  const outsiderComment = await engComment(engPost.data.id, engOutsider.cookie);
+  check("nor comment on one", () => {
+    assert.equal(outsiderComment.status, 403, JSON.stringify(outsiderComment.data));
+  });
+  const outsiderBookmark = await engAct(engPost.data.id, "bookmark", engOutsider.cookie);
+  check("but bookmarking stays open — it is private and invisible", () => {
+    assert.equal(outsiderBookmark.status, 200, JSON.stringify(outsiderBookmark.data));
+  });
+  const memberLike = await engAct(engPost.data.id, "like", engMember.cookie);
+  const memberComment = await engComment(engPost.data.id, engMember.cookie);
+  if (memberComment.data.comment?.id) created.comments.push(memberComment.data.comment.id);
+  check("a member likes and comments freely", () => {
+    assert.equal(memberLike.status, 200, JSON.stringify(memberLike.data));
+    assert.equal(memberComment.status, 201, JSON.stringify(memberComment.data));
+  });
+  const ownerLike = await engAct(engPost.data.id, "like", engOwner.cookie);
+  check("the owner counts as a member and can engage with their own Circle's posts", () => {
+    assert.equal(ownerLike.status, 200, JSON.stringify(ownerLike.data));
+  });
+  const outsiderPlainLike = await engAct(engPlain.data.id, "like", engOutsider.cookie);
+  check("the rule is Circle-scoped: regular posts engage as before", () => {
+    assert.equal(outsiderPlainLike.status, 200, JSON.stringify(outsiderPlainLike.data));
+  });
+  const outsiderFeed = await api(`/api/feed?tab=foryou&communityId=${engCircleId}&limit=50`, {}, engOutsider.cookie);
+  const memberFeed = await api(`/api/feed?tab=foryou&communityId=${engCircleId}&limit=50`, {}, engMember.cookie);
+  const outsiderDetail = await api(`/api/posts/${engPost.data.id}`, {}, engOutsider.cookie);
+  check("feed and detail rows tell the client whose hands are tied: can_interact", () => {
+    const outsiderRow = (outsiderFeed.data.posts || []).find((row) => row.id === engPost.data.id);
+    const memberRow = (memberFeed.data.posts || []).find((row) => row.id === engPost.data.id);
+    assert.equal(outsiderRow?.can_interact, false, "non-members are told not to engage");
+    assert.equal(memberRow?.can_interact, true, "members are told they may");
+    assert.equal(outsiderDetail.data.post?.can_interact, false);
+  });
+  const interactSource = readFileSync(new URL("../src/app/api/posts/[id]/interact/route.ts", import.meta.url), "utf8");
+  const commentsSource = readFileSync(new URL("../src/app/api/posts/[id]/comments/route.ts", import.meta.url), "utf8");
+  check("both doors enforce it, and the tap teaches it before firing", () => {
+    assert.ok(interactSource.includes("Only Circle members can engage"), "the interact route names the rule");
+    assert.ok(commentsSource.includes("Only Circle members can comment"), "the comments route names the rule");
+    assert.ok(appSource.includes("can_interact === false"), "the client gates the tap on can_interact");
+  });
+}
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

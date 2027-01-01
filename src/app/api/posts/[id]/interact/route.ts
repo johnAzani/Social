@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { createNotification, getCurrentUser } from "@/lib/auth";
-import { canViewCirclePost } from "@/lib/circles";
+import { canViewCirclePost, getCircleSnapshot } from "@/lib/circles";
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -31,6 +31,19 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   // not cover.
   if (Number(post.flagged_at) > 0 && post.author_id !== user.id) {
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+  // Circle posts are readable beyond the membership but engaged with only
+  // inside it (2027-01-01): like, repost and vote need a seat in the Circle.
+  // Bookmarking is exempt — private to the bookmarker, invisible to everyone
+  // else. The owner counts as a member (snapshot role).
+  if (post.community_id && action !== "bookmark") {
+    const snapshot = await getCircleSnapshot(db, post.community_id, user.id);
+    if (!snapshot?.is_member) {
+      return NextResponse.json(
+        { error: "Only Circle members can engage with its posts. Join the Circle to like, repost and vote." },
+        { status: 403 }
+      );
+    }
   }
 
   if (action === "like") {

@@ -5720,6 +5720,20 @@ function ElskuAppInner() {
       setAuthModal("login");
       return;
     }
+    // Circle posts are readable beyond the membership but engaged with only
+    // inside it (2027-01-01) — the API enforces the same rule; here the tap
+    // teaches it instead of firing a request that must fail. Bookmarking is
+    // exempt on both sides: private and invisible to everyone else.
+    if (action !== "bookmark") {
+      const known =
+        posts.find((p) => p.id === postId) ||
+        profilePosts.find((p) => p.id === postId) ||
+        (commentsPost?.id === postId ? commentsPost : undefined);
+      if (known?.community_id && known.can_interact === false) {
+        showToast(`Join ${known.community_name || "the Circle"} to engage with its posts`);
+        return;
+      }
+    }
     // If a ranked response is already in flight, remember that the reader has
     // started interacting with this view. Its eventual ranking must not move
     // the post under their eye.
