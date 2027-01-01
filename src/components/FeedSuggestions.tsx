@@ -7,6 +7,7 @@ import {
   CircleDot,
   Globe2,
   Loader2,
+  RefreshCw,
   Sparkles,
   UserPlus,
   Users,
@@ -21,6 +22,7 @@ type SuggestedPerson = {
   display_name: string;
   avatar_url: string;
   is_verified: boolean;
+  connected?: boolean;
   reason: string;
 };
 
@@ -57,15 +59,25 @@ type FeedSuggestionFlight = {
 
 const feedSuggestionFlights = new Map<string, FeedSuggestionFlight>();
 
-/** Keep the ranked candidates, but cycle the previously first person to the end. */
+/**
+ * Keep the ranked candidates, but cycle the previously first person to the
+ * end of the CONNECTED tier (2027-01-01 audit): people with a real graph
+ * reason always lead the rail, and rotation must never leapfrog a
+ * backfilled stranger ahead of them on a later load just because the
+ * stranger sat at the rotation seam. Payloads from before the connected
+ * flag carry no tiers — everyone counts as connected, the old behavior.
+ */
 function rotateSuggestedPeople(viewerId: string, people: SuggestedPerson[]): SuggestedPerson[] {
+  const hasTiers = people.some((person) => typeof person.connected === "boolean");
+  const connected = hasTiers ? people.filter((person) => person.connected) : [...people];
+  const backfilled = hasTiers ? people.filter((person) => !person.connected) : [];
   const firstPersonKey = `feed_suggestions_people_first_v1_${viewerId}`;
   const previousFirstId = cacheGet<string>(firstPersonKey, "");
-  const previousIndex = people.findIndex((person) => person.id === previousFirstId);
-  const startIndex = people.length > 1 && previousIndex >= 0 ? (previousIndex + 1) % people.length : 0;
-  const rotated = startIndex > 0 ? [...people.slice(startIndex), ...people.slice(0, startIndex)] : people;
+  const previousIndex = connected.findIndex((person) => person.id === previousFirstId);
+  const startIndex = connected.length > 1 && previousIndex >= 0 ? (previousIndex + 1) % connected.length : 0;
+  const rotated = startIndex > 0 ? [...connected.slice(startIndex), ...connected.slice(0, startIndex)] : connected;
   if (rotated[0]) cacheSet(firstPersonKey, rotated[0].id);
-  return rotated;
+  return [...rotated, ...backfilled];
 }
 
 export function getPreloadedFeedSuggestions(viewerId: string): FeedSuggestionPayload | null {
@@ -121,6 +133,12 @@ export function preloadFeedSuggestions(viewerId: string): Promise<FeedSuggestion
   flight = { promise, payload: null, expiresAt: Number.POSITIVE_INFINITY };
   feedSuggestionFlights.set(viewerId, flight);
   return promise;
+}
+
+/** Force a fresh flight (the people rail's retry): drop the cached one first. */
+export function refreshFeedSuggestions(viewerId: string): Promise<FeedSuggestionPayload> {
+  feedSuggestionFlights.delete(viewerId);
+  return preloadFeedSuggestions(viewerId);
 }
 
 function cachedIdList(key: string): string[] {
@@ -285,6 +303,9 @@ function FeedSuggestions({
   const [circleLoadState, setCircleLoadState] = useState<"loading" | "ready" | "error">(() =>
     initialSuggestions ? initialSuggestions.circles ? "ready" : "error" : "loading"
   );
+  const [peopleLoadState, setPeopleLoadState] = useState<"loading" | "ready" | "error">(() =>
+    initialSuggestions ? (initialSuggestions.people ? "ready" : "error") : "loading"
+  );
   const [dismissedPeople, setDismissedPeople] = useState<string[]>([]);
   const [dismissedCircles, setDismissedCircles] = useState<string[]>([]);
   const [followState, setFollowState] = useState<Record<string, "pending" | "following" | "requested">>({});
@@ -305,11 +326,13 @@ function FeedSuggestions({
       setPeople(cached.people || []);
       setCircles(cached.circles || []);
       setSuggestionsLoaded(true);
+      setPeopleLoadState(cached.people ? "ready" : "error");
       setCircleLoadState(cached.circles ? "ready" : "error");
     } else {
       setPeople([]);
       setCircles([]);
       setSuggestionsLoaded(false);
+      setPeopleLoadState("loading");
       setCircleLoadState("loading");
     }
 
@@ -320,6 +343,7 @@ function FeedSuggestions({
       setPeople(payload.people || []);
       setCircles(payload.circles || []);
       setSuggestionsLoaded(true);
+      setPeopleLoadState(payload.people ? "ready" : "error");
       setCircleLoadState(payload.circles ? "ready" : "error");
     });
     return () => {
@@ -356,6 +380,17 @@ function FeedSuggestions({
       cacheSet(dismissedCirclesKey, next);
       return next;
     });
+  };
+
+  const retryPeople = async () => {
+    setPeopleLoadState("loading");
+    const payload = await refreshFeedSuggestions(viewerId);
+    if (!mountedRef.current) return;
+    setPeople(payload.people || []);
+    setCircles(payload.circles || []);
+    setSuggestionsLoaded(true);
+    setPeopleLoadState(payload.people ? "ready" : "error");
+    setCircleLoadState(payload.circles ? "ready" : "error");
   };
 
   const followPerson = async (person: SuggestedPerson) => {
@@ -455,7 +490,7 @@ function FeedSuggestions({
 
   return (
     <div data-feed-recommendations data-feed-recommendation-section={section} className="space-y-4">
-      {section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded) ? (
+      {section === "people" && (visiblePeople.length > 0 || !suggestionsLoaded || peopleLoadState !== "ready") ? (
         <section data-people-suggestions aria-label="People you may know" className={sectionClass}>
           <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-20 h-48 w-48 rounded-full bg-emerald-400/10 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-12 h-40 w-40 rounded-full bg-teal-400/10 blur-3xl" />
@@ -533,6 +568,24 @@ function FeedSuggestions({
                   );
                 })}
               </HorizontalRail>
+            ) : peopleLoadState === "error" ? (
+              <div role="status" className="mx-4 mt-3 flex flex-col items-center rounded-[24px] border border-dashed border-emerald-500/25 bg-emerald-500/[0.04] px-6 py-7 text-center sm:mx-5">
+                <span className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <RefreshCw className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <h3 className="mt-3 text-sm font-extrabold tracking-tight">People suggestions aren’t available right now</h3>
+                <p dir="auto" className={`mt-1 max-w-sm text-xs leading-relaxed ${subtleText}`}>
+                  The rail could not load — check your connection and try again.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void retryPeople()}
+                  className={`mt-3 inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-500 ${focusRing}`}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="truncate">Try again</span>
+                </button>
+              </div>
             ) : (
               <SuggestionRailSkeleton label="people" kind="person" cardClass={suggestionCardClass} />
             )}

@@ -6201,3 +6201,30 @@ exactly like Circles. Rule 4 fail-first: circles **107/110** pre-fix;
 after, fresh build + server: circles **110/110**, intelligence
 VERIFIED, intelligence-surface VERIFIED (reason pin updated to the new
 ladder), moderation-flag **56/56**, `tsc` clean.
+
+### Discover audit: candidate-scoped scoring, batched reasons, honest tiers — January 2027
+
+Engineering audit of the just-shipped Suggested-people feature
+(`/api/discover` + the people rail). Problems found: (1) the connected
+tier scored EVERY member with two correlated subqueries to find the
+handful actually connected; (2) reasons cost up to two extra queries
+per person inside the loop — up to twelve D1 round trips per rail;
+(3) the reverse block probe (`blocker_id WHERE blocked_id = ?`) had no
+index; (4) the between-loads rotation could leapfrog a backfilled
+stranger ahead of a genuinely connected person; (5) a failed people
+load silently removed the rail (Circles already had an error state).
+Fixes, semantics preserved: the connected tier is scored only over the
+candidate union that defines it (followed-by-my-followees ∪ authors of
+liked-tag posts) — same subqueries, exclusions, ordering, limit;
+reasons come from two batched queries with the identical ladder
+(mutuals → tag → follower count → generic); every person now carries
+`connected`, and rotation cycles only within that tier; new
+`idx_blocked_blocked` index; the people rail tracks load state like
+Circles and shows an error card with a working retry (fresh flight).
+Measured on an identical local fixture (158 users, 30 requests):
+discover median **87.0ms → 64.5ms (−26%)**, p95 107.3ms → 91.3ms;
+queries per request ≤9 → ≤5, and connected-tier cost now scales with
+the viewer's graph, not the member count. Rule 4 fail-first: circles
+**110/113** pre-fix; after, fresh build + server: circles **113/113**,
+intelligence VERIFIED, intelligence-surface VERIFIED, moderation-flag
+VERIFIED, `tsc` clean.

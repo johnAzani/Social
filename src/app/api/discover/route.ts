@@ -16,8 +16,26 @@ export async function GET(req: Request) {
   // PEOPLE: shared followees (they follow someone I follow) weighted double,
   // plus hashtag affinity (they post about tags I have liked). The rail is a
   // carousel of six; connected candidates lead, backfill fills (below).
+  // Candidate restriction (2027-01-01 audit): the connected tier is
+  // EXACTLY the union below — shared_follows > 0 means the candidate is
+  // followed by one of the viewer's followees, and tag_affinity > 0 means
+  // they authored an unflagged post carrying a tag the viewer liked.
+  // Scoring only that neighborhood keeps the cost proportional to the
+  // viewer's graph instead of to every member on the platform; the scoring
+  // subqueries, exclusions, ordering and limit below are unchanged.
   const people = await db.all<Record<string, unknown>>(
-    `SELECT * FROM (
+    `WITH candidates AS (
+       SELECT following_id AS user_id FROM follows
+        WHERE follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+       UNION
+       SELECT p.author_id AS user_id FROM posts p
+         JOIN post_hashtags ph ON ph.post_id = p.id
+        WHERE COALESCE(p.flagged_at, 0) = 0
+          AND ph.hashtag_id IN
+            (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
+              JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)
+     )
+     SELECT * FROM (
        SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified,
               (SELECT COUNT(*) FROM follows f
                 WHERE f.following_id = u.id
@@ -28,6 +46,7 @@ export async function GET(req: Request) {
                     (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
                       JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)) as tag_affinity
        FROM users u
+       JOIN candidates c ON c.user_id = u.id
        WHERE u.id != ? AND u.is_suspended = 0
          AND u.id NOT IN (SELECT following_id FROM follows WHERE follower_id = ?)
          AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)
@@ -41,8 +60,11 @@ export async function GET(req: Request) {
     user.id,
     user.id,
     user.id,
+    user.id,
+    user.id,
     user.id
   );
+  const connectedCount = people.length;
 
   // The feed rail is a carousel: a viewer whose graph yields one person
   // (2027-01-01: "showing one user only and I am supposed to scroll just
@@ -75,35 +97,65 @@ export async function GET(req: Request) {
     people.push(...backfill);
   }
 
+  // Reasons are batched (2027-01-01 audit): previously every person cost
+  // up to two extra queries inside the loop (mutuals, then tag) — up to
+  // twelve round trips to D1 for one rail. Two queries now cover the whole
+  // page; the reason ladder below is unchanged.
+  const mutualsById = new Map<string, string[]>();
+  const sharedIds = people
+    .filter((person) => Number(person.shared_follows || 0) > 0)
+    .map((person) => String(person.id));
+  if (sharedIds.length > 0) {
+    const mutualRows = await db.all<{ following_id: string; username: string }>(
+      `SELECT f.following_id, u.username FROM follows f JOIN users u ON u.id = f.follower_id
+        WHERE f.following_id IN (${sharedIds.map(() => "?").join(", ")})
+          AND f.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+        LIMIT 200`,
+      ...sharedIds,
+      user.id
+    );
+    for (const row of mutualRows) {
+      const names = mutualsById.get(row.following_id) || [];
+      if (names.length < 2) names.push(row.username);
+      mutualsById.set(row.following_id, names);
+    }
+  }
+  const tagById = new Map<string, string>();
+  const tagCandidateIds = people
+    .filter((person) => !(mutualsById.get(String(person.id)) || []).length)
+    .map((person) => String(person.id));
+  if (tagCandidateIds.length > 0) {
+    const tagRows = await db.all<{ author_id: string; tag: string }>(
+      `SELECT p.author_id, h.tag FROM post_hashtags ph
+         JOIN posts p ON p.id = ph.post_id AND COALESCE(p.flagged_at, 0) = 0
+         JOIN hashtags h ON h.id = ph.hashtag_id
+        WHERE ph.hashtag_id IN
+            (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
+              JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)
+          AND p.author_id IN (${tagCandidateIds.map(() => "?").join(", ")})
+        ORDER BY ph.rowid ASC`,
+      user.id,
+      ...tagCandidateIds
+    );
+    for (const row of tagRows) {
+      if (!tagById.has(row.author_id)) tagById.set(row.author_id, row.tag);
+    }
+  }
+
   const peopleWithReasons = [];
-  for (const p of people) {
+  for (const [index, p] of people.entries()) {
     let reason = "";
-    if (Number(p.shared_follows || 0) > 0) {
-      const mutuals = await db.all<{ username: string }>(
-        `SELECT u.username FROM follows f JOIN users u ON u.id = f.follower_id
-          WHERE f.following_id = ? AND f.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
-          LIMIT 2`,
-        String(p.id),
-        user.id
-      );
-      reason = `Followed by ${mutuals.map((m) => `@${m.username}`).join(", ")}`;
+    const mutuals = mutualsById.get(String(p.id)) || [];
+    if (mutuals.length > 0) {
+      reason = `Followed by ${mutuals.map((name) => `@${name}`).join(", ")}`;
     } else {
-      const tag = await db.get<{ tag: string }>(
-        `SELECT h.tag FROM post_hashtags ph JOIN hashtags h ON h.id = ph.hashtag_id
-          WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = ? AND COALESCE(flagged_at, 0) = 0)
-            AND ph.hashtag_id IN
-              (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
-                JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)
-          LIMIT 1`,
-        String(p.id),
-        user.id
-      );
+      const tag = tagById.get(String(p.id));
       // Tag misses and backfilled candidates still owe the reader words:
       // a tag they actually share, a follower count that is actually true,
       // or the honest generic — never a fabricated connection.
       const followers = Number(p.follower_count || 0);
       reason = tag
-        ? `Posts about #${tag.tag}, which you like`
+        ? `Posts about #${tag}, which you like`
         : followers === 1
           ? "Followed by 1 person"
           : followers > 1
@@ -117,6 +169,7 @@ export async function GET(req: Request) {
       avatar_url: String(p.avatar_url || ""),
       is_verified: Number(p.is_verified || 0) === 1,
       reason,
+      connected: index < connectedCount,
     });
   }
 
