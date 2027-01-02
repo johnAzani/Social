@@ -21,6 +21,13 @@
  * The name span lives inside a flex-wrap badge row, so the clamp needs
  * min-w-0 to actually shrink-and-truncate instead of overflowing.
  *
+ * The Circle page itself (detail header) is the other half: its
+ * description rendered at full height with no limit at all. It now
+ * goes through the shared SeeMoreText component (the same expander
+ * post content uses): two lines clamped, a measured-overflow
+ * "See more" toggle appears only when the text actually overflows,
+ * keyed by the Circle id so expand state never bleeds across Circles.
+ *
  * Run: npm run test:circle-card-text   (source pins; no server needed)
  */
 
@@ -83,6 +90,20 @@ check("the description keeps its two-line cap — without a display class to def
     /\bblock\b/,
     "display:block overrides line-clamp's -webkit-box when it wins the cascade — the full text then renders unclamped"
   );
+});
+
+check("the Circle page description clamps through SeeMoreText at two lines", () => {
+  assert.match(HUB, /import SeeMoreText from "\.\/SeeMoreText";/, "the detail page must reuse the shared expander, not hand-roll one");
+  assert.match(HUB, /<SeeMoreText[^>]*lines=\{2\}/, "the detail description must clamp to two lines before expanding");
+  assert.match(HUB, /<SeeMoreText[\s\S]{0,240}?\{detail\.description\}/, "the clamped text must be the Circle description");
+});
+
+check("the expander resets per Circle (keyed by detail.id)", () => {
+  assert.match(HUB, /<SeeMoreText[^>]*key=\{detail\.id\}/, "expand state must not bleed from one Circle to the next");
+});
+
+check("the old full-height description paragraph is gone", () => {
+  assert.doesNotMatch(HUB, /<p className="whitespace-pre-wrap break-words text-sm leading-relaxed">\{detail\.description\}<\/p>/, "the detail description must not render unclamped");
 });
 
 console.log(`\n  ${passed} passed, ${failed} failed`);

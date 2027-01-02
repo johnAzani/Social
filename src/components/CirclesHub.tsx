@@ -25,6 +25,7 @@ import {
 import type { Community, User } from "./types";
 import { useConfirm } from "./ConfirmSheet";
 import ImageCropModal from "./ImageCropModal";
+import SeeMoreText from "./SeeMoreText";
 import { cacheGet, cacheSet } from "@/lib/offlineCache";
 
 type Circle = Community & {
@@ -904,7 +905,11 @@ export function CirclesHub({
               )}
             </div>
           </div>
-          {detail.description ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{detail.description}</p> : null}
+          {detail.description ? (
+            <SeeMoreText key={detail.id} className="whitespace-pre-wrap break-words text-sm leading-relaxed" lines={2}>
+              {detail.description}
+            </SeeMoreText>
+          ) : null}
           {detail.rules ? (
             <div className="rounded-xl bg-zinc-500/5 p-3">
               <h3 className="mb-1 flex items-center gap-1.5 text-xs font-bold"><CircleHelp className="h-3.5 w-3.5 text-emerald-500" /> Circle rules</h3>
