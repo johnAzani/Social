@@ -112,7 +112,8 @@
     "test:send-limits": "node tests/send-limits.mjs",
     "test:discover-affinity": "node tests/discover-affinity.mjs",
     "test:circle-quick-join": "node tests/circle-quick-join.mjs",
-    "test:circle-card-text": "node tests/circle-card-text.mjs"
+    "test:circle-card-text": "node tests/circle-card-text.mjs",
+    "test:profile-circle-separation": "node tests/profile-circle-separation.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",

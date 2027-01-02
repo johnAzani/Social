@@ -222,6 +222,15 @@ export async function GET(req: Request) {
     where += " AND p.community_id IS NULL";
   }
 
+  // Personal profile ≠ Circle shelf (owner directive, 2027-01-02): in
+  // username (profile) mode every tab — Posts, Reposts, Bookmarks —
+  // shows personal-platform posts only. Circle posts live on the Circle
+  // page (communityId reads above); without this, every Circle post the
+  // viewer could read also surfaced under its author's name here.
+  if (authorUsername && !communityId) {
+    where += " AND p.community_id IS NULL";
+  }
+
   // Not applied on the "reposts" and "bookmarks" tabs: there the username
   // selects WHOSE list to show (resolved below), not who wrote the posts — a
   // reposted or saved post is by definition somebody else's, so an author

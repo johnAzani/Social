@@ -622,6 +622,13 @@ jobs:
       - name: Circle card text suite
         run: npm run test:circle-card-text
 
+      # Personal profile ≠ Circle shelf: Circle posts/media/counts must
+      # not surface on the author's profile (Posts/Media/Reposts/
+      # Bookmarks tabs, header count), and Circle media lives behind
+      # GET /api/communities/:id/media with Circle visibility rules.
+      - name: Profile/Circle separation suite
+        run: npm run test:profile-circle-separation
+
       - name: Settings surface suite
         run: npm run test:settings
 

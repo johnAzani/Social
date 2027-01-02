@@ -45,6 +45,9 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
   // single exception the feed route does: on your OWN profile a flagged post is
   // still yours to see and delete, so it still counts. To a visitor it is gone,
   // and a count that included it would advertise a post nobody could open.
+  // Circle posts are excluded entirely (owner directive, 2027-01-02): they
+  // live on their Circle's page and media tab, not on the personal profile —
+  // the count no longer depends on the viewer's Circle memberships.
   const ownProfileView = Boolean(me && me.id === profile.id);
   const postCount = Number(
     (
@@ -53,18 +56,8 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
          WHERE p.author_id = ?
            ${ownProfileView ? "" : "AND COALESCE(p.flagged_at, 0) = 0"}
            AND COALESCE(p.circle_hidden_at, 0) = 0
-           AND (p.community_id IS NULL OR EXISTS (
-             SELECT 1 FROM communities c WHERE c.id = p.community_id AND COALESCE(c.archived_at, 0) = 0
-               AND (
-                 COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public'
-                 OR c.owner_id = ?
-                 OR EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = c.id AND cm.user_id = ?)
-                 OR (COALESCE(c.visibility, 'public') = 'hybrid' AND COALESCE(p.community_visibility, 'public') = 'public')
-               )
-           ))`,
-        profile.id,
-        me?.id || "",
-        me?.id || ""
+           AND p.community_id IS NULL`,
+        profile.id
       )
     )?.c || 0
   );

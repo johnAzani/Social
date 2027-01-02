@@ -53,6 +53,26 @@ type Member = {
 
 type BannedMember = Member & { reason?: string; created_at: number };
 
+type CircleMediaItem = {
+  id: string;
+  url: string;
+  kind: string;
+  mime_type: string;
+  lqip: string;
+  filename: string;
+  size_bytes: number;
+  duration_ms: number;
+  created_at: number;
+  post_id?: string | null;
+};
+
+function formatMediaDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, "0")}` : `${seconds}s`;
+}
+
 type CircleRequest = {
   id: string;
   user_id: string;
@@ -186,7 +206,14 @@ export function CirclesHub({
   const [reports, setReports] = useState<CircleReport[]>([]);
   const [hiddenContent, setHiddenContent] = useState<HiddenCircleContent[]>([]);
   const [detailError, setDetailError] = useState("");
-  const [profileSection, setProfileSection] = useState<"about" | "members" | "requests" | "moderation">("about");
+  const [profileSection, setProfileSection] = useState<"about" | "members" | "media" | "requests" | "moderation">("about");
+  const [circleMedia, setCircleMedia] = useState<{ id: string; items: CircleMediaItem[]; nextCursor: string | null } | null>(null);
+  const [circleMediaLoading, setCircleMediaLoading] = useState(false);
+  const [circleMediaFailure, setCircleMediaFailure] = useState(false);
+  useEffect(() => {
+    setCircleMedia(null);
+    setCircleMediaFailure(false);
+  }, [selectedId]);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CircleForm>(EMPTY_FORM);
@@ -478,6 +505,32 @@ export function CirclesHub({
   const refreshSelected = async () => {
     if (!selectedId) return;
     await Promise.all([loadCircle(selectedId), loadCircles()]);
+  };
+
+  // The Circle's own media gallery (2027-01-02): circle media lives here,
+  // inside the Circle — the personal profile gallery no longer carries it.
+  const loadCircleMedia = async (circleId: string, cursor = "") => {
+    if (!circleId || circleMediaLoading) return;
+    setCircleMediaLoading(true);
+    setCircleMediaFailure(false);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(circleId)}/media${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { credentials: "same-origin" });
+      const data = (await res.json().catch(() => ({}))) as { items?: CircleMediaItem[]; next_cursor?: string | null; error?: string };
+      if (!res.ok) {
+        setCircleMediaFailure(true);
+        return;
+      }
+      const incoming = data.items || [];
+      setCircleMedia((current) =>
+        cursor && current && current.id === circleId
+          ? { id: circleId, items: [...current.items, ...incoming], nextCursor: data.next_cursor ?? null }
+          : { id: circleId, items: incoming, nextCursor: data.next_cursor ?? null }
+      );
+    } catch {
+      setCircleMediaFailure(true);
+    } finally {
+      setCircleMediaLoading(false);
+    }
   };
 
   const membershipAction = async (action: "join" | "leave") => {
@@ -894,9 +947,10 @@ export function CirclesHub({
               {([
                 { id: "about", label: "About" },
                 { id: "members", label: `Members (${members.length || detail.member_count})` },
+                { id: "media", label: "Media" },
                 ...(isManager ? [{ id: "requests", label: `Requests (${requests.length})` }, { id: "moderation", label: `Moderation (${reports.length})` }] : []),
-              ] as Array<{ id: "about" | "members" | "requests" | "moderation"; label: string }>).map((tab) => (
-                <button key={tab.id} role="tab" aria-selected={profileSection === tab.id} type="button" onClick={() => setProfileSection(tab.id)} className={`${buttonClass} ${profileSection === tab.id ? "bg-emerald-600 text-white" : "border border-zinc-300 dark:border-zinc-700"}`}>
+              ] as Array<{ id: "about" | "members" | "media" | "requests" | "moderation"; label: string }>).map((tab) => (
+                <button key={tab.id} role="tab" aria-selected={profileSection === tab.id} type="button" onClick={() => { setProfileSection(tab.id); if (tab.id === "media" && !circleMedia && !circleMediaLoading) void loadCircleMedia(selectedId); }} className={`${buttonClass} ${profileSection === tab.id ? "bg-emerald-600 text-white" : "border border-zinc-300 dark:border-zinc-700"}`}>
                   {tab.label}
                 </button>
               ))}
@@ -946,6 +1000,42 @@ export function CirclesHub({
                 </div>
               ) : null}
               </>
+            ) : null}
+
+            {profileSection === "media" ? (
+              circleMediaFailure ? (
+                <div role="status" className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/10 p-3 text-xs">
+                  <span>Circle media could not be loaded{online ? "" : " — you appear to be offline"}.</span>
+                  <button type="button" onClick={() => selectedId && void loadCircleMedia(selectedId)} className="min-h-10 rounded-lg border border-amber-500/30 px-3 font-semibold">Retry</button>
+                </div>
+              ) : !circleMedia ? (
+                <p role="status" className={`py-4 text-center text-xs ${subtleText}`}>Loading Circle media…</p>
+              ) : circleMedia.items.length === 0 ? (
+                <p className={`py-4 text-center text-xs ${subtleText}`}>No media in this Circle yet — photos and videos posted here will gather here.</p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {circleMedia.items.map((item) => (
+                      <button key={item.id} type="button" aria-label="Open this Circle's feed" title="Open this Circle's feed" onClick={() => detail && onOpenFeed(detail)} className="relative aspect-square overflow-hidden rounded-lg bg-zinc-500/10 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+                        {item.kind === "video" ? (
+                          <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={item.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                        )}
+                        {item.kind === "video" && item.duration_ms > 0 ? (
+                          <span className="absolute bottom-1 right-1 rounded bg-black/60 px-1 py-0.5 text-[9px] font-bold text-white">{formatMediaDuration(item.duration_ms)}</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                  {circleMedia.nextCursor ? (
+                    <button type="button" disabled={circleMediaLoading} onClick={() => selectedId && void loadCircleMedia(selectedId, circleMedia.nextCursor || "")} className={`${buttonClass} w-full border border-zinc-300 dark:border-zinc-700`}>
+                      {circleMediaLoading ? "Loading…" : "Load more media"}
+                    </button>
+                  ) : null}
+                </>
+              )
             ) : null}
 
             {profileSection === "requests" && isManager ? (

@@ -507,12 +507,27 @@ try {
 
   const outsiderProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, outsider.cookie);
   const memberProfileMedia = await api(`/api/users/${encodeURIComponent(owner.username)}/media`, {}, member.cookie);
-  check("profile media galleries inherit private and hybrid Circle post visibility", () => {
+  const outsiderHybridCircleMedia = await api(`/api/communities/${hybridId}/media`, {}, outsider.cookie);
+  const memberHybridCircleMedia = await api(`/api/communities/${hybridId}/media`, {}, member.cookie);
+  const outsiderPrivateCircleMedia = await api(`/api/communities/${privateId}/media`, {}, outsider.cookie);
+  const memberPrivateCircleMedia = await api(`/api/communities/${privateId}/media`, {}, member.cookie);
+  // Owner directive (2027-01-02): Circle media lives in the Circle, never
+  // on the author's personal profile — for visitors AND members alike.
+  // The visibility inheritance (private refused, hybrid public readable,
+  // member-only posts member-only) now applies at the Circle media
+  // endpoint instead of the profile gallery.
+  check("Circle media leaves the personal profile; visibility follows membership at the Circle gallery", () => {
     const outsiderMediaIds = new Set((outsiderProfileMedia.data.items || []).map((item) => item.id));
     const memberMediaIds = new Set((memberProfileMedia.data.items || []).map((item) => item.id));
-    assert.ok(!outsiderMediaIds.has(privateMediaId), "a non-member's profile gallery must not list private Circle media");
-    assert.ok(outsiderMediaIds.has(hybridPublicMediaId), "a public hybrid post's media remains listed to outsiders");
-    assert.ok(memberMediaIds.has(privateMediaId), "a Circle member can see the uploader's private Circle media");
+    assert.ok(!outsiderMediaIds.has(privateMediaId) && !outsiderMediaIds.has(hybridPublicMediaId), "a non-member's profile gallery must not list any Circle media");
+    assert.ok(!memberMediaIds.has(privateMediaId) && !memberMediaIds.has(hybridPublicMediaId), "even a Circle member's profile view carries no Circle media");
+    const outsiderHybridIds = new Set((outsiderHybridCircleMedia.data.items || []).map((item) => item.id));
+    const memberHybridIds = new Set((memberHybridCircleMedia.data.items || []).map((item) => item.id));
+    assert.ok(outsiderHybridIds.has(hybridPublicMediaId), "a public hybrid post's media is readable by outsiders in the Circle gallery");
+    assert.ok(memberHybridIds.has(hybridPublicMediaId), "members see the public hybrid media too");
+    assert.equal(outsiderPrivateCircleMedia.status, 403, "a private Circle's gallery refuses non-members");
+    const memberPrivateIds = new Set((memberPrivateCircleMedia.data.items || []).map((item) => item.id));
+    assert.ok(memberPrivateIds.has(privateMediaId), "a member sees the private Circle's media in its gallery");
   });
 
   const outsiderSearch = await api(`/api/search?q=private-only-${suffix}`, {}, outsider.cookie);

@@ -36,7 +36,11 @@ import { kickMediaSweep } from "@/lib/media-cleanup";
  *     * expired stories, deleted posts, superseded profile photos — the owner
  *       took them down, or time did; a gallery must not resurrect them;
  *     * ad creatives — a pending or rejected creative is not public just
- *       because it was uploaded.
+ *       because it was uploaded;
+ *     * Circle-post media — it lives in the Circle's own Media tab
+ *       (GET /api/communities/:id/media), not the personal gallery, for
+ *       the owner too (owner directive, 2027-01-02). An asset a personal
+ *       post also uses stays.
  *
  * - A private account's gallery is for its accepted followers, mirroring the
  *   rule the feed applies to its posts (`is_private`), including the anonymous
@@ -74,6 +78,13 @@ const IN_MESSAGE = `EXISTS (SELECT 1 FROM messages msg WHERE msg.media_url = '/a
 /** A surface whose bytes /api/media/:id already gates, plus anything living in a chat.
  * No placeholders: the purpose test is a literal list and the message test is a join. */
 const PRIVATE_EXPR = `(lower(COALESCE(m.purpose, '')) IN ('chat', 'store') OR ${IN_MESSAGE})`;
+/** The asset lives in a post on one side of the Circle line. Personal
+ * profile ≠ Circle shelf (owner directive, 2027-01-02): an upload whose
+ * only post-home is a Circle post belongs to the Circle's own Media tab
+ * (GET /api/communities/:id/media), not this personal gallery — for the
+ * owner and visitors alike. An asset also used by a personal post stays. */
+const IN_CIRCLE_POST = `EXISTS (SELECT 1 FROM posts p WHERE (p.media_url = '/api/media/' || m.id OR p.id IN (SELECT pm.post_id FROM post_media pm WHERE pm.media_url = '/api/media/' || m.id)) AND p.community_id IS NOT NULL)`;
+const IN_PERSONAL_POST = `EXISTS (SELECT 1 FROM posts p WHERE (p.media_url = '/api/media/' || m.id OR p.id IN (SELECT pm.post_id FROM post_media pm WHERE pm.media_url = '/api/media/' || m.id)) AND p.community_id IS NULL)`;
 /** Readable right now: an accessible post, an unexpired story the viewer may see,
  * or the current profile image. Placeholders include Circle scope and story audience. */
 // A post under a moderator's flag is not public right now, whatever its author
@@ -177,7 +188,11 @@ export async function GET(req: Request, context: { params: Promise<{ username: s
   // theirs to sweep.
   if (isSelf) await kickMediaSweep();
 
-  const baseWhere: string[] = ["m.uploader_id = ?"];
+  // Circle-post media leaves the personal gallery (see IN_CIRCLE_POST):
+  // shown only when a personal post also uses the asset, or no post does
+  // (avatars, stories, orphans — those are personal surfaces). Binds no
+  // parameters (m.id correlation only), so both param lists stay as-is.
+  const baseWhere: string[] = ["m.uploader_id = ?", `(NOT ${IN_CIRCLE_POST} OR ${IN_PERSONAL_POST})`];
   const baseParams: (string | number)[] = [owner.id];
   if (isSelf) {
     if (visibility === "private") baseWhere.push(PRIVATE_EXPR);
