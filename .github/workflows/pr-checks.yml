@@ -610,6 +610,13 @@ jobs:
       - name: Circles lifecycle and access suite
         run: npm run test:circles
 
+      # Rail quick-join: Discover Circle cards act in place (Join for open
+      # policy, Request to join for approval) through the same join route
+      # the Circle page uses; the card flips member/requested from the
+      # server verdict, failures toast, and joining never navigates.
+      - name: Circle quick-join suite
+        run: npm run test:circle-quick-join
+
       - name: Settings surface suite
         run: npm run test:settings
 
