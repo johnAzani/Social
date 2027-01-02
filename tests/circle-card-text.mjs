@@ -7,11 +7,16 @@
  * at two lines (line-clamp-2) and stays that way.
  *
  * The caps now are:
- *   - name:        1 line (line-clamp-1), ellipsis beyond that; the
+ *   - name:        2 lines (line-clamp-2), ellipsis beyond that; the
  *                  full name rides along as the title so nothing is
  *                  lost — and tapping the card opens the Circle, where
  *                  the name shows in full
- *   - description: 2 lines (line-clamp-2, unchanged)
+ *   - description: 2 lines (line-clamp-2) — and the clamp must APPLY:
+ *                  it previously shared the element with display:block,
+ *                  and the two display values fight; when block wins,
+ *                  -webkit-box (which line-clamp needs) is overridden
+ *                  and the full paragraph renders (2027-01-02: an
+ *                  8-line description on a production card)
  *
  * The name span lives inside a flex-wrap badge row, so the clamp needs
  * min-w-0 to actually shrink-and-truncate instead of overflowing.
@@ -39,18 +44,18 @@ function check(name, fn) {
 
 console.log("\nCircle card text limits");
 
-check("the card name is capped at one line", () => {
+check("the card name is capped at two lines", () => {
   assert.match(
     HUB,
-    /<span[^>]*line-clamp-1[^>]*>\{circle\.name\}<\/span>/,
-    "the directory-card name must clamp to a single line"
+    /<span[^>]*line-clamp-2[^>]*>\{circle\.name\}<\/span>/,
+    "the directory-card name must never exceed two lines"
   );
 });
 
 check("the clamp can actually shrink inside the badge row (min-w-0)", () => {
   assert.match(
     HUB,
-    /className="[^"]*min-w-0[^"]*line-clamp-1[^"]*"/,
+    /className="[^"]*min-w-0[^"]*line-clamp-2[^"]*"/,
     "without min-w-0 a flex item refuses to shrink and line-clamp cannot truncate"
   );
 });
@@ -63,11 +68,20 @@ check("the full name survives as the title attribute", () => {
   );
 });
 
-check("the description keeps its existing two-line cap", () => {
+check("the description keeps its two-line cap — without a display class to defeat it", () => {
   assert.match(
     HUB,
     /line-clamp-2[^>]*>\{circle\.description \|\| policyDescription\(circle\)\}<\/span>/,
-    "description clamping must not regress while the name gains its cap"
+    "description must stay capped at two lines"
+  );
+  const descIdx = HUB.indexOf("policyDescription(circle)");
+  assert.ok(descIdx >= 0, "description render not found");
+  const descTag = HUB.slice(HUB.lastIndexOf("<span", descIdx), descIdx);
+  assert.match(descTag, /line-clamp-2/, "the description span itself must carry the clamp");
+  assert.doesNotMatch(
+    descTag,
+    /\bblock\b/,
+    "display:block overrides line-clamp's -webkit-box when it wins the cascade — the full text then renders unclamped"
   );
 });
 

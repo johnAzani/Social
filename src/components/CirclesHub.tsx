@@ -1138,13 +1138,13 @@ export function CirclesHub({
                           <CircleAvatar name={circle.name} url={circle.avatar_url} size="sm" />
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-1.5">
-                              <span title={circle.name} className="min-w-0 max-w-full line-clamp-1 text-sm font-bold transition-colors group-hover:text-emerald-500">{circle.name}</span>
+                              <span title={circle.name} className="min-w-0 max-w-full line-clamp-2 text-sm font-bold transition-colors group-hover:text-emerald-500">{circle.name}</span>
                               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-500">{circle.category || "General"}</span>
                               {circle.is_member ? <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[9px] font-bold text-sky-600 dark:text-sky-400">{circle.member_role === "owner" ? "Your Circle" : "Joined"}</span> : circle.pending_request ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Requested</span> : circle.pending_invite ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Invited</span> : null}
                               <span className="rounded-full bg-zinc-500/10 px-2 py-0.5 text-[9px] font-semibold capitalize">{circle.visibility || "public"}</span>
                               {circle.archived_at ? <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-600">Archived</span> : null}
                             </span>
-                            <span className={`mt-1 block line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
+                            <span className={`mt-1 line-clamp-2 text-xs leading-relaxed ${subtleText}`}>{circle.description || policyDescription(circle)}</span>
                             <span className={`mt-1.5 block text-[10px] ${subtleText}`}>{circle.member_count || 0} {Number(circle.member_count || 0) === 1 ? "member" : "members"} · {circle.post_count || 0} readable {Number(circle.post_count || 0) === 1 ? "post" : "posts"} · {joinDescription(circle.join_policy)}</span>
                           </span>
                         </button>
