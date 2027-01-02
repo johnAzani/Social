@@ -617,6 +617,11 @@ jobs:
       - name: Circle quick-join suite
         run: npm run test:circle-quick-join
 
+      # Circle card text limits: name capped at one line (it previously
+      # wrapped freely and shoved the badges around), description at two.
+      - name: Circle card text suite
+        run: npm run test:circle-card-text
+
       - name: Settings surface suite
         run: npm run test:settings
 
