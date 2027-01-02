@@ -50,20 +50,25 @@ export async function GET(req: Request) {
      )
      SELECT * FROM (
        SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified, u.follower_count,
-              (SELECT COUNT(*) FROM follows f
-                WHERE f.following_id = u.id
-                  AND f.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)) as shared_follows,
-              (SELECT COUNT(DISTINCT ph.hashtag_id) FROM post_hashtags ph
-                WHERE ph.post_id IN (SELECT id FROM posts WHERE author_id = u.id AND COALESCE(flagged_at, 0) = 0)
-                  AND ph.hashtag_id IN
-                    (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
-                      JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)) as tag_affinity
+              COUNT(DISTINCT sf.follower_id) as shared_follows,
+              COUNT(DISTINCT tph.hashtag_id) as tag_affinity
        FROM users u
        JOIN candidates c ON c.user_id = u.id
+       LEFT JOIN follows sf
+         ON sf.following_id = u.id
+        AND sf.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+       LEFT JOIN posts tp
+         ON tp.author_id = u.id AND COALESCE(tp.flagged_at, 0) = 0
+       LEFT JOIN post_hashtags tph
+         ON tph.post_id = tp.id
+        AND tph.hashtag_id IN
+             (SELECT DISTINCT ph2.hashtag_id FROM post_hashtags ph2
+                JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)
        WHERE u.id != ? AND u.is_suspended = 0
          AND u.id NOT IN (SELECT following_id FROM follows WHERE follower_id = ?)
          AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)
          AND u.id NOT IN (SELECT blocker_id FROM blocked_users WHERE blocked_id = ?)
+       GROUP BY u.id
      ) q
      WHERE q.shared_follows + q.tag_affinity > 0
      ORDER BY (q.shared_follows * 2 + q.tag_affinity) DESC
@@ -95,7 +100,7 @@ export async function GET(req: Request) {
        FROM users u
        WHERE u.id != ? AND u.is_suspended = 0
          AND u.id NOT IN (SELECT following_id FROM follows WHERE follower_id = ?)
-         AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocked_id = ?)
+         AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)
          AND u.id NOT IN (SELECT blocker_id FROM blocked_users WHERE blocked_id = ?)
          ${knownIds.length > 0 ? `AND u.id NOT IN (${knownIds.map(() => "?").join(", ")})` : ""}
        ORDER BY u.follower_count DESC, u.created_at DESC

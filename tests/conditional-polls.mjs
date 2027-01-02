@@ -258,6 +258,89 @@ await check("and the re-based etag 304s once more", async () => {
   assert.equal(r.status, 304);
 });
 
+console.log("\nConversations presence: heartbeats must not churn the token");
+
+await check("a peer heartbeat INSIDE the online window does not bust the etag", async () => {
+  // Presence churn, measured: with the raw last_seen_at in the token, ONE
+  // peer refreshing between polls dropped the 304 hit-rate to 0/40 — every
+  // active contact heartbeats, so the token must carry the DERIVED flags
+  // the payload renders (online now / delivered), never the raw stamp.
+  const d = db();
+  try {
+    d.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(Date.now() - 10_000, peer.id);
+  } finally {
+    d.close();
+  }
+  const base = await apiRaw("/api/conversations", {}, me.cookie);
+  assert.equal(base.status, 200);
+  convEtag = base.etag;
+  const d2 = db();
+  try {
+    d2.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(Date.now(), peer.id);
+  } finally {
+    d2.close();
+  }
+  const r = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(r.status, 304, "still online, same flags — a fresher heartbeat changes nothing the list renders");
+});
+
+await check("the peer crossing OUT of the online window busts the etag", async () => {
+  const d = db();
+  try {
+    d.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(Date.now() - 180_000, peer.id);
+  } finally {
+    d.close();
+  }
+  const r = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(r.status, 200, "peer_online flips to false — the row's presence must refresh");
+  convEtag = r.etag;
+});
+
+await check("the peer coming back ONLINE busts the etag", async () => {
+  const d = db();
+  try {
+    d.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(Date.now(), peer.id);
+  } finally {
+    d.close();
+  }
+  const r = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(r.status, 200);
+  convEtag = r.etag;
+});
+
+await check("presence short of my message's moment does not bust; crossing it (delivered) does", async () => {
+  const sent = await apiRaw(`/api/conversations/${dmId}/messages`, { method: "POST", body: { content: "delivered-flip probe" } }, me.cookie);
+  assert.ok(sent.status === 200 || sent.status === 201, sent.text.slice(0, 200));
+  const headAt = Number(sent.data?.message?.created_at || 0);
+  assert.ok(headAt > 0, "the send response must carry the head timestamp");
+  const base = await apiRaw("/api/conversations", {}, me.cookie);
+  assert.equal(base.status, 200);
+  convEtag = base.etag;
+  const d = db();
+  try {
+    // Still online, still seen-before-my-message: delivered stays false.
+    d.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(headAt - 5_000, peer.id);
+  } finally {
+    d.close();
+  }
+  const still = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(still.status, 304, "online and not-yet-delivered before and after — nothing rendered changed");
+  const d2 = db();
+  try {
+    d2.prepare("UPDATE users SET last_seen_at = ? WHERE id = ?").run(headAt, peer.id);
+  } finally {
+    d2.close();
+  }
+  const flipped = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(flipped.status, 200, "others_seen_at crosses my head message — the grey tick must flip");
+  convEtag = flipped.etag;
+});
+
+await check("and the presence-refined etag 304s once more", async () => {
+  const r = await apiRaw("/api/conversations", { headers: { "if-none-match": convEtag } }, me.cookie);
+  assert.equal(r.status, 304);
+});
+
 console.log("\nNotifications: the 30s badge poll answers 304 when nothing moved");
 // Seed two social notifications for me (actor = peer).
 const seededIds = [];

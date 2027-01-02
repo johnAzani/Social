@@ -6,6 +6,7 @@ import { createNotification, getCurrentUser } from "@/lib/auth";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
 import { MAX_CONTENT_CHARS, tooLongError } from "@/lib/content-limits";
 import { logEvent } from "@/lib/analytics";
+import { rateLimit } from "@/lib/rate-limit";
 import { BRAND_SLUG } from "@/lib/brand";
 
 export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
@@ -383,6 +384,22 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     user.id
   );
   if (!isMember) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  // Flood brake: a scripted client can POST sends far faster than a person
+  // types, and every send fans out a notification (usually a push). 120/min
+  // per user is several times a fast human burst — paste-storms and
+  // multi-chat forwards included — and invisible to the offline drain,
+  // whose replays the outbox already classifies 429 as transient (retry
+  // with backoff, never a lost word). The composer keeps the draft on a
+  // refusal and toasts this reason. System messages bypass this route
+  // entirely (direct ledger inserts) and are unaffected.
+  const sendLimit = await rateLimit(`chat-send:${user.id}`, 120, 60_000);
+  if (!sendLimit.allowed) {
+    return NextResponse.json(
+      { error: "You're sending messages too quickly — give it a few seconds, then try again." },
+      { status: 429, headers: { "Retry-After": String(sendLimit.retryAfterSeconds) } }
+    );
+  }
 
   const conv = await db.get<{ is_group: number; only_admins_send: number }>(
     "SELECT COALESCE(is_group, 0) as is_group, COALESCE(only_admins_send, 0) as only_admins_send FROM conversations WHERE id = ?",

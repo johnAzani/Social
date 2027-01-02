@@ -509,7 +509,8 @@ check("presence has one window and one decider: the server", () => {
   // drifting phone could disagree with the list's dot. Now the list route
   // stamps peer_online with the server clock — the same clock that ages the
   // heartbeat — and the client only renders what it was told.
-  assert.match(ROWS_LIB, /import \{ isOnlineAt \} from "@\/lib\/presence"/, "the row enrichment does not ask the shared presence module");
+  assert.match(ROWS_LIB, /import \{[^}]*isOnlineAt[^}]*\} from "@\/lib\/presence"/, "the row enrichment does not ask the shared presence module");
+  assert.match(ROWS_LIB, /import \{[^}]*ONLINE_WINDOW_MS[^}]*\} from "@\/lib\/presence"/, "the list token's derived presence must use the same shared window, never a private copy");
   assert.match(ROWS_LIB, /peer_online: isOnlineAt\(/, "peer presence is not server-decided");
   assert.doesNotMatch(WHATSAPP, /diffMs < 2 \* 60 \* 1000/, "a second, private definition of online");
   assert.doesNotMatch(WHATSAPP, /isOnlineAt\(/, "the client still decides 'online' from its own clock");
