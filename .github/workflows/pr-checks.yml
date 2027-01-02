@@ -137,6 +137,15 @@ jobs:
       - name: Group read receipts suite
         run: npm run test:group-receipts
 
+      # Conditional polls: the 4s chats-list beat and the 30s Activity badge
+      # poll revalidate with ETags whose tokens cover a superset of each
+      # payload's inputs. Live bust-checks per input class (message, typing,
+      # read cursor, pin, avatar, story ring; notification insert/read/
+      # actor, with message-type rows proving they do NOT bust), plus the
+      # client wiring pins.
+      - name: Conditional polls suite
+        run: npm run test:conditional-polls
+
       # The crop editor's refusal alert, proven in rendered markup (a regex
       # can pass while the box never renders).
       - name: Crop editor SSR suite

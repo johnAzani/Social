@@ -1008,6 +1008,11 @@ function ElskuAppInner() {
   // The fingerprint is the payload's own JSON: building it is O(rows), the
   // same order as the reconciliation it lets React skip entirely.
   const convsJsonRef = useRef("");
+  // Conditional-poll validator for the chats list (shared by the 4s visible
+  // poll, the 30s background poll and forced reloads): null until the first
+  // 200 lands. Forced loads never send it; polls send it and treat a 304 as
+  // "the list on screen is current", which the server's token guarantees.
+  const convsEtagRef = useRef<string | null>(null);
   const msgsJsonRef = useRef("");
   // Incremental-sync watermarks for the open conversation (see
   // src/lib/messageSync.ts): head cursor, last-mutation cursor and the
@@ -2301,6 +2306,16 @@ function ElskuAppInner() {
   const notifReadMutationsRef = useRef(0);
   const seenChatTimesRef = useRef<Map<string, number>>(new Map());
   const notifInitializedRef = useRef(false);
+  // Conditional-poll validator for the Activity badge poll, same contract
+  // as convsEtagRef above.
+  const notifEtagRef = useRef<string | null>(null);
+  // Validators belong to the account that earned them. A foreign token
+  // would only mismatch (→ a full 200, never wrong data), but sending one
+  // is sloppy — reset both when the signed-in user changes.
+  useEffect(() => {
+    convsEtagRef.current = null;
+    notifEtagRef.current = null;
+  }, [me?.id]);
   const chatInitializedRef = useRef(false);
   const notifPromptedRef = useRef(false);
   const activeChatStateRef = useRef<{ view: string; activeConvId: string | null }>({ view: "feed", activeConvId: null });
@@ -2751,8 +2766,19 @@ function ElskuAppInner() {
     // notifInitializedRef only flips once a list has actually arrived.
     if (!notifInitializedRef.current) setNotifLoading(true);
     try {
-      const res = await fetchWithTimeout("/api/notifications");
+      const res = await fetchWithTimeout(
+        "/api/notifications",
+        notifEtagRef.current ? { headers: { "If-None-Match": notifEtagRef.current } } : undefined
+      );
       if (reqId !== notifReqIdRef.current || notifReadMutationsRef.current > 0) return;
+      if (res.status === 304) {
+        // Unchanged inbox: list, badge and the alert sweep below are all
+        // current by construction (the server token covers every input of
+        // the payload, including read-state). 304 is also proof of life, so
+        // a failure strip from an earlier outage clears.
+        setNotifFailure(null);
+        return;
+      }
       if (!res.ok) {
         // Used to `return` here, which left the panel saying "You're all caught
         // up" after a 500 — an empty inbox is a fact, a failed request is not.
@@ -2762,6 +2788,8 @@ function ElskuAppInner() {
       }
       const data = await res.json();
       if (reqId !== notifReqIdRef.current || notifReadMutationsRef.current > 0) return;
+      const et = res.headers.get("etag");
+      if (et) notifEtagRef.current = et;
       const list: NotificationItem[] = data.notifications || [];
       if (notifInitializedRef.current) {
         const freshUnread = list.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
@@ -2876,8 +2904,16 @@ function ElskuAppInner() {
         try {
           // Timed like every other read: this fires every 30s, so a request that
           // hangs forever quietly stacks up behind itself on a bad connection.
-          const res = await fetchWithTimeout("/api/conversations", { cache: "no-store" });
+          const res = await fetchWithTimeout("/api/conversations", {
+            cache: "no-store",
+            ...(convsEtagRef.current ? { headers: { "If-None-Match": convsEtagRef.current } } : {}),
+          });
+          // Unchanged: no new messages exist (the token covers the stamps),
+          // so no alerts are owed and the bookkeeping below has nothing to do.
+          if (res.status === 304) return;
           if (!res.ok) return;
+          const et = res.headers.get("etag");
+          if (et && reqId === convsReqIdRef.current) convsEtagRef.current = et;
           const data = await res.json();
           convs = data.conversations || [];
         } finally {
@@ -3061,8 +3097,20 @@ function ElskuAppInner() {
     }
     if (!convsDidLoadRef.current || opts?.force) setConvsLoading(true);
     try {
-      const res = await fetchWithTimeout("/api/conversations", { cache: "no-store" });
-      if (res.ok) {
+      // Forced loads (send/edit/delete just landed) bypass the conditional
+      // entirely — the full payload is the point there, defence in depth on
+      // top of the token moving with every mutation.
+      const condEtag = opts?.force ? null : convsEtagRef.current;
+      const res = await fetchWithTimeout("/api/conversations", {
+        cache: "no-store",
+        ...(condEtag ? { headers: { "If-None-Match": condEtag } } : {}),
+      });
+      if (res.status === 304) {
+        // Unchanged list: what is on screen is current by construction.
+        if (reqId === convsReqIdRef.current) setConvsFailure(null);
+      } else if (res.ok) {
+        const et = res.headers.get("etag");
+        if (et && reqId === convsReqIdRef.current) convsEtagRef.current = et;
         const data = await res.json();
         // Forced loads can overlap an older poll. Ignore the stale completion
         // entirely (including cache writes), otherwise a late poll response
