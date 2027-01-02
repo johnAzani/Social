@@ -43,15 +43,17 @@ export async function insertSystemMessage(
 ): Promise<void> {
   const text = String(content || "").trim().slice(0, 500);
   if (!text || !actorId) return;
+  const stamp = Date.now();
   await db.run(
-    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reactions, is_deleted, is_forwarded, view_once, is_system, system_type, created_at)
-     VALUES (?, ?, ?, ?, '', '', '{}', 0, 0, 0, 1, ?, ?)`,
+    `INSERT INTO messages (id, conversation_id, sender_id, content, media_url, media_mime, reactions, is_deleted, is_forwarded, view_once, is_system, system_type, created_at, updated_at)
+     VALUES (?, ?, ?, ?, '', '', '{}', 0, 0, 0, 1, ?, ?, ?)`,
     newId("msg"),
     conversationId,
     actorId,
     text,
     systemType,
-    Date.now()
+    stamp,
+    stamp
   );
   await db.run("UPDATE conversations SET updated_at = ? WHERE id = ?", Date.now(), conversationId);
 }

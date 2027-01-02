@@ -160,6 +160,7 @@ import {
   type QueuedPost,
 } from "@/lib/offlinePosts";
 import { flushOfflineComments, getOfflineComments } from "@/lib/offlineComments";
+import { applyReceipts, mergeIncremental } from "@/lib/messageSync";
 import { PENDING_CLAIM, deleteMediaBlob, storeMediaBlob } from "@/lib/mediaBlobStore";
 import {
   DEFAULT_APPEARANCE,
@@ -1008,6 +1009,26 @@ function ElskuAppInner() {
   // same order as the reconciliation it lets React skip entirely.
   const convsJsonRef = useRef("");
   const msgsJsonRef = useRef("");
+  // Incremental-sync watermarks for the open conversation (see
+  // src/lib/messageSync.ts): head cursor, last-mutation cursor and the
+  // per-reader tombstone cursor from the last complete answer. Keyed by
+  // conversation — a switch invalidates it by mismatch, a plain full load
+  // re-bases it, an around-window clears it.
+  const msgsSyncRef = useRef<{
+    convId: string;
+    sinceTs: number;
+    sinceRowid: number;
+    mutTs: number;
+    mutRowid: number;
+    remTs: number;
+    remId: string;
+  } | null>(null);
+  // The window on screen, mirrored for the merge: loadMessages is a stable
+  // callback and must not read state through a stale closure.
+  const msgsWindowRef = useRef<Message[]>([]);
+  useEffect(() => {
+    msgsWindowRef.current = messages;
+  }, [messages]);
   const typingJsonRef = useRef("");
   /** Which conversation `messages` currently holds, and which load is newest. */
   const msgsConvRef = useRef<string | null>(null);
@@ -3074,7 +3095,7 @@ function ElskuAppInner() {
 
   const loadMessages = useCallback(async (
     convId: string,
-    opts?: { force?: boolean; around?: string; notificationRequestId?: number }
+    opts?: { force?: boolean; around?: string; notificationRequestId?: number; incremental?: boolean }
   ) => {
     // Switching chats must never leave the previous conversation on screen while
     // the new one loads: on a slow connection that is somebody else's messages
@@ -3117,20 +3138,88 @@ function ElskuAppInner() {
     // blink on and off for as long as the connection is down.
     try {
       const around = opts?.around ? `?around=${encodeURIComponent(opts.around)}` : "";
-      const res = await fetchWithTimeout(`/api/conversations/${convId}/messages${around}`, { signal: controller.signal });
+      // Incremental poll: echo the watermarks from the last full load and get
+      // back only deltas. An answer of `complete: false` (a burst too big to
+      // say in one batch) refetches in full — same call, same abort signal —
+      // so a poll never merges a partial truth and never needs another beat
+      // to heal.
+      const syncState =
+        opts?.incremental && !opts?.around && msgsSyncRef.current && msgsSyncRef.current.convId === convId
+          ? msgsSyncRef.current
+          : null;
+      const fetchMessages = (qs: string) =>
+        fetchWithTimeout(`/api/conversations/${convId}/messages${qs}`, { signal: controller.signal });
+      let res = await fetchMessages(
+        syncState
+          ? `?since_ts=${syncState.sinceTs}&since_rowid=${syncState.sinceRowid}&mut_ts=${syncState.mutTs}&mut_rowid=${syncState.mutRowid}&rem_ts=${syncState.remTs}&rem_id=${encodeURIComponent(syncState.remId)}`
+          : around
+      );
       if (reqId !== msgsReqIdRef.current) return;
+      let data: any = null;
       if (res.ok) {
-        const data = await res.json();
+        data = await res.json();
         if (reqId !== msgsReqIdRef.current) return;
-        const fresh = data.messages || [];
-        const json = JSON.stringify(fresh);
-        if (json !== msgsJsonRef.current) {
-          msgsJsonRef.current = json;
-          setMessages(fresh);
-          // A notification may request an older message-centered window. Keep
-          // it in this live pane without replacing the ordinary latest-window
-          // cache a normal chat open should restore.
-          if (!opts?.around) cacheSet(`msgs_${convId}`, fresh);
+        if (syncState && data?.incremental && data.complete === false) {
+          res = await fetchMessages(around);
+          if (reqId !== msgsReqIdRef.current) return;
+          data = res.ok ? await res.json() : null;
+          if (reqId !== msgsReqIdRef.current) return;
+        }
+      }
+      if (res.ok && data) {
+        if (syncState && data.incremental) {
+          const merged = applyReceipts(
+            mergeIncremental(msgsWindowRef.current, {
+              messages: data.messages || [],
+              changed: data.changed || [],
+              removed_ids: data.removed_ids || [],
+            }),
+            data.receipt_context
+          );
+          if (data.complete !== false) {
+            msgsSyncRef.current = {
+              convId,
+              sinceTs: Number(data.cursor?.ts ?? syncState.sinceTs),
+              sinceRowid: Number(data.cursor?.rowid ?? syncState.sinceRowid),
+              mutTs: Number(data.mut?.ts ?? syncState.mutTs),
+              mutRowid: Number(data.mut?.rowid ?? syncState.mutRowid),
+              remTs: Number(data.removed_cursor?.ts ?? syncState.remTs),
+              remId: String(data.removed_cursor?.id ?? syncState.remId),
+            };
+          }
+          const json = JSON.stringify(merged);
+          if (json !== msgsJsonRef.current) {
+            msgsJsonRef.current = json;
+            setMessages(merged);
+            cacheSet(`msgs_${convId}`, merged);
+          }
+        } else {
+          const fresh = data.messages || [];
+          const json = JSON.stringify(fresh);
+          if (json !== msgsJsonRef.current) {
+            msgsJsonRef.current = json;
+            setMessages(fresh);
+            // A notification may request an older message-centered window. Keep
+            // it in this live pane without replacing the ordinary latest-window
+            // cache a normal chat open should restore.
+            if (!opts?.around) cacheSet(`msgs_${convId}`, fresh);
+          }
+          // Re-base the sync watermarks on every plain full load. An around
+          // window is a slice, not the head — it clears the ref instead, so
+          // the next plain poll full-loads once and re-bases.
+          if (opts?.around) {
+            msgsSyncRef.current = null;
+          } else if (data.cursor && data.mut) {
+            msgsSyncRef.current = {
+              convId,
+              sinceTs: Number(data.cursor.ts || 0),
+              sinceRowid: Number(data.cursor.rowid || 0),
+              mutTs: Number(data.mut.ts || 0),
+              mutRowid: Number(data.mut.rowid || 0),
+              remTs: Number(data.removed_cursor?.ts || 0),
+              remId: String(data.removed_cursor?.id || ""),
+            };
+          }
         }
         setMsgsFailure(null);
         // The poll carries the group's live headcount; between polls the header
@@ -4510,7 +4599,9 @@ function ElskuAppInner() {
       : targetOptions);
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
-        void loadMessages(activeConvId, targetOptions);
+        // The poll asks for deltas; a notification around-window keeps its
+        // one-shot full-load behaviour exactly as before.
+        void loadMessages(activeConvId, targetOptions?.around ? targetOptions : { incremental: true });
       }
     }, 3500);
     return () => clearInterval(timer);

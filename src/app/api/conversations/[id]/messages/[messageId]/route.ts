@@ -87,7 +87,7 @@ export async function PATCH(
     content,
     now
   );
-  await db.run("UPDATE messages SET content = ?, edited_at = ? WHERE id = ?", content, now, messageId);
+  await db.run("UPDATE messages SET content = ?, edited_at = ?, updated_at = ? WHERE id = ?", content, now, now, messageId);
 
   return NextResponse.json({ ok: true, edited_at: now, content });
 }
