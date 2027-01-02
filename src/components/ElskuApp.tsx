@@ -4988,11 +4988,16 @@ function ElskuAppInner() {
     showToast(next ? "Data Saver ON — Autoplay paused & compact media" : "Data Saver OFF");
     if (me) {
       try {
-        await fetch("/api/users/me", {
+        const res = await fetch("/api/users/me", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ data_saver: next }),
         });
+        if (!res.ok) {
+          const d = (await res.json().catch(() => null)) as { error?: unknown } | null;
+          setDataSaver(!next);
+          showToast(typeof d?.error === "string" && d.error ? d.error : "Could not save the setting — try again");
+        }
       } catch {
         // The toggle is optimistic; a dropped request must roll it back or the
         // UI claims a setting the server never stored.
@@ -5986,6 +5991,10 @@ function ElskuAppInner() {
       setProfilePosts(patchList);
     }
 
+    const rollback = () => {
+      setPosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+      setProfilePosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
+    };
     let res: Response;
     try {
       res = await fetch(`/api/posts/${postId}/interact`, {
@@ -5997,25 +6006,79 @@ function ElskuAppInner() {
       // The optimistic patch above already moved the UI; without a rollback a
       // dropped request would leave the button claiming a state the server
       // never recorded — the tap looks like it worked, then silently unworks
-      // on the next reload.
-      setPosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
-      setProfilePosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
-      if (action === "repost") showToast("Repost failed — check your connection");
+      // on the next reload. And it must SAY so for every action: a heart that
+      // quietly un-fills reads as the tap being ignored.
+      if (action !== "vote") rollback();
+      showToast(
+        action === "like"
+          ? "Couldn't like — check your connection"
+          : action === "bookmark"
+            ? "Couldn't save — check your connection"
+            : action === "vote"
+              ? "Vote didn't go through — check your connection"
+              : "Repost failed — check your connection"
+      );
       return;
     }
-    if (!res.ok && action !== "vote") {
-      setPosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
-      setProfilePosts((cur) => cur.map((p) => (p.id === postId ? patchList([p])[0] : p)));
-      if (action === "repost") {
-        const msg = await res.json().catch(() => null);
-        showToast(typeof msg?.error === "string" ? msg.error : "Repost failed — try again");
-      }
+    if (!res.ok) {
+      if (action !== "vote") rollback();
+      const msg = await res.json().catch(() => null);
+      showToast(
+        typeof msg?.error === "string" && msg.error
+          ? msg.error
+          : action === "like"
+            ? "Couldn't like — try again"
+            : action === "bookmark"
+              ? "Couldn't save — try again"
+              : action === "vote"
+                ? "Vote didn't go through — try again"
+                : "Repost failed — try again"
+      );
       return;
     }
-    if (res.ok && action === "repost") {
+    if (action === "vote") {
+      void loadFeed();
+      if (view === "profile" && profileUsername) void loadProfile(profileUsername);
+      return;
+    }
+    const data = (await res.json().catch(() => null)) as { active?: unknown } | null;
+    const active = typeof data?.active === "boolean" ? data.active : null;
+    if (active !== null) {
+      // Settle on the server's authoritative toggle state. The optimistic
+      // patch is a guess: a request that died in transit may still have
+      // landed, and a rapid second tap compounds the guess — `{ active }`
+      // ends the doubt for like, repost and bookmark alike.
+      const reconcile = (list: Post[]) =>
+        list.map((p) => {
+          if (p.id !== postId) return p;
+          if (action === "like") {
+            if (Boolean(p.liked) === active) return p;
+            return {
+              ...p,
+              liked: active,
+              like_count: Math.max(0, Number(p.like_count || 0) + (active ? 1 : -1)),
+            };
+          }
+          if (action === "repost") {
+            if (Boolean(p.reposted) === active) return p;
+            return {
+              ...p,
+              reposted: active,
+              repost_count: Math.max(0, Number(p.repost_count || 0) + (active ? 1 : -1)),
+            };
+          }
+          if (action === "bookmark") {
+            return Boolean(p.bookmarked) === active ? p : { ...p, bookmarked: active };
+          }
+          return p;
+        });
+      setPosts(reconcile);
+      setProfilePosts(reconcile);
+    }
+    if (action === "repost") {
       // Say what the tap actually did: the post now travels to followers, and
       // it is listed on the reposter's profile Reposts tab.
-      const nowReposted = await res.json().then((d) => Boolean(d?.active)).catch(() => true);
+      const nowReposted = active ?? true;
       showToast(nowReposted ? "Reposted to your followers" : "Repost removed");
       // On my own Reposts tab an undone repost leaves the list at once: the
       // card must not linger there offering a fresh "Repost" on what was my
@@ -6030,10 +6093,6 @@ function ElskuAppInner() {
       ) {
         setProfilePosts((cur) => cur.filter((p) => p.id !== postId));
       }
-    }
-    if (res.ok && action === "vote") {
-      void loadFeed();
-      if (view === "profile" && profileUsername) void loadProfile(profileUsername);
     }
   };
 
@@ -8615,7 +8674,21 @@ function ElskuAppInner() {
                           <button
                             onClick={async () => {
                               if (!me) return setAuthModal("login");
-                              await fetch(`/api/users/${profileData.username}/follow`, { method: "POST" });
+                              try {
+                                const res = await fetch(`/api/users/${profileData.username}/follow`, { method: "POST" });
+                                if (!res.ok) {
+                                  const d = (await res.json().catch(() => null)) as { error?: unknown } | null;
+                                  showToast(
+                                    typeof d?.error === "string" && d.error
+                                      ? d.error
+                                      : "Couldn't follow — try again"
+                                  );
+                                  return;
+                                }
+                              } catch {
+                                showToast("Couldn't follow — check your connection");
+                                return;
+                              }
                               // Refresh the target that is on screen. Recording the load
                               // against `profileData.username` instead would strand the view
                               // in "pending" whenever the two differ — a deep link with

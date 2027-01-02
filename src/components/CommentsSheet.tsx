@@ -359,6 +359,12 @@ export default function CommentsSheet({
     setComments((prev) =>
       prev.map((x) => (x.id === c.id ? { ...x, liked_by_me: optimisticLiked ? 1 : 0, like_count: optimisticCount } : x))
     );
+    const revert = () =>
+      setComments((prev) =>
+        prev.map((x) =>
+          x.id === c.id ? { ...x, liked_by_me: c.liked_by_me ? 1 : 0, like_count: Number(c.like_count || 0) } : x
+        )
+      );
     try {
       const res = await fetch(`/api/comments/${c.id}/like`, { method: "POST" });
       if (res.ok) {
@@ -368,14 +374,22 @@ export default function CommentsSheet({
             x.id === c.id ? { ...x, liked_by_me: data.liked ? 1 : 0, like_count: data.like_count } : x
           )
         );
+      } else {
+        // An HTTP refusal is a failure too: without this the optimistic
+        // heart sticks until the sheet reloads, claiming a like the
+        // server never recorded.
+        revert();
+        const data = await res.json().catch(() => null);
+        showToast(
+          typeof data?.error === "string" && data.error
+            ? data.error
+            : "Couldn't like that comment — try again"
+        );
       }
     } catch {
       // revert on failure
-      setComments((prev) =>
-        prev.map((x) =>
-          x.id === c.id ? { ...x, liked_by_me: c.liked_by_me ? 1 : 0, like_count: Number(c.like_count || 0) } : x
-        )
-      );
+      revert();
+      showToast("Couldn't like that comment — check your connection");
     }
   };
 

@@ -107,7 +107,8 @@
     "test:db-init": "node tests/db-init.mjs",
     "test:comment-depth": "node tests/comment-thread-depth.mjs",
     "test:feed-flight": "node tests/feed-flight.mjs",
-    "test:conditional-polls": "node tests/conditional-polls.mjs"
+    "test:conditional-polls": "node tests/conditional-polls.mjs",
+    "test:social-actions": "node tests/social-actions.mjs"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.19",
