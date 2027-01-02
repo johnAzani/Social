@@ -102,16 +102,45 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     parentId = parent ? parent.id : null;
   }
 
+  // Idempotent retry (2027-01-02 audit): the sheet attaches a stable
+  // client_id per draft, so a resend after a lost response returns the
+  // original comment instead of posting it twice — the same contract posts
+  // and chat messages already have. Scoped to the author by the partial
+  // unique index; no key, no dedupe. All gates above still apply to a replay.
+  const clientId = String(body.client_id || "").trim().slice(0, 64);
+  if (clientId) {
+    const existing = await db.get<{ id: string }>(
+      "SELECT id FROM comments WHERE author_id = ? AND client_id = ?",
+      user.id,
+      clientId
+    );
+    if (existing) {
+      const comment = await db.get(
+        `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+                COALESCE(c.edited_at, 0) as edited_at,
+                u.username as author_username, u.display_name as author_name,
+                u.avatar_url as author_avatar, u.is_verified as author_verified,
+                (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) as like_count,
+                (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) as liked_by_me
+         FROM comments c JOIN users u ON u.id = c.author_id WHERE c.id = ?`,
+        user.id,
+        existing.id
+      );
+      return NextResponse.json({ comment }, { status: 201 });
+    }
+  }
+
   const cid = newId("cmt");
   const now = Date.now();
   await db.run(
-    `INSERT INTO comments (id, post_id, author_id, parent_id, content, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO comments (id, post_id, author_id, parent_id, content, client_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     cid,
     id,
     user.id,
     parentId,
     content,
+    clientId,
     now
   );
 

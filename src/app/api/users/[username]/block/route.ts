@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { syncFollowerCount } from "@/lib/followerCount";
+import { syncFollowerCount, syncFollowingCount } from "@/lib/followerCount";
 
 export async function POST(_req: Request, context: { params: Promise<{ username: string }> }) {
   const me = await getCurrentUser();
@@ -31,6 +31,8 @@ export async function POST(_req: Request, context: { params: Promise<{ username:
     // Blocking severed follows in both directions — both counts move.
     await syncFollowerCount(db, target.id);
     await syncFollowerCount(db, me.id);
+    await syncFollowingCount(db, me.id);
+    await syncFollowingCount(db, target.id);
     return NextResponse.json({ blocked: true });
   }
 }

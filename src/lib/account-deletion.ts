@@ -1,5 +1,6 @@
 import { getCloudflareBindings, getDb, type DbClient } from "./db";
-import { syncFollowerCount } from "./followerCount";
+import { syncFollowerCount, syncFollowingCount } from "./followerCount";
+import { syncCommunityMemberCount } from "./communityMemberCount";
 
 /**
  * Account deletion that actually deletes.
@@ -59,13 +60,25 @@ export async function deleteAccountCascade(userId: string, username: string): Pr
   // Capture who loses a follower before the sweep deletes the follow rows,
   // so their denormalized follower_count can be resynced afterwards.
   let followees: Array<{ following_id: string }> = [];
+  let followers: Array<{ follower_id: string }> = [];
+  let memberOf: Array<{ community_id: string }> = [];
   try {
     followees = await db.all<{ following_id: string }>(
       "SELECT following_id FROM follows WHERE follower_id = ?",
       userId
     );
+    followers = await db.all<{ follower_id: string }>(
+      "SELECT follower_id FROM follows WHERE following_id = ?",
+      userId
+    );
+    memberOf = await db.all<{ community_id: string }>(
+      "SELECT community_id FROM community_members WHERE user_id = ?",
+      userId
+    );
   } catch {
     followees = [];
+    followers = [];
+    memberOf = [];
   }
   const summary: DeletionSummary = {
     mediaObjectsDeleted: 0,
@@ -201,6 +214,12 @@ export async function deleteAccountCascade(userId: string, username: string): Pr
   await db.run("DELETE FROM users WHERE id = ?", userId);
   for (const followee of followees) {
     await syncFollowerCount(db, followee.following_id);
+  }
+  for (const follower of followers) {
+    await syncFollowingCount(db, follower.follower_id);
+  }
+  for (const membership of memberOf) {
+    await syncCommunityMemberCount(db, membership.community_id);
   }
 
   // 8. Bytes in R2 last — after the rows that referenced them are gone, so a

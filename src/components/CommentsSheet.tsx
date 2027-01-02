@@ -70,6 +70,11 @@ export default function CommentsSheet({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  // Stable idempotency key per draft (2027-01-02 audit): minted on the first
+  // send for this exact text+parent, reused across retries (lost response,
+  // flaky network) so the server dedupes instead of double-posting, and
+  // cleared on success or when the draft itself changes.
+  const draftClientRef = useRef<{ key: string; clientId: string } | null>(null);
 
   const bg = "bg-white dark:bg-[#0b141a]";
   const cardBg = "bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35]";
@@ -190,12 +195,20 @@ export default function CommentsSheet({
       onJoinPrompt(post);
       return;
     }
+    const draftKey = `${replyTo?.id || ""} ${content}`;
+    if (!draftClientRef.current || draftClientRef.current.key !== draftKey) {
+      draftClientRef.current = {
+        key: draftKey,
+        clientId: `cid_${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`}`,
+      };
+    }
+    const clientId = draftClientRef.current.clientId;
     setSending(true);
     try {
       const res = await fetch(`/api/posts/${post.id}/comments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, parent_id: replyTo?.id || null }),
+        body: JSON.stringify({ content, parent_id: replyTo?.id || null, client_id: clientId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -205,6 +218,7 @@ export default function CommentsSheet({
       if (data.comment) {
         setComments((prev) => [...prev, { ...data.comment, parent_id: replyTo?.id || null }]);
       }
+      draftClientRef.current = null;
       setDraft("");
       setReplyTo(null);
       onChanged();
