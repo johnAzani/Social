@@ -1303,6 +1303,9 @@ async function initSchema(db: DbClient) {
     // (every user's uploads) to find one person's rows, and the totals row walks
     // it again.
     "CREATE INDEX IF NOT EXISTS idx_media_assets_uploader ON media_assets(uploader_id, created_at DESC)",
+    // Upload-retry dedupe (saveUploadedMedia): one indexed lookup by the bytes'
+    // owner + hash instead of a scan of everything a member ever uploaded.
+    "CREATE INDEX IF NOT EXISTS idx_media_assets_uploader_hash ON media_assets(uploader_id, content_hash)",
     // ── Admin telemetry ledger ──────────────────────────────────────────────
     // One row per user: latest device/geography plus a raw JSON snapshot of all
     // serializable request.cf properties Cloudflare supplies. That snapshot can

@@ -150,6 +150,58 @@ export async function saveUploadedMedia(
     if (durationMs === null) throw new Error(durationUnreadableMessage(spec.kind));
   }
 
+  // Interrupted-upload recovery. The commonest upload failure is not a
+  // refusal — it is a successful write whose response died on a flaky link,
+  // after which every honest retry used to mint a second asset and charge
+  // the same bytes twice (the first copy then waited a day for the sweep).
+  // A retry resends the identical form — same bytes, same purpose, same
+  // declared shape — so recognise it here, after every validation above has
+  // passed exactly as it would for a fresh upload, and answer with the asset
+  // already written instead of paying for the bytes again. Scoped to the
+  // uploader: dedupe never crosses between members.
+  const clampedW = Math.min(20000, Math.max(0, Math.round(dims.w) || 0));
+  const clampedH = Math.min(20000, Math.max(0, Math.round(dims.h) || 0));
+  const cleanBg = normalizeHexColor(dims.bg);
+  const cleanLqip = normalizeLqip(dims.lqip);
+  const db = await getDb();
+  const existing = await db.get<{
+    id: string;
+    mime_type: string;
+    duration_ms: number;
+    width: number;
+    height: number;
+    bg_color: string;
+    lqip: string;
+  }>(
+    `SELECT id, mime_type, duration_ms, width, height, bg_color, lqip
+       FROM media_assets
+      WHERE uploader_id = ? AND content_hash = ? AND purpose = ?
+        AND width = ? AND height = ? AND bg_color = ? AND lqip = ?
+      ORDER BY created_at ASC
+      LIMIT 1`,
+    uploaderId,
+    contentHash,
+    surface,
+    clampedW,
+    clampedH,
+    cleanBg,
+    cleanLqip
+  );
+  if (existing) {
+    return {
+      id: existing.id,
+      url: `/api/media/${existing.id}`,
+      mimeType: file.type,
+      kind: spec.kind,
+      sizeBytes: buffer.length,
+      durationMs,
+      width: Number(existing.width || 0),
+      height: Number(existing.height || 0),
+      bgColor: cleanBg,
+      lqip: cleanLqip,
+    };
+  }
+
   const id = newId("med");
   const filename = `${id}${spec.ext}`;
   const { MEDIA_BUCKET } = await getCloudflareBindings();
@@ -172,7 +224,6 @@ export async function saveUploadedMedia(
     storagePath = fullPath;
   }
 
-  const db = await getDb();
   await db.run(
     `INSERT INTO media_assets (id, uploader_id, filename, mime_type, size_bytes, storage_path, purpose, content_hash, duration_ms, width, height, bg_color, lqip, codec, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -188,16 +239,16 @@ export async function saveUploadedMedia(
     // Layout hints, not policy: unlike duration (read from the container,
     // never trusted from a client) a wrong dimension only reserves a slightly
     // off box — the clamped stage absorbs it.
-    Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
-    Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
+    clampedW,
+    clampedH,
     // Validated here, on the server, because this string ends up inside a style
     // attribute on somebody else's screen: anything that is not a hex colour is
     // dropped, and the neutral skeleton takes over.
-    normalizeHexColor(dims.bg),
+    cleanBg,
     // Validated at the door and again here: a thumbnail is a data URL headed
     // for an <img src>, so anything that is not a small raster image is stored
     // as empty and the wash / skeleton takes over.
-    normalizeLqip(dims.lqip),
+    cleanLqip,
     codec,
     Date.now()
   );
@@ -210,11 +261,11 @@ export async function saveUploadedMedia(
     sizeBytes: buffer.length,
     /** Milliseconds, or null when the container does not declare a length. */
     durationMs,
-    width: Math.min(20000, Math.max(0, Math.round(dims.w) || 0)),
-    height: Math.min(20000, Math.max(0, Math.round(dims.h) || 0)),
+    width: clampedW,
+    height: clampedH,
     /** The dominant colour, or "" when it was not measured or not a hex. */
-    bgColor: normalizeHexColor(dims.bg),
+    bgColor: cleanBg,
     /** The blur-up thumbnail, or "" when it was not made or not accepted. */
-    lqip: normalizeLqip(dims.lqip),
+    lqip: cleanLqip,
   };
 }

@@ -4,8 +4,18 @@ import { ActionSheet } from "./ActionSheet";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BRAND_NAME } from "@/lib/brand";
 import SeeMoreText from "./SeeMoreText";
-import { X, Heart, Reply, Trash2, Pencil, Send, Loader2 } from "lucide-react";
+import { X, Heart, Reply, Trash2, Pencil, Send, Loader2, Clock } from "lucide-react";
 import type { Comment, Post, User } from "./types";
+import { drainableItems } from "@/lib/offlineCache";
+import {
+  OFFLINE_COMMENTS_EVENT,
+  flushOfflineComments,
+  getOfflineComments,
+  queueOfflineComment,
+  removeOfflineComment,
+  retryOfflineComment,
+  type QueuedComment,
+} from "@/lib/offlineComments";
 
 function timeAgoShort(ts: number): string {
   const diff = Math.max(1, Math.floor((Date.now() - ts) / 1000));
@@ -75,6 +85,22 @@ export default function CommentsSheet({
   // flaky network) so the server dedupes instead of double-posting, and
   // cleared on success or when the draft itself changes.
   const draftClientRef = useRef<{ key: string; clientId: string } | null>(null);
+  // The button's `disabled` cannot guard the Enter key, and the fetch outlives
+  // the render that disables it: without this ref a double-tap fired two POSTs
+  // with one key and the sheet appended the same comment twice.
+  const sendBusyRef = useRef(false);
+  // This post's queued comments (owner-scoped, like every queue): rendered as
+  // waiting rows from the moment they are queued, so the words are visible
+  // proof they exist on this phone even with no connection at all.
+  const [queuedItems, setQueuedItems] = useState<QueuedComment[]>([]);
+  const refreshQueued = useCallback(() => {
+    setQueuedItems(drainableItems(getOfflineComments(), me?.id || "").filter((q) => q.postId === post.id));
+  }, [me?.id, post.id]);
+  useEffect(() => {
+    refreshQueued();
+    window.addEventListener(OFFLINE_COMMENTS_EVENT, refreshQueued);
+    return () => window.removeEventListener(OFFLINE_COMMENTS_EVENT, refreshQueued);
+  }, [refreshQueued]);
 
   const bg = "bg-white dark:bg-[#0b141a]";
   const cardBg = "bg-white border-zinc-200 dark:bg-[#111b21] dark:border-[#222e35]";
@@ -152,9 +178,45 @@ export default function CommentsSheet({
    * server clause already excludes) is neither drawn nor counted — together,
    * as before.
    */
+  // Queued comments join the walk as rows of their own, so a waiting reply
+  // renders under the comment it answers and the header count stays what the
+  // §39 walk draws. The moment the server row carries this item's key, the
+  // waiting row retires — one comment, drawn once, whichever side lands first.
+  const pendingRows = useMemo(() => {
+    const landed = new Set<string>();
+    for (const c of comments) if (c.client_id) landed.add(c.client_id);
+    return queuedItems
+      .filter((q) => !landed.has(q.clientId))
+      .map((q) => ({
+        q,
+        row: {
+          id: `pending:${q.id}`,
+          post_id: post.id,
+          author_id: me?.id || q.ownerId || "",
+          parent_id: q.parentId,
+          client_id: q.clientId,
+          author_username: me?.username || "",
+          author_name: me?.display_name || "",
+          author_avatar: me?.avatar_url || "",
+          author_verified: Number(me?.is_verified || 0),
+          content: q.content,
+          created_at: q.createdAt,
+          edited_at: 0,
+          like_count: 0,
+          liked_by_me: 0,
+        } as Comment,
+      }));
+  }, [comments, queuedItems, me, post.id]);
+  const queuedByRowId = useMemo(() => {
+    const m = new Map<string, QueuedComment>();
+    for (const r of pendingRows) m.set(r.row.id, r.q);
+    return m;
+  }, [pendingRows]);
+
   const thread = useMemo(() => {
+    const merged: Comment[] = [...comments, ...pendingRows.map((r) => r.row)];
     const kids = new Map<string, Comment[]>();
-    for (const c of comments) {
+    for (const c of merged) {
       if (!c.parent_id) continue;
       const list = kids.get(c.parent_id);
       if (list) list.push(c);
@@ -170,21 +232,59 @@ export default function CommentsSheet({
         walk(k.id, depth + 1, into);
       }
     };
-    for (const c of comments) {
+    for (const c of merged) {
       if (c.parent_id || seen.has(c.id)) continue;
       seen.add(c.id);
       const descendants: { c: Comment; depth: number }[] = [];
       walk(c.id, 1, descendants);
       groups.push({ root: c, descendants });
     }
+    // A queued reply whose parent row is gone would be unreachable above —
+    // invisible, which is the one outcome the queue exists to prevent. Server
+    // orphans stay excluded (the server clause already keeps them out); only
+    // waiting rows get the second chance, drawn as roots until they post and
+    // the server decides where they belong.
+    for (const r of pendingRows) {
+      if (seen.has(r.row.id)) continue;
+      seen.add(r.row.id);
+      const descendants: { c: Comment; depth: number }[] = [];
+      walk(r.row.id, 1, descendants);
+      groups.push({ root: r.row, descendants });
+    }
     return groups;
-  }, [comments]);
+  }, [comments, pendingRows]);
   const renderedCount = useMemo(
     () => thread.reduce((n, g) => n + 1 + g.descendants.length, 0),
     [thread]
   );
 
+  /**
+   * Put the current draft in the persistent queue under the key this attempt
+   * already minted. The words leave the composer only when the queue has
+   * them — a full phone keeps the draft and says why, never a lie about
+   * "not posted" for words that are in fact safe, or "saved" for words lost.
+   */
+  const queueCurrentDraft = (clientId: string): boolean => {
+    const queued = queueOfflineComment({
+      postId: post.id,
+      parentId: replyTo?.id || null,
+      content: draft.trim(),
+      ownerId: me?.id || "",
+      clientId,
+    });
+    if (!queued.ok) {
+      showToast(queued.reason);
+      return false;
+    }
+    draftClientRef.current = null;
+    setDraft("");
+    setReplyTo(null);
+    refreshQueued();
+    return true;
+  };
+
   const send = async () => {
+    if (sendBusyRef.current) return;
     if (!me) return onRequireLogin();
     const content = draft.trim();
     if (!content) return;
@@ -203,6 +303,17 @@ export default function CommentsSheet({
       };
     }
     const clientId = draftClientRef.current.clientId;
+    // Offline is a state with its own rules, not a failure — the chat
+    // contract, now for comments too: the words join the persistent queue
+    // and render as a waiting row at once, instead of dying with a network
+    // toast and a draft the next close of this sheet erases.
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      if (queueCurrentDraft(clientId)) {
+        showToast("Saved offline — will post when you're back online");
+      }
+      return;
+    }
+    sendBusyRef.current = true;
     setSending(true);
     try {
       const res = await fetch(`/api/posts/${post.id}/comments`, {
@@ -227,8 +338,16 @@ export default function CommentsSheet({
         if (el) el.scrollTop = el.scrollHeight;
       });
     } catch {
-      showToast("Network error — comment not posted");
+      // The link died mid-send, and the server may well have written the row.
+      // The queue reuses THIS attempt's key, so the drain either posts the
+      // comment once or replays against the row already written — never a
+      // second copy. The draft clears only once the queue holds the words.
+      if (queueCurrentDraft(clientId)) {
+        showToast("No connection — comment saved, will post when you're back online");
+        void flushOfflineComments(me.id);
+      }
     } finally {
+      sendBusyRef.current = false;
       setSending(false);
     }
   };
@@ -331,6 +450,7 @@ export default function CommentsSheet({
     const nested = depth > 0;
     const indent = depth === 0 ? "" : depth === 1 ? "pl-9" : "pl-14";
     const isMine = Boolean(me && me.id === c.author_id);
+    const queued = queuedByRowId.get(c.id);
     const editing = editingId === c.id;
     return (
       <div key={c.id} className={`flex gap-2.5 py-2.5 ${indent}`}>
@@ -342,7 +462,7 @@ export default function CommentsSheet({
               <span className={`text-[11px] ${subtle}`}>@{c.author_username} · {timeAgoShort(c.created_at)}</span>
               {c.edited_at ? <span className={`text-[10px] ${subtle}`}> · edited</span> : null}
             </div>
-            {canManage(c) && (
+            {canManage(c) && !queued && (
               <div className="relative shrink-0">
                 <button
                   type="button"
@@ -416,7 +536,46 @@ export default function CommentsSheet({
             </SeeMoreText>
           )}
 
-          {!editing && (
+          {!editing && queued ? (
+            // A waiting row has no server life yet: no replies to invite, no
+            // likes to toggle. It wears its state instead — the clock while
+            // pending, the server's own refusal sentence plus the way
+            // forward (Retry / Delete) when failed. Its words stay put either
+            // way; nothing here can lose them.
+            queued.status === "failed" ? (
+              <div className="mt-1">
+                <p className="text-[11px] text-rose-400">{queued.failedReason || "Couldn't post this comment."}</p>
+                <div className="flex items-center gap-2 mt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (retryOfflineComment(queued.id)) {
+                        refreshQueued();
+                        void flushOfflineComments(me?.id || "");
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeOfflineComment(queued.id);
+                      refreshQueued();
+                    }}
+                    className={`px-3 py-1.5 rounded-lg border text-[11px] font-bold ${"border-zinc-300 dark:border-zinc-700"}`}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className={`mt-1 flex items-center gap-1 text-[11px] ${subtle}`}>
+                <Clock className="w-3 h-3 shrink-0" /> Waiting to post — sends automatically when you're back online.
+              </p>
+            )
+          ) : !editing && (
             <div className="flex items-center gap-4 mt-1">
               <button
                 type="button"

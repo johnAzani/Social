@@ -320,6 +320,114 @@ await check("the flush also runs on foreground return and on a timer", () => {
   assert.match(appSrc, /authBlocked/, "a queue blocked on sign-in must be said out loud");
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+console.log("\nThe comment queue: the third surface gets the same contract");
+
+const sheetSrc = readIf("../src/components/CommentsSheet.tsx");
+const commentsQueueSrc = readIf("../src/lib/offlineComments.ts");
+
+await check("the comment thread carries client_id back to the sheet", async () => {
+  // The sheet renders its queued comments as pending bubbles. The moment the
+  // server row lands, the bubble must know it is looking at its own comment —
+  // and that takes the key coming back on the GET.
+  const post = await api("/api/posts", { method: "POST", body: { content: "queue me", post_type: "text" } }, alice.cookie);
+  assert.equal(post.status, 201, `post fixture must publish, got ${post.status}: ${JSON.stringify(post.data).slice(0, 160)}`);
+  const postId = post.data.id || post.data.post?.id;
+  assert.ok(postId, "the post fixture must return its id");
+  try {
+    const clientId = `poq_cmt_${rand(10)}`;
+    const first = await api(
+      `/api/posts/${postId}/comments`,
+      { method: "POST", body: { content: "offline words", client_id: clientId } },
+      alice.cookie
+    );
+    assert.equal(first.status, 201, `comment must create, got ${first.status}: ${JSON.stringify(first.data).slice(0, 160)}`);
+    const thread = await api(`/api/posts/${postId}/comments`, {}, alice.cookie);
+    const row = (thread.data.comments || []).find((c) => c.id === first.data.comment?.id);
+    assert.ok(row, "the comment must be in its own thread");
+    assert.equal(row.client_id, clientId, "the GET must carry the idempotency key back");
+  } finally {
+    const d = db();
+    try {
+      d.prepare("DELETE FROM comments WHERE post_id = ?").run(postId);
+      d.prepare("DELETE FROM posts WHERE id = ?").run(postId);
+    } finally {
+      d.close();
+    }
+  }
+});
+
+await check("the comment queue lives beside the other two, with a ceiling", async () => {
+  const comments = await import("../src/lib/offlineComments.ts");
+  assert.equal(typeof comments.queueOfflineComment, "function", "queueOfflineComment must exist");
+  assert.equal(typeof comments.flushOfflineComments, "function", "flushOfflineComments must exist");
+  assert.equal(typeof comments.getOfflineComments, "function", "getOfflineComments must exist");
+  assert.ok(comments.MAX_QUEUED_COMMENTS >= 5, "queued comments need a ceiling, not airmail");
+});
+
+await check("a legacy queued comment upgrades its key instead of losing its words", async () => {
+  const { normalizeQueuedComment } = await import("../src/lib/offlineComments.ts");
+  assert.equal(typeof normalizeQueuedComment, "function", "normalizeQueuedComment must be exported for the upgrade path");
+  const upgraded = normalizeQueuedComment({ id: "oq1", postId: "p1", content: "from yesterday" });
+  assert.equal(upgraded?.clientId, "cid_oq1", "the old row id becomes its key, so it can never double-post");
+  assert.equal(upgraded?.status, "pending");
+  assert.equal(normalizeQueuedComment({ content: "nowhere to post it" }), null, "a comment with no post is dropped, not queued forever");
+  assert.equal(normalizeQueuedComment({ postId: "p1" }), null, "an empty comment is dropped, not queued forever");
+});
+
+await check("the comment flush carries the key and honours the same refusals", () => {
+  assert.match(commentsQueueSrc, /client_id:\s*item\.clientId/, "the flush body must carry the key");
+  assert.match(commentsQueueSrc, /authBlocked/, "a 401 must stop the drain and say so");
+  assert.match(commentsQueueSrc, /status = "failed"/, "a permanent refusal is kept and explained, never deleted");
+  assert.match(commentsQueueSrc, /failedReason/, "a failed comment must carry the server's sentence");
+  assert.match(commentsQueueSrc, /OFFLINE_COMMENTS_LOCK|offline_comments_lock/, "two tabs must not flush comments at once");
+  assert.match(commentsQueueSrc, /MAX_OUTBOX_ATTEMPTS/, "retries must be capped, like the other queues");
+});
+
+await check("the sheet queues offline instead of losing the words", () => {
+  assert.match(sheetSrc, /queueOfflineComment/, "an offline comment must join the queue");
+  assert.match(sheetSrc, /navigator\.onLine/, "the sheet must know when it is offline");
+  assert.match(sheetSrc, /getOfflineComments/, "queued comments must render in the sheet");
+  assert.match(sheetSrc, /Clock/, "a waiting comment must wear the waiting state");
+  assert.match(sheetSrc, /retryOfflineComment|Retry/, "a failed comment must offer the way forward");
+  assert.match(sheetSrc, /removeOfflineComment/, "a queued comment must be discardable by its author");
+});
+
+await check("the sheet cannot double-send on a double tap", () => {
+  assert.match(sheetSrc, /sendBusy|inFlight/, "the send path needs an in-flight guard, not just a disabled button");
+});
+
+await check("the app drains the comment queue on the same triggers as the other two", () => {
+  const hits = appSrc.match(/flushOfflineComments/g) || [];
+  assert.ok(hits.length >= 3, `expected import + online + visible + interval wiring, found ${hits.length}`);
+  assert.match(appSrc, /getOfflineComments\(\)\.some/, "the heartbeat must check for due comments");
+});
+
+await check("a direct chat send carries its key, and the queue fallbacks reuse the SAME key", () => {
+  // The seam the reconnect-storm audit found: the live POST went out keyless,
+  // so a response lost after the server wrote the row queued under a FRESH key
+  // — and the drain faithfully delivered a second copy. One key per attempt,
+  // minted before the POST, reused by every fallback.
+  const sendSlice = chatSrc.slice(chatSrc.indexOf("const sendMessage"), chatSrc.indexOf("// Your own queued words"));
+  assert.ok(sendSlice.length > 0, "the send path must be findable");
+  assert.match(sendSlice, /client_id:\s*clientId/, "the live POST must carry the idempotency key");
+  const passes = (sendSlice.match(/clientId,/g) || []).length + (sendSlice.match(/clientId:/g) || []).length;
+  assert.ok(passes >= 3, `every queue fallback must reuse the attempted key (found ${passes} passes)`);
+});
+
+await check("a forward carries one key per target, stable across a re-tap", () => {
+  const fwdSlice = chatSrc.slice(chatSrc.indexOf("const forwardToConversations"), chatSrc.indexOf("const reactOrDelete"));
+  assert.ok(fwdSlice.length > 0, "the forward path must be findable");
+  assert.match(fwdSlice, /client_id/, "forwards must be dedupable too — a lost response mid-loop must not re-deliver");
+});
+
+await check("the dead second send path in the app shell is gone", () => {
+  // ElskuApp once grew its own sendMessage: no key, no catch, no queue. It was
+  // wired to nothing — but dead code that looks alive is a duplicate waiting
+  // for its next editor. One chat send path, in WhatsAppChat.
+  assert.ok(!/const sendMessage/.test(appSrc), "ElskuApp must not keep a second, keyless send path");
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed\n`);
 if (failed > 0) {
   console.error("OFFLINE OUTBOX BROKEN");

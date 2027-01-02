@@ -159,6 +159,7 @@ import {
   retryOfflinePost,
   type QueuedPost,
 } from "@/lib/offlinePosts";
+import { flushOfflineComments, getOfflineComments } from "@/lib/offlineComments";
 import { PENDING_CLAIM, deleteMediaBlob, storeMediaBlob } from "@/lib/mediaBlobStore";
 import {
   DEFAULT_APPEARANCE,
@@ -1028,8 +1029,6 @@ function ElskuAppInner() {
   // Whether the list has ever settled. Until then the skeleton is honest;
   // afterwards a poll must never repaint an empty list into placeholders.
   const convsDidLoadRef = useRef(false);
-  const [msgText, setMsgText] = useState("");
-
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
   const [profileData, setProfileData] = useState<Profile | null>(null);
   const [profilePosts, setProfilePosts] = useState<Post[]>([]);
@@ -4235,7 +4234,7 @@ function ElskuAppInner() {
           );
         }
       };
-      // Both queues drain through the same events, and both are scoped to the
+      // All three queues drain through the same events, and all are scoped to the
       // signed-in member: on a shared phone, a draft queued by one person must
       // never publish through another person's session.
       const meId = () => meRef.current?.id || "";
@@ -4255,9 +4254,25 @@ function ElskuAppInner() {
             }. The photos are still on this phone.`
           );
       };
+      const reportComments = (r: { sent: number; failed: number; authBlocked: boolean; storageError?: boolean }) => {
+        if (r.storageError) {
+          showToast("Phone storage is full — your queued comments couldn't be saved back. Free some space.");
+        }
+        if (r.sent > 0) {
+          showToast(`Posted ${r.sent} queued comment${r.sent > 1 ? "s" : ""}.`);
+        }
+        if (r.authBlocked) showToast("Your queued comments are waiting: sign in again to post them.");
+        else if (r.failed > 0)
+          showToast(
+            `${r.failed} queued comment${r.failed > 1 ? "s" : ""} couldn't post — open the post to retry or delete ${
+              r.failed > 1 ? "them" : "it"
+            }. Your words are still on this phone.`
+          );
+      };
       const onOnline = async () => {
         setIsOffline(false);
         void flushOfflinePosts(meId()).then(reportPosts);
+        void flushOfflineComments(meId()).then(reportComments);
         const r = await flushOfflineOutbox(meId());
         if (r.sent > 0) {
           showToast(`Back online! Sent ${r.sent} queued message${r.sent > 1 ? "s" : ""}.`);
@@ -4280,14 +4295,17 @@ function ElskuAppInner() {
         if (document.visibilityState !== "visible") return;
         void flushOfflineOutbox(meId()).then(reportOutbox);
         void flushOfflinePosts(meId()).then(reportPosts);
+        void flushOfflineComments(meId()).then(reportComments);
       };
       document.addEventListener("visibilitychange", onVisible);
       const drainTimer = window.setInterval(() => {
         if (document.visibilityState !== "visible") return;
         const dueMessages = getOfflineOutbox().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now());
         const duePosts = getOfflinePosts().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now());
+        const dueComments = getOfflineComments().some((i) => i.status === "pending" && i.nextAttemptAt <= Date.now());
         if (dueMessages) void flushOfflineOutbox(meId()).then(reportOutbox);
         if (duePosts) void flushOfflinePosts(meId()).then(reportPosts);
+        if (dueComments) void flushOfflineComments(meId()).then(reportComments);
       }, 30_000);
       void onVisible();
       if ("serviceWorker" in navigator) {
@@ -6226,24 +6244,6 @@ function ElskuAppInner() {
     setActiveConvId(data.id);
     setView("messages");
     void loadConversations({ force: true });
-  };
-
-  const sendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConvId || !msgText.trim()) return;
-    const res = await fetch(`/api/conversations/${activeConvId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: msgText }),
-    });
-    if (res.ok) {
-      setMsgText("");
-      // force: an in-flight poll started before the send would not contain the
-      // new message, and the reader would watch their own send "vanish" until
-      // the next completed poll.
-      void loadMessages(activeConvId, { force: true });
-      void loadConversations({ force: true });
-    }
   };
 
   // No colour class here on purpose: the frame's colours come from

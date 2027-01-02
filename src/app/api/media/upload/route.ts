@@ -19,7 +19,19 @@ export async function POST(req: Request) {
 
   const db = await getDb();
 
-  // Parse the form first: gate decisions need the declared purpose and the MIME kind
+  // Bound the request before its body is parsed: the limiter keys on the
+  // member alone, and an unparsed flood of bodies should cost the sender a
+  // rejected request, not the server a full buffer per attempt. Gate
+  // decisions below still need the parsed form — this one does not.
+  const uploadLimit = await rateLimit(`upload:${user.id}`, 20, 60_000);
+  if (!uploadLimit.allowed) {
+    return NextResponse.json(
+      { error: "Upload rate limit reached. Try again in a minute.", retry_after: uploadLimit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(uploadLimit.retryAfterSeconds) } }
+    );
+  }
+
+  // Parse the form next: gate decisions need the declared purpose and the MIME kind
   let form: FormData;
   try {
     form = await req.formData();
@@ -95,15 +107,6 @@ export async function POST(req: Request) {
       );
     }
   }
-
-  const uploadLimit = await rateLimit(`upload:${user.id}`, 20, 60_000);
-  if (!uploadLimit.allowed) {
-    return NextResponse.json(
-      { error: "Upload rate limit reached. Try again in a minute.", retry_after: uploadLimit.retryAfterSeconds },
-      { status: 429, headers: { "Retry-After": String(uploadLimit.retryAfterSeconds) } }
-    );
-  }
-
   try {
     const w = Math.min(20000, Math.max(0, Math.round(Number(form.get("w")) || 0)));
     const h = Math.min(20000, Math.max(0, Math.round(Number(form.get("h")) || 0)));

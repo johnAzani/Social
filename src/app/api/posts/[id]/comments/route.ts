@@ -31,7 +31,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   }
 
   const comments = await db.all(
-    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at, c.client_id,
             COALESCE(c.edited_at, 0) as edited_at,
             u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, u.is_verified as author_verified,
@@ -116,7 +116,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     );
     if (existing) {
       const comment = await db.get(
-        `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+        `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at, c.client_id,
                 COALESCE(c.edited_at, 0) as edited_at,
                 u.username as author_username, u.display_name as author_name,
                 u.avatar_url as author_avatar, u.is_verified as author_verified,
@@ -170,7 +170,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   void logEvent(user.id, "comment_created");
 
   const comment = await db.get(
-    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at,
+    `SELECT c.id, c.post_id, c.author_id, c.parent_id, c.content, c.created_at, c.client_id,
             COALESCE(c.edited_at, 0) as edited_at,
             u.username as author_username, u.display_name as author_name,
             u.avatar_url as author_avatar, u.is_verified as author_verified,
