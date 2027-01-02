@@ -146,6 +146,28 @@ jobs:
       - name: Conditional polls suite
         run: npm run test:conditional-polls
 
+      # Chat flood brakes: the per-user send cap (120/min, shared durable
+      # limiter) and the typing minimum-interval guard, proven live — a
+      # scripted flood refuses at ~120 with a reason + Retry-After while a
+      # calm user is untouched, and same-mode typing heartbeats inside the
+      # client's own 2s throttle refuse while mode switches pass.
+      - name: Send limits suite
+        run: npm run test:send-limits
+
+      # Discover affinity parity: the grouped-join scoring query must rank
+      # exactly as the correlated-count original did on a hand-computed
+      # graph (score = shared*2 + distinct liked-tag affinity; followed /
+      # blocked / suspended / self excluded in BOTH tiers).
+      - name: Discover affinity suite
+        run: npm run test:discover-affinity
+
+      # Social-action failure feedback: like/repost/bookmark/vote/comment-
+      # like/profile-follow/data-saver all roll back AND say why on network
+      # drops and HTTP refusals, and reconcile from the server's { active }.
+      # Source pins (no server needed).
+      - name: Social actions suite
+        run: npm run test:social-actions
+
       # The crop editor's refusal alert, proven in rendered markup (a regex
       # can pass while the box never renders).
       - name: Crop editor SSR suite
