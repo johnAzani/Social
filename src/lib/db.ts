@@ -821,6 +821,14 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE error_events ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN policy_accepted_version TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN policy_accepted_at INTEGER NOT NULL DEFAULT 0",
+    // Denormalized follower count for discover's backfill ordering
+    // (2027-01-01 audit). The UPDATE is the one-time backfill and a cheap
+    // heal on later boots: it only touches rows still at the default 0
+    // that actually have followers. Live writes maintain it via
+    // syncFollowerCount (src/lib/followerCount.ts).
+    "ALTER TABLE users ADD COLUMN follower_count INTEGER NOT NULL DEFAULT 0",
+    "UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows f WHERE f.following_id = users.id) WHERE follower_count = 0 AND EXISTS (SELECT 1 FROM follows f WHERE f.following_id = users.id)",
+    "CREATE INDEX IF NOT EXISTS idx_users_follower_count ON users(follower_count DESC, created_at DESC)",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE media_assets ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''",
     // Vestigial — see the store_orders comment above. Old databases still get the
@@ -1760,6 +1768,10 @@ async function seedIfEmpty(db: DbClient) {
   await db.run("INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)", "usr_tunde", "usr_admin", now - 400000);
   await db.run("INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)", "usr_zara", "usr_amara", now - 300000);
   await db.run("INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)", "usr_amara", "usr_zara", now - 200000);
+  // Seed rows bypass the API sync hooks; price the denormalized counts.
+  await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_admin", "usr_admin");
+  await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_amara", "usr_amara");
+  await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_zara", "usr_zara");
 
   const circles = [
     {

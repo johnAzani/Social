@@ -34,6 +34,7 @@
 import { getDb, newId } from "./db";
 import { createNotification } from "./auth";
 import { insertSystemMessage, actorName } from "./system-messages";
+import { syncFollowerCount } from "./followerCount";
 
 export type RequestKind = "follow" | "group_add";
 export type RequestStatus = "pending" | "accepted" | "declined";
@@ -99,6 +100,7 @@ export async function requestFollow(
     // Unfollow. Also cancel any pending request, so a "requested" state cannot outlive
     // the person who asked for it.
     await db.run("DELETE FROM follows WHERE follower_id = ? AND following_id = ?", me.id, target.id);
+    await syncFollowerCount(db, target.id);
     await db.run(
       "UPDATE follow_requests SET status = 'declined', decided_at = ? WHERE requester_id = ? AND target_id = ? AND status = 'pending'",
       now,
@@ -121,6 +123,7 @@ export async function requestFollow(
       target.id,
       now
     );
+    await syncFollowerCount(db, target.id);
     // Clear any request left over from when the account was private, so the target's
     // list cannot hold an approval for somebody who is already following.
     await db.run(
@@ -184,6 +187,7 @@ export async function acceptFollowRequest(targetId: string, requesterUsername: s
     targetId,
     Date.now()
   );
+  await syncFollowerCount(db, targetId);
   await clearRequestNotification(targetId, "follow_request", requester.username);
   return true;
 }

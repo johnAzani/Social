@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { logEvent } from "@/lib/analytics";
 import { hasPendingFollow, requestFollow } from "@/lib/requests";
+import { syncFollowerCount } from "@/lib/followerCount";
 
 /**
  * Follow someone, or ask to.
@@ -73,6 +74,7 @@ export async function DELETE(_req: Request, context: { params: Promise<{ usernam
 
   const pending = await hasPendingFollow(me.id, target.id);
   await db.run("DELETE FROM follows WHERE follower_id = ? AND following_id = ?", me.id, target.id);
+  await syncFollowerCount(db, target.id);
   if (pending) {
     await db.run(
       "UPDATE follow_requests SET status = 'declined', decided_at = ? WHERE requester_id = ? AND target_id = ? AND status = 'pending'",

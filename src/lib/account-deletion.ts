@@ -1,4 +1,5 @@
 import { getCloudflareBindings, getDb, type DbClient } from "./db";
+import { syncFollowerCount } from "./followerCount";
 
 /**
  * Account deletion that actually deletes.
@@ -55,6 +56,17 @@ export type DeletionSummary = {
 
 export async function deleteAccountCascade(userId: string, username: string): Promise<DeletionSummary> {
   const db = await getDb();
+  // Capture who loses a follower before the sweep deletes the follow rows,
+  // so their denormalized follower_count can be resynced afterwards.
+  let followees: Array<{ following_id: string }> = [];
+  try {
+    followees = await db.all<{ following_id: string }>(
+      "SELECT following_id FROM follows WHERE follower_id = ?",
+      userId
+    );
+  } catch {
+    followees = [];
+  }
   const summary: DeletionSummary = {
     mediaObjectsDeleted: 0,
     mediaObjectsFailed: 0,
@@ -187,6 +199,9 @@ export async function deleteAccountCascade(userId: string, username: string): Pr
 
   // 7. The user row itself.
   await db.run("DELETE FROM users WHERE id = ?", userId);
+  for (const followee of followees) {
+    await syncFollowerCount(db, followee.following_id);
+  }
 
   // 8. Bytes in R2 last — after the rows that referenced them are gone, so a
   //    failure here leaves an orphan object, never a broken file for a buyer.

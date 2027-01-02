@@ -6228,3 +6228,28 @@ the viewer's graph, not the member count. Rule 4 fail-first: circles
 **110/113** pre-fix; after, fresh build + server: circles **113/113**,
 intelligence VERIFIED, intelligence-surface VERIFIED, moderation-flag
 VERIFIED, `tsc` clean.
+
+### Discover scaling follow-ups: denormalized counts, two-phase suggestions, TTL cache — January 2027
+
+The three follow-ups from the discover audit, done as approved:
+(1) `users.follower_count` is now a maintained column — recomputed
+(index-backed exact COUNT, self-healing) at every follow-graph write
+in `src/lib/requests.ts`, the follow DELETE route, block (both
+directions), and account deletion (the departed user's followees are
+resynced after the cascade); a guarded boot-time UPDATE heals legacy
+rows still at the default, and `idx_users_follower_count` backs
+discover's backfill ORDER BY, which now reads the column instead of
+counting follows per row. (2) `/api/communities?scope=suggested` is
+two-phase: it shortlists 12 ids by member count under the unchanged
+WHERE, then runs the full row SELECT (post_count and all) only for
+those — the rail keeps six either way. (3) `/api/discover` serves a
+30s per-viewer cache (≤500 entries, best-effort per isolate); graph
+changes land within the TTL, pinned as the contract. Measured on
+identical local fixtures: uncached compute ~68ms → ~72ms (within
+noise at 187 users; the index win is structural — no per-row COUNT or
+sort over the follows table as it grows), repeated same-viewer loads
+**103ms → 19ms median** from cache with zero DB queries. Rule 4
+fail-first: circles **114/119** pre-fix; after, fresh build + server:
+circles **119/119**, intelligence VERIFIED, intelligence-surface
+VERIFIED, moderation-flag VERIFIED, db-init all checks passed,
+`tsc` clean.
