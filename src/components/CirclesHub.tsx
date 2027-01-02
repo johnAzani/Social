@@ -192,6 +192,7 @@ export function CirclesHub({
   const [form, setForm] = useState<CircleForm>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [joiningCircleId, setJoiningCircleId] = useState<string | null>(null);
   const [inviteNames, setInviteNames] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [reporting, setReporting] = useState(false);
@@ -515,6 +516,52 @@ export function CirclesHub({
       onToast("Connection failed — Circle membership was not changed.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Rail quick-join (2027-01-02): a Discover card acts in place through the
+  // same join route the Circle page uses — open policy joins at once,
+  // approval policy files the request — and the card's own state flips from
+  // the server's verdict (joined cards re-place into "Circles you've
+  // joined" via the derived sections; requested cards take the Requested
+  // badge). Deliberately no navigation: opening the Circle stays the card
+  // tap's job, for people who want to look before they commit.
+  const quickJoin = async (circle: Circle) => {
+    if (!me) return onRequireLogin();
+    if (!online) return onToast("Membership changes need a connection so Circle permissions stay current.");
+    if (joiningCircleId === circle.id) return;
+    setJoiningCircleId(circle.id);
+    try {
+      const res = await fetch(`/api/communities/${encodeURIComponent(circle.id)}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "join" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { joined?: boolean; already_member?: boolean; requested?: boolean; request_id?: string; error?: string };
+      if (!res.ok) {
+        onToast(data.error || "Could not update Circle membership.");
+        return;
+      }
+      if (data.requested) {
+        onToast("Join request sent. A Circle moderator will review it.");
+        setCircles((current) => current.map((c) => (c.id === circle.id ? { ...c, pending_request: data.request_id || "pending" } : c)));
+      } else if (data.joined) {
+        onToast(data.already_member ? "You're already in this Circle." : "You joined the Circle.");
+        setCircles((current) =>
+          current.map((c) =>
+            c.id === circle.id
+              ? { ...c, is_member: true, member_role: c.member_role || "member", member_count: Number(c.member_count || 0) + (data.already_member ? 0 : 1) }
+              : c
+          )
+        );
+      } else {
+        onToast("Circle membership updated.");
+      }
+    } catch {
+      onToast("Connection failed — Circle membership was not changed.");
+    } finally {
+      setJoiningCircleId(null);
     }
   };
 
@@ -1078,6 +1125,7 @@ export function CirclesHub({
                 {section.circles.map((circle) => {
                   const canOpenFeed = Boolean(circle.is_member && !circle.archived_at && !circle.pending_invite);
                   const canManage = Boolean(circle.can_manage) || ["owner", "admin", "moderator"].includes(circle.member_role || "");
+                  const showQuickJoin = Boolean(me && !circle.is_member && !circle.pending_request && !circle.pending_invite && !circle.archived_at && (circle.join_policy === "open" || circle.join_policy === "approval"));
                   return (
                     <article key={circle.id} id={`circle-card-${circle.id}`} className="rounded-2xl border border-zinc-200 p-3.5 dark:border-zinc-800">
                       <div className="flex items-start gap-2">
@@ -1112,6 +1160,21 @@ export function CirclesHub({
                           </button>
                         ) : null}
                       </div>
+                      {showQuickJoin ? (
+                        <div className="mt-2.5 flex justify-end">
+                          <button
+                            type="button"
+                            disabled={joiningCircleId === circle.id}
+                            aria-label={circle.join_policy === "approval" ? `Request to join ${circle.name}` : `Join ${circle.name}`}
+                            onClick={() => void quickJoin(circle)}
+                            className="inline-flex min-h-10 items-center rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white transition hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-60"
+                          >
+                            {joiningCircleId === circle.id
+                              ? circle.join_policy === "approval" ? "Requesting…" : "Joining…"
+                              : circle.join_policy === "approval" ? "Request to join" : "Join"}
+                          </button>
+                        </div>
+                      ) : null}
                     </article>
                   );
                 })}
