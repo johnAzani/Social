@@ -25,6 +25,27 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   );
   if (!member) return NextResponse.json({ error: "Not a member of this conversation" }, { status: 403 });
 
+  // Minimum-interval guard: the honest client heartbeats at most every 2s
+  // per mode (WhatsAppChat's signalTyping throttle), so a same-mode refresh
+  // landing <1.5s after the last is a script hammering a write per call.
+  // The row itself is the limiter — no counter table: a live row whose
+  // expiry is still within 1.5s of a full TTL was refreshed just now.
+  // Mode switches (text -> recording while composing) stay allowed, and a
+  // lapsed row passes immediately. The client treats typing as fire-and-
+  // forget, so a refusal here is invisible to honest users either way.
+  const existing = await db.get<{ expires_at: number; mode: string }>(
+    "SELECT expires_at, mode FROM typing_state WHERE conversation_id = ? AND user_id = ?",
+    id,
+    user.id
+  );
+  if (
+    existing &&
+    String(existing.mode || "text") === mode &&
+    Number(existing.expires_at) > Date.now() + TYPING_TTL_MS - 1500
+  ) {
+    return NextResponse.json({ error: "Typing updates too frequent" }, { status: 429 });
+  }
+
   await db.run(
     `INSERT INTO typing_state (conversation_id, user_id, mode, expires_at) VALUES (?, ?, ?, ?)
      ON CONFLICT(conversation_id, user_id) DO UPDATE SET mode = excluded.mode, expires_at = excluded.expires_at`,
