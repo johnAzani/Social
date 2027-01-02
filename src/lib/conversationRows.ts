@@ -25,6 +25,7 @@
  * (§28.4: verify against the toolchain that runs it; here the toolchain that
  * runs it is a remote database, so the proxy is the query count).
  */
+import { createHash } from "node:crypto";
 import { isOnlineAt } from "@/lib/presence";
 import type { SqlParam } from "@/lib/db";
 
@@ -75,6 +76,37 @@ interface PeerRow {
 const placeholders = (n: number): string => Array.from({ length: n }, () => "?").join(",");
 
 /**
+ * Unviewed-status ring counts per peer author, grouped — one round trip
+ * however many faces the list wears. Shared by the enrichment below and by
+ * the conditional-poll token, so the two can never drift apart on what a
+ * ring is.
+ */
+async function storyRings(
+  db: RowQuerier,
+  peerIds: string[],
+  meId: string,
+  now: number
+): Promise<Map<string, number>> {
+  const rings = new Map<string, number>();
+  if (peerIds.length === 0) return rings;
+  const rows = await db.all<{ author_id: string; n: number }>(
+    `SELECT s.author_id as author_id, COUNT(*) as n FROM stories s
+     WHERE s.author_id IN (${placeholders(peerIds.length)}) AND s.expires_at > ?
+       AND NOT EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?)
+       AND (s.audience = 'all' OR s.author_id = ? OR EXISTS (
+             SELECT 1 FROM close_friends cf WHERE cf.user_id = s.author_id AND cf.friend_id = ?))
+     GROUP BY s.author_id`,
+    ...peerIds,
+    now,
+    meId,
+    meId,
+    meId
+  );
+  for (const r of rows) rings.set(r.author_id, Number(r.n || 0));
+  return rings;
+}
+
+/**
  * Enrich the main SELECT's rows into what the list renders. The contract is
  * unchanged from the per-row version this replaced — same field names, same
  * receipts semantics, same ring rule, same group branch — only the number of
@@ -109,24 +141,12 @@ export async function enrichConversationRows(
 
   // The unviewed-status rings for exactly those peers, grouped: one round trip
   // instead of one per face in the list.
-  const rings = new Map<string, number>();
-  const peerIds = [...new Set([...peers.values()].map((p) => p.id))];
-  if (peerIds.length > 0) {
-    const rows = await db.all<{ author_id: string; n: number }>(
-      `SELECT s.author_id as author_id, COUNT(*) as n FROM stories s
-       WHERE s.author_id IN (${placeholders(peerIds.length)}) AND s.expires_at > ?
-         AND NOT EXISTS (SELECT 1 FROM story_views sv WHERE sv.story_id = s.id AND sv.viewer_id = ?)
-         AND (s.audience = 'all' OR s.author_id = ? OR EXISTS (
-               SELECT 1 FROM close_friends cf WHERE cf.user_id = s.author_id AND cf.friend_id = ?))
-       GROUP BY s.author_id`,
-      ...peerIds,
-      now,
-      meId,
-      meId,
-      meId
-    );
-    for (const r of rows) rings.set(r.author_id, Number(r.n || 0));
-  }
+  const rings = await storyRings(
+    db,
+    [...new Set([...peers.values()].map((p) => p.id))],
+    meId,
+    now
+  );
 
   return convs.map((c) => {
     // Receipts for the message heading the row. "Read" is the other side's read
@@ -173,4 +193,102 @@ export async function enrichConversationRows(
       peer_online: isOnlineAt(peer?.last_seen_at, now) ? 1 : 0,
     };
   });
+}
+
+/**
+ * The conditional-poll token for the chat list: a digest over a strict
+ * SUPERSET of everything the payload is derived from. The route answers a
+ * poll whose If-None-Match equals this digest with 304 and skips the main
+ * SELECT — sound only while every payload input is in here, so the inputs
+ * are enumerated against the derivation, not remembered:
+ *
+ *  - My conversations as the payload's WHERE sees them (hidden excluded)
+ *    with their titles, store rows and `updated_at` (the sort key), plus my
+ *    member flags and read cursor — pin/mute/archive/favourite/hide and my
+ *    own reads all change the payload and all live in this row set.
+ *  - Every OTHER member's read cursor (the least-advanced one decides my
+ *    ticks) and user row (peer name/avatar for 1:1s; `last_seen_at` feeds
+ *    the delivered tick, the online count and the online flag — all read
+ *    against the server's `now` at token-build time, so a presence EXPIRY
+ *    with no intervening write still busts the token).
+ *  - The live typing set (raw rows: a superset of the payload's
+ *    "hasn't sent since" refinement — busting on a heartbeat that the
+ *    payload then filters out costs one full load, never a stale row).
+ *  - `MAX(messages.updated_at)` across my conversations. Every message
+ *    mutation bumps `updated_at` (send/edit/react/pin/delete/view-once),
+ *    so new head messages, edited previews, delete-for-everyone tombstones
+ *    and unread-count changes all move this stamp.
+ *  - `MAX(message_deletions.deleted_at)` for me: a delete-for-me on the
+ *    head message changes what heads the row without touching the message.
+ *  - The unviewed-story rings, via the same query the enrichment runs.
+ *
+ * The reader's OWN user row is deliberately absent: my heartbeat rewrites
+ * `last_seen_at` every ~20s and changes nothing in my own list — including
+ * it would bust the token five times a minute on presence alone.
+ *
+ * Five bounded queries, none of them the payload's per-row subqueries.
+ */
+export async function conversationListToken(
+  db: RowQuerier,
+  meId: string,
+  now: number
+): Promise<string> {
+  const mine = await db.all(
+    `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
+            COALESCE(c.only_admins_send, 0) as only_admins_send,
+            COALESCE(c.store_id, '') as store_id, st.handle as store_handle, st.name as store_name,
+            c.updated_at, cm_me.last_read_at,
+            COALESCE(cm_me.is_admin, 0) as is_admin, COALESCE(cm_me.is_pinned, 0) as is_pinned,
+            COALESCE(cm_me.is_muted, 0) as is_muted, COALESCE(cm_me.is_archived, 0) as is_archived,
+            COALESCE(cm_me.is_favorite, 0) as is_favorite, COALESCE(cm_me.is_hidden, 0) as is_hidden
+       FROM conversations c
+       JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
+       LEFT JOIN stores st ON st.id = COALESCE(c.store_id, '')
+      WHERE COALESCE(cm_me.is_hidden, 0) = 0
+      ORDER BY c.id ASC`,
+    meId
+  );
+  const others = await db.all(
+    `SELECT cm.conversation_id, cm.user_id, cm.last_read_at,
+            u.username, u.display_name, u.avatar_url, u.last_seen_at
+       FROM conversation_members cm
+       JOIN users u ON u.id = cm.user_id
+      WHERE cm.conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = ?)
+        AND cm.user_id != ?
+      ORDER BY cm.conversation_id ASC, cm.user_id ASC`,
+    meId,
+    meId
+  );
+  const typing = await db.all(
+    `SELECT conversation_id, user_id, COALESCE(mode, 'text') as mode
+       FROM typing_state
+      WHERE user_id != ? AND expires_at > ?
+        AND conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = ?)
+      ORDER BY conversation_id ASC, user_id ASC`,
+    meId,
+    now,
+    meId
+  );
+  const stamps = await db.get(
+    `SELECT
+       (SELECT COALESCE(MAX(updated_at), 0) FROM messages
+         WHERE conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = ?)) as msg_stamp,
+       (SELECT COALESCE(MAX(deleted_at), 0) FROM message_deletions WHERE user_id = ?) as del_stamp`,
+    meId,
+    meId
+  );
+  const isGroup = new Map<string, number>(mine.map((r: any) => [String(r.id), Number(r.is_group || 0)]));
+  const dmPeerIds = [
+    ...new Set(
+      others
+        .filter((r: any) => !isGroup.get(String(r.conversation_id)))
+        .map((r: any) => String(r.user_id))
+    ),
+  ];
+  const rings = await storyRings(db, dmPeerIds, meId, now);
+  const digest = createHash("sha256")
+    .update(JSON.stringify([mine, others, typing, stamps, [...rings.entries()].sort()]))
+    .digest("hex")
+    .slice(0, 32);
+  return `"${digest}"`;
 }

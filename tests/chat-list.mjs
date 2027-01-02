@@ -417,9 +417,15 @@ check("a successful send forces a fresh row, and an older poll cannot roll it ba
 check("live conversation previews bypass framework and browser HTTP caches", () => {
   assert.match(ROUTE, /export const dynamic = "force-dynamic"/, "the route must not be statically generated");
   assert.match(ROUTE, /"Cache-Control": "private, no-store"/, "personalized rows must not be stored by HTTP caches");
-  const listReads = ELSKU.split("\n").filter((line) => line.includes('fetchWithTimeout("/api/conversations"'));
-  assert.equal(listReads.length, 2, "both the list loader and notification poll read the live endpoint");
-  assert.ok(listReads.every((line) => line.includes('cache: "no-store"')), "each browser read must bypass its HTTP cache");
+  const elskuLines = ELSKU.split("\n");
+  const listReadIdx = elskuLines.map((line, i) => (line.includes('fetchWithTimeout("/api/conversations"') ? i : -1)).filter((i) => i >= 0);
+  assert.equal(listReadIdx.length, 2, "both the list loader and notification poll read the live endpoint");
+  // The init object may span lines (the conditional-poll If-None-Match header
+  // joined it), so the bypass is asserted within the call's opening lines.
+  assert.ok(
+    listReadIdx.every((i) => elskuLines.slice(i, i + 4).join("\n").includes('cache: "no-store"')),
+    "each browser read must bypass its HTTP cache"
+  );
 });
 
 check("per-user conversation settings are stored on membership rows, not shared chats", () => {

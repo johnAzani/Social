@@ -1206,6 +1206,10 @@ async function initSchema(db: DbClient) {
       deleted_at INTEGER NOT NULL,
       PRIMARY KEY (message_id, user_id)
     )`,
+    // Conditional list polls stamp MAX(deleted_at) per reader (the
+    // conversations ETag); without a user-leading index that is a table scan
+    // on every 4s poll. Boot-idempotent like every statement here.
+    "CREATE INDEX IF NOT EXISTS idx_message_deletions_user ON message_deletions(user_id, deleted_at)",
     "ALTER TABLE users ADD COLUMN social_links TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE users ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN birth_year INTEGER NOT NULL DEFAULT 0",

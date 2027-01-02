@@ -220,7 +220,7 @@ await check("a legacy 1:1 row carrying a third member keeps the old first-peer s
 
 await check("the list route asks the library, and no longer loops a query per chat", async () => {
   const src = readFileSync("src/app/api/conversations/route.ts", "utf8");
-  assert.match(src, /import \{ enrichConversationRows, type ListRow \} from "@\/lib\/conversationRows";/, "the enrichment is imported, not inlined: two copies would drift, and the drift would be back to 2N");
+  assert.match(src, /import \{[^}]*enrichConversationRows[^}]*\} from "@\/lib\/conversationRows";/, "the enrichment is imported, not inlined: two copies would drift, and the drift would be back to 2N");
   assert.match(src, /const enriched = await enrichConversationRows\(db, convs, user\.id, now\);/, "and the route hands it the db, the rows, the reader and the server clock");
   const get = src.slice(src.indexOf("export async function GET"), src.indexOf("export async function POST"));
   assert.ok(!/convs\.map\(async/.test(get), "the per-row async map is gone: that map was the 2N");

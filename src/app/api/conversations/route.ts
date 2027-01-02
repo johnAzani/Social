@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { requestGroupAdd } from "@/lib/requests";
 import { insertSystemMessage, actorName } from "@/lib/system-messages";
 import { ONLINE_WINDOW_MS, TYPING_TTL_MS } from "@/lib/presence";
-import { enrichConversationRows, type ListRow } from "@/lib/conversationRows";
+import { conversationListToken, enrichConversationRows, type ListRow } from "@/lib/conversationRows";
 
 // This is a per-user, live list. Keep both the framework and every HTTP cache
 // out of the response path: a cached pre-send snapshot makes a sent message
@@ -12,7 +12,7 @@ import { enrichConversationRows, type ListRow } from "@/lib/conversationRows";
 export const dynamic = "force-dynamic";
 const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
-export async function GET() {
+export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE_HEADERS });
 
@@ -34,6 +34,21 @@ export async function GET() {
   await db
     .run("UPDATE users SET last_seen_at = ? WHERE id = ? AND COALESCE(last_seen_at, 0) < ?", now, user.id, now - 20_000)
     .catch(() => {});
+
+  // Conditional poll: this list is revalidated every 4s while Chats is
+  // watched, and in the quiet common case the payload would be identical.
+  // The token is a digest over a superset of the payload's inputs (see
+  // conversationListToken) — computed AFTER the heartbeat above, and the
+  // reader's own user row is not among its inputs, so the heartbeat cannot
+  // bust it. A match answers 304 and skips the main SELECT entirely; a
+  // mismatch falls through to the full payload with the fresh token as its
+  // ETag. The token is a validator for the manual header exchange below —
+  // `no-store` still keeps every HTTP cache out of it.
+  const token = await conversationListToken(db, user.id, now);
+  const ifNoneMatch = String(req.headers.get("if-none-match") || "");
+  if (ifNoneMatch && ifNoneMatch.split(",").map((v) => v.trim()).includes(token)) {
+    return new NextResponse(null, { status: 304, headers: { ...NO_STORE_HEADERS, ETag: token } });
+  }
   const convs = await db.all<ListRow>(
     `SELECT c.id, COALESCE(c.is_group, 0) as is_group, COALESCE(c.title, '') as title,
             COALESCE(c.only_admins_send, 0) as only_admins_send,
@@ -130,7 +145,10 @@ export async function GET() {
   // where a counting fake can prove the round trips are constant in N.
   const enriched = await enrichConversationRows(db, convs, user.id, now);
 
-  return NextResponse.json({ conversations: enriched }, { headers: NO_STORE_HEADERS });
+  return NextResponse.json(
+    { conversations: enriched },
+    { headers: { ...NO_STORE_HEADERS, ETag: token } }
+  );
 }
 
 export async function POST(req: Request) {
