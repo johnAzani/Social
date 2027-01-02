@@ -26,7 +26,7 @@
  * runs it is a remote database, so the proxy is the query count).
  */
 import { createHash } from "node:crypto";
-import { isOnlineAt } from "@/lib/presence";
+import { isOnlineAt, ONLINE_WINDOW_MS } from "@/lib/presence";
 import type { SqlParam } from "@/lib/db";
 
 /**
@@ -207,10 +207,16 @@ export async function enrichConversationRows(
  *    member flags and read cursor — pin/mute/archive/favourite/hide and my
  *    own reads all change the payload and all live in this row set.
  *  - Every OTHER member's read cursor (the least-advanced one decides my
- *    ticks) and user row (peer name/avatar for 1:1s; `last_seen_at` feeds
- *    the delivered tick, the online count and the online flag — all read
- *    against the server's `now` at token-build time, so a presence EXPIRY
- *    with no intervening write still busts the token).
+ *    ticks) and user row (peer name/avatar for 1:1s). Presence enters
+ *    DERIVED — the online flag/count the payload renders, and the
+ *    delivered boolean over the head message — never as the raw
+ *    `last_seen_at` stamp: every active contact heartbeats every ~20s, and
+ *    the raw stamp measured the 304 hit-rate at 0/40 polls with even one
+ *    heartbeat between them. Derived flags flip only at real crossings
+ *    (window expiry, the seen-past-my-message moment), which is exactly
+ *    when the payload would change; the header's "last seen Xm ago" text
+ *    recomputes client-side from the last payload's timestamp, so it ages
+ *    correctly through 304s without the stamp itself being hashed.
  *  - The live typing set (raw rows: a superset of the payload's
  *    "hasn't sent since" refinement — busting on a heartbeat that the
  *    payload then filters out costs one full load, never a stale row).
@@ -248,14 +254,22 @@ export async function conversationListToken(
       ORDER BY c.id ASC`,
     meId
   );
+  // Presence enters the token DERIVED, never raw: `online_now` is the same
+  // 2-minute-window test the payload renders (peer_online / others_online),
+  // computed against this request's clock. A heartbeat that merely refreshes
+  // an already-online peer (every ~20s per active contact) leaves every
+  // rendered value identical — and with the raw stamp in the digest, ONE
+  // such heartbeat between polls measured the 304 hit-rate at 0/40.
   const others = await db.all(
     `SELECT cm.conversation_id, cm.user_id, cm.last_read_at,
-            u.username, u.display_name, u.avatar_url, u.last_seen_at
+            u.username, u.display_name, u.avatar_url,
+            (CASE WHEN COALESCE(u.last_seen_at, 0) > ? THEN 1 ELSE 0 END) as online_now
        FROM conversation_members cm
        JOIN users u ON u.id = cm.user_id
       WHERE cm.conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = ?)
         AND cm.user_id != ?
       ORDER BY cm.conversation_id ASC, cm.user_id ASC`,
+    now - ONLINE_WINDOW_MS,
     meId,
     meId
   );
@@ -286,8 +300,47 @@ export async function conversationListToken(
     ),
   ];
   const rings = await storyRings(db, dmPeerIds, meId, now);
+  // The delivered-tick inputs, derived: per conversation, whether the head
+  // message is mine and whether the freshest other-side heartbeat has passed
+  // it — the exact booleans the enrichment renders, over the same
+  // head-message descent the payload uses (system senders nulled identically).
+  // Raw stamps stay out: a heartbeat past my message flips `delivered` once;
+  // the hundredth heartbeat after it flips nothing.
+  const heads = await db.all(
+    `SELECT c.id,
+            (SELECT m.created_at FROM messages m
+              WHERE m.conversation_id = c.id
+              ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) as head_at,
+            (SELECT CASE WHEN COALESCE(m.is_system, 0) = 1 THEN NULL ELSE m.sender_id END
+               FROM messages m
+              WHERE m.conversation_id = c.id
+              ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) as head_sender,
+            (SELECT MAX(u2.last_seen_at) FROM conversation_members cm2
+               JOIN users u2 ON u2.id = cm2.user_id
+              WHERE cm2.conversation_id = c.id AND cm2.user_id != ?) as others_seen_max
+       FROM conversations c
+       JOIN conversation_members cm_me ON cm_me.conversation_id = c.id AND cm_me.user_id = ?
+      WHERE COALESCE(cm_me.is_hidden, 0) = 0
+      ORDER BY c.id ASC`,
+    meId,
+    meId
+  );
+  const onlineByConv = new Map<string, number>();
+  for (const r of others) {
+    if (Number((r as any).online_now) === 1) {
+      const cid = String((r as any).conversation_id);
+      onlineByConv.set(cid, (onlineByConv.get(cid) || 0) + 1);
+    }
+  }
+  const presence = heads.map((h: any) => {
+    const headAt = h.head_at == null ? null : Number(h.head_at);
+    const mineHead = headAt != null && h.head_sender != null && String(h.head_sender) === meId;
+    const delivered =
+      mineHead && h.others_seen_max != null && Number(h.others_seen_max) >= headAt;
+    return [String(h.id), onlineByConv.get(String(h.id)) || 0, mineHead ? 1 : 0, delivered ? 1 : 0];
+  });
   const digest = createHash("sha256")
-    .update(JSON.stringify([mine, others, typing, stamps, [...rings.entries()].sort()]))
+    .update(JSON.stringify([mine, others, typing, stamps, [...rings.entries()].sort(), presence]))
     .digest("hex")
     .slice(0, 32);
   return `"${digest}"`;
