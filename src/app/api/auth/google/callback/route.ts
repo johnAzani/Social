@@ -5,6 +5,8 @@ import { getDb, hashPasswordSync, newId } from "@/lib/db";
 import { hiResAvatar } from "@/lib/avatar";
 import { logEvent } from "@/lib/analytics";
 import { hashToken, logAudit, SESSION_COOKIE } from "@/lib/auth";
+import { rateLimit } from "@/lib/rate-limit";
+import { clientIp } from "@/lib/clientIp";
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 
@@ -13,6 +15,17 @@ export async function GET(req: Request) {
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const origin = url.origin;
+
+  // Bound the callback itself, before any work: a legitimate sign-in lands
+  // here once per sign-in per device, so a per-IP ceiling costs honest users
+  // nothing while capping scripted attempts (each plausible-state hit costs a
+  // round trip to Google's token endpoint). The limiter fails open on a D1
+  // hiccup, so this can never lock anyone out of signing in. Reported in the
+  // redirect language the landing page already speaks.
+  const cbLimit = await rateLimit(`google-callback:${clientIp(req)}`, 60, 5 * 60_000);
+  if (!cbLimit.allowed) {
+    return NextResponse.redirect(`${origin}/?auth_error=too_many_attempts`);
+  }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;

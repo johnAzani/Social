@@ -189,6 +189,8 @@ export interface Comment {
   post_id: string;
   author_id: string;
   parent_id?: string | null;
+  /** Idempotency key the author sent it with; the sheet matches its queued rows against it. */
+  client_id?: string | null;
   author_username: string;
   author_name: string;
   author_avatar: string;

@@ -99,6 +99,23 @@ interface ListedGame {
 }
 
 const QUICK_EMOJIS = ["❤️", "😂", "👍", "🔥", "😮"];
+
+/**
+ * One idempotency key per send attempt. The live POST and every offline
+ * fallback it can fall into share the SAME key (see sendMessage): a response
+ * lost after the server wrote the row must replay against that row, never
+ * deliver a second copy under a fresh key.
+ */
+function mintClientId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `cid_${crypto.randomUUID()}`;
+    }
+  } catch {
+    /* private-mode oddities: fall through */
+  }
+  return `cid_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
 /** WhatsApp allows editing your own message for ~15 minutes after sending. */
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
@@ -407,6 +424,12 @@ export default function WhatsAppChat({
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [forwardFilter, setForwardFilter] = useState("");
   const [forwarding, setForwarding] = useState(false);
+  // One idempotency key per (message, target chat) for the forward in progress,
+  // held across attempts: a response lost mid-loop used to make the re-tap
+  // deliver a second copy to every chat the first loop already reached. The
+  // batch is keyed by message + targets, so a NEW forward intent mints fresh
+  // keys and an honest re-forward still sends.
+  const forwardKeysRef = useRef<{ key: string; ids: Map<string, string> } | null>(null);
   const [recording, setRecording] = useState(false);
   // Typing heartbeats, throttled: every keystroke must not become a POST. One
   // every 2s while the activity continues; the server-side ttl (6s) covers the
@@ -1211,6 +1234,11 @@ export default function WhatsAppChat({
 
   const sendMessage = async (payload: { content?: string; media_url?: string; media_mime?: string }) => {
     if (!activeConvId) return false;
+    // Minted before ANY branch: the live POST below carries this key, and if
+    // the response dies after the server wrote the row, whichever fallback
+    // queues the retry reuses it — the drain replays against the existing
+    // row instead of delivering a twin.
+    const clientId = mintClientId();
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       // Offline is a state with its own rules, not a failure. Everything joins
       // the persistent outbox and appears in the thread at once as a waiting
@@ -1224,6 +1252,7 @@ export default function WhatsAppChat({
         content: payload.content || "",
         replyToId: replyTo?.id || null,
         ownerId: me?.id || "",
+        clientId,
         viewOnce: Boolean(payload.media_url && viewOnceMode),
         media: payload.media_url ? { url: payload.media_url, mime: payload.media_mime || "" } : null,
       });
@@ -1247,6 +1276,7 @@ export default function WhatsAppChat({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...payload,
+          client_id: clientId,
           view_once: payload.media_url && viewOnceMode ? true : undefined,
           reply_to_id: replyTo?.id || null,
         }),
@@ -1276,6 +1306,7 @@ export default function WhatsAppChat({
           content: payload.content || "",
           replyToId: replyTo?.id || null,
           ownerId: me?.id || "",
+          clientId,
           viewOnce: Boolean(viewOnceMode),
           media: { url: payload.media_url, mime: payload.media_mime || "" },
         });
@@ -1295,6 +1326,7 @@ export default function WhatsAppChat({
         content: payload.content,
         replyToId: replyTo?.id || null,
         ownerId: me?.id || "",
+        clientId,
       });
       if (!queued) {
         showToast("Phone storage is full — the message couldn't be queued. Your draft is kept here.");
@@ -1840,6 +1872,19 @@ export default function WhatsAppChat({
       media_mime: forwardMsg.media_mime || "",
       is_forwarded: true,
     };
+    const batchKey = `${forwardMsg.id}|${[...targetList].sort().join(",")}`;
+    if (!forwardKeysRef.current || forwardKeysRef.current.key !== batchKey) {
+      forwardKeysRef.current = { key: batchKey, ids: new Map() };
+    }
+    const keyForTarget = (targetId: string): string => {
+      const batch = forwardKeysRef.current!;
+      let id = batch.ids.get(targetId);
+      if (!id) {
+        id = mintClientId();
+        batch.ids.set(targetId, id);
+      }
+      return id;
+    };
     let ok = 0;
     let failed = 0;
     for (const targetId of targetList) {
@@ -1847,7 +1892,9 @@ export default function WhatsAppChat({
         const res = await fetch(`/api/conversations/${targetId}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          // A deduped replay acks as ok, so the tally stays truthful across a
+          // re-tap: chats the first loop reached are not delivered twice.
+          body: JSON.stringify({ ...payload, client_id: keyForTarget(targetId) }),
         });
         if (res.ok) ok += 1;
         else failed += 1;

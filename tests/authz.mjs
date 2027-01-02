@@ -389,6 +389,21 @@ try {
   const missing = await api("/api/ads/impression", { method: "POST", body: {} });
   check("a request with no campaignId is rejected", () => assert.equal(missing.status, 400));
 
+  // The Google OAuth callback had no ceiling: unbounded attempts, each one a
+  // redirect and — for a hit carrying a plausible state cookie — a round trip to
+  // Google's token endpoint. A sign-in callback happens once per sign-in per
+  // device; bound it per IP like every other spend lever, and say so in the
+  // redirect language the landing page already speaks.
+  let cbLimited = 0;
+  for (let i = 0; i < 80; i += 1) {
+    const res = await fetch(`${BASE}/api/auth/google/callback?code=x&state=y`, { redirect: "manual" });
+    const loc = res.headers.get("location") || "";
+    if (loc.includes("too_many_attempts")) cbLimited += 1;
+  }
+  check("the Google callback is throttled per IP", () =>
+    assert.ok(cbLimited > 0, "80 callback hits never tripped a limit")
+  );
+
   if (failures > 0) throw new Error(`${failures} authorization check(s) failed`);
   console.log("\nCROSS-ACCOUNT AUTHORIZATION VERIFIED");
 } finally {

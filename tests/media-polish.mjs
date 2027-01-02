@@ -362,5 +362,34 @@ await check("every new column migrates additively", () => {
   assert.ok(!/ALTER TABLE .*DROP COLUMN/i.test(dbSrc), "migrations must never drop a column");
 });
 
+// ── Layer E: an interrupted upload retries free ─────────────────────────────
+// A lost response used to mint a second asset and charge the bytes twice. The
+// retry now recognises its own first attempt — same uploader, same bytes, same
+// declared shape (purpose + dimensions + wash) — and answers with the asset
+// already written. A different shape is a different intent and stays a
+// different asset (the layers above depend on that), and dedupe never crosses
+// between members.
+console.log("\nLayer E — interrupted-upload recovery");
+const recoveryUser = makeUser("rec");
+const recoveryHash = createHash("sha256").update(PNG_1x1).digest("hex");
+let firstAsset = null;
+await check("re-uploading the same bytes the same way returns the same asset", async () => {
+  const a = await upload(recoveryUser, { purpose: "chat" });
+  const b = await upload(recoveryUser, { purpose: "chat" });
+  firstAsset = a;
+  assert.equal(b.id, a.id, "a retry must not mint a second asset");
+});
+await check("...and exactly one ledger row holds those bytes for that member", () => {
+  const row = db((h) =>
+    h.prepare("SELECT COUNT(*) as c FROM media_assets WHERE uploader_id = ? AND content_hash = ?").get(recoveryUser.id, recoveryHash)
+  );
+  assert.equal(Number(row.c), 1, `expected 1 asset row, found ${row.c}`);
+});
+await check("the same bytes from a different member are still their own asset", async () => {
+  const other = makeUser("rec2");
+  const c = await upload(other, { purpose: "chat" });
+  assert.notEqual(c.id, firstAsset?.id, "dedupe is per-uploader, never across members");
+});
+
 console.log(`\n${passed}/${passed + failed} media-polish checks passed`);
 if (failed) process.exitCode = 1;

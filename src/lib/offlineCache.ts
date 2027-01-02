@@ -214,6 +214,14 @@ export function queueOfflineMessage(input: {
   content: string;
   replyToId?: string | null;
   ownerId?: string;
+  /**
+   * The key a send already attempted with this exact payload. The live send
+   * path mints one key per attempt and posts with it; when the response dies
+   * mid-flight the fallback queue must reuse THAT key — minting a fresh one
+   * would let the server write a second copy of a message the first attempt
+   * already landed.
+   */
+  clientId?: string;
   viewOnce?: boolean;
   /**
    * Media, referenced rather than carried: `blobId` for bytes on this phone, or
@@ -225,7 +233,7 @@ export function queueOfflineMessage(input: {
   if (typeof window === "undefined") return null;
   const item: QueuedMessage = {
     id: newKey("oq"),
-    clientId: newKey("cid"),
+    clientId: String(input.clientId || "").trim() || newKey("cid"),
     conversationId: input.conversationId,
     content: input.content,
     replyToId: input.replyToId || null,

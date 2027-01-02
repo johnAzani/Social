@@ -175,6 +175,87 @@ await check("a sheet in a hidden tab spends nobody's radio", async () => {
   await view.unmount();
 });
 
+await check("queued comments render as waiting rows, and a landed one retires its bubble", async () => {
+  // The offline contract made visible: words queued with no connection are
+  // proof of themselves in the sheet — a waiting reply under its parent, a
+  // failed row quoting the server's sentence with its way forward — and the
+  // moment the server row carries a queued item's key, the bubble stands down.
+  localStorage.setItem(
+    "elsku_offline_comments",
+    JSON.stringify([
+      {
+        id: "oq_wait1", clientId: "cid_wait1", ownerId: ME.id, postId: POST.id, parentId: "g1",
+        content: "queued reply words", createdAt: Date.now() - 5000, attempts: 0, nextAttemptAt: 0,
+        status: "pending", failedReason: "",
+      },
+      {
+        id: "oq_fail1", clientId: "cid_fail1", ownerId: ME.id, postId: POST.id, parentId: null,
+        content: "refused words", createdAt: Date.now() - 4000, attempts: 0, nextAttemptAt: 0,
+        status: "failed", failedReason: "Comments are disabled on this post",
+      },
+      {
+        id: "oq_landed", clientId: "cid_landed", ownerId: ME.id, postId: POST.id, parentId: null,
+        content: "bubble that already landed", createdAt: Date.now() - 3000, attempts: 0, nextAttemptAt: 0,
+        status: "pending", failedReason: "",
+      },
+    ])
+  );
+  dom.stubFetch(async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      comments: [
+        row("g1"),
+        row("g2", { author_id: ME.id, client_id: "cid_landed", content: "bubble that already landed" }),
+      ],
+    },
+  }));
+  const view = await dom.mount(React.createElement(CommentsSheet, { ...SHEET_PROPS, pollMs: 0 }));
+  await dom.act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  const text = view.container.textContent || "";
+  assert.ok(text.includes("queued reply words"), "the waiting reply must be visible");
+  assert.match(text, /Waiting to post/, "a pending row must wear the waiting state");
+  assert.ok(text.includes("refused words"), "the failed row's words stay visible");
+  assert.ok(text.includes("Comments are disabled on this post"), "a failed row quotes the server's sentence");
+  assert.equal(text.match(/Retry/g)?.length, 1, "the failed row offers Retry exactly once");
+  assert.equal(text.match(/bubble that already landed/g)?.length, 1, "the landed comment is drawn once, not twice");
+  assert.match(text, /Comments \(4\)/, "the headcount counts server rows plus waiting rows — what the walk draws");
+  await view.unmount();
+  localStorage.removeItem("elsku_offline_comments");
+});
+
+await check("a send the network eats queues instead of dying, under the same key it attempted", async () => {
+  localStorage.removeItem("elsku_offline_comments");
+  dom.stubFetch(async (url, opts) => {
+    if (opts?.method === "POST") throw new TypeError("Failed to fetch");
+    return { ok: true, status: 200, body: { comments: [row("h1")] } };
+  });
+  const view = await dom.mount(React.createElement(CommentsSheet, { ...SHEET_PROPS, pollMs: 0 }));
+  await dom.act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await typeInto(view, "words on a dying link");
+  const sendBtn = [...view.container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Send comment");
+  assert.ok(sendBtn, "the send button must exist");
+  await dom.act(async () => {
+    sendBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  const stored = JSON.parse(localStorage.getItem("elsku_offline_comments") || "[]");
+  assert.equal(stored.length, 1, "the eaten send must land in the persistent queue");
+  assert.equal(stored[0].content, "words on a dying link");
+  assert.equal(stored[0].postId, POST.id);
+  assert.ok(stored[0].clientId, "the queued copy must carry the idempotency key");
+  const box = view.container.querySelector("textarea");
+  assert.equal(box.value, "", "the draft clears only once the queue holds the words");
+  const text = view.container.textContent || "";
+  assert.ok(text.includes("words on a dying link"), "and the words render as a waiting row at once");
+  await view.unmount();
+  localStorage.removeItem("elsku_offline_comments");
+});
+
 await check("the clause, the cascade and the honest header live in the source", async () => {
   const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
   const sites = [
