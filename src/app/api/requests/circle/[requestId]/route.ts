@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
 import { createNotification, getCurrentUser, logAudit } from "@/lib/auth";
 import { canManageCircle, getCircleSnapshot } from "@/lib/circles";
+import { syncCommunityMemberCount } from "@/lib/communityMemberCount";
 
 type Ctx = { params: Promise<{ requestId: string }> };
 
@@ -72,6 +73,7 @@ async function answer(req: Request, context: Ctx, accepted: boolean) {
   }
   const result = await db.batch(statements);
   if (!result[0]?.changes) return NextResponse.json({ ok: false, message: "Already answered" });
+  if (accepted) await syncCommunityMemberCount(db, request.community_id);
 
   const notificationType = request.request_type === "invite" ? "circle_invite" : "circle_join_request";
   if (request.request_type === "invite") {

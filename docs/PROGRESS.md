@@ -6253,3 +6253,31 @@ fail-first: circles **114/119** pre-fix; after, fresh build + server:
 circles **119/119**, intelligence VERIFIED, intelligence-surface
 VERIFIED, moderation-flag VERIFIED, db-init all checks passed,
 `tsc` clean.
+
+### Platform audit fixes: comment idempotency, maintained community/profile counts — January 2027
+
+Deep-audit pass over the platform (architecture, offline, security,
+hot endpoints), implementing the verified gaps with semantics preserved.
+**Comment idempotency:** posts and chat messages already deduped retries
+by client_id; comments did not, so a lost response + manual retry
+double-posted. `comments.client_id` + partial unique index (author-
+scoped, mirroring posts/messages), POST returns the original comment on
+replay after all gates, and the sheet attaches a stable per-draft key
+(minted per text+parent, reused across retries, cleared on success).
+**`communities.member_count` denormalized:** maintained by
+`syncCommunityMemberCount` at creation, join, leave, kick/ban, accept,
+ownership transfer, and account deletion (communities captured pre-
+cascade, resynced after); guarded boot heal + index; the directory
+SELECT and the suggested shortlist now order/read the column instead of
+per-row COUNTs. **`users.following_count`** joins `follower_count` as a
+maintained column (both sides synced at every follow-graph write,
+including block both-ways and deletion resyncs) — profile loads drop
+their two COUNT(*) queries. Investigated and already sound: offline
+post/message idempotency, session cookie flags (HttpOnly, SameSite=Lax,
+Secure in prod), closed password auth (Google-only, login/register
+return 410), durable D1 rate limiting on money/write paths, feed
+pagination. Rule 4 fail-first: circles **121/127** pre-fix; after,
+fresh build + server: circles **127/127**, intelligence VERIFIED,
+intelligence-surface VERIFIED, moderation-flag VERIFIED, db-init all
+passed, profile 12/12, comment-thread 6/6, requests 36/36, feed
+VERIFIED, reengage 15/15, `tsc` clean.

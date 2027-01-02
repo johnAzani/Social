@@ -829,6 +829,11 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE users ADD COLUMN follower_count INTEGER NOT NULL DEFAULT 0",
     "UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows f WHERE f.following_id = users.id) WHERE follower_count = 0 AND EXISTS (SELECT 1 FROM follows f WHERE f.following_id = users.id)",
     "CREATE INDEX IF NOT EXISTS idx_users_follower_count ON users(follower_count DESC, created_at DESC)",
+    // following_count is follower_count's mirror for profile loads
+    // (2027-01-02 audit): two maintained columns replace two COUNT(*)
+    // queries per profile view. Same heal discipline as above.
+    "ALTER TABLE users ADD COLUMN following_count INTEGER NOT NULL DEFAULT 0",
+    "UPDATE users SET following_count = (SELECT COUNT(*) FROM follows f WHERE f.follower_id = users.id) WHERE following_count = 0 AND EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = users.id)",
     "ALTER TABLE media_assets ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE media_assets ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''",
     // Vestigial — see the store_orders comment above. Old databases still get the
@@ -862,6 +867,12 @@ async function initSchema(db: DbClient) {
     // Scoped to the author, after the column, never before it.
     "ALTER TABLE posts ADD COLUMN client_id TEXT NOT NULL DEFAULT ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_client_id ON posts(author_id, client_id) WHERE client_id <> ''",
+    // The same retry contract for comments (2027-01-02 audit): posts and
+    // chat messages already dedupe by client_id; a comment whose response
+    // died in transit double-posted on the manual retry. Scoped to the
+    // author, after the column, never before it.
+    "ALTER TABLE comments ADD COLUMN client_id TEXT NOT NULL DEFAULT ''",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_comments_client_id ON comments(author_id, client_id) WHERE client_id <> ''",
     "ALTER TABLE messages ADD COLUMN pinned_by TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN upload_images_enabled INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE users ADD COLUMN upload_videos_enabled INTEGER NOT NULL DEFAULT 1",
@@ -1468,6 +1479,12 @@ async function initSchema(db: DbClient) {
     "ALTER TABLE communities ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'",
     "ALTER TABLE communities ADD COLUMN join_policy TEXT NOT NULL DEFAULT 'open'",
     "ALTER TABLE communities ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0",
+    // Denormalized member count for directory ordering/display
+    // (2027-01-02 audit), maintained by syncCommunityMemberCount at
+    // every membership write; heal only rows still at the default.
+    "ALTER TABLE communities ADD COLUMN member_count INTEGER NOT NULL DEFAULT 0",
+    "UPDATE communities SET member_count = (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = communities.id) WHERE member_count = 0 AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id = communities.id)",
+    "CREATE INDEX IF NOT EXISTS idx_communities_member_count ON communities(member_count DESC, created_at DESC)",
     "UPDATE communities SET visibility = 'private', join_policy = 'approval' WHERE COALESCE(is_private, 0) = 1 AND visibility = 'public'",
     "UPDATE communities SET join_policy = 'approval' WHERE visibility IN ('private', 'hybrid') AND join_policy = 'open'",
     "ALTER TABLE posts ADD COLUMN community_visibility TEXT NOT NULL DEFAULT 'public'",
@@ -1772,6 +1789,9 @@ async function seedIfEmpty(db: DbClient) {
   await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_admin", "usr_admin");
   await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_amara", "usr_amara");
   await db.run("UPDATE users SET follower_count = (SELECT COUNT(*) FROM follows WHERE following_id = ?) WHERE id = ?", "usr_zara", "usr_zara");
+  await db.run("UPDATE users SET following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = ?) WHERE id = ?", "usr_amara", "usr_amara");
+  await db.run("UPDATE users SET following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = ?) WHERE id = ?", "usr_tunde", "usr_tunde");
+  await db.run("UPDATE users SET following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = ?) WHERE id = ?", "usr_zara", "usr_zara");
 
   const circles = [
     {
@@ -1818,6 +1838,7 @@ async function seedIfEmpty(db: DbClient) {
     );
     await db.run("INSERT OR IGNORE INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)", c.id, c.owner_id, now - 86400000 * 5);
     await db.run("INSERT OR IGNORE INTO community_members (community_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)", c.id, "usr_admin", now - 86400000 * 4);
+    await db.run("UPDATE communities SET member_count = (SELECT COUNT(*) FROM community_members WHERE community_id = ?) WHERE id = ?", c.id, c.id);
   }
 
   await db.run(

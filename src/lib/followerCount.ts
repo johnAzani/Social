@@ -16,3 +16,16 @@ export async function syncFollowerCount(db: DbClient, userId: string): Promise<v
     userId
   );
 }
+
+/**
+ * The mirror image for the actor side (2027-01-02 audit): profile loads
+ * read both maintained columns instead of running two COUNT(*) queries.
+ * Called at the same write sites, with the follower as the subject.
+ */
+export async function syncFollowingCount(db: DbClient, userId: string): Promise<void> {
+  await db.run(
+    "UPDATE users SET following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = ?) WHERE id = ?",
+    userId,
+    userId
+  );
+}

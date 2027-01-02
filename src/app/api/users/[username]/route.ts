@@ -21,11 +21,13 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
     role: string;
     is_verified: number;
     is_private: number;
+    follower_count: number;
+    following_count: number;
     created_at: number;
   }>(
     `SELECT id, username, display_name, bio, location, website, avatar_url, cover_url,
             COALESCE(social_links, '[]') as social_links,
-            role, is_verified, is_private, created_at
+            role, is_verified, is_private, follower_count, following_count, created_at
      FROM users WHERE username = ? AND is_suspended = 0`,
     username.toLowerCase()
   );
@@ -34,8 +36,11 @@ export async function GET(_req: Request, context: { params: Promise<{ username: 
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  const followers = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM follows WHERE following_id = ?", profile.id))?.c || 0);
-  const following = Number((await db.get<{ c: number }>("SELECT COUNT(*) as c FROM follows WHERE follower_id = ?", profile.id))?.c || 0);
+  // Maintained columns (2027-01-02 audit): two COUNT(*) queries per profile
+  // view become column reads that syncFollowerCount/syncFollowingCount keep
+  // honest at every follow-graph write.
+  const followers = Number(profile.follower_count || 0);
+  const following = Number(profile.following_count || 0);
   // The header count must agree with the list under it, so it carries the same
   // single exception the feed route does: on your OWN profile a flagged post is
   // still yours to see and delete, so it still counts. To a visitor it is gone,

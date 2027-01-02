@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { canAdminCircle, getCircleSnapshot, normalizeCircleJoinPolicy, normalizeCircleVisibility, validateCircleImageUrl } from "@/lib/circles";
+import { syncCommunityMemberCount } from "@/lib/communityMemberCount";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -100,6 +101,7 @@ export async function PATCH(req: Request, context: Ctx) {
       },
     ]);
     if (!result[0]?.changes) return NextResponse.json({ error: "Circle ownership changed; refresh and try again." }, { status: 409 });
+    await syncCommunityMemberCount(db, id);
     await logAudit(user.id, "circle.owner_transfer", "community", id, targetId);
     return NextResponse.json({ ok: true, owner_id: targetId });
   }

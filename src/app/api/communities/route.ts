@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { normalizeCircleJoinPolicy, normalizeCircleVisibility, validateCircleImageUrl } from "@/lib/circles";
+import { syncCommunityMemberCount } from "@/lib/communityMemberCount";
 
 export async function GET(req: Request) {
   const me = await getCurrentUser();
@@ -82,7 +83,7 @@ export async function GET(req: Request) {
   if (scope === "suggested") {
     const shortlist = await db.all<{ id: string }>(
       `SELECT c.id FROM communities c WHERE ${where}
-        ORDER BY (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) DESC, c.created_at DESC
+        ORDER BY c.member_count DESC, c.created_at DESC
         LIMIT ${SUGGESTED_COMMUNITY_LIMIT}`,
       ...params
     );
@@ -101,7 +102,7 @@ export async function GET(req: Request) {
             c.owner_id, c.created_at, COALESCE(c.archived_at, 0) as archived_at,
             COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) as visibility,
             COALESCE(c.join_policy, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'approval' ELSE 'open' END) as join_policy,
-            (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) as member_count,
+            COALESCE(c.member_count, 0) as member_count,
             (SELECT COUNT(*) FROM posts p
               WHERE p.community_id = c.id AND COALESCE(p.flagged_at, 0) = 0 AND COALESCE(p.circle_hidden_at, 0) = 0
                 AND (COALESCE(c.visibility, CASE WHEN COALESCE(c.is_private, 0) = 1 THEN 'private' ELSE 'public' END) = 'public' OR c.owner_id = ?
@@ -184,6 +185,7 @@ export async function POST(req: Request) {
         params: [id, user.id, now],
       },
     ]);
+    await syncCommunityMemberCount(db, id);
   } catch (error) {
     const message = String((error as Error)?.message || error);
     if (/unique|constraint/i.test(message)) return NextResponse.json({ error: "A Circle with that name already exists." }, { status: 409 });

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getCurrentUser, logAudit } from "@/lib/auth";
 import { canAdminCircle, canManageCircle, getCircleSnapshot, type CircleRole } from "@/lib/circles";
+import { syncCommunityMemberCount } from "@/lib/communityMemberCount";
 
 type Ctx = { params: Promise<{ id: string }> };
 const VALID_ROLES = new Set<CircleRole>(["admin", "moderator", "member"]);
@@ -94,6 +95,7 @@ export async function PATCH(req: Request, context: Ctx) {
       );
     }
     await db.run("DELETE FROM community_members WHERE community_id = ? AND user_id = ?", id, targetId);
+    await syncCommunityMemberCount(db, id);
     await logAudit(user.id, action === "ban" ? "circle.member_ban" : "circle.member_remove", "community", id, targetId);
     return NextResponse.json({ ok: true, removed: true, banned: action === "ban" });
   }

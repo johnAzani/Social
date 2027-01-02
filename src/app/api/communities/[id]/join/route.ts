@@ -3,6 +3,7 @@ import { getDb, newId } from "@/lib/db";
 import { createNotification, getCurrentUser, logAudit } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { getCircleSnapshot } from "@/lib/circles";
+import { syncCommunityMemberCount } from "@/lib/communityMemberCount";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -31,6 +32,7 @@ export async function POST(req: Request, context: Ctx) {
       return NextResponse.json({ joined: false, already_left: true });
     }
     await db.run("DELETE FROM community_members WHERE community_id = ? AND user_id = ?", id, user.id);
+    await syncCommunityMemberCount(db, id);
     await logAudit(user.id, "circle.leave", "community", id);
     return NextResponse.json({ joined: false });
   }
@@ -56,6 +58,7 @@ export async function POST(req: Request, context: Ctx) {
       user.id,
       now
     );
+    await syncCommunityMemberCount(db, id);
     await logAudit(user.id, "circle.join", "community", id);
     return NextResponse.json({ joined: true });
   }

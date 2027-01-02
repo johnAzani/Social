@@ -1616,5 +1616,90 @@ check("engaging without joining brings up the join prompt with a join button", (
   });
 }
 
+
+// ── Platform audit fixes (2027-01-02): three gaps found by tracing
+// operations end to end. (1) Comments had no idempotency key — posts and
+// chat messages dedupe retries by client_id, comments did not, so a lost
+// response + manual retry double-posted. (2) Community member_count was
+// computed per row on the directory's hot path; it is now a maintained
+// column like follower_count. (3) Profile counts ran two COUNT(*) queries
+// per load; following_count joins follower_count as a maintained column.
+{
+  const cidViewer = makeUser("cid_viewer");
+  const cidOwner = makeUser("cid_owner");
+  const cidPost = await createPost(cidOwner, `cid post ${suffix}`, null, undefined);
+  const cidPayload = { content: `retry-safe ${suffix}`, client_id: `cidreplay${suffix}` };
+  const firstComment = await api(`/api/posts/${cidPost.data.id}/comments`, { method: "POST", body: cidPayload }, cidViewer.cookie);
+  if (firstComment.data.comment?.id) created.comments.push(firstComment.data.comment.id);
+  const replayComment = await api(`/api/posts/${cidPost.data.id}/comments`, { method: "POST", body: cidPayload }, cidViewer.cookie);
+  const cidList = await api(`/api/posts/${cidPost.data.id}/comments`, {}, cidViewer.cookie);
+  check("a retried comment submission dedupes by client_id (no double-post on a lost response)", () => {
+    assert.equal(firstComment.status, 201, JSON.stringify(firstComment.data));
+    assert.equal(replayComment.status, 201, JSON.stringify(replayComment.data));
+    assert.equal(replayComment.data.comment?.id, firstComment.data.comment?.id, "the replay returns the original comment");
+    const copies = (cidList.data.comments || []).filter((comment) => comment.id === firstComment.data.comment?.id);
+    assert.equal(copies.length, 1, "exactly one comment row exists");
+  });
+  check("the comments sheet sends a stable client_id per draft", () => {
+    const sheet = readFileSync(new URL("../src/components/CommentsSheet.tsx", import.meta.url), "utf8");
+    assert.ok(sheet.includes("client_id"), "the sheet attaches the idempotency key to sends");
+  });
+
+  const mcOwner = makeUser("mc_owner");
+  const mcMember = makeUser("mc_member");
+  const mcCircle = await createCircle(mcOwner, `Mc-${suffix}`, "public", "open");
+  const mcId = mcCircle.data.id;
+  const mcCountOf = () => {
+    const d = db();
+    try {
+      return d.prepare("SELECT member_count FROM communities WHERE id = ?").get(mcId)?.member_count;
+    } finally {
+      d.close();
+    }
+  };
+  check("community member_count is maintained from creation (owner row counts)", () => {
+    assert.equal(mcCountOf(), 1);
+  });
+  await api(`/api/communities/${mcId}/join`, { method: "POST", body: { action: "join" } }, mcMember.cookie);
+  check("...and on join", () => {
+    assert.equal(mcCountOf(), 2);
+  });
+  const mcDirectory = await api(`/api/communities?scope=mine`, {}, mcOwner.cookie);
+  check("the directory serves the maintained column", () => {
+    const row = (mcDirectory.data.communities || []).find((circle) => circle.id === mcId);
+    assert.equal(row?.member_count, 2);
+  });
+  await api(`/api/communities/${mcId}/join`, { method: "POST", body: { action: "leave" } }, mcMember.cookie);
+  check("...and on leave", () => {
+    assert.equal(mcCountOf(), 1);
+  });
+
+  const pfFan = makeUser("pf_fan");
+  const pfTarget = makeUser("pf_target");
+  await api(`/api/users/${pfTarget.username}/follow`, { method: "POST" }, pfFan.cookie);
+  const pfCounts = () => {
+    const d = db();
+    try {
+      return {
+        following: d.prepare("SELECT following_count FROM users WHERE id = ?").get(pfFan.id)?.following_count,
+        followers: d.prepare("SELECT follower_count FROM users WHERE id = ?").get(pfTarget.id)?.follower_count,
+      };
+    } finally {
+      d.close();
+    }
+  };
+  check("following_count is maintained alongside follower_count", () => {
+    const counts = pfCounts();
+    assert.equal(counts.following, 1);
+    assert.equal(counts.followers, 1);
+  });
+  const pfTargetProfile = await api(`/api/users/${pfTarget.username}`, {}, pfFan.cookie);
+  const pfFanProfile = await api(`/api/users/${pfFan.username}`, {}, pfFan.cookie);
+  check("profile counts read the maintained columns", () => {
+    assert.equal(pfTargetProfile.data.profile?.followers_count, 1);
+    assert.equal(pfFanProfile.data.profile?.following_count, 1);
+  });
+}
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;
