@@ -428,6 +428,260 @@ await check("the dead second send path in the app shell is gone", () => {
   assert.ok(!/const sendMessage/.test(appSrc), "ElskuApp must not keep a second, keyless send path");
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+console.log("\nIncremental sync: the poll stops re-sending the whole thread");
+
+// The poll used to re-download the newest 150 messages with full joins every
+// 3.5 seconds (measured: ~96ms and ~121KB per poll on a 400-message thread).
+// The contract now: the full load hands back watermarks (newest-row cursor,
+// last-mutation cursor, per-reader tombstone cursor); a poll echoes them and
+// gets back only what is new, what changed, and what was deleted for this
+// reader — plus a compact receipt context so ticks recompute locally to the
+// server's maths. Anything too big to say incrementally says `complete:
+// false` and the client falls back to one full load, never a silent gap.
+const syncOf = (data) => ({
+  sinceTs: data?.cursor?.ts ?? 0,
+  sinceRowid: data?.cursor?.rowid ?? 0,
+  mutTs: data?.mut?.ts ?? 0,
+  mutRowid: data?.mut?.rowid ?? 0,
+  remTs: data?.removed_cursor?.ts ?? 0,
+  remId: data?.removed_cursor?.id ?? "",
+});
+const advance = (w, data) => {
+  const next = syncOf(data);
+  return {
+    sinceTs: next.sinceTs || w.sinceTs,
+    sinceRowid: next.sinceRowid || w.sinceRowid,
+    mutTs: next.mutTs || w.mutTs,
+    mutRowid: next.mutRowid || w.mutRowid,
+    remTs: Math.max(next.remTs || 0, w.remTs || 0),
+    remId: next.remTs > (w.remTs || 0) ? next.remId : w.remId,
+  };
+};
+const sinceQuery = (w) =>
+  `?since_ts=${w.sinceTs}&since_rowid=${w.sinceRowid}&mut_ts=${w.mutTs}&mut_rowid=${w.mutRowid}&rem_ts=${w.remTs}&rem_id=${encodeURIComponent(w.remId)}`;
+const syncPoll = (cookie, w) => api(`/api/conversations/${conv}/messages${sinceQuery(w)}`, {}, cookie);
+
+await check("a full load hands back the sync watermarks", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  assert.equal(full.status, 200);
+  assert.equal(typeof full.data.cursor?.ts, "number", "the full load must name the head cursor");
+  assert.equal(typeof full.data.cursor?.rowid, "number");
+  assert.equal(typeof full.data.mut?.ts, "number", "the full load must name the mutation watermark");
+  assert.equal(typeof full.data.mut?.rowid, "number");
+  assert.ok("removed_cursor" in full.data, "the full load must name the tombstone cursor");
+});
+
+await check("a quiet incremental poll returns almost nothing", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const w = syncOf(full.data);
+  const poll = await syncPoll(alice.cookie, w);
+  assert.equal(poll.data.incremental, true, "echoing watermarks must switch the response shape");
+  assert.equal(poll.data.complete, true, "a quiet poll is trivially complete");
+  assert.equal(poll.data.messages.length, 0, "nothing new, nothing sent");
+  assert.equal(poll.data.changed.length, 0, "nothing mutated, nothing resent");
+  assert.equal(poll.data.removed_ids.length, 0);
+  const bytes = JSON.stringify(poll.data).length;
+  assert.ok(bytes < 4096, `a quiet poll must be small, was ${bytes} bytes (receipt context included)`);
+});
+
+await check("a new message arrives alone, without the thread", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  let w = syncOf(full.data);
+  const sent = await api(`/api/conversations/${conv}/messages`, { method: "POST", body: { content: "sync probe one", client_id: `poq_${rand(10)}` } }, bob.cookie);
+  assert.equal(sent.status, 201, `fixture send must land, got ${sent.status}`);
+  const poll = await syncPoll(alice.cookie, w);
+  assert.equal(poll.data.incremental, true);
+  assert.equal(poll.data.messages.length, 1, "exactly the new row travels");
+  assert.equal(poll.data.messages[0].id, sent.data.message.id);
+  assert.equal(poll.data.changed.length, 0, "the new row is not double-reported as changed");
+  w = advance(w, poll.data);
+  const again = await syncPoll(alice.cookie, w);
+  assert.equal(again.data.messages.length, 0, "watermarks advanced: the same row is not resent");
+});
+
+await check("an edit arrives as a changed row, and the watermark follows it", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  let w = syncOf(full.data);
+  const sent = await api(`/api/conversations/${conv}/messages`, { method: "POST", body: { content: "before the edit", client_id: `poq_${rand(10)}` } }, alice.cookie);
+  assert.equal(sent.status, 201);
+  const mid = sent.data.message.id;
+  // Stored NOW, before any poll assertion: downstream checks (react, delete)
+  // key off this row, and a failure here must not cascade into nonsense there.
+  globalThis.__syncEditId = mid;
+  w = advance(w, (await syncPoll(alice.cookie, w)).data);
+  const edited = await api(`/api/conversations/${conv}/messages/${mid}`, { method: "PATCH", body: { content: "after the edit" } }, alice.cookie);
+  assert.equal(edited.status, 200, `edit must land, got ${edited.status}: ${JSON.stringify(edited.data).slice(0, 160)}`);
+  const poll = await syncPoll(alice.cookie, w);
+  assert.equal(poll.data.incremental, true);
+  assert.equal(poll.data.messages.length, 0, "an edit is not a new message");
+  const changed = poll.data.changed.find((m) => m.id === mid);
+  assert.ok(changed, "the edited row must come back as changed");
+  assert.equal(changed.content, "after the edit");
+  w = advance(w, poll.data);
+  const again = await syncPoll(alice.cookie, w);
+  assert.equal(again.data.changed.length, 0, "the mutation watermark advanced past the edit");
+});
+
+await check("a reaction arrives as a changed row", async () => {
+  const mid = globalThis.__syncEditId;
+  assert.ok(mid, "the edit check must have left a message id");
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const w = syncOf(full.data);
+  const res = await api(`/api/conversations/${conv}/messages`, { method: "PATCH", body: { message_id: mid, action: "react", emoji: "❤️" } }, bob.cookie);
+  assert.ok(res.status === 200, `reaction must land, got ${res.status}: ${JSON.stringify(res.data).slice(0, 160)}`);
+  const poll = await syncPoll(alice.cookie, w);
+  assert.equal(poll.data.incremental, true);
+  const changed = poll.data.changed.find((m) => m.id === mid);
+  assert.ok(changed, "the reacted row must come back as changed");
+  assert.ok(String(changed.reactions || "").includes(bob.id), "the reaction map must carry Bob's toggle");
+});
+
+await check("delete-for-everyone arrives as a masked tombstone row", async () => {
+  const mid = globalThis.__syncEditId;
+  assert.ok(mid, "the edit check must have left a message id");
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const w = syncOf(full.data);
+  const del = await api(`/api/conversations/${conv}/messages`, { method: "DELETE", body: { message_id: mid, scope: "everyone" } }, alice.cookie);
+  assert.equal(del.status, 200, `delete-everyone must land, got ${del.status}: ${JSON.stringify(del.data).slice(0, 160)}`);
+  const poll = await syncPoll(alice.cookie, w);
+  assert.equal(poll.data.incremental, true);
+  const changed = poll.data.changed.find((m) => m.id === mid);
+  assert.ok(changed, "the deleted row must come back as a tombstone, not vanish silently");
+  assert.equal(changed.content, "", "the tombstone content stays masked server-side");
+});
+
+await check("delete-for-me arrives as a tombstone id — for that reader only", async () => {
+  const sent = await api(`/api/conversations/${conv}/messages`, { method: "POST", body: { content: "bob hides this", client_id: `poq_${rand(10)}` } }, bob.cookie);
+  assert.equal(sent.status, 201);
+  const mid = sent.data.message.id;
+  const bobFull = await api(`/api/conversations/${conv}/messages`, {}, bob.cookie);
+  const bobW = syncOf(bobFull.data);
+  const aliceFull = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const aliceW = syncOf(aliceFull.data);
+  const del = await api(`/api/conversations/${conv}/messages`, { method: "DELETE", body: { message_id: mid, scope: "me" } }, bob.cookie);
+  assert.equal(del.status, 200, `delete-for-me must land, got ${del.status}`);
+  const bobPoll = await syncPoll(bob.cookie, bobW);
+  assert.ok((bobPoll.data.removed_ids || []).includes(mid), "Bob's poll must learn his own deletion");
+  const alicePoll = await syncPoll(alice.cookie, aliceW);
+  assert.ok(!(alicePoll.data.removed_ids || []).includes(mid), "Alice's poll must not learn Bob's private deletion");
+});
+
+await check("a burst bigger than the batch says incomplete instead of skipping rows", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const w = syncOf(full.data);
+  const d = db();
+  try {
+    const ins = d.prepare(
+      `INSERT INTO messages (id, conversation_id, sender_id, content, reactions, is_deleted, is_forwarded, view_once, client_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, '{}', 0, 0, 0, '', ?, ?)`
+    );
+    const base = Date.now();
+    for (let i = 0; i < 205; i++) ins.run(`msg_burst_${i}_${rand(6)}`, conv, bob.id, `burst ${i}`, base + i * 1000, base + i * 1000);
+  } finally {
+    d.close();
+  }
+  try {
+    const poll = await syncPoll(alice.cookie, w);
+    assert.equal(poll.data.incremental, true, "the shape must still be incremental");
+    assert.equal(poll.data.complete, false, "205 waiting rows overflow one batch: say so, fall back to a full load");
+  } finally {
+    const d2 = db();
+    try {
+      d2.prepare("DELETE FROM messages WHERE conversation_id = ? AND content LIKE 'burst %'").run(conv);
+    } finally {
+      d2.close();
+    }
+  }
+});
+
+await check("peek ignores sync params and keeps its old shape", async () => {
+  const full = await api(`/api/conversations/${conv}/messages`, {}, alice.cookie);
+  const w = syncOf(full.data);
+  const peek = await api(`/api/conversations/${conv}/messages?peek=1&${sinceQuery(w).slice(1)}`, {}, alice.cookie);
+  assert.equal(peek.status, 200);
+  assert.ok(!("incremental" in peek.data), "peek is a notifier shape, not a sync shape");
+  assert.ok("prev_last_read_at" in peek.data, "peek keeps the read boundary");
+});
+
+await check("the merge appends new, replaces changed in place, drops tombstones, trims to the window", async () => {
+  const { mergeIncremental } = await import("../src/lib/messageSync.ts");
+  assert.equal(typeof mergeIncremental, "function", "mergeIncremental must be a pure exported helper");
+  const cur = Array.from({ length: 150 }, (_, i) => ({ id: `m${i}`, created_at: 1000 + i }));
+  const merged = mergeIncremental(cur, {
+    messages: [
+      { id: "m150", created_at: 1150 },
+      { id: "m151", created_at: 1151 },
+    ],
+    changed: [
+      { id: "m3", created_at: 1003, content: "edited" },
+      { id: "m_unknown", created_at: 999, content: "outside the window" },
+    ],
+    removed_ids: ["m1"],
+  });
+  assert.equal(merged.length, 150, "the window stays 150");
+  assert.equal(merged[0].id, "m2", "the tombstone dropped and the oldest trimmed away");
+  assert.equal(merged.find((m) => m.id === "m3").content, "edited", "changed replaces in place");
+  assert.ok(!merged.some((m) => m.id === "m_unknown"), "a changed row outside the window is not adopted");
+  assert.equal(merged[merged.length - 1].id, "m151", "new rows land at the head");
+});
+
+await check("receipts recompute locally to the server's maths", async () => {
+  const { applyReceipts } = await import("../src/lib/messageSync.ts");
+  assert.equal(typeof applyReceipts, "function", "applyReceipts must be a pure exported helper");
+  const ctx = {
+    max_read_at: 2000,
+    max_seen_at: 3000,
+    members: [
+      { user_id: "me", last_read_at: 9999, joined_at: 0 },
+      { user_id: "bob", last_read_at: 2000, joined_at: 0 },
+      { user_id: "late", last_read_at: 9999, joined_at: 5000 },
+    ],
+  };
+  const out = applyReceipts(
+    [
+      { id: "a", sender_id: "me", created_at: 1000 },
+      { id: "b", sender_id: "bob", created_at: 2500 },
+      { id: "c", sender_id: "bob", created_at: 6000 },
+    ],
+    ctx
+  );
+  const byId = Object.fromEntries(out.map((m) => [m.id, m]));
+  assert.equal(byId.a.status, "read", "least-advanced reader past it → read");
+  assert.equal(byId.a.seen_by, 1, "the late joiner owes no read on a message from before they joined");
+  assert.equal(byId.a.seen_of, 1);
+  assert.equal(byId.b.status, "delivered", "seen online but not read → delivered");
+  assert.equal(byId.b.seen_by, 1, "only the reader (not the sender, not the late joiner) counts");
+  assert.equal(byId.b.seen_of, 1);
+  assert.equal(byId.c.status, "sent", "nobody has seen it → sent");
+  assert.equal(byId.c.seen_by, 2, "by now the late joiner is in the audience — and has read");
+  assert.equal(byId.c.seen_of, 2);
+});
+
+await check("every message mutation bumps updated_at, and the column is migrated + healed", () => {
+  const routeSrc = readIf("../src/app/api/conversations/[id]/messages/route.ts");
+  const editSrc = readIf("../src/app/api/conversations/[id]/messages/[messageId]/route.ts");
+  const viewSrc = readIf("../src/app/api/conversations/[id]/messages/[messageId]/view/route.ts");
+  const sysSrc = readIf("../src/lib/system-messages.ts");
+  const dbSrc = readIf("../src/lib/db.ts");
+  const sendInsert = routeSrc.slice(routeSrc.indexOf("INSERT INTO messages"), routeSrc.indexOf("INSERT INTO messages") + 400);
+  assert.match(sendInsert, /updated_at/, "the send insert must stamp updated_at");
+  const bumps = routeSrc.match(/updated_at = \?/g) || [];
+  assert.ok(bumps.length >= 5, `pin/react/unpin/delete mutations must all bump (found ${bumps.length})`);
+  assert.match(editSrc, /updated_at = \?/, "an edit must bump");
+  assert.match(viewSrc, /updated_at = \?/, "a view-once open must bump");
+  assert.match(sysSrc, /updated_at/, "a system insert must stamp");
+  assert.match(dbSrc, /ALTER TABLE messages ADD COLUMN updated_at/, "the column migration must exist");
+  assert.match(dbSrc, /idx_messages_conv_updated/, "the changed-rows index must exist");
+  assert.match(dbSrc, /2027_01_messages_updated_at/, "the one-time backfill must be guarded");
+});
+
+await check("the poll uses incremental sync and falls back honestly when incomplete", () => {
+  assert.match(appSrc, /mergeIncremental|messageSync/, "the app must merge through the shared helper");
+  assert.match(appSrc, /incremental:\s*true/, "the poll must ask for incremental rows");
+  assert.match(appSrc, /complete/, "an incomplete batch must be handled, not merged blind");
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed\n`);
 if (failed > 0) {
   console.error("OFFLINE OUTBOX BROKEN");

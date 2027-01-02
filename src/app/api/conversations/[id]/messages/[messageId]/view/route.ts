@@ -54,10 +54,11 @@ export async function POST(
   const now = Date.now();
   const res = await db.run(
     `UPDATE messages
-     SET view_once_opened_at = ?, view_once_opened_by = ?
+     SET view_once_opened_at = ?, view_once_opened_by = ?, updated_at = ?
      WHERE id = ? AND conversation_id = ? AND COALESCE(view_once_opened_at, 0) = 0`,
     now,
     user.id,
+    now,
     messageId,
     id
   );

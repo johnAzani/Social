@@ -89,9 +89,10 @@ export async function POST(req: Request) {
       url
     );
     await db.run(
-      "UPDATE messages SET media_lqip = ?, media_bg_color = ? WHERE media_url = ? AND media_lqip = ''",
+      "UPDATE messages SET media_lqip = ?, media_bg_color = ?, updated_at = ? WHERE media_url = ? AND media_lqip = ''",
       lqip,
       bg,
+      Date.now(),
       url
     );
     await db.run("UPDATE stories SET media_lqip = ? WHERE media_url = ? AND media_lqip = ''", lqip, url);

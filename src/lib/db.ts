@@ -860,6 +860,14 @@ async function initSchema(db: DbClient) {
     // fail-fast, and an index on a column the ALTER has not added yet would
     // abort boot on every database, old and new alike.
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(conversation_id, sender_id, client_id) WHERE client_id <> ''",
+    // Incremental chat sync: bumped at every message mutation (edit, react,
+    // pin/unpin, delete, view-once open) so a poll can ask "what changed
+    // since my watermark" instead of re-downloading the newest 150 rows.
+    // The backfill to created_at runs exactly once (elsku_migrations block
+    // in initSchema); new inserts stamp it directly. Index AFTER the
+    // column, same rule as the client_id index above.
+    "ALTER TABLE messages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_messages_conv_updated ON messages(conversation_id, updated_at ASC)",
     // The same contract for posts, and for the same reason: a post queued
     // offline is retried until it holds an ack, and on a bad link the commonest
     // failure is a publish that SUCCEEDED while its response died. Without a key
@@ -1634,6 +1642,28 @@ async function initSchema(db: DbClient) {
       }
       await db.run(
         "INSERT INTO elsku_migrations (id, applied_at) VALUES ('2026_12_usd_wallet', ?)",
+        Date.now()
+      );
+    }
+  } catch {
+    // Migration bookkeeping unavailable right now; retried next cold start
+  }
+
+  // ── One-off backfill: messages.updated_at for incremental sync ──
+  // Rows written before the column existed read as updated_at = 0; stamping
+  // them to created_at puts every never-mutated row exactly at its creation
+  // position, so a client's first incremental poll sees an empty changed
+  // set instead of the whole history. Runs exactly once (tracked in
+  // elsku_migrations); the marker is written only after the UPDATE lands,
+  // so a failure retries on the next cold start.
+  try {
+    const syncDone = await db.get<{ id: string }>(
+      "SELECT id FROM elsku_migrations WHERE id = '2027_01_messages_updated_at'"
+    );
+    if (!syncDone) {
+      await db.run("UPDATE messages SET updated_at = created_at WHERE updated_at = 0");
+      await db.run(
+        "INSERT INTO elsku_migrations (id, applied_at) VALUES ('2027_01_messages_updated_at', ?)",
         Date.now()
       );
     }
