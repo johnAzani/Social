@@ -1531,5 +1531,90 @@ check("engaging without joining brings up the join prompt with a join button", (
   });
 }
 
+
+// ── Discover scaling audit (2027-01-01): "gets get them done" — the three
+// follow-ups from the discover audit. (1) follower_count is denormalized
+// and maintained on every follow-graph write, so backfill orders by the
+// column (index) instead of counting follows per row; (2) suggested
+// Circles resolve a shortlist first and price only those rows;
+// (3) /api/discover answers repeated loads from a 30s per-viewer cache.
+{
+  const fcTarget = makeUser("fc_target");
+  const fcPopular = makeUser("fc_popular");
+  const fcMinor = makeUser("fc_minor");
+  const fcViewer = makeUser("fc_viewer");
+  const fcFans = Array.from({ length: 5 }, (_, i) => makeUser(`fc_fan_${i}`));
+  const followViaApi = (fan, target) =>
+    api(`/api/users/${target.username}/follow`, { method: "POST" }, fan.cookie);
+  for (const fan of fcFans) await followViaApi(fan, fcPopular);
+  await followViaApi(fcFans[0], fcMinor);
+  await followViaApi(fcFans[1], fcMinor);
+  await followViaApi(fcFans[0], fcTarget);
+  await followViaApi(fcFans[1], fcTarget);
+  const countOf = (userId) => {
+    const d = db();
+    try {
+      return d.prepare("SELECT follower_count FROM users WHERE id = ?").get(userId)?.follower_count;
+    } finally {
+      d.close();
+    }
+  };
+  check("follower_count is maintained on follow", () => {
+    assert.equal(countOf(fcPopular.id), 5);
+    assert.equal(countOf(fcTarget.id), 2);
+  });
+  await followViaApi(fcFans[1], fcTarget); // toggle off = unfollow
+  check("...and decremented on unfollow", () => {
+    assert.equal(countOf(fcTarget.id), 1);
+  });
+  await api(`/api/users/${fcTarget.username}/block`, { method: "POST" }, fcFans[0].cookie);
+  check("...and when blocking severs the follow", () => {
+    assert.equal(countOf(fcTarget.id), 0);
+  });
+  const fcDiscovery = await api(`/api/discover`, {}, fcViewer.cookie);
+  const fcPeople = fcDiscovery.data.people || [];
+  check("backfill ordering follows the denormalized count", () => {
+    const popular = fcPeople.find((person) => person.id === fcPopular.id);
+    const minor = fcPeople.find((person) => person.id === fcMinor.id);
+    assert.ok(popular && minor, "both API-followed members surface in a fresh viewer's rail");
+    assert.equal(popular.connected, false);
+    assert.equal(popular.reason, "Followed by 5 people");
+    assert.equal(minor.reason, "Followed by 2 people");
+    assert.ok(fcPeople.indexOf(popular) < fcPeople.indexOf(minor), "the most-followed member leads the backfill");
+  });
+
+  const cacheViewer = makeUser("cache_viewer");
+  const cacheConnector = makeUser("cache_connector");
+  const cacheTarget = makeUser("cache_target");
+  follow(cacheViewer.id, cacheConnector.id);
+  follow(cacheConnector.id, cacheTarget.id);
+  const firstLoad = await api(`/api/discover`, {}, cacheViewer.cookie);
+  await api(`/api/users/${cacheConnector.username}/follow`, { method: "POST" }, cacheViewer.cookie);
+  const secondLoad = await api(`/api/discover`, {}, cacheViewer.cookie);
+  check("discover serves a short per-viewer cache (graph changes land within the TTL)", () => {
+    const firstRow = (firstLoad.data.people || []).find((person) => person.id === cacheTarget.id);
+    assert.equal(firstRow?.connected, true, "first load flags the genuinely connected person");
+    const secondRow = (secondLoad.data.people || []).find((person) => person.id === cacheTarget.id);
+    assert.ok(secondRow, "the just-unfollowed connector's target is still in the cached snapshot");
+    assert.equal(secondRow.connected, true, "still flagged connected from cache — the TTL contract");
+  });
+
+  const sugOwner = makeUser("sug_owner");
+  const sugViewer = makeUser("sug_viewer");
+  const sugCircle = await createCircle(sugOwner, `Sugphase-${suffix}`, "public", "open");
+  const sugPost = await createPost(sugOwner, `phase post ${suffix}`, sugCircle.data.id, "public");
+  assert.equal(sugPost.status, 201, JSON.stringify(sugPost.data));
+  const sugSuggestions = await api(`/api/communities?scope=suggested&q=Sugphase-${suffix}`, {}, sugViewer.cookie);
+  check("suggested Circles shortlist first, then price only those rows — shape preserved", () => {
+    const communitiesSource = readFileSync(new URL("../src/app/api/communities/route.ts", import.meta.url), "utf8");
+    assert.ok(communitiesSource.includes("SUGGESTED_COMMUNITY_LIMIT"), "suggestions ask for a bounded shortlist");
+    assert.ok(communitiesSource.includes("c.id IN ("), "phase two restricts the full SELECT to the shortlist");
+    const row = (sugSuggestions.data.communities || []).find((circle) => circle.id === sugCircle.data.id);
+    assert.ok(row, "the joinable Circle is still suggested");
+    assert.equal(typeof row.member_count, "number");
+    assert.ok(row.post_count >= 1, "post_count is still priced for shortlisted rows");
+  });
+}
+
 console.log(`\n${checks - failures}/${checks} Circle checks passed`);
 if (failures) process.exitCode = 1;

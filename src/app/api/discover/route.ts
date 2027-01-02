@@ -7,9 +7,22 @@ import { getDb } from "@/lib/db";
 // hashtag affinity (tags on posts they liked, then the tags that co-occur
 // with those). Every suggestion carries a human-readable reason; a
 // recommendation without a reason is a rumour.
+// Short per-viewer cache (2027-01-01 audit): the rail's client flight
+// already dedupes within a minute, but every fresh feed mount re-scores the
+// viewer's whole graph neighborhood server-side. Thirty seconds of
+// staleness is the trade — graph changes land within the TTL, pinned in
+// tests/circles.mjs. Best-effort per isolate; correctness never depends on it.
+const DISCOVER_CACHE_TTL_MS = 30_000;
+const discoverCache = new Map<
+  string,
+  { expiresAt: number; body: { people: Array<Record<string, unknown>>; topics: Array<Record<string, unknown>> } }
+>();
+
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const cached = discoverCache.get(user.id);
+  if (cached && cached.expiresAt > Date.now()) return NextResponse.json(cached.body);
 
   const db = await getDb();
 
@@ -36,7 +49,7 @@ export async function GET(req: Request) {
               JOIN likes l ON l.post_id = ph2.post_id WHERE l.user_id = ?)
      )
      SELECT * FROM (
-       SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified,
+       SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified, u.follower_count,
               (SELECT COUNT(*) FROM follows f
                 WHERE f.following_id = u.id
                   AND f.follower_id IN (SELECT following_id FROM follows WHERE follower_id = ?)) as shared_follows,
@@ -77,16 +90,15 @@ export async function GET(req: Request) {
   if (people.length < PEOPLE_LIMIT) {
     const knownIds = people.map((person) => String(person.id));
     const backfill = await db.all<Record<string, unknown>>(
-      `SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified,
-              0 as shared_follows, 0 as tag_affinity,
-              (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) as follower_count
+      `SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_verified, u.follower_count,
+              0 as shared_follows, 0 as tag_affinity
        FROM users u
        WHERE u.id != ? AND u.is_suspended = 0
          AND u.id NOT IN (SELECT following_id FROM follows WHERE follower_id = ?)
          AND u.id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocked_id = ?)
          AND u.id NOT IN (SELECT blocker_id FROM blocked_users WHERE blocked_id = ?)
          ${knownIds.length > 0 ? `AND u.id NOT IN (${knownIds.map(() => "?").join(", ")})` : ""}
-       ORDER BY follower_count DESC, u.created_at DESC
+       ORDER BY u.follower_count DESC, u.created_at DESC
        LIMIT ${PEOPLE_LIMIT - people.length}`,
       user.id,
       user.id,
@@ -204,5 +216,8 @@ export async function GET(req: Request) {
     user.id
   );
 
-  return NextResponse.json({ people: peopleWithReasons, topics });
+  const body = { people: peopleWithReasons, topics };
+  if (discoverCache.size > 500) discoverCache.clear();
+  discoverCache.set(user.id, { expiresAt: Date.now() + DISCOVER_CACHE_TTL_MS, body });
+  return NextResponse.json(body);
 }

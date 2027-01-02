@@ -73,6 +73,25 @@ export async function GET(req: Request) {
     const pattern = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
     params.push(pattern, pattern, pattern, pattern);
   }
+  // Two-phase suggestions (2027-01-01 audit): the rail keeps six Circles,
+  // but the shared SELECT below prices every match (member/post-count
+  // subqueries, membership probes) before LIMIT. For suggestions, shortlist
+  // ids first using the ordering the rail actually consumes, then run the
+  // full SELECT only for those rows — same WHERE, same row shape.
+  const SUGGESTED_COMMUNITY_LIMIT = 12;
+  if (scope === "suggested") {
+    const shortlist = await db.all<{ id: string }>(
+      `SELECT c.id FROM communities c WHERE ${where}
+        ORDER BY (SELECT COUNT(*) FROM community_members cm WHERE cm.community_id = c.id) DESC, c.created_at DESC
+        LIMIT ${SUGGESTED_COMMUNITY_LIMIT}`,
+      ...params
+    );
+    if (shortlist.length === 0) return NextResponse.json({ communities: [] });
+    const ids = shortlist.map((row) => row.id);
+    where += ` AND c.id IN (${ids.map(() => "?").join(", ")})`;
+    params.push(...ids);
+  }
+
   const orderBy = scope === "all"
     ? "is_member DESC, CASE WHEN COALESCE(c.archived_at, 0) = 0 THEN 0 ELSE 1 END ASC, CASE WHEN pending_invite <> '' THEN 0 ELSE 1 END ASC, member_count DESC, c.created_at DESC"
     : "is_member DESC, member_count DESC, c.created_at DESC";
